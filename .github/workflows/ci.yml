@@ -17,6 +17,16 @@ env:
   RUSTUP_TOOLCHAIN: "1.98.1"
 
 jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Local storage and network isolation
+        run: bash infra/compose/smoke.sh
+
   rules-engine:
     runs-on: ubuntu-latest
     steps:

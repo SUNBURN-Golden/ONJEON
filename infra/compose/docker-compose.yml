@@ -1,4 +1,4 @@
-# 로컬 개발용 스택. 운영 구성이 아니다(TLS 없음, 127.0.0.1 전용).
+# 로컬 개발용 스택. Docker 호스트를 신뢰하며 호스트 포트는 127.0.0.1에 게시한다.
 # 직접 실행하지 말고 up.sh / down.sh를 쓴다. 자격 증명은 .env에서 오며 이 파일에는 값이 없다.
 name: onjeon-local
 
@@ -8,6 +8,39 @@ x-postgres: &postgres
   environment: &postgres-env
     POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
   stop_grace_period: 30s
+
+x-seaweedfs: &seaweedfs
+  image: chrislusf/seaweedfs:4.48
+  restart: unless-stopped
+  # 신원(자격 증명과 버킷별 권한)은 up.sh가 .env에서 만든 파일이다. 저장소에는 없다.
+  command:
+    - server
+    - -dir=/data
+    - -ip.bind=0.0.0.0
+    - -s3
+    - -s3.port=8333
+    - -s3.config=/etc/seaweedfs/s3.json
+    - -master.volumeSizeLimitMB=128
+    - -volume.max=0
+  healthcheck:
+    # 인증 없는 요청은 403이다. 응답 줄이 오면 게이트웨이는 떠 있다.
+    test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
+    interval: 3s
+    timeout: 5s
+    retries: 40
+    start_period: 5s
+
+x-s3-client: &s3-client
+  image: amazon/aws-cli:2.38.1
+  restart: "no"
+  volumes:
+    - ./scripts:/scripts:ro
+
+x-aws-env: &aws-env
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_EC2_METADATA_DISABLED: "true"
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
 
 services:
   db-public:
@@ -78,75 +111,81 @@ services:
       retries: 30
       start_period: 5s
 
-  s3:
-    image: chrislusf/seaweedfs:4.48
-    restart: unless-stopped
-    # SeaweedFS는 시작할 때 신원 파일을 읽는다. 권한 변경을 기존 컨테이너에도 적용하려고 Compose 설정을 바꾼다.
+  s3-public:
+    <<: *seaweedfs
+    # 이미 분리된 서버도 한 번 교체해 기동 시 원본 읽기 전용 신원 파일을 읽게 한다.
     labels:
       io.onjeon.raw-public-access: read-only
-    # 신원(자격 증명과 버킷별 권한)은 up.sh가 .env에서 만든 파일이다. 저장소에는 없다.
-    command:
-      - server
-      - -dir=/data
-      - -ip.bind=0.0.0.0
-      - -s3
-      - -s3.port=8333
-      - -s3.config=/etc/seaweedfs/s3.json
-      - -master.volumeSizeLimitMB=128
-      - -volume.max=0
     ports:
       - "127.0.0.1:${S3_API_PORT-18333}:8333"
     volumes:
-      - s3-data:/data
-      # 신원 파일(644)은 소유자만 여는 디렉터리(700) 안에 있다. 바인드 마운트되는 것은 파일이므로 컨테이너 사용자가 root가 아니어도 읽힌다.
-      - ${ONJEON_S3_CONFIG:?run infra/compose/up.sh}:/etc/seaweedfs/s3.json:ro
-    networks: [public-zone, private-zone]
-    healthcheck:
-      # 인증 없는 요청은 403이다. 응답 줄이 오면 게이트웨이는 떠 있다.
-      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
-      interval: 3s
-      timeout: 5s
-      retries: 40
-      start_period: 5s
+      - s3-public-data:/data
+      - ${ONJEON_S3_CONFIG_DIR:?run infra/compose/up.sh}/s3-public.json:/etc/seaweedfs/s3.json:ro
+    networks: [public-zone]
 
-  # 버킷 생성(일회성, 멱등). up.sh가 완료를 기다린다.
-  s3-init:
-    image: amazon/aws-cli:2.38.1
-    restart: "no"
+  s3-init-public:
+    <<: *s3-client
     depends_on:
-      s3:
+      s3-public:
         condition: service_healthy
     entrypoint: ["/bin/sh", "/scripts/init-objects.sh"]
-    environment: &aws-env
-      AWS_ENDPOINT_URL: http://s3:8333
-      AWS_DEFAULT_REGION: us-east-1
-      AWS_EC2_METADATA_DISABLED: "true"
-      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      S3_ADMIN_ACCESS_KEY: ${S3_ADMIN_ACCESS_KEY:?run infra/compose/up.sh}
-      S3_ADMIN_SECRET_KEY: ${S3_ADMIN_SECRET_KEY:?run infra/compose/up.sh}
-      S3_PUBLIC_RAW_BUCKET: ${S3_PUBLIC_RAW_BUCKET:-onjeon-raw-sources}
-      S3_PUBLIC_DERIVED_BUCKET: ${S3_PUBLIC_DERIVED_BUCKET:-onjeon-derived-sources}
-      S3_PRIVATE_BUCKET: ${S3_PRIVATE_BUCKET:-onjeon-private-contracts}
-    volumes:
-      - ./scripts:/scripts:ro
-    networks: [public-zone]
-
-  # 영역 간 권한 분리와 원본 덮어쓰기 방지 확인(시험용). smoke.sh가 실행한다.
-  s3-check:
-    image: amazon/aws-cli:2.38.1
-    profiles: [check]
-    restart: "no"
-    entrypoint: ["/bin/sh", "/scripts/check-objects.sh"]
+    command: &public-buckets
+      - ${S3_PUBLIC_RAW_BUCKET:?run infra/compose/up.sh}
+      - ${S3_PUBLIC_DERIVED_BUCKET:?run infra/compose/up.sh}
     environment:
       <<: *aws-env
-      S3_PUBLIC_ACCESS_KEY: ${S3_PUBLIC_ACCESS_KEY:?run infra/compose/up.sh}
-      S3_PUBLIC_SECRET_KEY: ${S3_PUBLIC_SECRET_KEY:?run infra/compose/up.sh}
-      S3_PRIVATE_ACCESS_KEY: ${S3_PRIVATE_ACCESS_KEY:?run infra/compose/up.sh}
-      S3_PRIVATE_SECRET_KEY: ${S3_PRIVATE_SECRET_KEY:?run infra/compose/up.sh}
-    volumes:
-      - ./scripts:/scripts:ro
+      AWS_ENDPOINT_URL: http://s3-public:8333
+      AWS_ACCESS_KEY_ID: ${S3_PUBLIC_ADMIN_ACCESS_KEY:?run infra/compose/up.sh}
+      AWS_SECRET_ACCESS_KEY: ${S3_PUBLIC_ADMIN_SECRET_KEY:?run infra/compose/up.sh}
     networks: [public-zone]
+
+  s3-check-public:
+    <<: *s3-client
+    profiles: [check]
+    entrypoint: ["/bin/sh", "/scripts/check-objects.sh", "public"]
+    command: *public-buckets
+    environment:
+      <<: *aws-env
+      AWS_ENDPOINT_URL: http://s3-public:8333
+      AWS_ACCESS_KEY_ID: ${S3_PUBLIC_ACCESS_KEY:?run infra/compose/up.sh}
+      AWS_SECRET_ACCESS_KEY: ${S3_PUBLIC_SECRET_KEY:?run infra/compose/up.sh}
+    networks: [public-zone]
+
+  s3-private:
+    <<: *seaweedfs
+    ports:
+      - "127.0.0.1:${S3_PRIVATE_API_PORT-18334}:8333"
+    volumes:
+      - s3-private-data:/data
+      - ${ONJEON_S3_CONFIG_DIR:?run infra/compose/up.sh}/s3-private.json:/etc/seaweedfs/s3.json:ro
+    networks: [private-zone]
+
+  s3-init-private:
+    <<: *s3-client
+    depends_on:
+      s3-private:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/scripts/init-objects.sh"]
+    command: &private-buckets
+      - ${S3_PRIVATE_BUCKET:?run infra/compose/up.sh}
+    environment:
+      <<: *aws-env
+      AWS_ENDPOINT_URL: http://s3-private:8333
+      AWS_ACCESS_KEY_ID: ${S3_PRIVATE_ADMIN_ACCESS_KEY:?run infra/compose/up.sh}
+      AWS_SECRET_ACCESS_KEY: ${S3_PRIVATE_ADMIN_SECRET_KEY:?run infra/compose/up.sh}
+    networks: [private-zone]
+
+  s3-check-private:
+    <<: *s3-client
+    profiles: [check]
+    entrypoint: ["/bin/sh", "/scripts/check-objects.sh", "private"]
+    command: *private-buckets
+    environment:
+      <<: *aws-env
+      AWS_ENDPOINT_URL: http://s3-private:8333
+      AWS_ACCESS_KEY_ID: ${S3_PRIVATE_ACCESS_KEY:?run infra/compose/up.sh}
+      AWS_SECRET_ACCESS_KEY: ${S3_PRIVATE_SECRET_KEY:?run infra/compose/up.sh}
+    networks: [private-zone]
 
 networks:
   public-zone: {}
@@ -155,4 +194,5 @@ networks:
 volumes:
   public-db-data: {}
   private-db-data: {}
-  s3-data: {}
+  s3-public-data: {}
+  s3-private-data: {}

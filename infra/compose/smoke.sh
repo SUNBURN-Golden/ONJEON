@@ -43,7 +43,7 @@ trap cleanup EXIT
 ensure_env
 sed -i -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$PROJECT/" \
        -e 's/^PUBLIC_DB_PORT=.*/PUBLIC_DB_PORT=/' -e 's/^PRIVATE_DB_PORT=.*/PRIVATE_DB_PORT=/' \
-       -e 's/^S3_API_PORT=.*/S3_API_PORT=/' "$ENV_FILE"
+       -e 's/^S3_API_PORT=.*/S3_API_PORT=/' -e 's/^S3_PRIVATE_API_PORT=.*/S3_PRIVATE_API_PORT=/' "$ENV_FILE"
 
 fail=0
 check() { # check <label> <command...>
@@ -127,13 +127,17 @@ check "공개 DB 컨테이너는 자기 영역 주소에 닿는다(대조)" dc e
 check "개인 DB 컨테이너는 자기 영역 주소에 닿는다(대조)" dc exec -T db-private pg_isready -h "$prv_ip" -t 3
 unreachable "공개 DB 컨테이너에서 개인 DB 서버 주소에 닿지 않는다" dc exec -T db-public pg_isready -h "$prv_ip" -t 3
 unreachable "개인 DB 컨테이너에서 공개 DB 서버 주소에 닿지 않는다" dc exec -T db-private pg_isready -h "$pub_ip" -t 3
-check "객체 저장소는 두 영역 모두에서 풀린다(대조)" dc exec -T db-public getent hosts s3
-check "객체 저장소는 두 영역 모두에서 풀린다(대조, 개인)" dc exec -T db-private getent hosts s3
-
-echo "-- 객체 저장소 신원 파일"
-# 신원 파일은 호스트 파일의 바인드 마운트다. 이미지가 비root로 바뀌거나 rootless Docker여도 읽혀야 하므로 임의의 비root 사용자로 읽어 본다.
-check "신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다" \
-  dc run --rm -T --no-deps --user 65534:65534 --entrypoint sh s3 -c 'grep -q "\"identities\"" /etc/seaweedfs/s3.json'
+echo "-- 영역별 객체 저장소 TCP 격리"
+pub_s3_ip="$(ip_of s3-public)"
+prv_s3_ip="$(ip_of s3-private)"
+for zone in public private; do
+  own="$pub_s3_ip"; peer="$prv_s3_ip"
+  if [[ "$zone" == private ]]; then own="$prv_s3_ip"; peer="$pub_s3_ip"; fi
+  dc --profile check run --rm -T --no-deps --entrypoint python3 "s3-check-$zone" \
+    /scripts/check-storage-ports.py "$zone" "$own" "$peer" || fail=1
+  check "$zone 신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다" \
+    dc exec -T --user 65534:65534 "s3-$zone" grep -q '"identities"' /etc/seaweedfs/s3.json
+done
 
 echo "-- 개인 DB 서버 로그에 값이 남지 않는다(I11 서버 설정 부분)"
 # 값이 오류 본문(타입 변환 오류)과 DETAIL(제약 위반의 "Failing row contains")에 실리는 두 경우를 일으킨다.
@@ -155,7 +159,9 @@ check "개인 DB 로그에 payload·질의 값이 없다" no_log_match "$marker"
 check "개인 DB 로그에 ERROR·STATEMENT·DETAIL 줄이 없다" no_log_match '^.*(ERROR|STATEMENT|DETAIL):'
 
 echo "-- 객체 저장소 영역 권한"
-if dc --profile check run --rm -T s3-check; then echo "ok   객체 저장소 권한 분리"; else echo "FAIL 객체 저장소 권한 분리"; fail=1; fi
+for zone in public private; do
+  dc --profile check run --rm -T "s3-check-$zone" || fail=1
+done
 
 echo "-- 내리기"
 bash "$HERE/down.sh" --purge

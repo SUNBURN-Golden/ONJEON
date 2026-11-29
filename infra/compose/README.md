@@ -15,7 +15,9 @@ bash infra/compose/smoke.sh         # 시험(아래)
 
 필요한 것: Docker Engine(또는 Docker Desktop)과 compose v2 플러그인, bash. `up.sh`는 `.env.example`을 `infra/compose/.env`로 복사하고 비어 있는 비밀값만 `/dev/urandom` 무작위 값으로 채운다. `.env`와 `.generated/`는 Git에 올라가지 않는다(`.gitignore`). 이미 채워진 값은 바꾸지 않는다.
 
-기동 뒤 접속 정보는 `up.sh`가 출력한다. 기본 포트: 공개 DB 15432, 개인 DB 15433, 객체 저장소 18333(모두 127.0.0.1). 값은 `.env`에서 바꾼다. 비우면 임의 포트다.
+기동 뒤 접속 정보는 `up.sh`가 출력한다. 기본 포트는 공개 DB 15432, 개인 DB 15433, 공개 S3 18333(`S3_API_PORT`), 개인 S3 18334(`S3_PRIVATE_API_PORT`)이며 모두 127.0.0.1에 바인딩한다. 값은 `.env`에서 바꾼다. 비우면 임의 포트다.
+
+공유 저장소에서 갱신하면 `up.sh`가 같은 프로젝트의 이전 `s3` 컨테이너를 제거하고 두 새 볼륨에 빈 버킷을 만든다. 이전 `s3-data` 볼륨은 보존한다. 계속 쓸 합성 객체는 갱신 전에 내보내고 해당 영역 버킷에 다시 넣는다. 기존 호스트 클라이언트는 공개용 포트를 그대로 쓰며, 개인용은 새 포트를 지정한다. 컨테이너에서는 영역별로 `http://s3-public:8333` 또는 `http://s3-private:8333`을 쓴다.
 
 **비밀번호는 데이터 볼륨을 처음 만들 때 한 번만 반영된다.** `.env`의 DB 비밀번호를 나중에 바꿔도 이미 만들어진 볼륨에는 적용되지 않는다. 바꾸려면 `down.sh --purge` 뒤 다시 `up.sh`를 실행한다. 볼륨을 남긴 채 `.env`만 지우면 접속할 수 없게 된다.
 
@@ -25,9 +27,9 @@ bash infra/compose/smoke.sh         # 시험(아래)
 |---|---|---|
 | `db-public` | `postgres:16.15-alpine` | **공개 영역**: 공시 코퍼스·릴리스(L0~L7). 개인 자료 금지 |
 | `db-private` | `postgres:16.15-alpine` | **개인 영역**: 계약 스냅샷·가정·동의(BLUEPRINT §4, 계약 §5 ContractSnapshot). 서버 로그에 질의문·오류(ERROR)·오류 DETAIL을 남기지 않는다(I11 중 서버 설정 부분) |
-| `s3` | `chrislusf/seaweedfs:4.48` | S3 호환 객체 저장소. 신원이 셋(관리·공개 영역·개인 영역) |
-| `s3-init` | `amazon/aws-cli:2.38.1` | 버킷 세 개 생성(일회성, 멱등). `up.sh`가 끝나기를 기다린다 |
-| `s3-check` | 같음 | 영역 간 권한 확인. 시험용이라 `--profile check`일 때만 돈다 |
+| `s3-public`, `s3-private` | `chrislusf/seaweedfs:4.48` | 영역별 독립 서버. 각 서버가 자체 S3·master·volume·filer를 실행한다 |
+| `s3-init-public`, `s3-init-private` | `amazon/aws-cli:2.38.1` | 자기 영역의 관리 키로 각각 공개 버킷 둘과 개인 버킷 하나를 생성한다(멱등) |
+| `s3-check-public`, `s3-check-private` | 같음 | 자기 영역의 앱 키로 객체와 권한을 검사한다(`--profile check`) |
 
 ### 공개 영역과 개인 영역은 이렇게 갈라진다
 
@@ -37,10 +39,11 @@ bash infra/compose/smoke.sh         # 시험(아래)
 | DB 관리 역할 | `PUBLIC_DB_ADMIN_USER` | `PRIVATE_DB_ADMIN_USER` |
 | DB 앱 역할(큐 읽기·쓰기만, 슈퍼유저·DDL 불가) | `PUBLIC_DB_APP_USER` | `PRIVATE_DB_APP_USER` |
 | 비밀번호 | 네 개 모두 서로 다른 무작위 값. 두 DB가 읽는 환경 변수 이름도 겹치지 않는다 | |
+| 저장소 네트워크·볼륨 | `public-zone`, `s3-public-data` | `private-zone`, `s3-private-data` |
 | 객체 저장소 신원 | `public-zone`: `onjeon-raw-sources`, `onjeon-derived-sources`만 | `private-zone`: `onjeon-private-contracts`만 |
 | 작업 큐 | `db-public`의 `queue.jobs` | `db-private`의 `queue.jobs` |
 
-한 영역의 자격 증명으로는 다른 영역의 DB·버킷에 들어갈 수 없다. `smoke.sh`가 이 거부를 실제로 확인한다. 한 객체 저장소 프로세스를 두 영역이 공유하는 것은 로컬 편의이고, 분리는 신원별 버킷 권한으로 강제한다. 운영에서는 영역별 계정·버킷·키로 나눈다([BLUEPRINT §4](../../docs/BLUEPRINT.md#4-시스템-계층)).
+각 저장소에는 해당 영역의 앱 신원과 버킷 초기화용 관리 신원만 등록한다. S3 포트만 호스트의 루프백에 게시한다. master(9333)·volume(8080)·filer(8888)는 각 영역 네트워크 안에서만 서비스한다. 영역 간 격리는 filer 인증 설정에 의존하지 않는다. [분리 결정](../../docs/decisions/audit8-s3-single-gateway-zones.md)
 
 ### DB 초기화(`initdb/`)
 
@@ -55,14 +58,20 @@ bash infra/compose/smoke.sh         # 시험(아래)
 
 `bash infra/compose/smoke.sh`
 
-1. **정적 시험**(docker 불필요, `tests/test_compose_static.py`): 비밀값 비노출, 포트·이미지 고정, 공개/개인 구성이 아무것도 공유하지 않음, `.env` 생성(전부 채움·서로 다름·재실행 불변·기존 값 보존), 신원 파일(영역별 버킷 범위, 디렉터리 700·파일 644), 셸 문법, 부정 검사 도우미가 올바른 사유의 실패만 통과시키는지(smoke.sh의 `denied`·`unreachable`를 가짜 명령으로 실행, `check-objects.sh`는 접근 거부 응답만 인정).
-2. **실제 기동 시험**(docker compose 필요): 격리된 임시 프로젝트(다른 이름·상태 디렉터리·임의 포트)로 `up.sh`를 두 번 실행 → 영역 표지, 큐 넣기·꺼내기, 앱 역할 권한, 공개↔개인 자격 거부(DB 4방향), 네트워크 분리(대조 포함), 신원 파일을 비root 컨테이너 사용자(uid 65534)로 읽기, 개인 DB 서버 로그 시험(대조 포함), 객체 저장소 허용·거부(`s3-check`) → `down.sh --purge` 뒤 컨테이너·볼륨·네트워크가 남지 않음.
+1. **정적 시험**(Docker 불필요, `tests/`): 비밀값 비노출, 포트·이미지 고정, 공개/개인 구성이 아무것도 공유하지 않음, `.env` 생성(전부 채움·서로 다름·재실행 불변·기존 값 보존), 신원 파일(영역별 버킷 범위, 디렉터리 700·파일 644), 셸 문법, 부정 검사 도우미가 올바른 사유의 실패만 통과시키는지(smoke.sh의 `denied`·`unreachable`를 가짜 명령으로 실행, `check-objects.sh`는 접근 거부 응답만 인정).
+2. **실제 기동 시험**(docker compose 필요): 격리된 임시 프로젝트(다른 이름·상태 디렉터리·임의 포트)로 `up.sh`를 두 번 실행 → 영역 표지, 큐 넣기·꺼내기, 앱 역할 권한, 공개↔개인 자격 거부(DB 4방향), 네트워크 분리(대조 포함), 신원 파일을 비root 컨테이너 사용자(uid 65534)로 읽기, 개인 DB 서버 로그 시험(대조 포함), 각 영역의 앱 계정으로 버킷별 쓰기·읽기 바이트 일치, 버킷 목록과 버킷 생성 거부 → `down.sh --purge` 뒤 컨테이너·볼륨·네트워크가 남지 않음.
 
-부정 검사는 "실패했다"로 통과하지 않는다. 자격 거부는 인증 실패·권한 거부 사유를, 영역 간 도달 불가는 `pg_isready`의 "응답 없음"(종료 코드 2)을, 객체 권한은 접근 거부 응답(403)을 요구한다. 컨테이너가 죽었거나 명령이 없어서 실패한 경우는 FAIL이다.
+부정 검사는 "실패했다"로 통과하지 않는다. 자격 거부는 인증 실패·권한 거부 사유를, DB 간 도달 불가는 `pg_isready`의 "응답 없음"(종료 코드 2)을, 객체 권한은 접근 거부 응답(403)을 요구한다. 컨테이너가 죽었거나 명령이 없어서 실패한 경우는 FAIL이다.
+
+객체 저장소는 Docker에서 얻은 양쪽 컨테이너 IP에 직접 TCP 연결을 시도한다. 각 포트에서 같은 영역 연결이 성공해야 하며, 상대 영역 연결은 시간 초과 또는 네트워크·호스트 도달 불가로 끝나야 한다. 두 검사 컨테이너에서 방향을 바꾸어 실행한다.
 
 docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 코드 1이다. 정적 시험만 돌리려면 `ONJEON_SMOKE_STATIC_ONLY=1`(이때는 `LIVE: SKIPPED`, 종료 코드 0이며 완료의 근거가 아니다). 완료의 근거는 `LIVE: PASSED`뿐이다.
 
-### 이 작업 환경에서 실제로 확인한 것과 한계
+### Audit 8 분리 검증
+
+2026-11-29 Linux에서 공개·개인 버킷 3개의 읽기·쓰기와 S3·master·volume·filer 4개 포트의 양방향 격리를 확인했다. CI의 `compose-smoke` 작업도 같은 명령을 실행한다. [Docker 실행 기록](evidence/audit8-s3-zones.log)
+
+### 분리 전 공유 저장소 실행 기록
 
 2026-11-18 Audit 7에서 `bash infra/compose/smoke.sh`를 다시 실행했다. ShellCheck를 포함한 정적 시험 33개가 통과했고 Docker 실기동은 `LIVE: PASSED`로 끝났다. [재검증 기록](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)
 
@@ -82,11 +91,9 @@ docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 
 
 ## 알려진 한계와 선택
 
-- **객체 저장소가 MinIO가 아니다.** ADR-0001·§48.2는 "S3 호환(로컬 MinIO)"을 제안(미확정)으로 적었다. 이 작업을 한 2026-10-16에 `minio/minio`·`minio/mc` 이미지는 Docker Hub에서 조회되지 않았고 MinIO 저장소는 보관(archived) 상태였다(GitHub API `archived: true`, 마지막 푸시 2026-04-24). 고정할 수 있는 이미지가 없어 같은 요건(S3 호환, 신원별 버킷 권한, 로컬 단일 컨테이너)을 충족하고 태그를 확인한 SeaweedFS를 썼다. 객체 저장소는 S3 API로만 쓰므로 바꿔도 코드가 영향받지 않는다. 문서(§48.2, ADR-0001)의 MinIO 표기는 이 과제의 허용 경로 밖이라 고치지 않았다. **문서 갱신이 필요하다.**
+- **객체 저장소가 MinIO가 아니다.** ADR-0001·§48.2는 "S3 호환(로컬 MinIO)"을 제안(미확정)으로 적었다. 이 작업을 한 2026-10-16에 `minio/minio`·`minio/mc` 이미지는 Docker Hub에서 조회되지 않았고 MinIO 저장소는 보관(archived) 상태였다(GitHub API `archived: true`, 마지막 푸시 2026-04-24). 고정할 수 있는 이미지가 없어 같은 요건(S3 호환, 신원별 버킷 권한, 로컬 실행)을 충족하고 태그를 확인한 SeaweedFS를 썼다. 객체 저장소는 S3 API로만 쓰므로 바꿔도 코드가 영향받지 않는다. 문서(§48.2, ADR-0001)의 MinIO 표기는 이 과제의 허용 경로 밖이라 고치지 않았다. **문서 갱신이 필요하다.**
 - 로컬 저장소는 운영의 R2/S3 보호(쓰기 한 번만, 버전 관리, 삭제 거부, 비공개 강제; `infra/r2/README.md` §2)를 흉내 내지 않는다. 불변성 시험은 운영 도구(`tools/source_archive.py`)와 해당 시험의 몫이다.
 - pgvector는 넣지 않았다(검색은 계산 권위 데이터가 아니고 이 과제 범위 밖). 필요해지면 공개 영역 이미지만 바꾼다.
-- `s3`는 컨테이너 안에서 보조 포트(마스터·필러)도 연다. 호스트에 게시하지 않는다.
-- 신원 파일 `.generated/s3.json`(비밀키 포함)은 **644**이고 디렉터리 `.generated/`는 **700**이다. 컨테이너에 바인드 마운트되는 것은 파일이라, 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다(변이로 확인). 다른 호스트 사용자는 디렉터리에서 막힌다. 비밀값 보호를 디렉터리 권한에 맡기므로 `ONJEON_COMPOSE_STATE_DIR`를 다른 곳으로 둘 때도 `render_s3_config`가 디렉터리를 700으로 만든다. 현재 이미지는 root로 돈다(uid 0 확인).
-- 이 디렉터리의 시험은 `tools/tests`가 아니므로 CI(`python3 -m unittest discover -s tools/tests`)가 돌리지 않는다. CI에 넣으려면 `.github/workflows/`를 바꿔야 하는데 이 과제의 허용 경로 밖이다. 감독자 또는 별도 과제의 몫이다.
+- 신원 파일 `.generated/s3-public.json`·`.generated/s3-private.json`(비밀키 포함)은 **644**이고 디렉터리 `.generated/`는 **700**이다. 컨테이너에 바인드 마운트되는 것은 파일이라, 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다(변이로 확인). 다른 호스트 사용자는 디렉터리에서 막힌다. 비밀값 보호를 디렉터리 권한에 맡기므로 `ONJEON_COMPOSE_STATE_DIR`를 다른 곳으로 둘 때도 `render_s3_config`가 디렉터리를 700으로 만든다. 현재 이미지는 root로 돈다(uid 0 확인).
 - 이미지 태그는 고정했고(세 태그 모두 실제로 당겨 기동했다) 다이제스트로 고정하지는 않았다.
 - 개인 DB는 ERROR·WARNING을 서버 로그에서 뺀다(`log_min_messages=log`). 개발 중 개인 DB의 SQL 오류는 클라이언트 출력으로만 보인다. 서버 로그 설정은 I11의 일부일 뿐이고 앱 로그·분석 쪽 누출 시험은 후속 과제다.

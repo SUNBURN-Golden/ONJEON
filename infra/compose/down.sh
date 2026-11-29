@@ -16,9 +16,8 @@ esac
 need_docker
 # .env가 없으면 compose가 필수 변수 오류를 내므로, 내릴 대상도 없는 경우다.
 [ -f "$ENV_FILE" ] || { echo "down: $ENV_FILE 이 없어 내릴 스택이 없다"; exit 0; }
-# 신원 파일이 없어도 compose 해석이 되도록 빈 파일을 두었다가 정리한다.
-mkdir -p "$GENERATED_DIR"
-[ -f "$S3_CONFIG_FILE" ] || : >"$S3_CONFIG_FILE"
+# 분리 전 .env에도 새 필수 변수를 보충해 compose down이 해석되게 한다.
+ensure_env
 if [ "$purge" = 1 ]; then
   dc --profile check down --volumes --remove-orphans
   rm -rf "$GENERATED_DIR"

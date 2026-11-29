@@ -12,6 +12,7 @@
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -116,16 +117,19 @@ class ComposeShape(unittest.TestCase):
         self.services = service_blocks(self.text)
 
     def test_expected_services(self):
-        self.assertEqual(set(self.services), {"db-public", "db-private", "s3", "s3-init", "s3-check"})
+        self.assertEqual(set(self.services), {
+            "db-public", "db-private", "s3-public", "s3-private", "s3-init-public",
+            "s3-init-private", "s3-check-public", "s3-check-private",
+        })
 
     def test_every_variable_is_declared_in_env_example(self):
         declared = set(parse_env(COMPOSE / ".env.example"))
-        used = env_names(self.text) - {"ONJEON_S3_CONFIG"}  # 이 변수는 up.sh가 정한다
+        used = env_names(self.text) - {"ONJEON_S3_CONFIG_DIR"}  # 이 변수는 up.sh가 정한다
         self.assertEqual(used - declared, set())
 
     def test_host_ports_bind_loopback_only(self):
         ports = re.findall(r'^\s+- "([^"]*:\d+)"\s*$', self.text, re.M)
-        self.assertEqual(len(ports), 3)
+        self.assertEqual(len(ports), 4)
         for p in ports:
             self.assertTrue(p.startswith("127.0.0.1:"), p)
 
@@ -168,9 +172,36 @@ class ComposeShape(unittest.TestCase):
         for name in ("db-public", "db-private"):
             self.assertIn("pg_isready -h 127.0.0.1", self.services[name])
 
-    def test_object_store_is_in_both_zones_and_check_service_is_opt_in(self):
-        self.assertIn("networks: [public-zone, private-zone]", self.services["s3"])
-        self.assertIn("profiles: [check]", self.services["s3-check"])
+    def test_storage_backends_mount_only_their_own_volume_and_identities(self):
+        for zone in ("public", "private"):
+            store = self.services[f"s3-{zone}"]
+            self.assertIn("<<: *seaweedfs", store)
+            host_port = "S3_API_PORT-18333" if zone == "public" else "S3_PRIVATE_API_PORT-18334"
+            self.assertEqual(re.findall(r'^      - "(127\.0\.0\.1:.*)"$', store, re.M),
+                             [f"127.0.0.1:${{{host_port}}}:8333"])
+            mounts = re.search(r"    volumes:\n((?:      - .*\n)+)", store)[1].splitlines()
+            self.assertEqual([line.strip()[2:] for line in mounts], [
+                f"s3-{zone}-data:/data",
+                f"${{ONJEON_S3_CONFIG_DIR:?run infra/compose/up.sh}}/s3-{zone}.json:/etc/seaweedfs/s3.json:ro",
+            ])
+
+    def test_all_services_attach_only_to_their_own_zone(self):
+        for name, block in self.services.items():
+            zone = name.rsplit("-", 1)[1]
+            self.assertEqual(re.findall(r"^    networks: (.+)$", block, re.M), [f"[{zone}-zone]"])
+
+    def test_clients_use_zone_endpoint_buckets_and_role_specific_credentials(self):
+        for zone, buckets in (("public", {"S3_PUBLIC_RAW_BUCKET", "S3_PUBLIC_DERIVED_BUCKET"}),
+                              ("private", {"S3_PRIVATE_BUCKET"})):
+            init = self.services[f"s3-init-{zone}"]
+            check = self.services[f"s3-check-{zone}"]
+            self.assertIn(f"command: &{zone}-buckets", init)
+            self.assertIn(f"command: *{zone}-buckets", check)
+            self.assertIn("profiles: [check]", check)
+            for block, role, args in ((init, "_ADMIN", buckets), (check, "", set())):
+                self.assertIn(f"AWS_ENDPOINT_URL: http://s3-{zone}:8333", block)
+                prefix = f"S3_{zone.upper()}{role}"
+                self.assertEqual(env_names(block), {f"{prefix}_ACCESS_KEY", f"{prefix}_SECRET_KEY"} | args)
 
     def test_compose_files_referenced_by_mounts_exist(self):
         for rel in re.findall(r"^\s+- \./([^:]+):", self.text, re.M):
@@ -231,38 +262,51 @@ class ObjectStoreIdentities(unittest.TestCase):
     def test_each_zone_identity_reaches_only_its_buckets(self):
         r = self.render()
         self.assertEqual(r.returncode, 0, r.stderr)
-        path = self.tmp / ".generated" / "s3.json"
         env = parse_env(self.tmp / ".env")
-        ids = {i["name"]: i for i in json.loads(path.read_text(encoding="utf-8"))["identities"]}
-        self.assertEqual(set(ids), {"admin", "public-zone", "private-zone"})
-        buckets = lambda ident: {a.split(":", 1)[1] for a in ids[ident]["actions"] if ":" in a}
-        self.assertEqual(buckets("public-zone"), {env["S3_PUBLIC_RAW_BUCKET"], env["S3_PUBLIC_DERIVED_BUCKET"]})
-        self.assertEqual(buckets("private-zone"), {env["S3_PRIVATE_BUCKET"]})
-        for zone in ("public-zone", "private-zone"):
-            self.assertNotIn("Admin", ids[zone]["actions"])
-            self.assertTrue(all(":" in a for a in ids[zone]["actions"]), "zone identity must not hold unscoped rights")
-        self.assertIn("Admin", ids["admin"]["actions"])
-        keys = [ids[n]["credentials"][0]["accessKey"] for n in ids]
-        secrets = [ids[n]["credentials"][0]["secretKey"] for n in ids]
-        self.assertEqual(len(set(keys)), 3)
-        self.assertEqual(len(set(secrets)), 3)
-        self.assertEqual(ids["public-zone"]["credentials"][0]["accessKey"], env["S3_PUBLIC_ACCESS_KEY"])
-        self.assertEqual(ids["private-zone"]["credentials"][0]["secretKey"], env["S3_PRIVATE_SECRET_KEY"])
+        for zone, buckets in (("public", [env["S3_PUBLIC_RAW_BUCKET"], env["S3_PUBLIC_DERIVED_BUCKET"]]),
+                              ("private", [env["S3_PRIVATE_BUCKET"]])):
+            path = self.tmp / ".generated" / f"s3-{zone}.json"
+            ids = {i["name"]: i for i in json.loads(path.read_text())["identities"]}
+            self.assertEqual(set(ids), {f"{zone}-admin", f"{zone}-zone"})
+            self.assertIn("Admin", ids[f"{zone}-admin"]["actions"])
+            self.assertEqual(set(ids[f"{zone}-zone"]["actions"]),
+                             {f"{action}:{b}" for action in ("Read", "Write", "List") for b in buckets})
+            for name, prefix in ((f"{zone}-admin", f"S3_{zone.upper()}_ADMIN"),
+                                 (f"{zone}-zone", f"S3_{zone.upper()}")):
+                self.assertEqual(ids[name]["credentials"], [{
+                    "accessKey": env[f"{prefix}_ACCESS_KEY"], "secretKey": env[f"{prefix}_SECRET_KEY"],
+                }])
 
-    def test_identity_file_is_closed_to_other_host_users_but_readable_by_any_container_user(self):
-        # 바인드 마운트되는 것은 파일이므로 컨테이너 사용자(root가 아닐 수 있다)가 읽어야 한다: 644.
-        # 호스트 쪽 보호는 디렉터리가 맡는다: 700이면 다른 호스트 사용자는 파일에 이르지 못한다. smoke.sh가 비root 컨테이너 사용자로 실제로 읽어 본다.
+    def test_upgrade_preserves_public_port_and_retires_the_shared_admin(self):
+        env_file = self.tmp / ".env"
+        env_file.write_text(f"S3_API_PORT=18444\nS3_ADMIN_ACCESS_KEY={secrets.token_hex(10)}\n"
+                            f"S3_ADMIN_SECRET_KEY={secrets.token_hex(24)}\n")
         r = self.render()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(stat.S_IMODE((self.tmp / ".generated").stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE((self.tmp / ".generated" / "s3.json").stat().st_mode), 0o644)
-        self.assertFalse((self.tmp / ".generated" / "s3.json.tmp").exists())
+        env = parse_env(env_file)
+        self.assertEqual(env["S3_API_PORT"], "18444")
+        self.assertEqual(env["S3_PRIVATE_API_PORT"], "18334")
+        for zone in ("public", "private"):
+            config = (self.tmp / ".generated" / f"s3-{zone}.json").read_text()
+            self.assertNotIn(env["S3_ADMIN_ACCESS_KEY"], config)
+            self.assertNotIn(env["S3_ADMIN_SECRET_KEY"], config)
+
+    def test_identity_files_are_private_on_host_and_readable_by_container_users(self):
+        r = self.render()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        directory = self.tmp / ".generated"
+        self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertEqual({p.name for p in directory.iterdir()}, {"s3-public.json", "s3-private.json"})
+        for p in directory.iterdir():
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o644)
 
     def test_render_refuses_unusable_values(self):
         run_lib(self.tmp, "ensure_env")
         env_file = self.tmp / ".env"
         good = env_file.read_text(encoding="utf-8")
+        env = parse_env(env_file)
         cases = {
+            "shared bootstrap key": (env["S3_PRIVATE_ADMIN_ACCESS_KEY"], env["S3_PUBLIC_ADMIN_ACCESS_KEY"]),
             "same bucket twice": ("S3_PRIVATE_BUCKET=onjeon-private-contracts", "S3_PRIVATE_BUCKET=onjeon-raw-sources"),
             "quote in bucket name": ("S3_PRIVATE_BUCKET=onjeon-private-contracts", 'S3_PRIVATE_BUCKET=a"b'),
         }
@@ -270,7 +314,7 @@ class ObjectStoreIdentities(unittest.TestCase):
             with self.subTest(label):
                 env_file.write_text(good.replace(old, new), encoding="utf-8")
                 self.assertNotEqual(self.render(ensure=False).returncode, 0)
-                self.assertFalse((self.tmp / ".generated" / "s3.json.tmp").exists())
+                self.assertFalse((self.tmp / ".generated").exists())
         env_file.write_text(good.replace(parse_env(env_file)["S3_PUBLIC_SECRET_KEY"], "", 1), encoding="utf-8")
         self.assertNotEqual(self.render(ensure=False).returncode, 0, "empty secret must be refused")
 

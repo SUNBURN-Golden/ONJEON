@@ -6,7 +6,6 @@ COMPOSE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="${ONJEON_COMPOSE_STATE_DIR:-$COMPOSE_DIR}"
 ENV_FILE="$STATE_DIR/.env"
 GENERATED_DIR="$STATE_DIR/.generated"
-S3_CONFIG_FILE="$GENERATED_DIR/s3.json"
 
 # 비밀값이어야 하는 키: 비어 있으면 무작위 값으로 채운다. 접미사로 판별한다.
 SECRET_KEY_RE='^[A-Z0-9_]+(_PASSWORD|_SECRET_KEY|_ACCESS_KEY)$'
@@ -61,37 +60,52 @@ check_ident() {
   [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "$1 must match [A-Za-z0-9_-]+ (got an unusable value)"
 }
 
-# 객체 저장소 신원 파일을 만든다. 공개 영역 신원은 공개 버킷 둘에만, 개인 영역 신원은 개인 버킷에만 권한이 있다.
-# 관리 신원은 버킷 생성과 시험 정리에만 쓴다. 파일에는 비밀키가 들어 있으므로 .generated(gitignore)에만 둔다.
-# 권한: 디렉터리 700(다른 호스트 사용자는 파일에 이르지 못한다), 파일 644. 컨테이너에 바인드 마운트되는 것은 파일이므로
-# 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다.
+# 각 인스턴스에는 자기 영역의 초기화 계정과 앱 계정만 등록한다.
+write_zone_config() {
+  local zone="$1" prefix="$2" bucket tmp separator=""
+  shift 2
+  tmp="$(mktemp "$GENERATED_DIR/s3-$zone.XXXXXX")"
+  {
+    printf '{\n  "identities": [\n'
+    printf '    {"name":"%s-admin","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]},\n' \
+      "$zone" "$(env_get "${prefix}_ADMIN_ACCESS_KEY")" "$(env_get "${prefix}_ADMIN_SECRET_KEY")"
+    printf '    {"name":"%s-zone","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":[' \
+      "$zone" "$(env_get "${prefix}_ACCESS_KEY")" "$(env_get "${prefix}_SECRET_KEY")"
+    for bucket in "$@"; do
+      printf '%s"Read:%s","Write:%s","List:%s"' "$separator" "$bucket" "$bucket" "$bucket"
+      separator=","
+    done
+    printf ']}\n  ]\n}\n'
+  } >"$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$GENERATED_DIR/s3-$zone.json"
+}
+
 render_s3_config() {
-  local k
-  for k in S3_ADMIN_ACCESS_KEY S3_ADMIN_SECRET_KEY S3_PUBLIC_ACCESS_KEY S3_PUBLIC_SECRET_KEY \
-           S3_PRIVATE_ACCESS_KEY S3_PRIVATE_SECRET_KEY S3_PUBLIC_RAW_BUCKET S3_PUBLIC_DERIVED_BUCKET S3_PRIVATE_BUCKET; do
-    [ -n "$(env_get "$k")" ] || die "$k is empty in $ENV_FILE"
-    check_ident "$k" "$(env_get "$k")"
+  local name value credentials=() suffix prefix
+  for prefix in S3_PUBLIC_ADMIN S3_PUBLIC S3_PRIVATE_ADMIN S3_PRIVATE; do
+    for suffix in ACCESS_KEY SECRET_KEY; do
+      name="${prefix}_${suffix}"
+      value="$(env_get "$name")"
+      check_ident "$name" "$value"
+      credentials+=("$value")
+    done
   done
+  if [[ -n "$(printf '%s\n' "${credentials[@]}" | sort | uniq -d)" ]]; then
+    die "object store credentials must be distinct"
+  fi
   local raw derived private
   raw="$(env_get S3_PUBLIC_RAW_BUCKET)"; derived="$(env_get S3_PUBLIC_DERIVED_BUCKET)"; private="$(env_get S3_PRIVATE_BUCKET)"
+  check_ident S3_PUBLIC_RAW_BUCKET "$raw"
+  check_ident S3_PUBLIC_DERIVED_BUCKET "$derived"
+  check_ident S3_PRIVATE_BUCKET "$private"
   if [[ "$raw" == "$derived" || "$raw" == "$private" || "$derived" == "$private" ]]; then
     die "bucket names must be three different names"
   fi
   mkdir -p "$GENERATED_DIR"
   chmod 700 "$GENERATED_DIR"
-  (umask 077; : >"$S3_CONFIG_FILE.tmp")
-  {
-    printf '{\n  "identities": [\n'
-    printf '    {"name": "admin", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Admin", "Read", "Write", "List", "Tagging"]},\n' \
-      "$(env_get S3_ADMIN_ACCESS_KEY)" "$(env_get S3_ADMIN_SECRET_KEY)"
-    printf '    {"name": "public-zone", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "Write:%s", "List:%s", "Read:%s", "Write:%s", "List:%s"]},\n' \
-      "$(env_get S3_PUBLIC_ACCESS_KEY)" "$(env_get S3_PUBLIC_SECRET_KEY)" "$raw" "$raw" "$raw" "$derived" "$derived" "$derived"
-    printf '    {"name": "private-zone", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "Write:%s", "List:%s"]}\n' \
-      "$(env_get S3_PRIVATE_ACCESS_KEY)" "$(env_get S3_PRIVATE_SECRET_KEY)" "$private" "$private" "$private"
-    printf '  ]\n}\n'
-  } >"$S3_CONFIG_FILE.tmp"
-  chmod 644 "$S3_CONFIG_FILE.tmp"
-  mv "$S3_CONFIG_FILE.tmp" "$S3_CONFIG_FILE"
+  write_zone_config public S3_PUBLIC "$raw" "$derived"
+  write_zone_config private S3_PRIVATE "$private"
 }
 
 # docker compose 호출. 프로젝트 디렉터리와 환경 파일을 고정한다.
@@ -99,7 +113,7 @@ dc() {
   local project
   project="$(env_get COMPOSE_PROJECT_NAME)"
   # -p를 명시한다: 격리 실행(smoke.sh)이 개발용 스택과 같은 프로젝트 이름으로 섞이지 않게 한다.
-  ONJEON_S3_CONFIG="$S3_CONFIG_FILE" docker compose --project-directory "$COMPOSE_DIR" \
+  ONJEON_S3_CONFIG_DIR="$GENERATED_DIR" docker compose --project-directory "$COMPOSE_DIR" \
     -p "${project:-onjeon-local}" --env-file "$ENV_FILE" -f "$COMPOSE_DIR/docker-compose.yml" "$@"
 }
 

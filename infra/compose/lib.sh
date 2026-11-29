@@ -61,8 +61,8 @@ check_ident() {
   [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "$1 must match [A-Za-z0-9_-]+ (got an unusable value)"
 }
 
-# 객체 저장소 신원 파일을 만든다. 공개 영역 신원은 공개 버킷 둘에만, 개인 영역 신원은 개인 버킷에만 권한이 있다.
-# 관리 신원은 버킷 생성과 시험 정리에만 쓴다. 파일에는 비밀키가 들어 있으므로 .generated(gitignore)에만 둔다.
+# 객체 저장소 신원 파일을 만든다. 공개 영역은 원본을 읽고 파생을 읽고 쓴다. 개인 영역은 개인 버킷에만 권한이 있다.
+# 관리 신원은 버킷 생성과 시험 객체 생성·정리에 쓴다. 파일에는 비밀키가 들어 있으므로 .generated(gitignore)에만 둔다.
 # 권한: 디렉터리 700(다른 호스트 사용자는 파일에 이르지 못한다), 파일 644. 컨테이너에 바인드 마운트되는 것은 파일이므로
 # 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다.
 render_s3_config() {
@@ -84,8 +84,8 @@ render_s3_config() {
     printf '{\n  "identities": [\n'
     printf '    {"name": "admin", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Admin", "Read", "Write", "List", "Tagging"]},\n' \
       "$(env_get S3_ADMIN_ACCESS_KEY)" "$(env_get S3_ADMIN_SECRET_KEY)"
-    printf '    {"name": "public-zone", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "Write:%s", "List:%s", "Read:%s", "Write:%s", "List:%s"]},\n' \
-      "$(env_get S3_PUBLIC_ACCESS_KEY)" "$(env_get S3_PUBLIC_SECRET_KEY)" "$raw" "$raw" "$raw" "$derived" "$derived" "$derived"
+    printf '    {"name": "public-zone", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "List:%s", "Read:%s", "Write:%s", "List:%s"]},\n' \
+      "$(env_get S3_PUBLIC_ACCESS_KEY)" "$(env_get S3_PUBLIC_SECRET_KEY)" "$raw" "$raw" "$derived" "$derived" "$derived"
     printf '    {"name": "private-zone", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "Write:%s", "List:%s"]}\n' \
       "$(env_get S3_PRIVATE_ACCESS_KEY)" "$(env_get S3_PRIVATE_SECRET_KEY)" "$private" "$private" "$private"
     printf '  ]\n}\n'

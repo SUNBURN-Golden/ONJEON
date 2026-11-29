@@ -81,6 +81,9 @@ services:
   s3:
     image: chrislusf/seaweedfs:4.48
     restart: unless-stopped
+    # SeaweedFS는 시작할 때 신원 파일을 읽는다. 권한 변경을 기존 컨테이너에도 적용하려고 Compose 설정을 바꾼다.
+    labels:
+      io.onjeon.raw-public-access: read-only
     # 신원(자격 증명과 버킷별 권한)은 up.sh가 .env에서 만든 파일이다. 저장소에는 없다.
     command:
       - server
@@ -129,7 +132,7 @@ services:
       - ./scripts:/scripts:ro
     networks: [public-zone]
 
-  # 영역 간 권한 분리 확인(시험용, 기본 기동 대상 아님). smoke.sh가 실행한다.
+  # 영역 간 권한 분리와 원본 덮어쓰기 방지 확인(시험용). smoke.sh가 실행한다.
   s3-check:
     image: amazon/aws-cli:2.38.1
     profiles: [check]

@@ -5,7 +5,7 @@
 - 공개 DB와 개인 DB는 서로 다른 서버·사용자·비밀번호·볼륨·네트워크이고, 환경 변수 이름도 겹치지 않는다.
 - 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 태그가 고정되어 있다.
 - up.sh가 만드는 .env는 모든 비밀값이 채워지고 서로 다르며, 다시 실행해도 바뀌지 않는다.
-- 객체 저장소 신원 파일은 공개 영역 신원에 공개 버킷만, 개인 영역 신원에 개인 버킷만 준다.
+- 객체 저장소 신원 파일은 공개 영역에 원본 읽기·파생 읽기/쓰기를 주고, 개인 영역에 개인 버킷만 준다.
 - 신원 파일은 소유자만 여는 디렉터리(700) 안의 644 파일이다: 다른 호스트 사용자는 못 읽고, 컨테이너 사용자는 root가 아니어도 읽는다.
 - smoke.sh의 부정 검사는 임의의 실패를 통과로 세지 않는다(거부 사유·응답 없음·접근 거부 응답을 요구).
 """
@@ -235,12 +235,11 @@ class ObjectStoreIdentities(unittest.TestCase):
         env = parse_env(self.tmp / ".env")
         ids = {i["name"]: i for i in json.loads(path.read_text(encoding="utf-8"))["identities"]}
         self.assertEqual(set(ids), {"admin", "public-zone", "private-zone"})
-        buckets = lambda ident: {a.split(":", 1)[1] for a in ids[ident]["actions"] if ":" in a}
-        self.assertEqual(buckets("public-zone"), {env["S3_PUBLIC_RAW_BUCKET"], env["S3_PUBLIC_DERIVED_BUCKET"]})
-        self.assertEqual(buckets("private-zone"), {env["S3_PRIVATE_BUCKET"]})
-        for zone in ("public-zone", "private-zone"):
-            self.assertNotIn("Admin", ids[zone]["actions"])
-            self.assertTrue(all(":" in a for a in ids[zone]["actions"]), "zone identity must not hold unscoped rights")
+        raw, derived, private = (env[k] for k in ("S3_PUBLIC_RAW_BUCKET", "S3_PUBLIC_DERIVED_BUCKET", "S3_PRIVATE_BUCKET"))
+        self.assertCountEqual(ids["public-zone"]["actions"], [
+            f"Read:{raw}", f"List:{raw}", f"Read:{derived}", f"Write:{derived}", f"List:{derived}",
+        ])
+        self.assertCountEqual(ids["private-zone"]["actions"], [f"Read:{private}", f"Write:{private}", f"List:{private}"])
         self.assertIn("Admin", ids["admin"]["actions"])
         keys = [ids[n]["credentials"][0]["accessKey"] for n in ids]
         secrets = [ids[n]["credentials"][0]["secretKey"] for n in ids]
@@ -297,11 +296,41 @@ class Scripts(unittest.TestCase):
             self.assertTrue(os.access(p, os.X_OK), f"{name} must be executable")
             self.assertRegex(p.read_text(encoding="utf-8"), r"(?m)^set -(euo pipefail|eu)$", name)
 
-    def test_denial_checks_accept_only_access_denied(self):
-        # 연결 실패 같은 다른 오류가 "거부됨"으로 세어지면 권한 시험이 아무것도 증명하지 못한다.
+    def test_object_denials_require_the_expected_s3_error(self):
         text = read("scripts/check-objects.sh")
-        self.assertRegex(text, r"AccessDenied\|Forbidden")
-        self.assertIn("접근 거부가 아닌 오류", text)
+        helpers = "".join(re.findall(r"(?ms)^(expect_error\(\) \{.*?^\}\n|expect_denied\(\)[^\n]+\n)", text))
+        script = (
+            'set -eu\nfail=0\nas() { printf "%s\\n" "$1" >&2; return "$2"; }\n'
+            + helpers
+            + 'if [ "$1" = conditional ]; then\n'
+            + '  expect_error "PreconditionFailed|412" label "$2" "$3"\n'
+            + 'else\n  expect_denied label "$2" "$3"\nfi\nexit "$fail"\n'
+        )
+
+        def s3_error(code, message="test response"):
+            return f"aws: [ERROR]: An error occurred ({code}) when calling the PutObject operation: {message}"
+
+        for kind, error, exit_code, expected in (
+            ("conditional", s3_error("PreconditionFailed"), 254, 0),
+            ("conditional", s3_error("412"), 254, 0),
+            ("conditional", s3_error("AccessDenied"), 254, 1),
+            ("conditional", s3_error("InvalidRequest", "PreconditionFailed (412)"), 254, 1),
+            ("conditional", s3_error("InvalidRequest", s3_error("PreconditionFailed")), 254, 1),
+            ("conditional", s3_error("PreconditionFailed"), 0, 1),
+            ("conditional", "Could not connect to the endpoint URL", 255, 1),
+            ("denied", s3_error("AccessDenied"), 254, 0),
+            ("denied", s3_error("Forbidden"), 254, 0),
+            ("denied", s3_error("403"), 254, 0),
+            ("denied", s3_error("PreconditionFailed"), 254, 1),
+            ("denied", s3_error("InvalidAccessKeyId", "AccessDenied (403)"), 254, 1),
+            ("denied", s3_error("AccessDenied"), 0, 1),
+            ("denied", "Could not connect to the endpoint URL", 255, 1),
+        ):
+            with self.subTest(kind=kind, error=error, exit_code=exit_code):
+                result = subprocess.run(
+                    ["sh", "-c", script, "test", kind, error, str(exit_code)], capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_object_scripts_bound_their_waiting(self):
         for name in ("scripts/init-objects.sh", "scripts/check-objects.sh"):

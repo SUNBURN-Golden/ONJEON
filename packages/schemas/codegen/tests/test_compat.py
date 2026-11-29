@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -181,8 +182,24 @@ class Probe(unittest.TestCase):
                 self.assertRegex(name, r"^compat_probe_[0-9a-f]{12}$")
                 self.assertIn(f'name = "{name}"', (d / "Cargo.toml").read_text(encoding="utf-8"))
             self.assertFalse((a / "Cargo.lock").exists())
-            self.assertEqual((b / "Cargo.lock").read_text(encoding="utf-8"), REPO_LOCK.read_text(encoding="utf-8"))
             self.assertEqual(compat.probe_crate_name(a), names[a])  # stable for the same directory
+
+    def test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = Path(t)
+            compat.write_probe(out, sm.SCHEMAS_DIR, sm.SCHEMAS_DIR, lock=REPO_LOCK)
+            manifest = tomllib.loads((out / "Cargo.toml").read_text(encoding="utf-8"))
+            probe = tomllib.loads((out / "Cargo.lock").read_text(encoding="utf-8"))
+            workspace = tomllib.loads(REPO_LOCK.read_text(encoding="utf-8"))
+            packages = {p["name"]: p for p in probe["package"]}
+            root = packages.pop(manifest["package"]["name"])
+            self.assertEqual(root["version"], manifest["package"]["version"])
+            self.assertCountEqual(root["dependencies"], manifest["dependencies"])
+            self.assertIn("serde_derive", packages)
+            self.assertNotIn("onjeon-rules-engine", packages)
+            for package in packages.values():
+                self.assertIn("checksum", package)
+                self.assertIn(package, workspace["package"])
 
     def test_probe_fills_every_root_document_and_only_known_previous_types(self):
         with tempfile.TemporaryDirectory() as t:
@@ -377,15 +394,28 @@ class CheckCompatScript(unittest.TestCase):
                 self.assertIn("0 breaking, 0 compatible change(s)", out)
                 self.assertIn(expected, out)
 
-    def test_selftest_runs_without_a_repository_lockfile(self):
-        """No Cargo.lock: the probe resolves serde itself. The script's empty `--lock` argument list must
-        expand to nothing under `set -u` (bash before 4.4 fails on an empty array), so the self-test still runs."""
+    def test_first_release_requires_the_repository_lockfile(self):
         root, dst = self.repo(tagged=False, lockfile=False)
-        self.assertFalse((root / "Cargo.lock").exists())
-        rc, out = self.run_check(root, dst, "--selftest")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("compile probe: previous client cannot read", out)
-        self.assertIn("self-test ok", out)
+        rc, out = self.run_check(root, dst, "--latest")
+        self.assertEqual(rc, 2, out)
+        self.assertRegex(out, r"--lock .*Cargo\.lock: no such file")
+        self.assertNotIn("self-test ok", out)
+
+    def test_stale_probe_lockfile_is_rejected_by_cargo_in_both_paths(self):
+        for tagged, arg in ((True, "contracts-0.1.0"), (False, "--latest")):
+            with self.subTest(arg=arg):
+                root, dst = self.repo(tagged=tagged)
+                lock = root / "Cargo.lock"
+                source = lock.read_text(encoding="utf-8")
+                # Leave a parseable lock, but drop serde_json's dependency on itoa.
+                edge = 'dependencies = [\n "itoa",\n'
+                self.assertIn(edge, source)
+                lock.write_text(source.replace(edge, 'dependencies = [\n', 1), encoding="utf-8")
+                rc, out = self.run_check(root, dst, arg)
+                self.assertEqual(rc, 2, out)
+                self.assertIn("cannot update the lock file", out)
+                self.assertIn("--locked was passed", out)
+                self.assertNotIn("INCOMPATIBLE", out)
 
     def test_a_deleted_field_fails_without_a_major_bump(self):
         root, dst = self.repo()

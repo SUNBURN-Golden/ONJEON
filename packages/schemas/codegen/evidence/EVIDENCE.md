@@ -1,6 +1,6 @@
 # T-CT-01 · T-CT-02 증거 색인 (`packages/schemas/codegen/evidence/`)
 
-현재 CI는 Rust 잠금 파일을 사용해 생성 계약을 빌드하고, TypeScript·Dart 검사와 세 언어 태그 호환 검사를 실행한다. `ONJ_REQUIRE_RULE_02=1`을 설정해 rule-0.2 효과 왕복 시험의 건너뜀을 실패로 처리한다. [Audit 8 CI 검증](../../../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md).
+현재 CI는 Rust 잠금 파일을 사용해 생성 계약을 빌드하고, TypeScript·Dart 검사와 세 언어 태그 호환 검사를 실행한다. 태그 검사와 첫 릴리스 자체 시험의 Rust 탐침은 작업 공간의 의존성 고정값으로 만든 탐침 전용 잠금 파일과 `cargo run --locked`를 사용한다. CI 회귀는 두 경로에서 갱신이 필요한 잠금 파일을 Cargo가 거부하는지 확인한다. `ONJ_REQUIRE_RULE_02=1`을 설정해 rule-0.2 효과 왕복 시험의 건너뜀을 실패로 처리한다. [Audit 8 CI 검증](../../../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md).
 
 아래 로그는 T-CT-01·02와 Audit 2 당시 기록이다. [Audit 7 재검토](../../../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 태그 호환성 CI와 합성 태그로 검증한 세 언어 생성물의 기록이 있다.
 

@@ -102,7 +102,7 @@ jobs:
           export PATH="$contract_tools/node_modules/.bin:$contract_tools/dart-sdk/bin:$PATH"
           bash packages/schemas/codegen/build_check.sh
           bash packages/schemas/codegen/check_compat.sh --latest
-          python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -v
+          python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -k stale_probe_lockfile -v
       - name: Scenario API input and result regressions
         run: cargo test --manifest-path services/scenario-api/Cargo.toml --locked --target-dir target/scenario-api
       - name: Blueprint counts (engine tests/doctests, real-clause rules, tamper tests, vocabulary axes)

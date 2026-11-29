@@ -27,3 +27,18 @@
 임시 복사본에서 workflow의 건너뜀 플래그 변경, 원장·태그 검사 누락, rule-0.2 선택화, Rust 버전 고정·잠금 누락, 실행기의 경로 필터·전체 명령 제거 등 11가지 변이를 모두 회귀 시험이 거부했다. 계약 빌드는 잠금 파일을 제거한 복사본에서 Rust 빌드가 실패하고 종료 코드 1을 반환했다. rule-0.2 시험용 규칙의 스키마 버전을 지원되지 않는 값으로 바꾼 복사본에서는 플래그 없이 `VACUOUS`와 종료 0, `ONJ_REQUIRE_RULE_02=1`에서 종료 101을 확인했다.
 
 여기 기록된 실행 결과는 로컬 환경에서 얻었다. 09의 T-OP-08 축 5 개발 도구 검증에 해당하며, 첫 출시 완료는 09의 실제 제품 증거를 따른다. [09 제품목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md).
+
+## 재검토 1차 수정
+
+태그 비교와 첫 릴리스 자체 시험은 탐침 크레이트 이름·버전에 맞는 `Cargo.lock`을 만든다. 작업 공간 잠금 파일의 serde·serde_json 및 전이 의존성 버전·체크섬을 그대로 사용하며 두 경로 모두 `cargo run --quiet --locked`로 실행한다. CI는 세 언어 합성 태그 시험과 함께 두 경로의 잠금 회귀를 실행한다. [탐침 생성기](../../../packages/schemas/codegen/compat.py) · [호환 검사](../../../packages/schemas/codegen/check_compat.sh) · [회귀 시험](../../../packages/schemas/codegen/tests/test_compat.py).
+
+회귀 시험은 작업 공간 잠금 파일의 serde_json 항목에서 itoa 의존성 참조를 제거한다. 수정 전 두 경로는 종료 코드 0을 반환했다. 수정 후 두 경로에서 Cargo가 `--locked`로 탐침 잠금 파일 갱신을 거부하고 호환 검사 스크립트가 준비 오류인 2를 반환했다.
+
+| 로컬 재실행 | 관측 결과 |
+|---|---|
+| `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest` 및 CI의 `test_compat.py` 선택 실행 | 앞선 계약 태그가 없어 필드 삭제 자체 시험을 실행해 통과했다. 세 언어 합성 태그 시험 2개와 잠금 회귀 1개(두 경로)도 통과했다. |
+| `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` 및 코드 생성 Python 전체 시험 | Rust 1.98.1, TypeScript 5.9.3, Dart 3.13.5 빌드·픽스처 시험과 Python 시험 145개 통과. |
+| `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` | rule-0.2 효과 왕복을 실행했다. Rust 시험·문서 시험 566개 통과, 기존 재생성 시험 1개 ignored. |
+| Compose, 기관 원장 및 실행기 | Compose 정적 시험 41개와 격리된 Docker 실기동 `LIVE: PASSED`. 원장 정규화 26개와 원장 검사 통과. 실행기 검증 81개 통과. |
+| `python3 -m unittest discover -s tools/tests -v` | 1,834개 실행, 1,828개 통과, 기존 선택 시험 6개 건너뜀. 첫 실행에서 작업 트리 안으로 지정했던 `TMPDIR`를 해제해 저장소 밖 임시 파일을 요구하는 온톨로지 시험을 포함해 재실행했다. |
+| 추가 CI 검사 | Rust 형식·Clippy, 별도 순서 보존·시나리오 API·온톨로지 실행기 시험, 워크플로 검사, 추적 파일 검사, 어휘·출처 검증·BLUEPRINT 수치, 설계 묶음 검사, 데몬 필수 dry run 통과. |

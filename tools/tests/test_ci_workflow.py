@@ -62,7 +62,11 @@ class CodeCIWorkflow(unittest.TestCase):
         self.assertTrue(any("sha256sum --check" in line for line in script))
         self.assertIn("          bash packages/schemas/codegen/build_check.sh", script)
         self.assertIn("          bash packages/schemas/codegen/check_compat.sh --latest", script)
-        self.assertTrue(any(line.endswith("-p test_compat.py -k all_clients -v") for line in script))
+        self.assertIn(
+            "          python3 -I -m unittest discover -s packages/schemas/codegen/tests "
+            "-p test_compat.py -k all_clients -k stale_probe_lockfile -v",
+            script,
+        )
 
     def test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles(self):
         self.assertRegex("\n".join(block(self.lines, "env:")), r'^  RUSTUP_TOOLCHAIN: "\d+\.\d+\.\d+"$')

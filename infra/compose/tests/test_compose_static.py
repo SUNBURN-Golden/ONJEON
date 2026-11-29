@@ -54,9 +54,10 @@ def env_names(block):
 
 
 def postgres_settings(service):
-    """이 Compose 파일의 인라인 JSON 배열과 블록 목록에서 PostgreSQL 설정을 읽는다."""
+    """인라인 JSON 배열과 한 줄짜리 일반·인용 블록 항목에서 PostgreSQL 설정을 읽는다."""
+    single_quoted = r"'(?:[^'\n]|'')*'"
     uncommented = re.sub(
-        r'(?m)("(?:[^"\\\n]|\\.)*")|(?:^|[ \t]+)#.*$',
+        r'(?m)("(?:[^"\\\n]|\\.)*"|' + single_quoted + r')|(?:^|[ \t]+)#.*$',
         lambda match: match[1] or "",
         service,
     )
@@ -71,7 +72,13 @@ def postgres_settings(service):
         for line in body.splitlines():
             if line.strip():
                 assert line.startswith("      - "), f"Expected a command list item, got {line!r}"
-                args.append(line.removeprefix("      - ").strip())
+                item = line.removeprefix("      - ").strip()
+                if item.startswith('"'):
+                    item = json.loads(item)
+                elif item.startswith("'"):
+                    assert re.fullmatch(single_quoted, item), f"Invalid quoted command item: {item!r}"
+                    item = item[1:-1].replace("''", "'")
+                args.append(item)
 
     assert isinstance(args, list) and args[:1] == ["postgres"], "Expected a postgres command list"
     flags, settings = args[1::2], args[2::2]
@@ -81,6 +88,7 @@ def postgres_settings(service):
     effective_settings = {}
     for setting in settings:
         name, value = setting.split("=", 1)
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", name), f"Expected a PostgreSQL setting name, got {name!r}"
         # PostgreSQL은 -c 설정 이름의 대소문자를 구분하지 않고 하이픈을 밑줄로 바꾼다.
         effective_settings[name.lower().replace("-", "_")] = value
     return effective_settings
@@ -226,12 +234,27 @@ class ComposeShape(unittest.TestCase):
         private = self.services["db-private"]
         required = "      - -c\n      - log_min_messages=log\n"
         self.assertIn(required, private)
-        for name in ("log_min_messages", "LOG_MIN_MESSAGES", "log-min-messages"):
-            with self.subTest(name=name):
-                warning = f"      - -c\n      - {name}=warning\n"
+        for assignment in (
+            "log_min_messages=warning",
+            "LOG_MIN_MESSAGES=warning",
+            "log-min-messages=warning",
+            "'log_min_messages=warning'",
+            '"log_min_messages=warning"',
+            r'"log\u005fmin_messages=warning"',
+        ):
+            with self.subTest(assignment=assignment):
+                warning = f"      - -c\n      - {assignment} # later assignment\n"
                 with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
                     self.assert_private_database_log_settings(private.replace(required, required + warning))
                 self.assert_private_database_log_settings(private.replace(required, required + warning + required))
+
+    def test_postgres_command_rejects_unsupported_tagged_assignment(self):
+        private = self.services["db-private"]
+        required = "      - -c\n      - log_min_messages=log\n"
+        self.assertIn(required, private)
+        warning = "      - -c\n      - !!str log_min_messages=warning\n"
+        with self.assertRaisesRegex(AssertionError, "Expected a PostgreSQL setting name"):
+            self.assert_private_database_log_settings(private.replace(required, required + warning))
 
     def test_postgres_command_allows_yaml_comments(self):
         block = (
@@ -244,6 +267,17 @@ class ComposeShape(unittest.TestCase):
         inline = '    command: ["postgres", "-c", "log_line_prefix=session # %p "] # log_statement=all\n'
         self.assertEqual(postgres_settings(block), {"log_min_messages": "log"})
         self.assertEqual(postgres_settings(inline), {"log_line_prefix": "session # %p "})
+
+    def test_postgres_command_decodes_quoted_block_items(self):
+        block = (
+            "    command:\n"
+            '      - "postgres"\n'
+            "      - '-c' # flag\n"
+            "      - 'log_line_prefix=it''s # %p ' # retain the quoted hash\n"
+            '      - "-c"\n'
+            '      - "log_min_messages=log" # hide error text\n'
+        )
+        self.assertEqual(postgres_settings(block), {"log_line_prefix": "it's # %p ", "log_min_messages": "log"})
 
     def test_databases_use_scram_and_health_check_over_tcp(self):
         for name in ("db-public", "db-private"):

@@ -31,3 +31,19 @@
 | `python3 -m unittest discover -s tools/tests -v` | 1,828개 중 1,822개 통과, 선택 시험 6개 건너뜀 |
 | `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
 | `python3 -I tools/ci/check_product_purpose.py`, `spec_check.py` | 제품 목적 추적과 설계 명세 정합성 검사 통과 |
+
+## 재검토 2차
+
+`db-private.command`에 `-c`와 큰따옴표 또는 작은따옴표로 감싼 `log_min_messages=warning`을 메모리에서 추가했다. PyYAML로 읽은 마지막 인수는 두 경우 모두 `log_min_messages=warning`이었고, 수정 전 정적 검사는 두 입력을 통과시켰다. JSON 호환 유니코드 이스케이프로 밑줄을 적은 입력에서도 같은 실패를 재현했다. [PostgreSQL 16 서버 로그 등급](https://www.postgresql.org/docs/16/runtime-config-logging.html#GUC-LOG-MIN-MESSAGES)
+
+검사는 한 줄짜리 블록 항목의 작은따옴표와 JSON 호환 큰따옴표 문자열을 해석해 설정 이름과 값을 추출한다. 문자열 안의 `#`를 보존하고 `''`는 작은따옴표 한 개로 해석하며 항목 뒤에 붙은 주석은 건너뛴다. 지원 범위는 이 블록 목록과 인라인 JSON 배열이다. YAML 태그가 붙은 설정은 검사를 실패시킨다. 세 덮어쓰기 입력은 수정 후 모두 거부됐고 마지막에 `-c log_min_messages=log`를 다시 붙이자 모두 통과했다. 실제 설정을 지우고 기존 주석만 남긴 경우도 다시 거부했다. [회귀 시험](../../../infra/compose/tests/test_compose_static.py)
+
+| 재실행 | 결과 |
+|---|---|
+| `python3 -I -m unittest discover -s infra/compose/tests -v` | 46개 중 45개 통과. ShellCheck 미설치로 1개 건너뜀 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 단계 통과. Docker Compose 미설치로 실제 기동 단계 건너뜀 |
+| `cargo test --all --locked --offline` | Rust 566개 통과, 1개 무시. 내장 Python 39개 통과. 코드 생성 시험 145개 중 143개 통과, 선택 시험 2개 건너뜀 |
+| 별도 순서 시험·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 각각 2개, 4개, 4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,828개 중 1,822개 통과, 선택 시험 6개 건너뜀 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
+| `python3 -I tools/ci/check_product_purpose.py`, `spec_check.py` | 제품 목적 추적과 설계 명세 정합성 검사 통과 |

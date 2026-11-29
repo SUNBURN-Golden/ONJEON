@@ -113,6 +113,9 @@ services:
 
   s3-public:
     <<: *seaweedfs
+    # 이미 분리된 서버도 한 번 교체해 기동 시 원본 읽기 전용 신원 파일을 읽게 한다.
+    labels:
+      io.onjeon.raw-public-access: read-only
     ports:
       - "127.0.0.1:${S3_API_PORT-18333}:8333"
     volumes:
@@ -139,7 +142,7 @@ services:
   s3-check-public:
     <<: *s3-client
     profiles: [check]
-    entrypoint: ["/bin/sh", "/scripts/check-objects.sh"]
+    entrypoint: ["/bin/sh", "/scripts/check-objects.sh", "public"]
     command: *public-buckets
     environment:
       <<: *aws-env
@@ -175,7 +178,7 @@ services:
   s3-check-private:
     <<: *s3-client
     profiles: [check]
-    entrypoint: ["/bin/sh", "/scripts/check-objects.sh"]
+    entrypoint: ["/bin/sh", "/scripts/check-objects.sh", "private"]
     command: *private-buckets
     environment:
       <<: *aws-env

@@ -5,7 +5,7 @@
 - 공개 DB와 개인 DB는 서로 다른 서버·사용자·비밀번호·볼륨·네트워크이고, 환경 변수 이름도 겹치지 않는다.
 - 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 태그가 고정되어 있다.
 - up.sh가 만드는 .env는 모든 비밀값이 채워지고 서로 다르며, 다시 실행해도 바뀌지 않는다.
-- 객체 저장소 신원 파일은 공개 영역 신원에 공개 버킷만, 개인 영역 신원에 개인 버킷만 준다.
+- 객체 저장소 신원 파일은 공개 앱에 원본 읽기·목록과 파생 쓰기를, 개인 앱에 개인 버킷만 준다.
 - 신원 파일은 소유자만 여는 디렉터리(700) 안의 644 파일이다: 다른 호스트 사용자는 못 읽고, 컨테이너 사용자는 root가 아니어도 읽는다.
 - smoke.sh의 부정 검사는 임의의 실패를 통과로 세지 않는다(거부 사유·응답 없음·접근 거부 응답을 요구).
 """
@@ -185,6 +185,11 @@ class ComposeShape(unittest.TestCase):
                 f"${{ONJEON_S3_CONFIG_DIR:?run infra/compose/up.sh}}/s3-{zone}.json:/etc/seaweedfs/s3.json:ro",
             ])
 
+    def test_only_public_store_has_the_raw_access_rollout_label(self):
+        label = "io.onjeon.raw-public-access: read-only"
+        self.assertIn(label, self.services["s3-public"])
+        self.assertEqual(self.text.count(label), 1)
+
     def test_all_services_attach_only_to_their_own_zone(self):
         for name, block in self.services.items():
             zone = name.rsplit("-", 1)[1]
@@ -198,6 +203,7 @@ class ComposeShape(unittest.TestCase):
             self.assertIn(f"command: &{zone}-buckets", init)
             self.assertIn(f"command: *{zone}-buckets", check)
             self.assertIn("profiles: [check]", check)
+            self.assertIn(f'entrypoint: ["/bin/sh", "/scripts/check-objects.sh", "{zone}"]', check)
             for block, role, args in ((init, "_ADMIN", buckets), (check, "", set())):
                 self.assertIn(f"AWS_ENDPOINT_URL: http://s3-{zone}:8333", block)
                 prefix = f"S3_{zone.upper()}{role}"
@@ -266,14 +272,16 @@ class ObjectStoreIdentities(unittest.TestCase):
         r = self.render()
         self.assertEqual(r.returncode, 0, r.stderr)
         env = parse_env(self.tmp / ".env")
-        for zone, buckets in (("public", [env["S3_PUBLIC_RAW_BUCKET"], env["S3_PUBLIC_DERIVED_BUCKET"]]),
-                              ("private", [env["S3_PRIVATE_BUCKET"]])):
+        raw, derived, private = (env[k] for k in ("S3_PUBLIC_RAW_BUCKET", "S3_PUBLIC_DERIVED_BUCKET", "S3_PRIVATE_BUCKET"))
+        for zone, actions in (
+            ("public", [f"Read:{raw}", f"List:{raw}", f"Read:{derived}", f"Write:{derived}", f"List:{derived}"]),
+            ("private", [f"Read:{private}", f"Write:{private}", f"List:{private}"]),
+        ):
             path = self.tmp / ".generated" / f"s3-{zone}.json"
             ids = {i["name"]: i for i in json.loads(path.read_text())["identities"]}
             self.assertEqual(set(ids), {f"{zone}-admin", f"{zone}-zone"})
             self.assertIn("Admin", ids[f"{zone}-admin"]["actions"])
-            self.assertEqual(set(ids[f"{zone}-zone"]["actions"]),
-                             {f"{action}:{b}" for action in ("Read", "Write", "List") for b in buckets})
+            self.assertCountEqual(ids[f"{zone}-zone"]["actions"], actions)
             for name, prefix in ((f"{zone}-admin", f"S3_{zone.upper()}_ADMIN"),
                                  (f"{zone}-zone", f"S3_{zone.upper()}")):
                 self.assertEqual(ids[name]["credentials"], [{
@@ -344,11 +352,62 @@ class Scripts(unittest.TestCase):
             self.assertTrue(os.access(p, os.X_OK), f"{name} must be executable")
             self.assertRegex(p.read_text(encoding="utf-8"), r"(?m)^set -(euo pipefail|eu)$", name)
 
-    def test_denial_checks_accept_only_access_denied(self):
-        # 연결 실패 같은 다른 오류가 "거부됨"으로 세어지면 권한 시험이 아무것도 증명하지 못한다.
+    def test_object_denials_require_the_expected_s3_error(self):
         text = read("scripts/check-objects.sh")
-        self.assertRegex(text, r"AccessDenied\|Forbidden")
-        self.assertIn("접근 거부가 아닌 오류", text)
+        helpers = "".join(re.findall(r"(?ms)^(expect_error\(\) \{.*?^\}\n|expect_denied\(\)[^\n]+\n)", text))
+        script = (
+            'set -eu\nfail=0\ns3api() { printf "%s\\n" "$1" >&2; return "$2"; }\n'
+            + helpers
+            + 'if [ "$1" = conditional ]; then\n'
+            + '  expect_error "PreconditionFailed|412" label "$2" "$3"\n'
+            + 'else\n  expect_denied label "$2" "$3"\nfi\nexit "$fail"\n'
+        )
+
+        def s3_error(code, message="test response"):
+            return f"aws: [ERROR]: An error occurred ({code}) when calling the PutObject operation: {message}"
+
+        for kind, error, exit_code, expected in (
+            ("conditional", s3_error("PreconditionFailed"), 254, 0),
+            ("conditional", s3_error("412"), 254, 0),
+            ("conditional", s3_error("AccessDenied"), 254, 1),
+            ("conditional", s3_error("InvalidRequest", "PreconditionFailed (412)"), 254, 1),
+            ("conditional", s3_error("InvalidRequest", s3_error("PreconditionFailed")), 254, 1),
+            ("conditional", s3_error("PreconditionFailed"), 0, 1),
+            ("conditional", "Could not connect to the endpoint URL", 255, 1),
+            ("denied", s3_error("AccessDenied"), 254, 0),
+            ("denied", s3_error("Forbidden"), 254, 0),
+            ("denied", s3_error("403"), 254, 0),
+            ("denied", s3_error("PreconditionFailed"), 254, 1),
+            ("denied", s3_error("InvalidAccessKeyId", "AccessDenied (403)"), 254, 1),
+            ("denied", s3_error("AccessDenied"), 0, 1),
+            ("denied", "Could not connect to the endpoint URL", 255, 1),
+        ):
+            with self.subTest(kind=kind, error=error, exit_code=exit_code):
+                result = subprocess.run(
+                    ["sh", "-c", script, "test", kind, error, str(exit_code)], capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_raw_probe_cleanup_only_deletes_synthetic_keys(self):
+        with tempfile.TemporaryDirectory(prefix="onjeon-compose-aws-") as tmp:
+            fake_aws = Path(tmp) / "aws"
+            fake_aws.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >&2\n', encoding="utf-8")
+            fake_aws.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            prefix = ["sh", str(COMPOSE / "scripts/check-objects.sh"), "raw-cleanup", "raw-bucket"]
+            key = "smoke/raw-0123456789abcdef01234567"
+            result = subprocess.run([*prefix, key], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                result.stderr.splitlines(),
+                [f"--cli-connect-timeout 5 --cli-read-timeout 30 s3api delete-object --bucket raw-bucket --key {key}{suffix}"
+                 for suffix in ("", "-x")],
+            )
+            for invalid in ("existing/object", key[:-1], f"{key[:-1]}g", f"{key}\nother"):
+                with self.subTest(key=invalid):
+                    result = subprocess.run([*prefix, invalid], env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stderr, "")
 
     def test_object_scripts_bound_their_waiting(self):
         for name in ("scripts/init-objects.sh", "scripts/check-objects.sh"):

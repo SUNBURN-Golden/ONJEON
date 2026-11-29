@@ -3,7 +3,7 @@
 #  1) 정적 시험(docker 불필요): 자격 증명 비노출, 포트·이미지, 영역 분리 구성, 환경 파일 생성, 신원 파일 생성.
 #  2) 실제 기동 시험(docker compose 필요): 격리된 프로젝트로 두 번 올리고, 영역별 접속·큐·객체 권한과
 #     영역 간 거부를 확인하고, 내린 뒤 컨테이너·볼륨이 남지 않았는지 확인한다.
-#     부정 검사는 "실패했다"로 통과하지 않는다: 거부 사유(denied), 응답 없음(unreachable), 접근 거부 응답(check-objects.sh)을 요구한다.
+#     부정 검사는 거부 사유(denied), 응답 없음(unreachable), S3 접근 거부 또는 전제조건 실패(check-objects.sh)를 요구한다.
 # docker가 없으면 2)를 실행하지 못한 것이므로 실패(종료 코드 1)다. 정적 시험만 돌리려면 ONJEON_SMOKE_STATIC_ONLY=1:
 # 그때는 "LIVE: SKIPPED"를 출력하고 0으로 끝나지만, 이것은 과제 완료의 근거가 아니다(완료는 "LIVE: PASSED").
 set -euo pipefail
@@ -166,10 +166,18 @@ no_log_match() {
 check "개인 DB 로그에 payload·질의 값이 없다" no_log_match "$marker"
 check "개인 DB 로그에 ERROR·STATEMENT·DETAIL 줄이 없다" no_log_match '^.*(ERROR|STATEMENT|DETAIL):'
 
-echo "-- 객체 저장소 영역 권한"
-for zone in public private; do
-  dc --profile check run --rm -T "s3-check-$zone" || fail=1
-done
+echo "-- 객체 저장소 영역 권한과 원본 덮어쓰기 방지"
+raw_probe_key="smoke/raw-$(rand_hex 12)"
+raw_bucket="$(env_get S3_PUBLIC_RAW_BUCKET)"
+# 공개 관리 키는 초기화 클라이언트에만 있다. 앱 시험에는 임시 키만 넘긴다.
+raw_probe_admin() {
+  dc run --rm -T --no-deps --entrypoint /bin/sh s3-init-public \
+    /scripts/check-objects.sh "$1" "$raw_bucket" "$raw_probe_key"
+}
+raw_probe_admin raw-admin || fail=1
+dc --profile check run --rm -T -e "ONJEON_RAW_PROBE_KEY=$raw_probe_key" s3-check-public || fail=1
+dc --profile check run --rm -T s3-check-private || fail=1
+check "공개 관리 신원이 원본 시험 객체를 정리한다" raw_probe_admin raw-cleanup
 
 echo "-- 내리기"
 bash "$HERE/down.sh"

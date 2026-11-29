@@ -20,13 +20,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 COMPOSE = Path(__file__).resolve().parent.parent
 LEGACY_COMPOSE = "tests/legacy-compose.yml"
 COMPOSE_FILES = ("docker-compose.yml", LEGACY_COMPOSE)
-IMAGE_KEY = r"^ +image:[ \t]*"
-TAGGED_IMAGE = r"[a-z0-9][a-z0-9._:/-]*:[0-9][0-9A-Za-z._-]*"
-SHA256_HEX = r"[0-9a-f]{64}"
-IMAGE_DIGEST_LINE = re.compile(rf"({IMAGE_KEY}{TAGGED_IMAGE}@sha256:){SHA256_HEX}(?=[ \t]*$)", re.M)
+PINNED_IMAGE = re.compile(r"[a-z0-9][a-z0-9._:/-]*:[0-9][0-9A-Za-z._-]*@sha256:(?P<digest>[0-9a-f]{64})")
+SECRET_LOOKING = re.compile(r"\b[0-9a-f]{32,}\b|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
 TEXT_SUFFIXES = {".sh", ".yml", ".psql", ".md", ".example", ".gitignore"}
 SECRET_SUFFIX = re.compile(r"^[A-Z0-9_]+(_PASSWORD|_SECRET_KEY|_ACCESS_KEY)$")
 
@@ -47,9 +47,66 @@ def shipped_files():
     return out
 
 
+class ComposeSourceLoader(yaml.SafeLoader):
+    """Keep aliases at their use sites so masking stays at the declared YAML paths."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            alias = self.get_event()
+            return yaml.Node("!alias", None, alias.start_mark, alias.end_mark)
+        return super().compose_node(parent, index)
+
+
+def mapping_fields(node):
+    if not isinstance(node, yaml.MappingNode):
+        return {}
+    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
+
+
+def resolved_service_images(text):
+    """Read every service's final image after YAML aliases and merge keys resolve."""
+    loader = yaml.SafeLoader(text)
+    try:
+        document = mapping_fields(loader.get_single_node())
+        images = {}
+        for name, service in mapping_fields(document.get("services")).items():
+            if isinstance(service, yaml.MappingNode):
+                loader.flatten_mapping(service)
+            images[name] = mapping_fields(service).get("image")
+        return images
+    finally:
+        loader.dispose()
+
+
+def declared_image_nodes(text):
+    """Find the source fields where service images and shared images can be declared."""
+    document = mapping_fields(yaml.compose(text, Loader=ComposeSourceLoader))
+    for service in mapping_fields(document.get("services")).values():
+        yield mapping_fields(service).get("image")
+    for name, extension in document.items():
+        if name.startswith("x-"):
+            yield extension if isinstance(extension, yaml.ScalarNode) else mapping_fields(extension).get("image")
+
+
 def mask_compose_image_digests(name, text):
-    if name in COMPOSE_FILES:
-        return IMAGE_DIGEST_LINE.sub(r"\1<digest>", text)
+    if name not in COMPOSE_FILES:
+        return text
+
+    # The resolved image must also originate at a declared image field or shared image.
+    image_starts = {image.start_mark.index for image in resolved_service_images(text).values()
+                    if isinstance(image, yaml.ScalarNode)}
+    spans = []
+    for value in declared_image_nodes(text):
+        if not isinstance(value, yaml.ScalarNode) or value.start_mark.index not in image_starts:
+            continue
+        match = PINNED_IMAGE.fullmatch(value.value)
+        if match:
+            start = text.rfind(match[0], value.start_mark.index, value.end_mark.index)
+            if start != -1:
+                spans.append((start + match.start("digest"), start + match.end("digest")))
+    # Preserve the source around each digest, including comments and labels.
+    for start, end in sorted(spans, reverse=True):
+        text = text[:start] + "<digest>" + text[end:]
     return text
 
 
@@ -96,28 +153,56 @@ class NoSecrets(unittest.TestCase):
             self.assertEqual(env[k], "", f".env.example must not carry a value for {k}")
 
     def test_no_secret_looking_strings_in_shipped_files(self):
-        hexish = re.compile(r"\b[0-9a-f]{32,}\b|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
         for p in [*shipped_files(), COMPOSE / LEGACY_COMPOSE]:
             text = mask_compose_image_digests(p.relative_to(COMPOSE).as_posix(), p.read_text(encoding="utf-8"))
             if p.name == "PR_본문.md":  # 대상 커밋 SHA(40자리)는 여기서만 허용한다. 그 외 패턴은 그대로 검사한다.
                 text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
-            self.assertIsNone(hexish.search(text), f"{p.name}: secret-looking string")
+            self.assertIsNone(SECRET_LOOKING.search(text), f"{p.name}: secret-looking string")
 
     def test_only_valid_compose_image_digests_are_exempt(self):
         digest = "a" * 64
-        image = f"    image: postgres:16.15-alpine@sha256:{digest}"
+        reference = f"postgres:16.15-alpine@sha256:{digest}"
+        base = "services:\n  db:\n"
         for name in COMPOSE_FILES:
             with self.subTest(name=name):
-                self.assertEqual(mask_compose_image_digests(name, image), image.replace(digest, "<digest>"))
                 for text in (
-                    f"    POSTGRES_PASSWORD: sha256:{digest}",
-                    f"    # image: postgres:16.15-alpine@sha256:{digest}",
-                    image + "a",
-                    image.replace("sha256", "sha512"),
-                    image.replace(":16.15-alpine", ""),
+                    base + f'    "image": "{reference}"\n',
+                    f"x-db: &db {{image: {reference}}}\n" + base + "    <<: *db\n",
+                    f"x-image: &pg {reference}\n" + base + "    image: *pg\n",
                 ):
+                    self.assertEqual(mask_compose_image_digests(name, text), text.replace(digest, "<digest>"))
+                for line in (
+                    f"    environment: {{POSTGRES_PASSWORD: 'sha256:{digest}'}}\n",
+                    f"    # image: {reference}\n    restart: 'no'\n",
+                    f"    image: {reference}a\n",
+                    f"    image: {reference.replace('sha256', 'sha512')}\n",
+                    f"    image: {reference.replace(':16.15-alpine', '')}\n",
+                ):
+                    text = base + line
                     self.assertEqual(mask_compose_image_digests(name, text), text)
-        self.assertEqual(mask_compose_image_digests("scripts/example.yml", image), image)
+        text = base + f"    image: {reference}\n"
+        self.assertEqual(mask_compose_image_digests("scripts/example.yml", text), text)
+
+    def test_service_label_named_image_is_scanned(self):
+        digest = "b" * 64
+        reference = f"postgres:16.15-alpine@sha256:{digest}"
+        for name in COMPOSE_FILES:
+            with self.subTest(name=name):
+                text = f"services:\n  db:\n    labels:\n      image: {reference}\n    image: {reference}\n"
+                masked = mask_compose_image_digests(name, text)
+                self.assertEqual(masked, text.removesuffix(digest + "\n") + "<digest>\n")
+                self.assertRegex(masked, SECRET_LOOKING)
+
+    def test_image_alias_does_not_exempt_its_source_label(self):
+        reference = "postgres:16.15-alpine@sha256:" + "b" * 64
+        text = f"services:\n  db:\n    labels:\n      image: &label {reference}\n    image: *label\n"
+        self.assertEqual(mask_compose_image_digests("docker-compose.yml", text), text)
+
+    def test_extension_used_as_labels_does_not_exempt_its_image_key(self):
+        digest = "b" * 64
+        reference = f"postgres:16.15-alpine@sha256:{digest}"
+        text = f"x-labels: &labels\n  image: {reference}\nservices:\n  db:\n    labels:\n      <<: *labels\n"
+        self.assertEqual(mask_compose_image_digests("docker-compose.yml", text), text)
 
     def test_no_model_identifiers_in_shipped_files(self):
         pattern = re.compile("|".join(["clau" + "de", "gp" + "t-", "gem" + "ini", "anthro" + "pic", "open" + "ai"]), re.I)
@@ -163,13 +248,35 @@ class ComposeShape(unittest.TestCase):
 
     def test_images_are_pinned(self):
         for name in COMPOSE_FILES:
-            images = re.findall(rf"{IMAGE_KEY}(.*)$", read(name), re.M)
-            self.assertTrue(images, name)
-            for reference in images:
-                image = reference.rstrip()
-                self.assertRegex(image, rf"\A{TAGGED_IMAGE}@sha256:{SHA256_HEX}\Z",
-                                 f"{name}: {image} needs a version tag and SHA-256 digest")
-                self.assertNotIn("latest", image)
+            with self.subTest(name=name):
+                self.assert_service_images_pinned(name, read(name))
+
+    def assert_service_images_pinned(self, name, text):
+        images = resolved_service_images(text)
+        self.assertTrue(images, f"{name}: expected services")
+        for service, image in images.items():
+            reference = image.value if isinstance(image, yaml.ScalarNode) else ""
+            self.assertTrue(PINNED_IMAGE.fullmatch(reference) and "latest" not in reference,
+                            f"{name}: {service} needs a version tag and SHA-256 digest")
+
+    def test_quoted_service_image_override_must_be_pinned(self):
+        original = "  db-public:\n    <<: *postgres\n"
+        self.assertIn(original, self.text)
+        override = original + '    "image": postgres:16.15-alpine'
+        pinned = self.text.replace(original, override + "@sha256:" + "a" * 64 + "\n", 1)
+        self.assert_service_images_pinned("docker-compose.yml", pinned)
+        mutated = self.text.replace(original, override + "\n", 1)
+        with self.assertRaisesRegex(AssertionError, "db-public needs a version tag and SHA-256 digest"):
+            self.assert_service_images_pinned("docker-compose.yml", mutated)
+
+    def test_legacy_service_requires_a_complete_image_pin(self):
+        original = read(LEGACY_COMPOSE)
+        for suffix in ("", "@sha256:" + "a" * 63):
+            with self.subTest(suffix_length=len(suffix)):
+                mutated = re.sub(r"@sha256:[0-9a-f]{64}", suffix, original)
+                self.assertNotEqual(mutated, original)
+                with self.assertRaisesRegex(AssertionError, "s3 needs a version tag and SHA-256 digest"):
+                    self.assert_service_images_pinned(LEGACY_COMPOSE, mutated)
 
     def test_public_and_private_databases_share_nothing(self):
         pub, prv = self.services["db-public"], self.services["db-private"]

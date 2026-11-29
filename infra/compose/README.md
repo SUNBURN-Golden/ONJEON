@@ -68,7 +68,13 @@ Compose 설정과 갱신 시험 픽스처에는 버전 태그 뒤에 `@sha256:` 
 
 ## 시험
 
-`bash infra/compose/smoke.sh`
+저장소 루트에서 정적 시험에 쓸 Python 환경을 준비하고 스모크 시험을 실행한다.
+
+```bash
+python3 -m venv target/compose-test-venv
+target/compose-test-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt
+PATH="$PWD/target/compose-test-venv/bin:$PATH" bash infra/compose/smoke.sh
+```
 
 1. **정적 시험**(Docker 불필요, `tests/`). 비밀값 비노출, 포트·이미지 고정, 공개·개인 구성 분리, `.env` 생성과 재실행, 신원 파일의 정확한 버킷별 권한과 파일 모드, 셸 문법을 검사한다. 가짜 명령으로 연결 실패나 엉뚱한 오류가 403·412 검사를 통과시키지 않는지, 원본 정리가 합성 표본 키에만 실행되는지도 확인한다.
 2. **실제 기동 시험**(docker compose 필요). 격리된 임시 프로젝트에 이전 `s3` 컨테이너·포트·볼륨을 만든 뒤 `up.sh`를 두 번 실행한다. 공개 S3 포트 유지, 영역 표지, 큐 넣기·꺼내기, 앱 역할 권한, 공개↔개인 자격 거부(DB 4방향), 네트워크 분리(대조 포함), 신원 파일을 비root 컨테이너 사용자(uid 65534)로 읽기, 개인 DB 서버 로그(대조 포함)를 확인한다. S3 검사는 원본 버킷의 조건부 PUT·권한·바이트 일치, 파생·개인 버킷의 쓰기·읽기 바이트 일치, 영역별 버킷 목록과 버킷 생성 거부를 확인한다. 일반 종료 뒤에는 이전 볼륨이 남고, `down.sh --purge` 뒤에는 시험 프로젝트의 컨테이너·볼륨·네트워크가 모두 사라지며 다른 프로젝트의 대조용 `s3-data`는 남아야 한다.

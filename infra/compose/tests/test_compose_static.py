@@ -20,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 COMPOSE = Path(__file__).resolve().parent.parent
 TEXT_SUFFIXES = {".sh", ".yml", ".psql", ".md", ".example", ".gitignore"}
 SECRET_SUFFIX = re.compile(r"^[A-Z0-9_]+(_PASSWORD|_SECRET_KEY|_ACCESS_KEY)$")
@@ -53,38 +55,14 @@ def env_names(block):
     return set(re.findall(r"\$\{([A-Z0-9_]+)", block))
 
 
-def postgres_settings(service):
-    """인라인 JSON 배열과 한 줄짜리 일반·인용 블록 항목에서 PostgreSQL 설정을 읽는다."""
-    single_quoted = r"'(?:[^'\n]|'')*'"
-    uncommented = re.sub(
-        r'(?m)("(?:[^"\\\n]|\\.)*"|' + single_quoted + r')|(?:^|[ \t]+)#.*$',
-        lambda match: match[1] or "",
-        service,
-    )
-    command = re.search(r"(?m)^    command:[ \t]*(.*)$", uncommented)
-    assert command, "PostgreSQL service command is missing"
-
-    if command[1]:
-        args = json.loads(command[1])
-    else:
-        body = re.split(r"(?m)^    \S", uncommented[command.end():], maxsplit=1)[0]
-        args = []
-        for line in body.splitlines():
-            if line.strip():
-                assert line.startswith("      - "), f"Expected a command list item, got {line!r}"
-                item = line.removeprefix("      - ").strip()
-                if item.startswith('"'):
-                    item = json.loads(item)
-                elif item.startswith("'"):
-                    assert re.fullmatch(single_quoted, item), f"Invalid quoted command item: {item!r}"
-                    item = item[1:-1].replace("''", "'")
-                args.append(item)
-
-    assert isinstance(args, list) and args[:1] == ["postgres"], "Expected a postgres command list"
+def postgres_settings(compose_text, service_name):
+    """YAML의 services 아래에서 지정한 서비스의 PostgreSQL 명령을 읽는다."""
+    args = yaml.safe_load(compose_text)["services"][service_name].get("command")
+    assert isinstance(args, list) and args[:1] == ["postgres"], f"{service_name}: Expected a postgres command list"
     flags, settings = args[1::2], args[2::2]
     assert flags == ["-c"] * len(settings) and all(
         isinstance(setting, str) and "=" in setting for setting in settings
-    ), "Expected -c name=value pairs in the postgres command"
+    ), f"{service_name}: Expected -c name=value pairs in the postgres command"
     effective_settings = {}
     for setting in settings:
         name, value = setting.split("=", 1)
@@ -194,8 +172,8 @@ class ComposeShape(unittest.TestCase):
         self.assertIn("networks: [public-zone]", pub)
         self.assertIn("networks: [private-zone]", prv)
 
-    def assert_private_database_log_settings(self, service):
-        settings = postgres_settings(service)
+    def assert_private_database_log_settings(self, compose_text):
+        settings = postgres_settings(compose_text, "db-private")
         for name, value in {
             "log_statement": "none",
             "log_min_duration_statement": "-1",
@@ -208,32 +186,30 @@ class ComposeShape(unittest.TestCase):
             self.assertEqual(settings.get(name), value, f"db-private command must set {name}={value}")
 
     def test_private_database_does_not_log_statements(self):
-        self.assert_private_database_log_settings(self.services["db-private"])
-        public_settings = postgres_settings(self.services["db-public"])
+        self.assert_private_database_log_settings(self.text)
+        public_settings = postgres_settings(self.text, "db-public")
         self.assertNotIn("log_min_messages", public_settings)
         self.assertNotIn("log_statement", public_settings)
 
     def test_private_database_logging_setting_must_be_in_command(self):
-        private = self.services["db-private"]
         option = "      - -c\n      - log_min_messages=log\n"
-        self.assertIn(option, private)
-        for label, service in {
-            "comment only": private.replace(option, "      # -c log_min_messages=log\n"),
-            "different field": private.replace(option, "") + "    labels:\n      - log_min_messages=log\n",
-            "different value": private.replace(option, option.replace("=log", "=warning")),
+        self.assertIn(option, self.text)
+        for label, replacement in {
+            "comment only": "",
+            "different field": "    labels:\n      - log_min_messages=log\n",
+            "different value": option.replace("=log", "=warning"),
         }.items():
             with self.subTest(label=label):
                 with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
-                    self.assert_private_database_log_settings(service)
+                    self.assert_private_database_log_settings(self.text.replace(option, replacement, 1))
 
-        unpaired = private.replace(option, "      - log_min_messages=log\n")
+        unpaired = self.text.replace(option, "      - log_min_messages=log\n", 1)
         with self.assertRaisesRegex(AssertionError, "Expected -c name=value pairs"):
             self.assert_private_database_log_settings(unpaired)
 
     def test_private_database_logging_uses_last_assignment(self):
-        private = self.services["db-private"]
         required = "      - -c\n      - log_min_messages=log\n"
-        self.assertIn(required, private)
+        self.assertIn(required, self.text)
         for assignment in (
             "log_min_messages=warning",
             "LOG_MIN_MESSAGES=warning",
@@ -241,35 +217,47 @@ class ComposeShape(unittest.TestCase):
             "'log_min_messages=warning'",
             '"log_min_messages=warning"',
             r'"log\u005fmin_messages=warning"',
+            "!!str log_min_messages=warning",
         ):
             with self.subTest(assignment=assignment):
                 warning = f"      - -c\n      - {assignment} # later assignment\n"
                 with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
-                    self.assert_private_database_log_settings(private.replace(required, required + warning))
-                self.assert_private_database_log_settings(private.replace(required, required + warning + required))
+                    self.assert_private_database_log_settings(self.text.replace(required, required + warning, 1))
+                self.assert_private_database_log_settings(self.text.replace(required, required + warning + required, 1))
 
-    def test_postgres_command_rejects_unsupported_tagged_assignment(self):
-        private = self.services["db-private"]
-        required = "      - -c\n      - log_min_messages=log\n"
-        self.assertIn(required, private)
-        warning = "      - -c\n      - !!str log_min_messages=warning\n"
-        with self.assertRaisesRegex(AssertionError, "Expected a PostgreSQL setting name"):
-            self.assert_private_database_log_settings(private.replace(required, required + warning))
+    def test_private_database_logging_ignores_command_in_extension_string(self):
+        start = self.text.index("    command:\n      - postgres\n")
+        end = self.text.index("    ports:", start)
+        command = self.text[start:end]
+        self.assertIn("log_min_messages=log", command)
+        example = f'    x-command-example: "PostgreSQL settings\n{command}    "\n'
+        warning_command = command.replace("log_min_messages=log", "log_min_messages=warning")
+        compose = self.text[:start] + example + warning_command + self.text[end:]
+        with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+            self.assert_private_database_log_settings(compose)
 
     def test_postgres_command_allows_yaml_comments(self):
         block = (
+            "services:\n"
+            "  db-private:\n"
             "    command: # PostgreSQL arguments\n"
             "      - postgres\n"
             "      # - log_min_messages=warning\n"
             "      - -c\n"
             "      - log_min_messages=log # hide error text\n"
         )
-        inline = '    command: ["postgres", "-c", "log_line_prefix=session # %p "] # log_statement=all\n'
-        self.assertEqual(postgres_settings(block), {"log_min_messages": "log"})
-        self.assertEqual(postgres_settings(inline), {"log_line_prefix": "session # %p "})
+        inline = (
+            "services:\n"
+            "  db-private:\n"
+            '    command: [postgres, -c, "log_line_prefix=session # %p "] # log_statement=all\n'
+        )
+        self.assertEqual(postgres_settings(block, "db-private"), {"log_min_messages": "log"})
+        self.assertEqual(postgres_settings(inline, "db-private"), {"log_line_prefix": "session # %p "})
 
     def test_postgres_command_decodes_quoted_block_items(self):
         block = (
+            "services:\n"
+            "  db-private:\n"
             "    command:\n"
             '      - "postgres"\n'
             "      - '-c' # flag\n"
@@ -277,7 +265,9 @@ class ComposeShape(unittest.TestCase):
             '      - "-c"\n'
             '      - "log_min_messages=log" # hide error text\n'
         )
-        self.assertEqual(postgres_settings(block), {"log_line_prefix": "it's # %p ", "log_min_messages": "log"})
+        self.assertEqual(
+            postgres_settings(block, "db-private"), {"log_line_prefix": "it's # %p ", "log_min_messages": "log"},
+        )
 
     def test_databases_use_scram_and_health_check_over_tcp(self):
         for name in ("db-public", "db-private"):

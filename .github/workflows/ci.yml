@@ -25,7 +25,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Local storage and network isolation
-        run: bash infra/compose/smoke.sh
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compose-venv"
+          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt
+          PATH="$RUNNER_TEMP/compose-venv/bin:$PATH" bash infra/compose/smoke.sh
 
   rules-engine:
     runs-on: ubuntu-latest
@@ -42,7 +45,10 @@ jobs:
       - name: Tracked credentials and virtual environments
         run: python3 -I tools/check_tracked_secrets.py
       - name: Local Compose policy and probe regressions
-        run: python3 -I -m unittest discover -s infra/compose/tests -v
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compose-venv"
+          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt
+          "$RUNNER_TEMP/compose-venv/bin/python" -I -m unittest discover -s infra/compose/tests -v
       - name: Product purpose progress
         continue-on-error: true
         shell: bash

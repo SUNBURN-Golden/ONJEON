@@ -1,5 +1,7 @@
 # Audit 8 개인 DB 로그 설정 정적 검사
 
+## 최초 수정
+
 기존 검사는 `db-private` 서비스 본문 전체에서 `log_min_messages=log`를 찾았다. Compose 설정을 메모리에 읽어 `-c`와 해당 설정 항목만 삭제하고 기존 YAML 주석을 남기자 기존 검사가 통과했다. 같은 입력을 수정된 검사에 넣자 `db-private command must set log_min_messages=log`로 실패했다. [Compose 설정](../../../infra/compose/docker-compose.yml) · [회귀 시험](../../../infra/compose/tests/test_compose_static.py)
 
 수정된 검사는 YAML 주석을 건너뛰고 각 DB의 `command` 목록에서 PostgreSQL의 `-c 이름=값` 인수를 읽는다. 저장소에서 쓰는 블록 목록과 JSON 형식 인라인 배열은 Python 표준 라이브러리로 처리한다. 회귀 시험은 설정이 주석이나 다른 필드에만 있는 경우, 값이 다르거나 뒤에서 덮이는 경우, `-c`가 빠진 경우를 거부한다. 명령 목록에 붙은 주석과 인용된 문자열 안의 `#`도 검증한다.
@@ -47,3 +49,22 @@
 | `python3 -m unittest discover -s tools/tests -v` | 1,828개 중 1,822개 통과, 선택 시험 6개 건너뜀 |
 | `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
 | `python3 -I tools/ci/check_product_purpose.py`, `spec_check.py` | 제품 목적 추적과 설계 명세 정합성 검사 통과 |
+
+## 재검토 3차
+
+기존 명령 목록을 `db-private.x-command-example`의 여러 줄 문자열에 복사하고 실제 `db-private.command`에는 `log_min_messages=warning`을 설정했다. PyYAML의 `SafeLoader`와 `CSafeLoader`는 모두 실제 명령에서 `warning`을 읽었지만 이전 정적 검사는 이 입력을 통과시켰다. [Compose 확장 필드](https://docs.docker.com/reference/compose-file/extension/) · [회귀 시험](../../../infra/compose/tests/test_compose_static.py)
+
+수정된 검사는 PyYAML로 Compose 파일 전체를 읽고 `services.db-private.command`의 목록에서 PostgreSQL의 `-c 이름=값` 인수를 확인한다. 저장소의 Compose 파일은 통과했고, 확장 필드에만 올바른 설정을 둔 입력과 기존 주석만 남긴 입력은 모두 `db-private command must set log_min_messages=log`로 실패했다. CI의 두 Compose 시험 단계는 각각 가상 환경에 시험 의존성을 설치한다. [CI 설정](../../../.github/workflows/ci.yml)
+
+| 재실행 | 결과 |
+|---|---|
+| `target/compose-venv/bin/python -I -m unittest discover -s infra/compose/tests -v` | ShellCheck 포함 46개 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 가상 환경에서 정적 시험 46개 통과. Docker Compose가 없어 실제 기동 단계 건너뜀 |
+| `ci.yml`의 `compose-smoke` 및 `rules-engine` Compose 시험 단계 로컬 재실행 | 별도 가상 환경 두 곳에서 각각 정적 시험 46개 통과. 기동 단계는 위와 같이 건너뜀 |
+| `cargo test --all --locked --offline` | Rust 566개 통과, 1개 무시. 내장 Python 39개 통과. 코드 생성 시험 143개 중 141개 통과, 선택 시험 2개 건너뜀 |
+| 별도 순서 시험·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 각각 2개, 4개, 4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 시스템 기본 임시 디렉터리로 재실행. 1,828개 중 1,822개 통과, 선택 시험 6개 건너뜀 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
+| 워크플로 정책·비밀 경로·제품 목적·설계 명세 검사 | 모두 통과 |
+
+첫 도구 시험 실행에서 작업 트리 아래로 `TMPDIR`를 지정하자 임시 파일이 저장소 밖에 있어야 한다는 온톨로지 시험 3개가 실패했다. 시스템 기본 임시 디렉터리에서 세 시험과 전체 도구 시험을 다시 실행해 통과를 확인했다.

@@ -22,17 +22,17 @@ ensure_env() {
   mkdir -p "$STATE_DIR"
   [ -f "$ENV_FILE" ] || { (umask 077; cp "$COMPOSE_DIR/.env.example" "$ENV_FILE"); }
   chmod 600 "$ENV_FILE"
-  # .env.example에 새로 생긴 키를 기존 .env에 덧붙인다(이미 있는 키는 건드리지 않는다).
-  local ex_line ex_key
-  while IFS= read -r ex_line || [ -n "$ex_line" ]; do
-    [[ "$ex_line" =~ ^[A-Z0-9_]+= ]] || continue
-    ex_key="${ex_line%%=*}"
-    grep -q "^$ex_key=" "$ENV_FILE" || printf '%s\n' "$ex_line" >>"$ENV_FILE"
-  done <"$COMPOSE_DIR/.env.example"
-  local tmp key val
+  local tmp line key val
   tmp="$(mktemp "$STATE_DIR/.env.XXXXXX")"
   chmod 600 "$tmp"
-  while IFS= read -r line || [ -n "$line" ]; do
+  # 기존 줄을 보존하고 빠진 키만 보충한다. 갱신 시 개인 S3 포트는 Docker가 배정한다.
+  awk -F= '
+    FILENAME == ARGV[1] { present[$1] = 1; print; next }
+    /^[A-Z0-9_]+=/ && !($1 in present) {
+      if ($1 == "S3_PRIVATE_API_PORT") print $1 "="
+      else print
+    }
+  ' "$ENV_FILE" "$COMPOSE_DIR/.env.example" | while IFS= read -r line; do
     key="${line%%=*}"
     if [[ "$line" == *=* && "$key" =~ $SECRET_KEY_RE ]]; then
       val="${line#*=}"
@@ -44,8 +44,8 @@ ensure_env() {
         line="$key=$val"
       fi
     fi
-    printf '%s\n' "$line" >>"$tmp"
-  done <"$ENV_FILE"
+    printf '%s\n' "$line"
+  done >"$tmp"
   mv "$tmp" "$ENV_FILE"
 }
 
@@ -108,13 +108,17 @@ render_s3_config() {
   write_zone_config private S3_PRIVATE "$private"
 }
 
-# docker compose 호출. 프로젝트 디렉터리와 환경 파일을 고정한다.
-dc() {
+compose_project() {
   local project
   project="$(env_get COMPOSE_PROJECT_NAME)"
+  printf '%s' "${project:-onjeon-local}"
+}
+
+# docker compose 호출. 프로젝트 디렉터리와 환경 파일을 고정한다.
+dc() {
   # -p를 명시한다: 격리 실행(smoke.sh)이 개발용 스택과 같은 프로젝트 이름으로 섞이지 않게 한다.
   ONJEON_S3_CONFIG_DIR="$GENERATED_DIR" docker compose --project-directory "$COMPOSE_DIR" \
-    -p "${project:-onjeon-local}" --env-file "$ENV_FILE" -f "$COMPOSE_DIR/docker-compose.yml" "$@"
+    -p "$(compose_project)" --env-file "$ENV_FILE" -f "$COMPOSE_DIR/docker-compose.yml" "$@"
 }
 
 need_docker() {

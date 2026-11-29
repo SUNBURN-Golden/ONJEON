@@ -20,6 +20,14 @@ need_docker
 ensure_env
 if [ "$purge" = 1 ]; then
   dc --profile check down --volumes --remove-orphans
+  # 이전 s3-data는 현재 Compose 모델에 없어 down --volumes가 지우지 않는다.
+  project="$(compose_project)"
+  legacy_volume="${project}_s3-data"
+  matches="$(docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.volume=s3-data")"
+  if grep -Fxq -- "$legacy_volume" <<<"$matches"; then
+    docker volume rm "$legacy_volume"
+  fi
   rm -rf "$GENERATED_DIR"
   echo "down: 컨테이너·네트워크·볼륨·생성 파일을 지웠다"
 else

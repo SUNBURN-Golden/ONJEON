@@ -28,22 +28,28 @@ fi
 # 개발용 스택(.env, 볼륨, 포트)을 건드리지 않도록 상태 디렉터리·프로젝트 이름·포트를 따로 쓴다.
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/onjeon-compose-smoke.XXXXXX")"
 export ONJEON_COMPOSE_STATE_DIR="$STATE"
-PROJECT="onjeon-smoke-$$"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
+PROJECT="onjeon-smoke-$(rand_hex 6)"
+legacy_volume="${PROJECT}_s3-data"
+control_volume="${PROJECT}-other_s3-data"
 
 cleanup() {
   status=$?
   bash "$HERE/down.sh" --purge >/dev/null 2>&1 || true
+  docker volume rm "$control_volume" >/dev/null 2>&1 || true
   rm -rf "$STATE"
   exit "$status"
 }
 trap cleanup EXIT
 
-ensure_env
-sed -i -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$PROJECT/" \
-       -e 's/^PUBLIC_DB_PORT=.*/PUBLIC_DB_PORT=/' -e 's/^PRIVATE_DB_PORT=.*/PRIVATE_DB_PORT=/' \
-       -e 's/^S3_API_PORT=.*/S3_API_PORT=/' -e 's/^S3_PRIVATE_API_PORT=.*/S3_PRIVATE_API_PORT=/' "$ENV_FILE"
+printf 'COMPOSE_PROJECT_NAME=%s\nPUBLIC_DB_PORT=\nPRIVATE_DB_PORT=\n' "$PROJECT" >"$ENV_FILE"
+legacy_dc=(docker compose -p "$PROJECT" -f "$HERE/tests/legacy-compose.yml")
+"${legacy_dc[@]}" up -d
+legacy_endpoint="$("${legacy_dc[@]}" port s3 8333)"
+printf 'S3_API_PORT=%s\n' "${legacy_endpoint##*:}" >>"$ENV_FILE"
+docker volume create --label "com.docker.compose.project=$PROJECT-other" \
+  --label com.docker.compose.volume=s3-data "$control_volume" >/dev/null
 
 fail=0
 check() { # check <label> <command...>
@@ -74,6 +80,8 @@ echo "-- 한 명령으로 기동 (두 번: 멱등)"
 bash "$HERE/up.sh"
 bash "$HERE/up.sh" >/dev/null
 echo "ok   up.sh 두 번 실행"
+check "갱신 뒤 공개 S3가 이전 호스트 포트를 유지한다" test "$(dc port s3-public 8333)" = "$legacy_endpoint"
+check "갱신 뒤 같은 프로젝트의 이전 s3-data가 남는다" docker volume inspect "$legacy_volume"
 
 # 기동 중 .env가 바뀌지 않았는지(두 번째 실행이 자격 증명을 새로 만들지 않는지)
 pub_admin_user="$(env_get PUBLIC_DB_ADMIN_USER)"; pub_admin_pw="$(env_get PUBLIC_DB_ADMIN_PASSWORD)"
@@ -164,7 +172,10 @@ for zone in public private; do
 done
 
 echo "-- 내리기"
+bash "$HERE/down.sh"
+check "일반 종료 뒤 이전 s3-data가 남는다" docker volume inspect "$legacy_volume"
 bash "$HERE/down.sh" --purge
+check "purge 뒤 다른 프로젝트의 s3-data가 남는다" docker volume inspect "$control_volume"
 left="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"
 vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"
 nets="$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"

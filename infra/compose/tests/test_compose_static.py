@@ -231,9 +231,12 @@ class EnvGeneration(unittest.TestCase):
         self.assertEqual(env_file.read_text(encoding="utf-8"), first, "second run must not change .env")
 
     def test_ensure_env_keeps_a_value_the_user_set(self):
-        (self.tmp / ".env").write_text("PUBLIC_DB_ADMIN_PASSWORD=chosen-by-user\n", encoding="utf-8")
+        (self.tmp / ".env").write_text("PUBLIC_DB_ADMIN_PASSWORD=chosen-by-user\nS3_PRIVATE_API_PORT=18444\n",
+                                       encoding="utf-8")
         self.assertEqual(run_lib(self.tmp, "ensure_env").returncode, 0)
-        self.assertEqual(parse_env(self.tmp / ".env")["PUBLIC_DB_ADMIN_PASSWORD"], "chosen-by-user")
+        env = parse_env(self.tmp / ".env")
+        self.assertEqual(env["PUBLIC_DB_ADMIN_PASSWORD"], "chosen-by-user")
+        self.assertEqual(env["S3_PRIVATE_API_PORT"], "18444")
 
     def test_ensure_env_adds_keys_new_in_example_without_touching_existing(self):
         # 예전에 만든 .env는 이후 .env.example에 키가 늘어도 그대로 쓸 수 있어야 한다.
@@ -279,13 +282,13 @@ class ObjectStoreIdentities(unittest.TestCase):
 
     def test_upgrade_preserves_public_port_and_retires_the_shared_admin(self):
         env_file = self.tmp / ".env"
-        env_file.write_text(f"S3_API_PORT=18444\nS3_ADMIN_ACCESS_KEY={secrets.token_hex(10)}\n"
-                            f"S3_ADMIN_SECRET_KEY={secrets.token_hex(24)}\n")
+        env_file.write_text(f"S3_ADMIN_ACCESS_KEY={secrets.token_hex(10)}\n"
+                            f"S3_ADMIN_SECRET_KEY={secrets.token_hex(24)}\nS3_API_PORT=18334")
         r = self.render()
         self.assertEqual(r.returncode, 0, r.stderr)
         env = parse_env(env_file)
-        self.assertEqual(env["S3_API_PORT"], "18444")
-        self.assertEqual(env["S3_PRIVATE_API_PORT"], "18334")
+        self.assertEqual(env["S3_API_PORT"], "18334")
+        self.assertEqual(env["S3_PRIVATE_API_PORT"], "")
         for zone in ("public", "private"):
             config = (self.tmp / ".generated" / f"s3-{zone}.json").read_text()
             self.assertNotIn(env["S3_ADMIN_ACCESS_KEY"], config)

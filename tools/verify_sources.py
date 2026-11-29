@@ -146,6 +146,7 @@ def rows():
 @contextmanager
 def materialize(args, sample_rows):
     """Keep local originals available for the duration of reproduction."""
+    sample_rows = sa.checked_sample_rows(sample_rows)
     paths = {}
     with ExitStack() as stack:
         if args.raw:

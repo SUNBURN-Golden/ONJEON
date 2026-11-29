@@ -524,8 +524,8 @@ def check(data):
         # becomes an archive key and a materialized filename in the source tools.
         try:
             sm.check_sha256(r.get("sha256"))
-        except ValueError:
-            errors.append(f"samples.csv: {r['sample_id']} sha256 must be 64 hex characters")
+        except ValueError as e:
+            errors.append(f"samples.csv: {r['sample_id']} {e}")
         try:
             sm.https_origin(r.get("url"))
         except ValueError:
@@ -605,7 +605,7 @@ def mutations():
         "price evidence → unrelated clause": (lambda d: prem(d, "kyobo_cancer", "p_sum_f_main").update(evidence_refs=["c_main_art7"]), "p_sum_f_main amount 33,240 is not inside the quoted passage"),
         # pinned derived manifest
         "derived manifest pin removed": (lambda d: d["samples"][0].update(derived_manifest_sha256=""), "needs a pinned derived_manifest_sha256"),
-        "sample hash contains traversal": (lambda d: d["samples"][0].update(sha256="../../outside"), "sha256 must be 64 hex characters"),
+        "sample hash contains traversal": (lambda d: d["samples"][0].update(sha256="../../outside"), "sha256 must be 64 lowercase hex characters"),
         "sample URL uses HTTP": (lambda d: d["samples"][0].update(url="http://example.org/file"), "url must be an HTTPS URL"),
         # review state
         "field promoted to accepted without review": (lambda d: field(d, "kyobo_cancer", "f_main_waiting").update(review_status="accepted"), "review_status=accepted, but no cross-family review record exists"),

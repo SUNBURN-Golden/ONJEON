@@ -4,8 +4,8 @@ from urllib.parse import urlsplit
 
 
 def check_sha256(digest):
-    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-fA-F]{64}", digest) is None:
-        raise ValueError("sha256 must be 64 hex characters")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("sha256 must be 64 lowercase hex characters")
 
 
 def https_origin(url):

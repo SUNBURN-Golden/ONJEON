@@ -588,10 +588,11 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
 
 
 def cmd_detect(args):
+    sample_rows = rows()
     raw = sa.store(args.raw, args.endpoint_url) if args.raw else None
     out = Path(args.out)
     results = []
-    for r in rows():
+    for r in sample_rows:
         sid = r["sample_id"]
         res = {"sample_id": sid, "url": r["url"], "requested_url": r["url"],
                "baseline_sha256": r["sha256"], "observed_at": now()}

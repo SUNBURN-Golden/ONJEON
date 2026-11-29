@@ -23,6 +23,8 @@ BAD_HASHES = ("", "a" * 63, "a" * 65, "g" * 64, "a" * 63 + "\n",
               "ABCDEF0123456789" * 4, "a" * 63 + "B",
               None, 0, True, b"a" * 64, [], {})
 HASH_ERROR = "sha256 must be 64 lowercase hex characters"
+MISSING_SHA256 = "samples.csv: missing sha256 column"
+DUPLICATE_SHA256 = "samples.csv: duplicate sha256 column"
 BAD_URLS = ("", "http://example.org/file", "file:///tmp/file", "ftp://example.org/file",
             "//example.org/file", "https:///file", "https://user:pass@example.org/file",
             "https://example.org:bad/file", "https://example.org:0/file",
@@ -94,7 +96,56 @@ class SampleMetadata(unittest.TestCase):
                     self.assertIn("internal consistency ok", output.getvalue())
                 else:
                     self.assertEqual(result, 1, output.getvalue())
-                    self.assertIn(f"samples.csv: sample {HASH_ERROR}", output.getvalue())
+                    error = MISSING_SHA256 if digest is None else f"samples.csv: sample {HASH_ERROR}"
+                    self.assertIn(error, output.getvalue())
+
+    def test_consistency_checker_rejects_invalid_sha256_headers(self):
+        header = "sample_id,sha256,url,derived_manifest_sha256,sha256\n"
+        row = f"sample,{'A' * 64},https://example.org/file,{'b' * 64},{'a' * 64}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "GAP_REPORT.md").write_text("| G01 | gap |\n", encoding="utf-8")
+            for csv_text, error in (
+                (header + row, DUPLICATE_SHA256),
+                (header, DUPLICATE_SHA256),
+                ("sample_id,url,derived_manifest_sha256\n", MISSING_SHA256),
+                ("", MISSING_SHA256),
+            ):
+                (root / "samples.csv").write_text(csv_text, encoding="utf-8")
+                for options in ([], ["--selftest"]):
+                    with self.subTest(csv_text=csv_text, options=options), \
+                            mock.patch.object(vc, "VAL", root), \
+                            mock.patch.object(vc, "mutations", return_value={}) as mutations, \
+                            mock.patch.object(sys, "argv", ["validation_check.py", *options]), \
+                            redirect_stdout(io.StringIO()) as out:
+                        self.assertEqual(vc.main(), 1, out.getvalue())
+                        self.assertIn(error, out.getvalue())
+                        mutations.assert_not_called()
+
+    def test_archive_rejects_duplicate_sha256_before_opening_stores(self):
+        body = b"original document bytes"
+        digest = sa.sha256_bytes(body)
+        header = "sample_id,sha256,cache_path,format,doc_role,url,retrieved_at,sha256\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            samples = root / "samples.csv"
+            (root / "source.pdf").write_bytes(body)
+            for first_digest in (digest.upper(), digest):
+                samples.write_text(header + f"sample,{first_digest},source.pdf,text_pdf,terms,"
+                                   f"https://example.org/file,2026-11-29T00:00:00Z,{digest}\n", encoding="utf-8")
+                argv = ["source_archive.py", "archive-samples", "--cache", str(root),
+                        "--raw", (root / "raw").as_uri(), "--derived", (root / "derived").as_uri()]
+                with self.subTest(first_digest=first_digest), \
+                        mock.patch.object(sa, "SAMPLES", samples), \
+                        mock.patch.object(sa, "store", return_value=mock.Mock(spec=sa.LocalStore)) as store, \
+                        mock.patch.object(sa, "confined_path", wraps=sa.confined_path) as confined, \
+                        mock.patch.object(sys, "argv", argv), \
+                        redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(sa.main(), 1, out.getvalue())
+                    self.assertIn(DUPLICATE_SHA256, err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+                    store.assert_not_called()
+                    confined.assert_not_called()
 
     def test_object_key_rejects_bad_hashes_directly(self):
         for digest in BAD_HASHES:
@@ -157,7 +208,7 @@ class SampleMetadata(unittest.TestCase):
                         confined.assert_not_called()
                 self.assertEqual(list(root.iterdir()), [samples])
 
-    def test_csv_commands_reject_missing_sha256_header_without_rows(self):
+    def test_csv_commands_reject_invalid_sha256_headers_without_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             samples = root / "samples.csv"
@@ -165,7 +216,11 @@ class SampleMetadata(unittest.TestCase):
             derived = ["--derived", (root / "derived").as_uri()]
             cache = ["--cache", str(root / "cache")]
             report = ["--report", str(root / "report.json")]
-            for csv_text in ("sample_id,cache_path\n", ""):
+            for csv_text, error in (
+                ("sample_id,cache_path\n", MISSING_SHA256),
+                ("", MISSING_SHA256),
+                ('sample_id,sha256,cache_path,"sha256"\n', DUPLICATE_SHA256),
+            ):
                 samples.write_text(csv_text, encoding="utf-8")
                 for main, command, options in (
                     (sa.main, "archive-samples", raw + derived + cache),
@@ -173,19 +228,22 @@ class SampleMetadata(unittest.TestCase):
                     (sa.main, "verify", raw + report),
                     (vs.main, "reproduce", raw + derived + report),
                     (vs.main, "reproduce", cache + report),
+                    (vs.main, "detect", raw + ["--out", str(root / "downloaded"), "--archive-new"] + report),
                 ):
                     with self.subTest(command=command, options=options, csv_text=csv_text), \
                             mock.patch.object(sa, "SAMPLES", samples), mock.patch.object(vs, "VAL", root), \
                             mock.patch.object(sa, "store") as store, \
+                            mock.patch.object(vs, "fetch") as fetch, \
                             mock.patch.object(vs.tempfile, "TemporaryDirectory") as work, \
                             mock.patch.object(vs.shutil, "which", return_value="/test/pdftotext"), \
                             mock.patch.dict(sys.modules, {"pdfplumber": mock.Mock()}), \
                             mock.patch.object(sys, "argv", ["cli", command, *options]), \
                             redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                         self.assertEqual(main(), 1)
-                        self.assertIn("samples.csv: missing sha256 column", err.getvalue())
+                        self.assertIn(error, err.getvalue())
                         self.assertEqual(out.getvalue(), "")
                         store.assert_not_called()
+                        fetch.assert_not_called()
                         work.assert_not_called()
                         self.assertEqual(list(root.iterdir()), [samples])
 

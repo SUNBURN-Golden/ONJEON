@@ -11,7 +11,8 @@ What this checks (extracts and metadata only):
   price observations, candidate insured amounts and clause text are checked here; engine
   scenario amounts are checked by `cargo test --test real_clauses`
 - a price shown against a user's profile states which conditions match and which are not stated in the source
-- samples.csv hashes are 64 hex characters and source URLs use HTTPS without credentials
+- samples.csv has exactly one sha256 column with 64 lowercase hex characters per row;
+  source URLs use HTTPS without credentials
 
 What this does NOT check: the original files. Hashes here are compared string to string with
 samples.csv. Re-downloading, re-hashing and re-extracting the originals is tools/verify_sources.py.
@@ -156,7 +157,9 @@ def real_clause_rule_paths(root):
 def load():
     data = {"samples": [], "gaps": set(), "families": {}, "screens": {}, "extracts": {}, "rules": {}}
     with (VAL / "samples.csv").open(encoding="utf-8", newline="") as f:
-        data["samples"] = list(csv.DictReader(f))
+        reader = csv.DictReader(f)
+        sm.check_sample_sha256_header(reader.fieldnames)
+        data["samples"] = list(reader)
     gap = VAL / "GAP_REPORT.md"
     if gap.exists():
         data["gaps"] = set(re.findall(r"^\| (G\d\d) \|", gap.read_text(encoding="utf-8"), re.M))
@@ -641,9 +644,13 @@ def selftest():
 
 
 def main():
-    if "--selftest" in sys.argv:
-        return selftest()
-    data = load()
+    try:
+        if "--selftest" in sys.argv:
+            return selftest()
+        data = load()
+    except sm.SampleCsvHeaderError as e:
+        print(f"validation set invalid:\n  {e}")
+        return 1
     errors, index = check(data)
     if errors:
         print("validation set invalid:\n  " + "\n  ".join(errors))

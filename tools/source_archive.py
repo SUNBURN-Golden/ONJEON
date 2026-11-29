@@ -22,7 +22,7 @@ Rules enforced by the archive tool (see infra/r2/ for storage controls):
   sha256, bytes, content_type or object_key, even with the same value.
 - local keys must be canonical relative paths; resolved paths (including symlinks) must stay
   inside the store root. Unsafe keys are rejected, never rewritten into a different key.
-- every samples.csv SHA-256 must contain exactly 64 lowercase hexadecimal characters.
+- samples.csv must have exactly one sha256 column with 64 lowercase hexadecimal characters per row.
 - sample bytes must match samples.csv before any archive write or restored-file write.
 - there is no delete command.
 - personal policy, health, family history or DNA data never enter these stores
@@ -152,8 +152,10 @@ def checked_sample_rows(rows):
 def read_sample_csv(path):
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
-        if "sha256" not in (reader.fieldnames or ()):
-            raise UnsafeStoreKey("samples.csv: missing sha256 column")
+        try:
+            sm.check_sample_sha256_header(reader.fieldnames)
+        except sm.SampleCsvHeaderError as e:
+            raise UnsafeStoreKey(str(e)) from e
         return list(reader)
 
 

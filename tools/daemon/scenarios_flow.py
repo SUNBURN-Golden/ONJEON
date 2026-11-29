@@ -360,7 +360,7 @@ def m8(rep, R, T):
     # paths are normalized before they are compared: '..' segments, absolute paths and globs never count as inside
     for label, bad in (("'..'로 허용 경로를 빠져나가는 경로", "tools/mock/basic/../../../docs/BLUEPRINT.md"),
                        ("'..'로 허용 경로 안으로 돌아오는 경로도 거부", "tools/mock/basic/../basic/ok.py"),
-                       ("절대 경로", "/workspace/onjeon-run/tools/mock/basic/ok.py"),
+                       ("절대 경로", "/mock-checkout/tools/mock/basic/ok.py"),
                        ("역슬래시 경로", "tools\\mock\\basic\\ok.py"),
                        ("글롭 문자가 든 경로", "tools/mock/basic/*"),
                        ("빈 경로", "")):

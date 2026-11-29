@@ -1,4 +1,4 @@
-# generated from parent commit 63ead4d39da4bf828f5b55888d96f37fccbb3923 + tree hash of tools/daemon sources sha256:0cfa2bcbaba68efd276f9c3c0aac6b5781e386e57d299e65ff36885538d4ee72
+# generated from parent commit efc16ff37690bde785bd3a528185194dfb127b5f + tree hash of tools/daemon sources sha256:de852c74f1c3ffabf1b8d7c02dec7542969ed8725516bad0bcd67d0f75c17c6a
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -31,6 +31,7 @@ test_the_read_list_is_what_the_core_reads (tools.tests.test_daemon_dry_run.Behav
 test_transition_target_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_transition_target_is_read_from_data) ... ok
 test_usage_fields_to_record_are_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_fields_to_record_are_read_from_data) ... ok
 test_usage_is_recorded_whatever_the_amount (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_is_recorded_whatever_the_amount) ... ok
+test_absolute_path_rejection_uses_a_synthetic_path_in_reports (tools.tests.test_daemon_dry_run.Cli.test_absolute_path_rejection_uses_a_synthetic_path_in_reports) ... ok
 test_all_scenarios_exit_zero_and_print_expected_and_actual (tools.tests.test_daemon_dry_run.Cli.test_all_scenarios_exit_zero_and_print_expected_and_actual) ... ok
 test_evidence_logs_name_the_parent_commit_and_source_hash (tools.tests.test_daemon_dry_run.Cli.test_evidence_logs_name_the_parent_commit_and_source_hash)
 The logs are made before the commit that holds them, so they name the parent commit and a content hash of ... ok
@@ -344,6 +345,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 318 tests in 70.578s
+Ran 319 tests in 78.215s
 
 OK

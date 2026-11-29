@@ -3467,6 +3467,17 @@ class Cli(unittest.TestCase):
         self.assertIn("실제:", out)
         self.assertIn("실행하지 않은 시험 ID", out)
 
+    def test_absolute_path_rejection_uses_a_synthetic_path_in_reports(self):
+        published = (ROOT / "tools/daemon/reports/dry_run.log").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.json"
+            code, out = self.run_cli("--rules", str(RULES), "--tasks", str(TASKS), "--scenario", "M8",
+                                     "--report", str(report))
+            self.assertEqual(code, 0)
+            for content in (out, report.read_text(encoding="utf-8"), published):
+                self.assertIn("/mock-checkout/tools/mock/basic/ok.py", content)
+                self.assertFalse("/workspace/" in content, "report includes a workspace path")
+
     def test_pass_rows_print_the_full_transition_columns(self):
         """The report is what the final audit (T-OP-08) reads: no column is shortened, PASS rows included."""
         for mid in ("M1", "M5", "M10", "M17"):

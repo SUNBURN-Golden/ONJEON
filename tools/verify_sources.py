@@ -31,7 +31,6 @@ Usage:
   verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
 """
 import argparse
-import csv
 import datetime as dt
 import hashlib
 import html
@@ -139,8 +138,7 @@ def ocr_page(pdf, page):
 
 
 def rows():
-    with (VAL / "samples.csv").open(encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    return sa.read_sample_csv(VAL / "samples.csv")
 
 
 @contextmanager

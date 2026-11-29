@@ -149,9 +149,16 @@ def checked_sample_rows(rows):
     return rows
 
 
+def read_sample_csv(path):
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        if "sha256" not in (reader.fieldnames or ()):
+            raise UnsafeStoreKey("samples.csv: missing sha256 column")
+        return list(reader)
+
+
 def load_samples():
-    with SAMPLES.open(encoding="utf-8", newline="") as f:
-        return checked_sample_rows(csv.DictReader(f))
+    return checked_sample_rows(read_sample_csv(SAMPLES))
 
 
 class LocalStore:

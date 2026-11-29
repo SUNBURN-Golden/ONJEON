@@ -119,8 +119,7 @@ class SampleMetadata(unittest.TestCase):
                 row = {"sample_id": "sample", "sha256": digest, "cache_path": "document.pdf"}
                 with mock.patch.object(sa, "store", return_value=raw), \
                         mock.patch.object(vs.tempfile, "tempdir", tmp), \
-                        mock.patch.object(sa.csv, "DictReader", return_value=[row]), \
-                        mock.patch.object(sa, "SAMPLES", mock.MagicMock()), \
+                        mock.patch.object(sa, "read_sample_csv", return_value=[row]), \
                         redirect_stderr(io.StringIO()):
                     self.assertEqual(sa.with_budget(None, None, lambda: sa.cmd_fetch(args)), 1)
                     self.assertEqual(sa.with_budget(None, None, lambda: sa.cmd_verify(args)), 1)
@@ -136,9 +135,10 @@ class SampleMetadata(unittest.TestCase):
             root = Path(tmp)
             samples = root / "samples.csv"
             common_args = ["--raw", (root / "store").as_uri()]
-            for csv_text in (
-                f"sample_id,sha256,cache_path\nfirst,{'a' * 64},first.pdf\ninvalid,{'A' * 64},invalid.pdf\n",
-                "sample_id,cache_path\ninvalid,invalid.pdf\n",
+            for csv_text, error in (
+                (f"sample_id,sha256,cache_path\nfirst,{'a' * 64},first.pdf\ninvalid,{'A' * 64},invalid.pdf\n",
+                 f"samples.csv: 'invalid': {HASH_ERROR}"),
+                ("sample_id,cache_path\ninvalid,invalid.pdf\n", "samples.csv: missing sha256 column"),
             ):
                 samples.write_text(csv_text, encoding="utf-8")
                 for command, options in (
@@ -152,10 +152,42 @@ class SampleMetadata(unittest.TestCase):
                             mock.patch.object(sys, "argv", ["source_archive.py", command, *common_args, *options]), \
                             redirect_stderr(io.StringIO()) as err:
                         self.assertEqual(sa.main(), 1)
-                        self.assertIn(f"samples.csv: 'invalid': {HASH_ERROR}", err.getvalue())
+                        self.assertIn(error, err.getvalue())
                         store.assert_not_called()
                         confined.assert_not_called()
                 self.assertEqual(list(root.iterdir()), [samples])
+
+    def test_csv_commands_reject_missing_sha256_header_without_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            samples = root / "samples.csv"
+            raw = ["--raw", (root / "raw").as_uri()]
+            derived = ["--derived", (root / "derived").as_uri()]
+            cache = ["--cache", str(root / "cache")]
+            report = ["--report", str(root / "report.json")]
+            for csv_text in ("sample_id,cache_path\n", ""):
+                samples.write_text(csv_text, encoding="utf-8")
+                for main, command, options in (
+                    (sa.main, "archive-samples", raw + derived + cache),
+                    (sa.main, "fetch", raw + ["--out", str(root / "restored")]),
+                    (sa.main, "verify", raw + report),
+                    (vs.main, "reproduce", raw + derived + report),
+                    (vs.main, "reproduce", cache + report),
+                ):
+                    with self.subTest(command=command, options=options, csv_text=csv_text), \
+                            mock.patch.object(sa, "SAMPLES", samples), mock.patch.object(vs, "VAL", root), \
+                            mock.patch.object(sa, "store") as store, \
+                            mock.patch.object(vs.tempfile, "TemporaryDirectory") as work, \
+                            mock.patch.object(vs.shutil, "which", return_value="/test/pdftotext"), \
+                            mock.patch.dict(sys.modules, {"pdfplumber": mock.Mock()}), \
+                            mock.patch.object(sys, "argv", ["cli", command, *options]), \
+                            redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(main(), 1)
+                        self.assertIn("samples.csv: missing sha256 column", err.getvalue())
+                        self.assertEqual(out.getvalue(), "")
+                        store.assert_not_called()
+                        work.assert_not_called()
+                        self.assertEqual(list(root.iterdir()), [samples])
 
     def test_materialize_rejects_invalid_hash_before_opening_archive_or_cache(self):
         valid = {"sample_id": "first", "sha256": "a" * 64, "cache_path": "first.pdf"}

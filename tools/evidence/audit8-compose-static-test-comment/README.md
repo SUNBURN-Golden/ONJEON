@@ -15,3 +15,19 @@
 | `python3 -I tools/ci/check_product_purpose.py`, `spec_check.py` | 제품 목적 추적과 설계 명세 정합성 검사 통과 |
 
 이 실행의 증거 범위는 로컬 PostgreSQL 명령의 정적 검사다. 첫 출시 완료에는 대응표의 실제 데이터·트윈·화면 증거가 필요하다. [BLUEPRINT §8](../../../docs/BLUEPRINT.md#8-설계-불변식) · [09 제품 목적 대응표](../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)
+
+## 재검토 1차
+
+검사는 `-c` 설정 이름을 소문자로 바꾸고 하이픈을 밑줄로 바꾼 뒤, 명령에 나온 순서대로 값을 기록한다. 같은 설정의 마지막 값으로 개인 DB 로그 정책을 검증한다. [PostgreSQL 16 설정 이름](https://www.postgresql.org/docs/16/config-setting.html#CONFIG-SETTING-NAMES-VALUES) · [PostgreSQL 명령 인수 처리](https://doxygen.postgresql.org/guc_8c_source.html#l06243)
+
+정규화를 추가하기 전에는 회귀 시험에서 `-c LOG_MIN_MESSAGES=warning`과 `-c log-min-messages=warning`을 뒤에 붙인 두 입력이 모두 검사를 통과해 실패했다. 수정 후에는 두 입력과 소문자·밑줄 표기의 `warning` 덮어쓰기를 모두 거부하고, 각 입력의 끝에 `-c log_min_messages=log`를 다시 붙이면 통과한다. 실제 Compose 설정에서 기존 YAML 주석을 남긴 채 `-c log_min_messages=log`만 지운 입력도 다시 거부했다. [회귀 시험](../../../infra/compose/tests/test_compose_static.py)
+
+| 재실행 | 결과 |
+|---|---|
+| `python3 -I -m unittest discover -s infra/compose/tests -v` | 44개 중 43개 통과. ShellCheck 미설치로 1개 건너뜀 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 단계 통과. Docker Compose 미설치로 실제 기동 단계 건너뜀 |
+| `cargo test --all --locked --offline` | Rust 566개 통과, 1개 무시. 내장 Python 39개 통과. 코드 생성 시험 145개 중 143개 통과, 선택 시험 2개 건너뜀 |
+| 별도 순서 시험·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 각각 2개, 4개, 4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,828개 중 1,822개 통과, 선택 시험 6개 건너뜀 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
+| `python3 -I tools/ci/check_product_purpose.py`, `spec_check.py` | 제품 목적 추적과 설계 명세 정합성 검사 통과 |

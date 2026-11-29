@@ -78,7 +78,12 @@ def postgres_settings(service):
     assert flags == ["-c"] * len(settings) and all(
         isinstance(setting, str) and "=" in setting for setting in settings
     ), "Expected -c name=value pairs in the postgres command"
-    return dict(setting.split("=", 1) for setting in settings)
+    effective_settings = {}
+    for setting in settings:
+        name, value = setting.split("=", 1)
+        # PostgreSQL은 -c 설정 이름의 대소문자를 구분하지 않고 하이픈을 밑줄로 바꾼다.
+        effective_settings[name.lower().replace("-", "_")] = value
+    return effective_settings
 
 
 def run_lib(state_dir, script, env_extra=None):
@@ -208,7 +213,6 @@ class ComposeShape(unittest.TestCase):
             "comment only": private.replace(option, "      # -c log_min_messages=log\n"),
             "different field": private.replace(option, "") + "    labels:\n      - log_min_messages=log\n",
             "different value": private.replace(option, option.replace("=log", "=warning")),
-            "overridden": private.replace(option, option + option.replace("=log", "=warning")),
         }.items():
             with self.subTest(label=label):
                 with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
@@ -217,6 +221,17 @@ class ComposeShape(unittest.TestCase):
         unpaired = private.replace(option, "      - log_min_messages=log\n")
         with self.assertRaisesRegex(AssertionError, "Expected -c name=value pairs"):
             self.assert_private_database_log_settings(unpaired)
+
+    def test_private_database_logging_uses_last_assignment(self):
+        private = self.services["db-private"]
+        required = "      - -c\n      - log_min_messages=log\n"
+        self.assertIn(required, private)
+        for name in ("log_min_messages", "LOG_MIN_MESSAGES", "log-min-messages"):
+            with self.subTest(name=name):
+                warning = f"      - -c\n      - {name}=warning\n"
+                with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+                    self.assert_private_database_log_settings(private.replace(required, required + warning))
+                self.assert_private_database_log_settings(private.replace(required, required + warning + required))
 
     def test_postgres_command_allows_yaml_comments(self):
         block = (

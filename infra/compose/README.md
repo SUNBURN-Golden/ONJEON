@@ -33,6 +33,8 @@ bash infra/compose/smoke.sh         # 시험(아래)
 | `s3-init-public`, `s3-init-private` | `amazon/aws-cli:2.38.1` | 자기 영역의 관리 키로 각각 공개 버킷 둘과 개인 버킷 하나를 생성한다(멱등) |
 | `s3-check-public`, `s3-check-private` | 같음 | 자기 영역의 앱 키로 객체와 권한을 검사한다(`--profile check`). 공개 시험에는 `smoke.sh`가 원본 표본 키를 전달한다 |
 
+Compose 설정과 갱신 시험 픽스처에는 버전 태그 뒤에 `@sha256:` 다이제스트를 붙여 가져올 이미지를 고정한다. 이미지 버전을 바꿀 때는 새 태그와 `docker buildx imagetools inspect IMAGE:TAG`의 최상위 `Digest`를 함께 기록한다. 이 값은 멀티플랫폼 인덱스를 가리켜 Docker가 호스트에 맞는 이미지를 선택할 수 있게 한다. [Audit 8 이미지 고정 검증](../../docs/blueprint/audits/2026-11-30_compose_image_digests.md)
+
 ### 공개 영역과 개인 영역은 이렇게 갈라진다
 
 | | 공개 영역 | 개인 영역 |

@@ -3,7 +3,7 @@
 지키는 것:
 - 저장소의 어느 파일에도 비밀값이 없다(compose는 값 없이 .env 참조만, .env.example의 비밀 항목은 비어 있다).
 - 공개 DB와 개인 DB는 서로 다른 서버·사용자·비밀번호·볼륨·네트워크이고, 환경 변수 이름도 겹치지 않는다.
-- 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 태그가 고정되어 있다.
+- 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 버전 태그와 SHA-256 다이제스트로 고정되어 있다.
 - up.sh가 만드는 .env는 모든 비밀값이 채워지고 서로 다르며, 다시 실행해도 바뀌지 않는다.
 - 객체 저장소 신원 파일은 공개 앱에 원본 읽기·목록과 파생 쓰기를, 개인 앱에 개인 버킷만 준다.
 - 신원 파일은 소유자만 여는 디렉터리(700) 안의 644 파일이다: 다른 호스트 사용자는 못 읽고, 컨테이너 사용자는 root가 아니어도 읽는다.
@@ -21,6 +21,12 @@ import unittest
 from pathlib import Path
 
 COMPOSE = Path(__file__).resolve().parent.parent
+LEGACY_COMPOSE = "tests/legacy-compose.yml"
+COMPOSE_FILES = ("docker-compose.yml", LEGACY_COMPOSE)
+IMAGE_KEY = r"^ +image:[ \t]*"
+TAGGED_IMAGE = r"[a-z0-9][a-z0-9._:/-]*:[0-9][0-9A-Za-z._-]*"
+SHA256_HEX = r"[0-9a-f]{64}"
+IMAGE_DIGEST_LINE = re.compile(rf"({IMAGE_KEY}{TAGGED_IMAGE}@sha256:){SHA256_HEX}(?=[ \t]*$)", re.M)
 TEXT_SUFFIXES = {".sh", ".yml", ".psql", ".md", ".example", ".gitignore"}
 SECRET_SUFFIX = re.compile(r"^[A-Z0-9_]+(_PASSWORD|_SECRET_KEY|_ACCESS_KEY)$")
 
@@ -39,6 +45,12 @@ def shipped_files():
         if p.suffix in TEXT_SUFFIXES or p.name in {".env.example", ".gitignore"}:
             out.append(p)
     return out
+
+
+def mask_compose_image_digests(name, text):
+    if name in COMPOSE_FILES:
+        return IMAGE_DIGEST_LINE.sub(r"\1<digest>", text)
+    return text
 
 
 def service_blocks(compose_text):
@@ -85,11 +97,27 @@ class NoSecrets(unittest.TestCase):
 
     def test_no_secret_looking_strings_in_shipped_files(self):
         hexish = re.compile(r"\b[0-9a-f]{32,}\b|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
-        for p in shipped_files():
-            text = p.read_text(encoding="utf-8")
+        for p in [*shipped_files(), COMPOSE / LEGACY_COMPOSE]:
+            text = mask_compose_image_digests(p.relative_to(COMPOSE).as_posix(), p.read_text(encoding="utf-8"))
             if p.name == "PR_본문.md":  # 대상 커밋 SHA(40자리)는 여기서만 허용한다. 그 외 패턴은 그대로 검사한다.
                 text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
             self.assertIsNone(hexish.search(text), f"{p.name}: secret-looking string")
+
+    def test_only_valid_compose_image_digests_are_exempt(self):
+        digest = "a" * 64
+        image = f"    image: postgres:16.15-alpine@sha256:{digest}"
+        for name in COMPOSE_FILES:
+            with self.subTest(name=name):
+                self.assertEqual(mask_compose_image_digests(name, image), image.replace(digest, "<digest>"))
+                for text in (
+                    f"    POSTGRES_PASSWORD: sha256:{digest}",
+                    f"    # image: postgres:16.15-alpine@sha256:{digest}",
+                    image + "a",
+                    image.replace("sha256", "sha512"),
+                    image.replace(":16.15-alpine", ""),
+                ):
+                    self.assertEqual(mask_compose_image_digests(name, text), text)
+        self.assertEqual(mask_compose_image_digests("scripts/example.yml", image), image)
 
     def test_no_model_identifiers_in_shipped_files(self):
         pattern = re.compile("|".join(["clau" + "de", "gp" + "t-", "gem" + "ini", "anthro" + "pic", "open" + "ai"]), re.I)
@@ -134,11 +162,14 @@ class ComposeShape(unittest.TestCase):
             self.assertTrue(p.startswith("127.0.0.1:"), p)
 
     def test_images_are_pinned(self):
-        images = re.findall(r"^\s+image:\s*(\S+)\s*$", self.text, re.M)
-        self.assertTrue(images)
-        for image in images:
-            self.assertRegex(image, r":[0-9][0-9A-Za-z._-]*$", f"{image} needs a version tag")
-            self.assertNotIn("latest", image)
+        for name in COMPOSE_FILES:
+            images = re.findall(rf"{IMAGE_KEY}(.*)$", read(name), re.M)
+            self.assertTrue(images, name)
+            for reference in images:
+                image = reference.rstrip()
+                self.assertRegex(image, rf"\A{TAGGED_IMAGE}@sha256:{SHA256_HEX}\Z",
+                                 f"{name}: {image} needs a version tag and SHA-256 digest")
+                self.assertNotIn("latest", image)
 
     def test_public_and_private_databases_share_nothing(self):
         pub, prv = self.services["db-public"], self.services["db-private"]

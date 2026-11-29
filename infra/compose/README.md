@@ -81,7 +81,7 @@ docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 
 
 ### Audit 8 분리 검증
 
-2026-11-29 Linux에서 공개·개인 버킷 3개의 읽기·쓰기와 S3·master·volume·filer 4개 포트의 양방향 격리를 확인했다. CI의 `compose-smoke` 작업도 같은 명령을 실행한다. [Docker 실행 기록](evidence/audit8-s3-zones.log)
+2026-11-29 Linux에서 공개·개인 버킷 3개의 읽기·쓰기와 S3·master·volume·filer 4개 포트의 양방향 격리를 확인했다. CI의 `compose-smoke` 작업은 ShellCheck를 확인하고 같은 명령으로 정적·실기동 시험을 모두 실행한다. [Docker 실행 기록](evidence/audit8-s3-zones.log) · [Audit 8 CI 검증](../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md).
 
 2026-11-30(KST) 실기동 갱신 시험에서 공개 S3는 기존 18334를 유지했고 개인 S3는 32774를 배정받았다. 일반 종료는 이전 볼륨을 보존했고, 명시적 purge는 시험 프로젝트의 볼륨을 모두 삭제했다. 다른 프로젝트의 대조 볼륨은 남았다. 같은 실행에서 Linux 호스트는 양쪽 저장소의 미게시 포트 세 개에 각각 연결할 수 있었다. [갱신·삭제·호스트 접속 시험 기록](evidence/audit8-s3-upgrade.log)
 

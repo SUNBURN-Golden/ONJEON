@@ -30,7 +30,7 @@ ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest 
 bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣으면 실패하는지 자체 시험
 ```
 
-`build_check.sh`는 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
+`build_check.sh`는 `cargo build --locked`로 Rust 생성물을 빌드한다. 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
 
 ## 증거 (`codegen/evidence/`)
 
@@ -90,7 +90,7 @@ const assertion = parseAssertion(document);
 
 CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD보다 앞선 조상에서 버전이 가장 높은 `contracts-*` 태그를 고른다. 이전 태그가 없는 첫 릴리스 이력에서는 비교 대상 부재를 출력하고 필드 삭제 자체 시험을 실행한다. CI의 합성 태그 시험은 이 경우에도 세 언어의 태그 탐침을 실행한다. `ONJ_REQUIRE_BASELINE=1`로 비교 대상 부재를 오류로 만들 수 있다.
 
-탐침 크레이트는 실행마다 다른 이름(`compat_probe_<해시>`)을 받는다. 탐침들이 `CARGO_TARGET_DIR`(`target/compat-probe`)을 공유하므로 같은 이름이면 동시에 도는 두 탐침(`cargo test` 안의 자체 시험과 파이썬 시험)이 서로의 실행 파일을 실행할 수 있기 때문이다. 저장소에 `Cargo.lock`이 있으면 그 잠금으로 serde를 고정해 새로 해석하지 않는다(캐시에 있으면 레지스트리 접근도 없다). 종료 코드: 0 호환, 1 비호환, 2 사용법·준비 오류. 탐침을 만들거나 빌드하지 못한 것은 2이지 비호환 판정이 아니다.
+탐침 크레이트는 공유 `CARGO_TARGET_DIR`(기본값 `target/compat-probe`)에서 동시 실행 파일이 충돌하지 않도록 실행마다 다른 이름(`compat_probe_<해시>`)을 사용한다. 태그 검사와 첫 릴리스 자체 시험은 작업 공간의 `Cargo.lock`에서 serde·serde_json과 전이 의존성의 버전·체크섬을 가져와 탐침 전용 잠금 파일을 만들고 `cargo run --locked`로 실행한다. 종료 코드는 0(호환 또는 자체 시험 통과), 1(비호환 또는 자체 시험 실패), 2(사용법·준비 오류)다. 잠금 파일이 없거나 탐침 잠금 파일을 갱신해야 할 때는 2를 반환한다.
 
 ## 한계와 열린 항목
 

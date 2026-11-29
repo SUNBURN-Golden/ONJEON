@@ -61,7 +61,7 @@ cargo fetch --manifest-path services/scenario-api/Cargo.toml --locked
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo fetch --locked)
 target/test-venv/bin/python -m unittest discover -s tools/tests -v
 target/test-venv/bin/python -m unittest discover -s tools/daemon/runner_verify/tests -v
-cargo test --all --locked --offline
+ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline
 cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo test --locked --offline)
@@ -79,3 +79,7 @@ Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하�
 재정의는 rustup의 로컬 설정이며 Git에 포함되지 않는다. 새 작업 트리에서는
 위 준비를 반복한다. 해제하려면 저장소 루트에서
 `rustup override unset --path "$PWD"`를 실행한다.
+
+코드 CI는 Docker와 ShellCheck를 사용하는 `bash infra/compose/smoke.sh`, 기관 원장 검사
+`python3 -I tools/registry_check.py`, Rust·TypeScript·Dart 계약 빌드와 태그 호환 검사도 실행한다.
+계약 검사의 설치 버전과 재현 명령은 [Audit 8 CI 검증 기록](docs/blueprint/audits/2026-11-30_ci_missing_jobs.md)에 있다.

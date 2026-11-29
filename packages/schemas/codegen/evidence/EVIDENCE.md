@@ -1,6 +1,8 @@
 # T-CT-01 · T-CT-02 증거 색인 (`packages/schemas/codegen/evidence/`)
 
-[Audit 7 재검토](../../../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 태그 호환성 CI와 합성 태그로 검증한 세 언어 생성물의 최신 증거가 있다. 아래는 T-CT-01·02와 Audit 2 당시 기록이다.
+현재 CI는 Rust 잠금 파일을 사용해 생성 계약을 빌드하고, TypeScript·Dart 검사와 세 언어 태그 호환 검사를 실행한다. 태그 검사와 첫 릴리스 자체 시험의 Rust 탐침은 작업 공간의 의존성 고정값으로 만든 탐침 전용 잠금 파일과 `cargo run --locked`를 사용한다. CI 회귀는 두 경로에서 갱신이 필요한 잠금 파일을 Cargo가 거부하는지 확인한다. `ONJ_REQUIRE_RULE_02=1`을 설정해 rule-0.2 효과 왕복 시험의 건너뜀을 실패로 처리한다. [Audit 8 CI 검증](../../../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md).
+
+아래 로그는 T-CT-01·02와 Audit 2 당시 기록이다. [Audit 7 재검토](../../../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 태그 호환성 CI와 합성 태그로 검증한 세 언어 생성물의 기록이 있다.
 
 Audit 2 어휘 1.8.0 변경의 결과는 [별도 증거 색인](../../../../tools/evidence/audit2-engine-string-literals/README.md)에 기록했다. 당시 Rust 빌드·workspace 시험·생성물 최신성을 검증했고 TypeScript·Dart는 도구 미설치로 건너뛰었다.
 
@@ -42,7 +44,7 @@ Audit 2 어휘 1.8.0 변경의 결과는 [별도 증거 색인](../../../../tool
 - 명령: `TSC='node /tmp/tsc/tsc.js' PATH=/tmp/dart-sdk/bin:$PATH ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` (로그 첫 줄은 `env ONJ_REQUIRE_TOOLCHAINS=1 bash …`이고 `TSC`·`PATH`는 셸 환경으로 주었다)
 - 종료 코드: **0**
 - 결과: `gen.py --check` ok(생성물 14개 최신, 어휘 1.6.0 기준) → Rust `cargo build -p onjeon-contracts` built → TypeScript `tsc --noEmit` built, 픽스처 전부 타입 검사 + 기대 타입 오류 2개 확인(tsc 5.9.3) → Dart `dart analyze --fatal-infos --fatal-warnings` No issues, 픽스처 16개 왕복 + 거부 2건(unknown criticality, missing required) → **`RESULT: all three languages build`**. `SKIPPED` 없음.
-- 수락 항목: "세 언어 생성물이 빌드된다". CI는 이 단계를 돌리지 않으므로(§6-2) 이 로그가 유일한 근거다.
+- 수락 항목: "세 언어 생성물이 빌드된다". T-CT-02 당시에는 이 로컬 로그로 확인했다(§6-2).
 
 ### `cargo_test.log` — 계약 crate 시험
 
@@ -109,14 +111,14 @@ Audit 2 어휘 1.8.0 변경의 결과는 [별도 증거 색인](../../../../tool
 ## 6. 건너뜀·공허·미검증 (숨기지 않는다)
 
 1. **실제 이전 태그와의 호환 비교는 하지 않았다.** `contracts-*` 태그가 없다. 태그는 릴리스 절차가 찍는다. UNVERIFIED. 그래서 T-CT-02의 전송 형태 변경(§7)도 호환 판정 없이 들어간다. 1.5.0 생성물을 쓰는 클라이언트는 없다(앱 없음, 태그 없음).
-2. **CI는 TypeScript·Dart를 빌드하지 않는다.** CI 단계 연결(`.github/workflows/`)은 이 과제의 허용 경로 밖이다(구현자 관리). 세 언어 빌드의 근거는 이 VM에서의 `build_check.log` 1회 실행뿐이다.
-3. 호환 컴파일 탐침은 Rust만이다. TypeScript·Dart는 현재 스키마의 빌드·픽스처 확인만 하고 이전 태그 생성물로의 교차 컴파일은 없다.
+2. T-CT-02 당시 세 언어 빌드는 이 VM의 `build_check.log`에 기록했고, CI 연결은 후속으로 남겼다.
+3. 당시 호환 컴파일 탐침은 Rust를 사용했다. Audit 7 CI는 이전 태그의 TypeScript·Dart 생성물에도 탐침을 실행하게 했다.
 4. 어휘 승격 대기 축(`x-onjeon-pending-axis`)은 1.6.0 뒤에도 **18개, 필드 21개** 남아 있다(README 표). 닫힌 enum이 아니라 소문자 snake_case 패턴 문자열이다. 축이 어휘에 들어오면 lint가 실패해 `$ref`로 바꾸게 한다(이번 라운드가 그 경로로 아홉 축·열한 필드를 옮겼다).
 5. 생성 클라이언트는 `pattern`·`minimum`·`minItems`를 강제하지 않는다(시험용 `validate.py`만). Dart `fromJson`은 필수-nullable 키의 부재와 null을 구분하지 않는다.
 6. 의미 검사(릴리스 빌더, DB 제약, evidence_ref 파서, OpenAPI, 오류 코드 표, 이벤트)는 T-CT-03~05·T-KN-* 몫이다. `ErrorResponse`는 형태만 있다. `error_class` 낱말과 `code` 글자의 대응표는 `checks.rs`에 있고 오류 코드 표(T-CT-04)가 이를 흡수해야 한다.
 7. 로그 신선도는 수동이다: 대상 SHA에서 `tree_hash.sh` 값을 §1과 대조한다. `test_evidence.py`는 형식·통과·누출만 본다.
 8. 실행은 한 머신에서 1회다. 재현은 트리 해시가 같은 체크아웃에서 같은 명령으로 한다.
-9. `rule_02_…` 시험은 엔진이 rule-0.2를 거부하는 체크아웃에서는 건너뜀 메시지를 찍고 통과한다(공허). 이 트리에서는 공허하지 않음을 `rule02.log`로 보였다. CI가 `ONJ_REQUIRE_RULE_02=1`로 불러 건너뜀을 실패로 만드는 단계는 연결되지 않았다(§6-2와 같은 이유).
+9. `rule_02_…` 시험은 기본 설정에서 엔진이 rule-0.2를 거부하면 건너뜀을 출력한다. 당시 `rule02.log`는 효과 왕복을 실제 실행한 기록이다. Audit 8 CI는 `ONJ_REQUIRE_RULE_02=1`로 이 건너뜀을 실패로 처리한다.
 10. 독립 리뷰의 SHA 고정과 최종 대상 SHA는 이 파일에 없다(감독자).
 11. 02가 닫지 않은 항목(주장 ID 표기 `a:`/`assertion:`, `release_hash`↔`content_sha256`, `need_result.id` 형식, `special_conditions`·`usage_counters` 항목 형식, `judged_by` 값 집합)은 자리만 두었다. `scope_relation`은 어휘 1.6.0이 닫았다.
 12. 어휘 1.6.0의 값 가운데 출처가 글자·한국어 표기뿐이어서 영문 코드가 작성자의 명명인 것: `error_class`(출처는 V A N S L U X T), `correction_reason`(출처는 한국어 표기 네 개). `doc_role.disclosure_list`·`guide_page`는 02 §1.1의 문서 역할 목록에서 왔고 기존 `disclosure_page`와 겹칠 수 있다. `doc_role.applies_to`는 재서술 금지 규칙 때문에 그대로다. 열린 항목으로 남긴다.

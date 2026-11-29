@@ -8,8 +8,7 @@ bash tools/daemon/runner_verify/run.sh --remote auto --report docs/vm_check/<날
 python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
 ```
 
-CI의 `runner-verify` 작업은 데몬 코드·테스트, 설계 묶음의 `daemon_rules.json`·`tasks.json`,
-보존된 실행기 보고서 또는 자체 워크플로가 바뀔 때 위 `unittest` 명령을 실행한다.
+CI의 `runner-verify` 작업은 모든 PR과 `main`·`claude/**` 푸시에서 위 `unittest` 명령을 실행한다.
 `StaticChecks.test_all_static_checks_pass`가 전체 소스·픽스처 정적 검사를 호출하며,
 시나리오 시험은 리눅스에서 별도 프로세스와 임시 로컬 Git 원격을 사용한다.
 [워크플로](../../../.github/workflows/runner-verify.yml).

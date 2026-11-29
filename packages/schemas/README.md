@@ -30,7 +30,7 @@ ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest 
 bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣으면 실패하는지 자체 시험
 ```
 
-`build_check.sh`는 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
+`build_check.sh`는 `cargo build --locked`로 Rust 생성물을 빌드한다. 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
 
 ## 증거 (`codegen/evidence/`)
 

@@ -15,9 +15,10 @@ failed=0; skipped=0
 echo "== generated files are up to date"
 python3 -I "$here/gen.py" --check || failed=1
 
-echo "== Rust: cargo build -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
-(cd "$repo" && cargo build -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
-(cd "$repo" && cargo build -p onjeon-api-types --quiet && cargo build -p onjeon-api-types --features skeleton --quiet) \
+echo "== Rust: cargo build --locked -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
+(cd "$repo" && cargo build --locked -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
+(cd "$repo" && cargo build --locked -p onjeon-api-types --quiet \
+  && cargo build --locked -p onjeon-api-types --features skeleton --quiet) \
   && echo "Rust API: built (default and skeleton feature)" || { echo "Rust API: FAILED"; failed=1; }
 
 echo "== TypeScript: tsc + Node fixture decoding"

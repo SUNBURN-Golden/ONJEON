@@ -60,9 +60,9 @@ check_ident() {
   [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "$1 must match [A-Za-z0-9_-]+ (got an unusable value)"
 }
 
-# 각 인스턴스에는 자기 영역의 초기화 계정과 앱 계정만 등록한다.
+# 각 인스턴스에는 자기 영역의 관리 계정과 앱 계정만 등록한다.
 write_zone_config() {
-  local zone="$1" prefix="$2" bucket tmp separator=""
+  local zone="$1" prefix="$2" action tmp separator=""
   shift 2
   tmp="$(mktemp "$GENERATED_DIR/s3-$zone.XXXXXX")"
   {
@@ -71,8 +71,8 @@ write_zone_config() {
       "$zone" "$(env_get "${prefix}_ADMIN_ACCESS_KEY")" "$(env_get "${prefix}_ADMIN_SECRET_KEY")"
     printf '    {"name":"%s-zone","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":[' \
       "$zone" "$(env_get "${prefix}_ACCESS_KEY")" "$(env_get "${prefix}_SECRET_KEY")"
-    for bucket in "$@"; do
-      printf '%s"Read:%s","Write:%s","List:%s"' "$separator" "$bucket" "$bucket" "$bucket"
+    for action in "$@"; do
+      printf '%s"%s"' "$separator" "$action"
       separator=","
     done
     printf ']}\n  ]\n}\n'
@@ -104,8 +104,8 @@ render_s3_config() {
   fi
   mkdir -p "$GENERATED_DIR"
   chmod 700 "$GENERATED_DIR"
-  write_zone_config public S3_PUBLIC "$raw" "$derived"
-  write_zone_config private S3_PRIVATE "$private"
+  write_zone_config public S3_PUBLIC "Read:$raw" "List:$raw" "Read:$derived" "Write:$derived" "List:$derived"
+  write_zone_config private S3_PRIVATE "Read:$private" "Write:$private" "List:$private"
 }
 
 compose_project() {

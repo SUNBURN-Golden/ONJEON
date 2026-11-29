@@ -53,6 +53,34 @@ def env_names(block):
     return set(re.findall(r"\$\{([A-Z0-9_]+)", block))
 
 
+def postgres_settings(service):
+    """이 Compose 파일의 인라인 JSON 배열과 블록 목록에서 PostgreSQL 설정을 읽는다."""
+    uncommented = re.sub(
+        r'(?m)("(?:[^"\\\n]|\\.)*")|(?:^|[ \t]+)#.*$',
+        lambda match: match[1] or "",
+        service,
+    )
+    command = re.search(r"(?m)^    command:[ \t]*(.*)$", uncommented)
+    assert command, "PostgreSQL service command is missing"
+
+    if command[1]:
+        args = json.loads(command[1])
+    else:
+        body = re.split(r"(?m)^    \S", uncommented[command.end():], maxsplit=1)[0]
+        args = []
+        for line in body.splitlines():
+            if line.strip():
+                assert line.startswith("      - "), f"Expected a command list item, got {line!r}"
+                args.append(line.removeprefix("      - ").strip())
+
+    assert isinstance(args, list) and args[:1] == ["postgres"], "Expected a postgres command list"
+    flags, settings = args[1::2], args[2::2]
+    assert flags == ["-c"] * len(settings) and all(
+        isinstance(setting, str) and "=" in setting for setting in settings
+    ), "Expected -c name=value pairs in the postgres command"
+    return dict(setting.split("=", 1) for setting in settings)
+
+
 def run_lib(state_dir, script, env_extra=None):
     env = dict(os.environ, ONJEON_COMPOSE_STATE_DIR=str(state_dir), **(env_extra or {}))
     return subprocess.run(["bash", "-c", f'. "{COMPOSE}/lib.sh"; set -e; {script}'],
@@ -153,17 +181,54 @@ class ComposeShape(unittest.TestCase):
         self.assertIn("networks: [public-zone]", pub)
         self.assertIn("networks: [private-zone]", prv)
 
+    def assert_private_database_log_settings(self, service):
+        settings = postgres_settings(service)
+        for name, value in {
+            "log_statement": "none",
+            "log_min_duration_statement": "-1",
+            "log_min_error_statement": "panic",
+            # 제약 위반의 DETAIL("Failing row contains (...)")에 값이 실리지 않게 한다.
+            "log_error_verbosity": "terse",
+            # 오류 본문이 값을 인용할 수 있으므로 ERROR 수준 자체를 서버 로그에서 뺀다.
+            "log_min_messages": "log",
+        }.items():
+            self.assertEqual(settings.get(name), value, f"db-private command must set {name}={value}")
+
     def test_private_database_does_not_log_statements(self):
-        prv = self.services["db-private"]
-        self.assertIn("log_statement=none", prv)
-        self.assertIn("log_min_duration_statement=-1", prv)
-        # 제약 위반의 DETAIL("Failing row contains (...)")에 값이 실리지 않게 한다.
-        self.assertIn("log_error_verbosity=terse", prv)
-        self.assertIn("log_min_error_statement=panic", prv)
-        # 오류 본문이 값을 인용할 수 있으므로 ERROR 수준 자체를 서버 로그에서 뺀다.
-        self.assertIn("log_min_messages=log", prv)
-        self.assertNotIn("log_min_messages", self.services["db-public"])
-        self.assertNotIn("log_statement", self.services["db-public"])
+        self.assert_private_database_log_settings(self.services["db-private"])
+        public_settings = postgres_settings(self.services["db-public"])
+        self.assertNotIn("log_min_messages", public_settings)
+        self.assertNotIn("log_statement", public_settings)
+
+    def test_private_database_logging_setting_must_be_in_command(self):
+        private = self.services["db-private"]
+        option = "      - -c\n      - log_min_messages=log\n"
+        self.assertIn(option, private)
+        for label, service in {
+            "comment only": private.replace(option, "      # -c log_min_messages=log\n"),
+            "different field": private.replace(option, "") + "    labels:\n      - log_min_messages=log\n",
+            "different value": private.replace(option, option.replace("=log", "=warning")),
+            "overridden": private.replace(option, option + option.replace("=log", "=warning")),
+        }.items():
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+                    self.assert_private_database_log_settings(service)
+
+        unpaired = private.replace(option, "      - log_min_messages=log\n")
+        with self.assertRaisesRegex(AssertionError, "Expected -c name=value pairs"):
+            self.assert_private_database_log_settings(unpaired)
+
+    def test_postgres_command_allows_yaml_comments(self):
+        block = (
+            "    command: # PostgreSQL arguments\n"
+            "      - postgres\n"
+            "      # - log_min_messages=warning\n"
+            "      - -c\n"
+            "      - log_min_messages=log # hide error text\n"
+        )
+        inline = '    command: ["postgres", "-c", "log_line_prefix=session # %p "] # log_statement=all\n'
+        self.assertEqual(postgres_settings(block), {"log_min_messages": "log"})
+        self.assertEqual(postgres_settings(inline), {"log_line_prefix": "session # %p "})
 
     def test_databases_use_scram_and_health_check_over_tcp(self):
         for name in ("db-public", "db-private"):

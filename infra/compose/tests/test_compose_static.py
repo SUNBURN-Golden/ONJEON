@@ -116,11 +116,20 @@ def mask_compose_image_digests(name, text):
     images, other_nodes = compose_image_fields(text)
     # Aliases share the same YAML node and source span as their anchor.
     image_nodes = {image for image in images.values() if isinstance(image, yaml.ScalarNode)}
+    image_ends = {node.end_mark.index for node in image_nodes - referenced_nodes(other_nodes)}
     spans = []
-    for value in image_nodes - referenced_nodes(other_nodes):
-        match = PINNED_IMAGE.fullmatch(value.value)
+    # The node can start at an anchor or tag before the scalar token. Both end at the same mark.
+    for token in yaml.scan(text, Loader=yaml.SafeLoader):
+        end = token.end_mark.index
+        if not isinstance(token, yaml.ScalarToken) or end not in image_ends:
+            continue
+        match = PINNED_IMAGE.fullmatch(token.value)
         if match:
-            start = text.rfind(match[0], value.start_mark.index, value.end_mark.index)
+            start = token.start_mark.index
+            if token.style in {"|", ">"}:
+                # A block scalar token includes its header, which can contain a comment.
+                start += len(text[start:end].splitlines(keepends=True)[0])
+            start = text.find(match[0], start, end)
             if start != -1:
                 spans.append((start + match.start("digest"), start + match.end("digest")))
     # Preserve the source around each digest, including comments and labels.
@@ -201,6 +210,31 @@ class NoSecrets(unittest.TestCase):
                     self.assertEqual(mask_compose_image_digests(name, text), text)
         text = base + f"    image: {reference}\n"
         self.assertEqual(mask_compose_image_digests("scripts/example.yml", text), text)
+
+    def test_comment_between_image_anchor_and_scalar_is_scanned(self):
+        digest = "c" * 64
+        prefix = "postgres:16.15-alpine@sha256:"
+        reference = prefix + digest
+        wrapped = "\\\n      ".join((prefix + digest[:24], digest[24:48], digest[48:]))
+        text = f'services:\n  db:\n    image: &pg # {reference}\n      "{wrapped}"\n'
+
+        images, _ = compose_image_fields(text)
+        self.assertEqual(images["db"].value, reference)
+        for name in COMPOSE_FILES:
+            with self.subTest(name=name):
+                masked = mask_compose_image_digests(name, text)
+                self.assertEqual(masked, text)
+                self.assertRegex(masked, SECRET_LOOKING)
+
+    def test_block_image_scalar_header_comment_is_scanned(self):
+        digest = "d" * 64
+        prefix = "postgres:16.15-alpine@sha256:"
+        header = f"services:\n  db:\n    image: |- # {prefix}{digest}\n"
+        for name in COMPOSE_FILES:
+            with self.subTest(name=name):
+                masked = mask_compose_image_digests(name, header + f"      {prefix}{digest}\n")
+                self.assertEqual(masked, header + f"      {prefix}<digest>\n")
+                self.assertRegex(masked, SECRET_LOOKING)
 
     def test_service_label_named_image_is_scanned(self):
         digest = "b" * 64

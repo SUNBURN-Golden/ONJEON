@@ -81,8 +81,15 @@ def secrets_absent(rules_path, extra_texts=()):
     # checksum fixture is not reported while a bare key next to one still is.
     pats = secret_scan.patterns(Rules(read_json(rules_path)))
     bad = []
-    texts = [(p.name, p.read_text(encoding="utf-8")) for p in sources() + test_sources() + fixtures()] + list(extra_texts)
-    for name, text in texts:
+    for p in sources() + test_sources() + fixtures():
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            bad.append(f"{p.name}: secret scan unreadable")
+            continue
+        if secret_scan.count(pats, text):
+            bad.append(f"{p.name}: secret pattern match")
+    for name, text in extra_texts:
         if secret_scan.count(pats, text):
             bad.append(f"{name}: secret pattern match")
     return bad

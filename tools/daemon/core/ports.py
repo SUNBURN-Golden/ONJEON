@@ -122,6 +122,10 @@ class Git(ABC):
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
 
+    def iter_included_files(self, worktree, excludes=()):
+        """Yield (relative path, complete text). Raise CommitFailed if the scan input is incomplete."""
+        return iter(self.included_files(worktree, excludes).items())
+
     @abstractmethod
     def push(self, branch, sha): ...
 

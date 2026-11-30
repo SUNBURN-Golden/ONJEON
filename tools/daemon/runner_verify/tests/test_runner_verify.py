@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon.core.ports import PushFailed  # noqa: E402
-from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
+from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, secret_scan_preflight, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
 from daemon.runner_verify.common import DEFAULT_RULES, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
@@ -774,6 +774,27 @@ class StaticChecks(unittest.TestCase):
             RULES, extra_texts=[("digest", 'checksum = "' + digest + '"')]), [])
         self.assertNotEqual(static_checks.secrets_absent(
             RULES, extra_texts=[("mixed", json.dumps({"sha256": digest, "value": key}))]), [])
+
+    def test_secret_scan_checks_every_corpus_format_in_sources_fixtures_and_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, fixture = Path(tmp) / "example.py", Path(tmp) / "example.json"
+            cases = secret_scan_preflight.corpus()
+            for p in (source, fixture):
+                p.write_text("\n".join(cases.values()), encoding="utf-8")
+            with mock.patch.object(static_checks, "sources", return_value=[source]), \
+                    mock.patch.object(static_checks, "fixtures", return_value=[fixture]):
+                self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=cases.items()),
+                                 [f"{name}: secret pattern match" for name in (source.name, fixture.name, *cases)])
+
+    def test_secret_scan_reports_unreadable_sources_and_continues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing, invalid = Path(tmp) / "missing.py", Path(tmp) / "invalid.py"
+            invalid.write_bytes(b"\xff")
+            key = secret_scan_preflight.corpus()["github-oauth"]
+            with mock.patch.object(static_checks, "sources", return_value=[missing, invalid]):
+                self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("report", key)]),
+                                 ["missing.py: secret scan unreadable", "invalid.py: secret scan unreadable",
+                                  "report: secret pattern match"])
 
     def test_a_merge_function_would_be_caught(self):
         import ast

@@ -36,8 +36,8 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
-GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+비밀값 검사는 JSON의 `"api_key"` 등 자격 대입, AWS AKIA·ASIA와 40자리 비hex Base64 모양의 단독 AWS 키,
+GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인키·PGP 아머 헤더를 검사한다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
 32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
@@ -48,7 +48,9 @@ GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 �
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+T-OP-09 어댑터는 보존 파일을 하나씩 끝까지 읽는다. 정지 확인에서 읽기 오류가 발생하면
+기존 정지 확인 재시도를 적용하고, 커밋 직전 재검사에서 오류가 발생하면 보존 커밋 실패로 처리한다.
+[Audit 8 회귀 증거](../evidence/audit8-daemon-secret-scan-gaps/README.md).
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 

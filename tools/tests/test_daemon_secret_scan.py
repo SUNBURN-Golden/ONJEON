@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon import scenarios as sc
-from daemon.core import Rules, secret_scan
+from daemon.core import Rules, handoff, secret_scan
 from daemon.mock_env import MockEnv
 from daemon.runner_verify import cli, secret_scan_preflight
 from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret
@@ -44,7 +44,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 29)
+        self.assertEqual(len(corpus()), 38)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -227,6 +227,104 @@ class ManifestExcludes(unittest.TestCase):
                 self.assertEqual(set(git.included_files(layout.clone)), expected)
                 staged_after = git._git(["ls-files", "-s", "-z"], cwd=layout.clone).stdout
                 self.assertEqual(staged_after, staged_before)
+
+
+class RealPreserveScan(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT))
+        self.layout = Layout(tmp).make()
+        self.layout.clone.mkdir()
+        self.env, self.path = sc.handoff_bench(str(RULES), str(TASKS))
+        self.git = RealGit(self.layout, "unused", self.env.core.rules.get("preserve_manifest.excludes"), None)
+        run = subprocess.run
+
+        def local_index_only(args, **kwargs):
+            self.assertEqual(args[0], "git")
+            self.assertIn(args[1], {"init", "add", "write-tree", "ls-files"})
+            return run(args, **kwargs)
+
+        self.enterContext(mock.patch("subprocess.run", side_effect=local_index_only))
+        self.git._git(["init", "-q"], cwd=self.layout.clone)
+        self.enterContext(mock.patch.object(
+            self.env.ports.git, "iter_included_files", side_effect=self.scan_adapter))
+
+    def scan_adapter(self, _path):
+        return self.git.iter_included_files(self.layout.clone)
+
+    def test_handoff_detects_content_after_and_across_the_old_limit(self):
+        key = corpus()["github-oauth"].encode()
+        boundary = 2_000_000
+        for name, offset in (("late.bin", boundary + 256), ("across.bin", boundary - 6)):
+            (self.layout.clone / name).write_bytes(b"\xff\x00" + b" " * (offset - 2) + key + b"\n")
+        (self.layout.clone / "empty.txt").touch()
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), (["across.bin", "late.bin"], 2))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        self.assertNotIn(key.decode(), json.dumps(self.env.journal()))
+
+    def test_unreadable_regular_file_blocks_after_quiescence_retries(self):
+        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+        self.env.clock.advance(1)
+        with mock.patch("daemon.runner_verify.adapters.open", side_effect=PermissionError("private details")):
+            sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        retries = self.env.core.rules.get("handoff_failure_policy.max_attempts.quiescence_failed")
+        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]["quiescence_failed"], retries + 1)
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        journal = json.dumps(self.env.journal())
+        self.assertIn("preserve_scan_or_tree_failed", journal)
+        self.assertNotIn("private details", journal)
+
+    def test_failed_read_on_second_quiescence_scan_retries_and_preserves_after_clean_reads(self):
+        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+        scans = self.env.ports.git.iter_included_files
+        broken_file = mock.mock_open()
+        broken_file.return_value.read.side_effect = OSError("private details")
+
+        def fail_second_read(_path):
+            if scans.call_count == 2:
+                with mock.patch("daemon.runner_verify.adapters.open", broken_file):
+                    yield from self.git.iter_included_files(self.layout.clone)
+            else:
+                yield from self.git.iter_included_files(self.layout.clone)
+
+        scans.side_effect = fail_second_read
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(scans.call_count, 5)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
+        journal = json.dumps(self.env.journal())
+        self.assertIn("preserve_scan_or_tree_failed", journal)
+        self.assertNotIn("private details", journal)
+
+    def test_readlink_failure_on_the_precommit_rescan_blocks_preservation(self):
+        target = self.layout.clone / "link"
+        target.symlink_to("absent")
+        self.assertEqual(self.git.included_files(self.layout.clone), {"link": "absent"})
+        attempts = 0
+
+        def fail_precommit_only(_path):
+            nonlocal attempts
+            attempts += 1
+            if attempts % 3 == 0:
+                with mock.patch("daemon.runner_verify.adapters.os.readlink", side_effect=OSError("private details")):
+                    yield from self.git.iter_included_files(self.layout.clone)
+            else:
+                yield from self.git.iter_included_files(self.layout.clone)
+
+        self.env.ports.git.iter_included_files.side_effect = fail_precommit_only
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        retries = self.env.core.rules.get("handoff_failure_policy.max_attempts.preserve_commit_failed")
+        self.assertEqual(attempts, 3 * (retries + 1))
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        journal = json.dumps(self.env.journal())
+        self.assertIn("preserve_scan_incomplete", journal)
+        self.assertNotIn("private details", journal)
 
 
 class RunnerPreflight(unittest.TestCase):

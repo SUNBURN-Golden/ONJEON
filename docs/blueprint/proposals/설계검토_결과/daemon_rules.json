@@ -319,11 +319,12 @@
       "patterns": [
         "cfut_[A-Za-z0-9_\\-]{20,}",
         "(?:AKIA|ASIA)[0-9A-Z]{16}",
-        "-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        "(?i)(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token|password)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
-        "(?:ghp_|ghs_)[A-Za-z0-9]{36}",
-        "github_pat_[A-Za-z0-9_]{82}",
+        "-----BEGIN (?:[A-Z ]*PRIVATE KEY|PGP (?:MESSAGE|PUBLIC KEY BLOCK|PRIVATE KEY BLOCK|SIGNATURE|SIGNED MESSAGE))-----",
+        "(?i)['\"]?(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token|password)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
+        "(?:ghp_|ghs_|gho_)[A-Za-z0-9]{36}",
+        "github_pat_[A-Za-z0-9_]{20,}",
         "(?i)\\bBearer[ \\t]+[A-Za-z0-9._~+/-]{16,}=*",
+        "(?<![A-Za-z0-9_+/])(?![A-Fa-f0-9]{40})[A-Za-z0-9+/]{40}(?![A-Za-z0-9_+/])",
         "(?i)(?:r2|s3|aws|cloudflare|cf)[_-]?(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?)['\"]?\\s*[:=]\\s*['\"]?(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_])(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "xox[baprs]-[A-Za-z0-9-]{10,}"

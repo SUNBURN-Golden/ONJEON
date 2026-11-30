@@ -414,19 +414,21 @@ class RealGit(Git):
         return self._staged(worktree, tuple(excludes or ()))[0]
 
     def included_files(self, worktree, excludes=()):
-        _oid, files = self._staged(worktree, tuple(excludes))
-        out = {}
-        for path, (mode, _blob) in files.items():
-            full = os.path.join(worktree, path)
-            try:
+        return dict(self.iter_included_files(worktree, excludes))
+
+    def iter_included_files(self, worktree, excludes=()):
+        try:
+            _oid, files = self._staged(worktree, tuple(excludes))
+            for path, (mode, _blob) in files.items():
+                full = os.path.join(worktree, path)
                 if mode == "120000":
-                    out[path] = os.readlink(full)
+                    yield path, os.readlink(full)
                 else:
                     with open(full, "rb") as f:
-                        out[path] = f.read(2_000_000).decode("utf-8", errors="replace")
-            except OSError:
-                out[path] = ""
-        return out
+                        content = f.read().decode("utf-8", errors="replace")
+                    yield path, content
+        except (OSError, CommitFailed):
+            raise CommitFailed("preserve_scan_incomplete") from None
 
     # ---- Git port
     def preserve_commit(self, worktree, branch, message, excludes=()):

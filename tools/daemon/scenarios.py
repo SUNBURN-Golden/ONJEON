@@ -533,10 +533,10 @@ def m28(rep, R, T):
     outs = [env.submit(BASIC, "result", late_result), env.submit(BASIC, "switch_signal", late_signal),
             env.submit(BASIC, "heartbeat", late_hb)]
     push_a = dict(lease_id=instr_a["lease_id"], lease_generation=instr_a["lease_generation"],
-                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", via="daemon", branch=instr_a["branch"], sha="a" * 40)
+                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", sha="a" * 40)
     pout = env.event("push_requested", BASIC, **push_a)
     pr_a = env.event("pr_update_requested", BASIC, lease_id=instr_a["lease_id"], lease_generation=1, fencing_token=1,
-                     envelope_id="U-OLD", via="daemon", pr_number=3)
+                     envelope_id="U-OLD", pr_number=3)
     js = jr(env, m)
     rep.eq("이전 임대 A의 결과·전환 신호·하트비트·푸시·PR 갱신: late_envelope_rejected(R-11)", [("late_envelope_rejected", "R-11")] * 5, noops(js))
     rep.eq("현재 과제 전이 0건, fence_violation 없음, 원격 쓰기 0건", ([], False, []),
@@ -555,15 +555,15 @@ def m28(rep, R, T):
     rep.eq("옛 임대 이름의 위반 신고는 late로만 처리(전이 없음)", ([], [("late_envelope_rejected", "R-11")]), (tr(jr(env, m)), noops(jr(env, m))))
     m = mark(env)
     good = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                     envelope_id="P-CUR", via="daemon", branch=b_instr["branch"], sha="b" * 40)
+                     envelope_id="P-CUR", sha="b" * 40)
     rep.eq("현재 임대 B의 데몬 경유 푸시는 실행된다(execute_write 1건)", (True, [("push", BASIC, 2, "P-CUR")], ["execute_write"]),
            (good["written"], env.ports.remote.writes, se(jr(env, m), "execute_write")))
-    m = mark(env)
-    direct = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                       envelope_id="P-DIRECT", via="builder", branch=b_instr["branch"], sha="c" * 40)
-    rep.eq("현재 임대의 데몬 우회 푸시만 fence_violation → returned(R-11), 쓰기 거부",
-           ([("building", "returned", "fence_violation")], False, 1, ["R-11"]),
-           (tr(jr(env, m)), direct["written"], len(env.ports.remote.writes), rets(jr(env, m))))
+    legacy = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
+                       envelope_id="P-LEGACY", via="builder", branch=instr_a["branch"], sha="c" * 40)
+    request = legacy["writes"][0]["request"] if legacy["written"] else {}
+    rep.eq("이전 형식의 푸시도 현재 임대 B의 브랜치와 코어 경유 값으로 발송",
+           (True, b_instr["branch"], "daemon", 2),
+           (legacy["written"], request.get("branch"), request.get("via"), len(env.ports.remote.writes)))
 
     # a violation report that names the current lease
     env = MockEnv(R, T)
@@ -571,7 +571,7 @@ def m28(rep, R, T):
     b_instr = env.instr(BASIC)
     m = mark(env)
     env.submit(BASIC, "fence_violation", {"envelope_id": "V-CUR", "task_id": BASIC, "lease_id": b_instr["lease_id"],
-               "lease_generation": 1, "fencing_token": 1, "kind": "write_after_revoke", "observed_at": env.clock.now()})
+               "lease_generation": 1, "fencing_token": 1, "kind": "direct_push", "observed_at": env.clock.now()})
     rep.eq("현재 임대 이름의 위반 신고는 fence_violation → returned(R-11), 임대 revoked",
            ([("building", "returned", "fence_violation")], ["R-11"], "revoked"),
            (tr(jr(env, m)), rets(jr(env, m)), env.lease(BASIC)["status"]))

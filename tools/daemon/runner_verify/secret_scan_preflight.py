@@ -126,6 +126,8 @@ def non_secret():
         "aws-shape-39": "zZ8G" * 9 + "zZ8",
         "aws-shape-41": "zZ8G" * 10 + "z",
         "aws-shape-in-identifier": "prefix_" + "zZ8G" * 10,
+        "relative-path": "path: ../../packages/schemas/codegen/generated/dart",
+        "openapi-reference": '"$ref": "#/components/schemas/ProfileCreateRequest"',
         "github-prefix-only": "github_pat_",
         "github-short-placeholder": "github_pat_" + "example",
         "hex-63": "a" * 63,
@@ -142,6 +144,11 @@ def non_secret():
 
 
 def missing_cases(rules_path):
+    return check(rules_path)[1]
+
+
+def check(rules_path):
+    """Return the compiled patterns and the labels of any failed preflight cases."""
     with open(rules_path, encoding="utf-8") as source:
         rules = Rules(json.load(source))
     raw_patterns = rules.get("preserve_manifest.secret_patterns.patterns")
@@ -155,4 +162,4 @@ def missing_cases(rules_path):
     failed += [f"missing-format:{label}" for label in CASES if label not in present]
     failed += [f"missing-format:{label}" for label, value in present.items() if not secret_scan.count(pats, value)]
     failed += [f"non-secret:{label}" for label, value in non_secret().items() if secret_scan.count(pats, value)]
-    return failed
+    return pats, failed

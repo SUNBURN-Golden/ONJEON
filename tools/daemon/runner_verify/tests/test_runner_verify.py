@@ -5,6 +5,8 @@
 Fast tests cover adapters, remote refusal, static checks and report logic. The scenario suite runs every R against
 real processes and a local Git remote and allows PASS, PARTIAL or UNCONFIRMED with no failed check. It checks which
 parts can be UNCONFIRMED on the host."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon.core.ports import PushFailed  # noqa: E402
-from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, secret_scan_preflight, static_checks  # noqa: E402
+from daemon.runner_verify import cli, cli_probe, hook_pre_receive, registry, remote, reporting, scn_handoff, secret_scan_preflight, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
 from daemon.runner_verify.common import DEFAULT_RULES, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
@@ -796,6 +798,20 @@ class StaticChecks(unittest.TestCase):
                                  ["missing.py: secret scan unreadable", "invalid.py: secret scan unreadable",
                                   "report: secret pattern match"])
 
+    def test_all_static_reports_unreadable_inputs_and_scans_remaining_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing, invalid, fixture, missing_fixture = (Path(tmp) / name for name in (
+                "missing.py", "invalid.py", "fixture.json", "missing.json"))
+            invalid.write_bytes(b"\xff")
+            fixture.write_text(json.dumps({"origin": "fixture", "fixture_only": True,
+                                           "value": secret_scan_preflight.corpus()["github-oauth"]}), encoding="utf-8")
+            with mock.patch.object(static_checks, "sources", return_value=static_checks.sources() + [missing]), \
+                    mock.patch.object(static_checks, "test_sources", return_value=[invalid]), \
+                    mock.patch.object(static_checks, "fixtures", return_value=[fixture, missing_fixture]):
+                violations = [item for _, items in static_checks.all_static(RULES) for item in items]
+            self.assertEqual(violations, ["missing.py: secret scan unreadable", "invalid.py: secret scan unreadable",
+                                          "missing.json: secret scan unreadable", "fixture.json: secret pattern match"])
+
     def test_a_merge_function_would_be_caught(self):
         import ast
         tree = ast.parse("def merge_it():\n    pass\n")
@@ -810,6 +826,68 @@ class StaticChecks(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def run_without_remote(self, report, actual="public result"):
+        def scenario(rep, _cx):
+            rep.eq("test result", "public result", actual)
+
+        entry = ("R1", None, "reporting test", scenario, [], [])
+        with mock.patch.object(reporting, "select", return_value=[entry]), \
+                mock.patch.object(scn_handoff, "userns_available", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return cli.main(["--report", str(report), "--no-cli", "--quiet"])
+
+    def test_runner_writes_all_outputs_when_reporting_checks_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "runner_verify.json"
+            self.assertEqual(self.run_without_remote(report), 0)
+            self.assertEqual({p.name for p in report.parent.iterdir()}, {
+                "RESULTS.md", "exit_code_table.md", "runner_verify.json", "runner_verify.log", "static_checks.log", "summary.json"})
+            checks = json.loads(report.read_text(encoding="utf-8"))["static_checks"]
+            self.assertTrue(all(not check["violations"] for check in checks))
+
+    def test_runner_withholds_output_with_a_secret_and_records_safe_diagnostics(self):
+        key = secret_scan_preflight.corpus()["github-oauth"]
+        for target in ("scenario", "summary", "static diagnostics"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp) / "runner_verify.json"
+                if target == "summary":
+                    patch = mock.patch.object(reporting, "render_summary_json", return_value=[{"value": key}])
+                elif target == "static diagnostics":
+                    patch = mock.patch.object(static_checks, "all_static", return_value=[("test", [key])])
+                else:
+                    patch = contextlib.nullcontext()
+                with patch, mock.patch.object(Path, "write_text", autospec=True, side_effect=Path.write_text) as writes:
+                    self.assertEqual(self.run_without_remote(report, key if target == "scenario" else "public result"), 1)
+                self.assertFalse(report.exists())
+                self.assertTrue(all(key not in write.args[1] for write in writes.call_args_list))
+                outputs = {write.args[0].name: write.args[1] for write in writes.call_args_list}
+                self.assertTrue(set(outputs) <= {"static_checks.log"})
+                if target != "static diagnostics":
+                    self.assertIn("secret pattern match", outputs["static_checks.log"])
+                    self.assertIn("summary.json" if target == "summary" else "runner_verify.log", outputs["static_checks.log"])
+
+    def test_runner_scans_the_final_json_after_adding_static_violations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "runner_verify.json"
+            pats, missing = secret_scan_preflight.check(RULES)
+            # This test pattern matches a value only when serialized into the final JSON.
+            pats.append(re.compile(r'"violations": \[\s+"SyntheticDiagnostic"'))
+            with mock.patch.object(secret_scan_preflight, "check", return_value=(pats, missing)), \
+                    mock.patch.object(static_checks, "all_static", return_value=[("test", ["SyntheticDiagnostic"])]), \
+                    mock.patch.object(Path, "write_text") as writes:
+                self.assertEqual(self.run_without_remote(report), 1)
+            writes.assert_not_called()
+
+    def test_runner_writes_a_report_for_unreadable_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report, missing = Path(tmp) / "runner_verify.json", Path(tmp) / "missing.py"
+            with mock.patch.object(static_checks, "sources", return_value=static_checks.sources() + [missing]):
+                self.assertEqual(self.run_without_remote(report), 1)
+            violations = [item for check in json.loads(report.read_text(encoding="utf-8"))["static_checks"]
+                          for item in check["violations"]]
+            self.assertEqual(violations, ["missing.py: secret scan unreadable"])
+            self.assertIn(violations[0], (report.parent / "static_checks.log").read_text(encoding="utf-8"))
+
     def test_a_remote_url_is_refused_with_exit_code_2(self):
         with tempfile.TemporaryDirectory() as d:
             res = subprocess.run(["bash", str(RUN_SH), "--remote", "https://example.invalid/x.git", "--report", f"{d}/r.json"],

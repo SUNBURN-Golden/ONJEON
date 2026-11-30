@@ -18,10 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from daemon.core.ports import SpecGap  # noqa: E402
 from daemon.runner_verify import reporting, secret_scan_preflight, static_checks  # noqa: E402
-from daemon.runner_verify.common import DEFAULT_RULES, DEFAULT_TASKS, ROOT  # noqa: E402
+from daemon.runner_verify.common import DEFAULT_RULES, DEFAULT_TASKS  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
 from daemon.runner_verify.remote import RemoteRefused, check_accepts  # noqa: E402
-from daemon.runner_verify.report import FAIL  # noqa: E402
 
 
 def main(argv=None):
@@ -40,7 +39,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     try:
-        missing = secret_scan_preflight.missing_cases(args.rules)
+        pats, missing = secret_scan_preflight.check(args.rules)
     except (OSError, ValueError, TypeError, KeyError, re.error, SpecGap):
         print("secret scan preflight failed: unreadable or invalid rules", file=sys.stderr)
         return 1
@@ -72,15 +71,17 @@ def main(argv=None):
     from daemon.runner_verify.scn_handoff import userns_available
     report["environment"]["unshare_mount_namespace"] = userns_available()
 
-    log = reporting.render_log(report)
-    table = reporting.render_exit_table(report)
-    summary = json.dumps(reporting.render_summary_json(report), ensure_ascii=False, indent=1)
-    overview = reporting.render_overview(report)
-    text = json.dumps(report, ensure_ascii=False, indent=1, default=str)
-    leaks = static_checks.no_leak_in_outputs(text + log + table + summary + overview)
-    model_ids = static_checks.no_model_identifiers(extra_texts=[("report", text), ("log", log), ("table", table), ("overview", overview)])
-    secrets = static_checks.secrets_absent(args.rules, extra_texts=[("report", text), ("log", log), ("table", table), ("overview", overview)])
-    static = static_checks.all_static(args.rules) + [
+    outputs = [
+        ("runner_verify.log", reporting.render_log(report)),
+        ("exit_code_table.md", reporting.render_exit_table(report)),
+        ("summary.json", json.dumps(reporting.render_summary_json(report), ensure_ascii=False, indent=1) + "\n"),
+        ("RESULTS.md", reporting.render_overview(report)),
+    ]
+    texts = outputs + [("report", json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n")]
+    leaks = [f"{name}: {bad}" for name, text in texts for bad in static_checks.no_leak_in_outputs(text)]
+    model_ids = static_checks.model_violations(texts)
+    secrets = static_checks.secret_violations(pats, texts)
+    static = static_checks.all_static(args.rules, pats=pats) + [
         ("산출물에 원문·세션 ID·사용자 경로 누출 없음", leaks), ("산출물에 모델 식별자 모양·비밀값 없음", model_ids + secrets),
         ("runner_profile에는 확인된 종료 코드만", static_checks.runner_profile_confirmed_only(report["runner_profile"])),
         ("제품 저장소의 ref·HEAD·원격이 실행 전후 같다", [] if report["product_branch_check"]["refs_unchanged"]
@@ -88,13 +89,22 @@ def main(argv=None):
         ("시험 원격에 적용된 ref는 task/T-MOCK-* 브랜치뿐", report["product_branch_check"]["refs_applied_outside_task_branches"]),
         ("병합 호출 0건", [] if report["product_branch_check"]["merge_calls"] == 0 else ["merge"])]
     static_lines = ["# static and log checks of runner_verify"] + [f"[{'FAIL' if bad else 'PASS'}] {name}" + ("".join(f"\n      {b}" for b in bad)) for name, bad in static]
-    (out_dir / "runner_verify.log").write_text(log, encoding="utf-8")
-    (out_dir / "exit_code_table.md").write_text(table, encoding="utf-8")
-    (out_dir / "summary.json").write_text(summary + "\n", encoding="utf-8")
-    (out_dir / "RESULTS.md").write_text(overview, encoding="utf-8")
-    (out_dir / "static_checks.log").write_text("\n".join(static_lines) + "\n", encoding="utf-8")
     report["static_checks"] = [{"name": n, "violations": b} for n, b in static]
-    Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n", encoding="utf-8")
+    static_log = "\n".join(static_lines) + "\n"
+    final_report = json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n"
+    # Scan the diagnostics too, including their copy embedded in the final JSON.
+    if (static_checks.secret_violations(pats, [("static_checks.log", static_log)])
+            or (not secrets and static_checks.secret_violations(pats, [("report", final_report)]))):
+        print("report withheld: secret pattern match in diagnostics", file=sys.stderr)
+        return 1
+    (out_dir / "static_checks.log").write_text(static_log, encoding="utf-8")
+    if secrets:
+        print("report withheld: secret pattern match (static_checks.log)", file=sys.stderr)
+        return 1
+
+    for name, text in outputs:
+        (out_dir / name).write_text(text, encoding="utf-8")
+    Path(args.report).write_text(final_report, encoding="utf-8")
 
     s = report["summary"]
     print(f"시나리오 {s['scenarios']}개 {s['status_counts']}, 검사 {s['checks']}건 중 실패 {s['checks_failed']}, 미확인 {s['checks_unconfirmed']}, GAP {s['gaps']}")

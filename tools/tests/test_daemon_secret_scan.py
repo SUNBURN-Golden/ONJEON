@@ -123,6 +123,22 @@ class SecretCorpus(unittest.TestCase):
         self.assertGreaterEqual(env.ports.git.commit_count, 1)
         self.assertEqual(env.ports.git.push_count, 1)
 
+    def test_product_paths_and_openapi_references_do_not_stop_handoff(self):
+        for rel in ("apps/mobile/pubspec.yaml", "packages/schemas/openapi/personal.v1.yaml"):
+            with self.subTest(file=rel):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                env.ports.worktree.write(path, rel, (ROOT / rel).read_text(encoding="utf-8"))
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.state(sc.HANDOFF), "leased")
+                self.assertGreaterEqual(env.ports.git.commit_count, 1)
+                self.assertEqual(env.ports.git.push_count, 1)
+
+    def test_bare_aws_keys_still_match_in_plain_text_and_json(self):
+        for key in ("/zZ8G" * 8, "zZ8+/" * 8, "zZ8G" * 10):
+            for text in (key, json.dumps({"$ref": "#/components/schemas/ProfileCreateRequest", "value": key})):
+                self.assertEqual(secret_scan.count(self.pats, text), 1)
+
     def test_mixed_digest_and_bare_key_stops_handoff_before_commit_or_push(self):
         # A digest on the line must not exempt a bare R2 key: the preservation scan has to return
         # R-10 before any commit or push, and the value must not reach the journal.

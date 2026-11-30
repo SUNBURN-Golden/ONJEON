@@ -31,73 +31,77 @@ def fixtures():
     return sorted((PKG_DIR / "fixtures").glob("*.json"))
 
 
-def no_merge_api():
+def _read_inputs(paths):
+    texts, unreadable = [], []
+    for path in paths:
+        try:
+            texts.append((path.name, path.read_text(encoding="utf-8")))
+        except (OSError, UnicodeError):
+            unreadable.append(path.name)
+    return texts, unreadable
+
+
+def no_merge_api(texts):
     """No function named merge, no merge API string, no `gh` or hosting API call: this tool never merges and never
     talks to a hosting service."""
     bad = []
-    for p in sources():
-        tree = ast.parse(p.read_text(encoding="utf-8"))
+    for name, text in texts:
+        tree = ast.parse(text)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and "merge" in node.name.lower():
-                bad.append(f"{p.name}:{node.lineno}: def {node.name}")
+                bad.append(f"{name}:{node.lineno}: def {node.name}")
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if MERGE_STR.search(node.value):
-                    bad.append(f"{p.name}:{node.lineno}: {node.value[:50]!r}")
+                    bad.append(f"{name}:{node.lineno}: {node.value[:50]!r}")
                 if node.value in ("gh", "hub") or re.search(r"api\.github|github\.com|https://", node.value):
-                    bad.append(f"{p.name}:{node.lineno}: hosting service {node.value[:40]!r}")
+                    bad.append(f"{name}:{node.lineno}: hosting service {node.value[:40]!r}")
     return bad
 
 
-def product_repo_only_read():
+def product_repo_only_read(texts):
     """The product repository's location (ROOT) is used only to refuse it as a remote, to read its state before and
     after the run, and to find files. No source passes it to git as a place to run push, commit, merge or checkout."""
     bad = []
     allowed = {"remote.py", "cli.py", "common.py", "reporting.py", "context.py", "__init__.py"}
-    for p in sources():
-        src = p.read_text(encoding="utf-8")
-        if p.name in allowed or p.parent.name == "tests":
-            continue
-        if re.search(r"\bROOT\b", src):
-            bad.append(f"{p.name}: uses ROOT")
+    for name, text in texts:
+        if name not in allowed and re.search(r"\bROOT\b", text):
+            bad.append(f"{name}: uses ROOT")
     return bad
 
 
-def push_targets():
+def push_targets(texts):
     """Every `git push` in the sources goes to a variable (the test remote of the state directory), never to a
     literal URL, `origin` of the product repository, or a path inside it."""
     bad = []
-    for p in sources():
-        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+    for name, text in texts:
+        for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.List) and node.elts and isinstance(node.elts[0], ast.Constant) and node.elts[0].value == "push":
                 for e in node.elts[1:]:
                     if isinstance(e, ast.Constant) and isinstance(e.value, str) and not e.value.startswith("-") and not e.value.startswith("refs/") \
                             and not re.match(r"^HEAD:refs/heads/task/T-MOCK-", e.value):
-                        bad.append(f"{p.name}:{node.lineno}: push target literal {e.value!r}")
+                        bad.append(f"{name}:{node.lineno}: push target literal {e.value!r}")
     return bad
 
 
 def secrets_absent(rules_path, extra_texts=()):
+    texts, unreadable = _read_inputs(sources() + test_sources() + fixtures())
+    pats = secret_scan.patterns(Rules(read_json(rules_path)))
+    return [f"{name}: secret scan unreadable" for name in unreadable] + secret_violations(pats, texts + list(extra_texts))
+
+
+def secret_violations(pats, texts):
     # Same matcher as the daemon: a hex value assigned to a digest label is not a credential, so a
     # checksum fixture is not reported while a bare key next to one still is.
-    pats = secret_scan.patterns(Rules(read_json(rules_path)))
-    bad = []
-    for p in sources() + test_sources() + fixtures():
-        try:
-            text = p.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            bad.append(f"{p.name}: secret scan unreadable")
-            continue
-        if secret_scan.count(pats, text):
-            bad.append(f"{p.name}: secret pattern match")
-    for name, text in extra_texts:
-        if secret_scan.count(pats, text):
-            bad.append(f"{name}: secret pattern match")
-    return bad
+    return [f"{name}: secret pattern match" for name, text in texts if secret_scan.count(pats, text)]
 
 
 def no_model_identifiers(extra_texts=()):
+    texts, unreadable = _read_inputs(sources() + test_sources() + fixtures())
+    return [f"{name}: model identifier scan unreadable" for name in unreadable] + model_violations(texts + list(extra_texts))
+
+
+def model_violations(texts):
     bad = []
-    texts = [(p.name, p.read_text(encoding="utf-8")) for p in sources() + test_sources() + fixtures()] + list(extra_texts)
     for name, text in texts:
         m = MODEL_ID.search(text)
         if m:
@@ -106,22 +110,22 @@ def no_model_identifiers(extra_texts=()):
     return bad
 
 
-def fixtures_marked():
+def fixtures_marked(texts):
     bad = []
-    for p in fixtures():
-        d = json.loads(p.read_text(encoding="utf-8"))
+    for name, text in texts:
+        d = json.loads(text)
         if d.get("origin") != "fixture" or d.get("fixture_only") is not True:
-            bad.append(f"{p.name}: not marked origin=fixture, fixture_only=true")
+            bad.append(f"{name}: not marked origin=fixture, fixture_only=true")
     return bad
 
 
-def single_tree_identity():
+def single_tree_identity(texts):
     """The tree identity (git write-tree) is computed in one function of the Git adapter."""
     bad = []
-    for p in sources():
-        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+    for name, text in texts:
+        for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Constant) and node.value == "write-tree":
-                bad.append(p.name)
+                bad.append(name)
     if bad != ["adapters.py"]:
         return [f"write-tree appears in {bad}, expected only adapters.py (RealGit._staged)"]
     return []
@@ -156,13 +160,21 @@ def product_repo_state():
             "remotes": git("remote", "-v").strip()}
 
 
-def all_static(rules_path):
+def all_static(rules_path, *, pats=None):
+    source_texts, unreadable_sources = _read_inputs(sources())
+    test_texts, unreadable_tests = _read_inputs(test_sources())
+    fixture_texts, unreadable_fixtures = _read_inputs(fixtures())
+    texts = source_texts + test_texts + fixture_texts
+    unreadable = unreadable_sources + unreadable_tests + unreadable_fixtures
+    if pats is None:
+        pats = secret_scan.patterns(Rules(read_json(rules_path)))
     return [
-        ("병합 API·호스팅 서비스 호출 없음", no_merge_api()),
-        ("제품 저장소 경로(ROOT)는 거부·읽기에만 쓴다", product_repo_only_read()),
-        ("git push 대상이 리터럴 주소·제품 원격이 아니다", push_targets()),
-        ("비밀값 패턴 없음(소스·fixture)", secrets_absent(rules_path)),
-        ("모델 식별자 모양 없음(소스·fixture)", no_model_identifiers()),
-        ("fixture는 origin=fixture, fixture_only=true", fixtures_marked()),
-        ("트리 해시(write-tree)는 Git 어댑터 한 곳", single_tree_identity()),
+        ("병합 API·호스팅 서비스 호출 없음", no_merge_api(source_texts)),
+        ("제품 저장소 경로(ROOT)는 거부·읽기에만 쓴다", product_repo_only_read(source_texts)),
+        ("git push 대상이 리터럴 주소·제품 원격이 아니다", push_targets(source_texts)),
+        ("비밀값 패턴 없음(소스·fixture)", [f"{name}: secret scan unreadable" for name in unreadable]
+         + secret_violations(pats, texts)),
+        ("모델 식별자 모양 없음(소스·fixture)", model_violations(texts)),
+        ("fixture는 origin=fixture, fixture_only=true", fixtures_marked(fixture_texts)),
+        ("트리 해시(write-tree)는 Git 어댑터 한 곳", single_tree_identity(source_texts)),
     ]

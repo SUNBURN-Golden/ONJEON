@@ -116,14 +116,18 @@ class Git(ABC):
     of the tree on top of the manifest's own excludes."""
 
     @abstractmethod
-    def preserve_commit(self, worktree, branch, message, excludes=()): ...
+    def preserve_commit(self, worktree, branch, message, excludes=(), *, expected_tree_oid=None):
+        """Raise CommitFailed before committing if the tree differs from the scanned tree OID."""
 
     @abstractmethod
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
 
-    def iter_included_files(self, worktree, excludes=()):
-        """Yield (relative path, complete text). Raise CommitFailed if the scan input is incomplete."""
+    def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
+        """Yield (relative path, complete text) from the specified tree or the current manifest.
+
+        Raise CommitFailed if the scan input is incomplete. The in-memory adapter reads the live model.
+        """
         return iter(self.included_files(worktree, excludes).items())
 
     @abstractmethod

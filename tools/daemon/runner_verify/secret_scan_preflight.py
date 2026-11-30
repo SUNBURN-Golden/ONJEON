@@ -128,6 +128,8 @@ def non_secret():
         "aws-shape-in-identifier": "prefix_" + "zZ8G" * 10,
         "relative-path": "path: ../../packages/schemas/codegen/generated/dart",
         "openapi-reference": '"$ref": "#/components/schemas/ProfileCreateRequest"',
+        "codegen-output-path": "  packages/schemas/codegen/generated/dart/       Dart",
+        "schema-property-path": "  properties/required/additionalProperties (false for structs)",
         "github-prefix-only": "github_pat_",
         "github-short-placeholder": "github_pat_" + "example",
         "hex-63": "a" * 63,

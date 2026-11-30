@@ -314,11 +314,13 @@ class MockGit(Git):
         return tree_sha(root) or hashlib.sha1(b"tree 0\0").hexdigest()
 
     # --- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
+    def preserve_commit(self, worktree, branch, message, excludes=(), *, expected_tree_oid=None):
         self._maybe_fail("commit")
         for hook in self.before_commit:
             hook()
         tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+        if expected_tree_oid is not None and tree_oid != expected_tree_oid:
+            raise CommitFailed("tree_oid_mismatch")
         self.commit_count += 1
         self.trace.append(("commit", self.trace_len()))
         sha = hashlib.sha1(f"commit {self.commit_count} {tree_oid} {message}".encode()).hexdigest()

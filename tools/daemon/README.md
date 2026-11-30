@@ -48,8 +48,9 @@ GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인�
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-T-OP-09 어댑터는 보존 파일을 하나씩 끝까지 읽는다. 정지 확인에서 읽기 오류가 발생하면
-기존 정지 확인 재시도를 적용하고, 커밋 직전 재검사에서 오류가 발생하면 보존 커밋 실패로 처리한다.
+T-OP-09 어댑터는 임시 인덱스로 만든 트리에서 파일의 Git blob을 하나씩 끝까지 읽는다.
+정지 확인에서 검사한 트리를 커밋 전에 다시 검사하고, 새로 준비한 트리 OID가 같을 때만 커밋을 만든다.
+읽기·디코딩 오류나 Git 시간 초과는 발생 단계에 따라 정지 확인 또는 보존 커밋 재시도를 적용한다.
 [Audit 8 회귀 증거](../evidence/audit8-daemon-secret-scan-gaps/README.md).
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).

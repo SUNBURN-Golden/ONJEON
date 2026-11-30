@@ -82,3 +82,20 @@
 | `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` | rule-0.2 효과 왕복을 포함한 Rust 시험·문서 시험 566개 통과, 기존 재생성 시험 1개 ignored. 별도 순서·시나리오 API·온톨로지 실행기 시험 각각 2개, 4개, 4개 통과. |
 | 계약 빌드 및 호환 검사 | Rust·TypeScript·Dart 빌드, 이전 태그 부재 시 필드 삭제 자체 시험, 합성 태그와 잠금 회귀를 포함한 코드 생성 Python 시험 145개 통과. |
 | 추가 검사 | Rust 형식·Clippy, 워크플로 권한과 액션 고정, 추적 파일, 기관 원장, 어휘, 출처 검증 자료와 변이 40개, BLUEPRINT 수치, 제품 목적, 설계 명세 및 데몬 필수 dry run 통과. |
+
+## 재검토 5차
+
+README대로 `target/compose-venv`에 PyYAML을 설치한 뒤 일반 셸에서 갱신 명령을 실행했다. 수정 전에는 시스템 Python이 정적 시험을 실행해 `ModuleNotFoundError: No module named 'yaml'`로 종료했다. `smoke.sh`는 이제 자기 위치를 기준으로 작업 트리의 가상 환경을 먼저 선택하고, 그 Python을 실행할 수 없으면 `PATH`의 `python3`을 사용한다. [설정 절차](../../../infra/compose/README.md#시험) · [스모크 스크립트](../../../infra/compose/smoke.sh)
+
+새 회귀 시험은 공백이 있는 작업 트리 경로를 만들고 다른 디렉터리에서 스크립트를 실행한다. 가상 환경이 없을 때 `PATH`의 Python을, 두 실행 파일이 모두 있을 때 작업 트리의 Python을 선택해야 통과한다. 수정 전에는 두 번째 경우가 실패했다. 실제 Compose 설정에서 명령 인수만 지우고 주석을 남긴 변이도 다시 거부했고 원본 설정은 통과했다. [회귀 시험](../../../infra/compose/tests/test_compose_static.py)
+
+README의 가상 환경을 설치한 뒤 `PATH`에 추가하지 않고 두 명령을 실행했다. 실기동 시험에는 격리된 Linux Docker 26.1.5와 Compose 2.26.1을 사용했다.
+
+| 재실행 | 결과 |
+|---|---|
+| T-OP-01의 `bash infra/compose/smoke.sh` | ShellCheck 포함 정적 시험 47개 통과. 실기동과 시험 자원 정리 확인. `LIVE: PASSED`, 종료 코드 0. |
+| `ONJEON_SMOKE_LEGACY_PORT=18334 bash infra/compose/smoke.sh` | 정적 시험 47개 통과. 갱신 뒤 공개 객체 저장소 포트 18334 유지 및 시험 자원 정리 확인. `LIVE: PASSED`, 종료 코드 0. |
+| 가상 환경이 없는 복사본에서 `PATH`에 CI용 가상 환경을 지정한 스모크 실행 및 `rules-engine`의 Compose 시험 단계 | 각각 정적 시험 47개 통과. |
+| 도구 및 실행기 Python 시험 | 도구 시험 1,835개 중 1,829개 통과, 기존 선택 시험 6개 건너뜀. 실행기 시험 81개 통과. |
+| `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` 및 별도 Cargo 시험 | 작업 공간 Rust 시험·문서 시험 566개 통과, 기존 재생성 시험 1개 무시. 별도 순서·시나리오 API·온톨로지 실행기 시험 각각 2개, 4개, 4개 통과. |
+| 추가 검사 | 코드 생성 Python 시험 145개, 세 언어의 계약 빌드와 태그 호환 자체 시험, Rust 형식·Clippy, 워크플로 및 설계 명세 검사 통과. |

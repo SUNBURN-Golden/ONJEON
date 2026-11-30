@@ -521,6 +521,31 @@ class Scripts(unittest.TestCase):
         # 이미지가 실행 비트 없는 .sh를 source할 수 있다. exec이면 이미지의 초기화 흐름이 끊긴다.
         self.assertNotRegex(read("initdb/10-zone.sh"), r"(?m)^\s*exec\b")
 
+    def test_smoke_prefers_the_worktree_virtualenv_when_present(self):
+        with tempfile.TemporaryDirectory(prefix="onjeon-compose-test-") as tmp:
+            worktree = Path(tmp) / "worktree with spaces"
+            compose = worktree / "infra" / "compose"
+            compose.mkdir(parents=True)
+            smoke = compose / "smoke.sh"
+            shutil.copyfile(COMPOSE / "smoke.sh", smoke)
+
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            os.symlink(shutil.which("dirname"), bin_dir / "dirname")
+            env = {"PATH": str(bin_dir), "ONJEON_SMOKE_STATIC_ONLY": "1"}
+            venv_python = worktree / "target" / "compose-venv" / "bin" / "python"
+            for interpreter, marker in ((bin_dir / "python3", "PATH"), (venv_python, "worktree")):
+                with self.subTest(interpreter=marker):
+                    interpreter.parent.mkdir(parents=True, exist_ok=True)
+                    interpreter.write_text(f"#!/bin/sh\nprintf '%s\\n' '{marker}'\n", encoding="utf-8")
+                    interpreter.chmod(0o755)
+                    result = subprocess.run(
+                        ["/bin/bash", str(smoke)], cwd=tmp, env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines()[1], marker)
+                    self.assertIn("LIVE: SKIPPED", result.stdout)
+
     def test_smoke_without_docker_fails_unless_static_only_is_requested(self):
         # 실제 기동 시험을 못 돌린 실행이 종료 코드 0(성공)으로 끝나면 안 된다.
         bin_dir = Path(tempfile.mkdtemp(prefix="onjeon-nodocker-"))

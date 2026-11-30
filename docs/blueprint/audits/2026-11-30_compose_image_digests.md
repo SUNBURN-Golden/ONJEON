@@ -25,3 +25,13 @@
 | `python3 -I -m unittest discover -s infra/compose/tests -v` | PyYAML 6.0.3 환경에서 ShellCheck 0.10.0을 포함한 정적 시험 47개 통과. |
 | `ONJEON_SMOKE_SKIP_STATIC=0 ONJEON_SMOKE_STATIC_ONLY=0 bash infra/compose/smoke.sh` | 격리된 Docker Engine 26.1.5와 Compose 2.26.1로 세 고정 이미지를 가져왔다. 갱신, 권한, 양방향 격리, 시험 자원 정리까지 통과했다. `LIVE: PASSED`, 종료 코드 0. |
 | 저장소 회귀 시험 | Python 도구 시험 1,829개 통과·기존 6개 건너뜀. 실행기 시험 81개, Rust 작업 공간 및 문서 시험 566개, 별도 Rust 시험 10개 통과. 기존 Rust 픽스처 재생성 시험 1개 건너뜀. CI 구성 시험 7개와 원장 시험 96개도 통과했다. |
+
+## 2차 리뷰 반영 검증
+
+비밀값 검사는 YAML 별칭의 원본 노드를 추적한다. 서비스 이미지와 라벨이 같은 노드를 참조하면 원문의 다이제스트 전체를 검사한다. 직접 선언한 이미지 앵커, 최상위 공유 스칼라, 라벨에도 병합한 공유 맵을 두 Compose 파일의 검사 경로에서 확인했다. 수정 전에는 6개 회귀 사례가 모두 실패했다. Compose 2.26.1의 `config --format json`으로 이미지와 라벨에 같은 값이 해석되는 사례 및 기본 서비스 8개와 갱신 픽스처의 이미지 고정을 확인했다.
+
+시스템 Python에 PyYAML이 없는 환경에서 T-OP-01 명령은 새 가상 환경에 고정 버전의 PyYAML을 설치한 뒤 정적 시험 48개와 실제 기동 시험을 통과했다. Linux에서 Docker Engine 26.1.5, Compose 2.26.1, ShellCheck 0.10.0으로 실행했고 `LIVE: PASSED`와 종료 코드 0을 확인했다. [T-OP-01 시험 명령](../proposals/설계검토_결과/tasks.json) · [Compose 시험 안내](../../../infra/compose/README.md#시험).
+
+같은 환경에서 README의 기본 실행 블록과 18334 포트 재현 블록을 각각 새 셸에서 실행했다. 두 실행 모두 정적 시험 48개와 실제 기동 시험을 통과했다. 갱신 뒤 공개 S3는 18334를 유지했고 개인 S3는 32778을 배정받았다. 두 실행 모두 시험 자원 정리를 확인한 뒤 `LIVE: PASSED`와 종료 코드 0을 반환했다.
+
+저장소 회귀 시험은 Python 도구 1,829개와 실행기 81개, Rust 작업 공간 및 문서 566개, 별도 Rust 10개가 통과했다. 기존 Python 6개와 Rust 1개를 건너뛰었다. 작업 계약 검사 `spec_check.py`의 기계 검사 47개와 존재 검사 72개, 기관 원장 검사도 통과했다.

@@ -10,7 +10,6 @@
 bash infra/compose/up.sh            # 처음 한 번: 자격 증명 생성 + 기동 + 버킷 생성. 몇 번을 다시 실행해도 안전
 bash infra/compose/down.sh          # 컨테이너·네트워크 제거, 데이터 볼륨은 남김
 bash infra/compose/down.sh --purge  # 볼륨과 생성 파일까지 제거(DB를 처음부터 다시 만들고 싶을 때)
-bash infra/compose/smoke.sh         # 시험(아래)
 ```
 
 필요한 것: Docker Engine(또는 Docker Desktop)과 compose v2 플러그인, bash. `up.sh`는 `.env.example`을 `infra/compose/.env`로 복사하고 비어 있는 비밀값만 `/dev/urandom` 무작위 값으로 채운다. `.env`와 `.generated/`는 Git에 올라가지 않는다(`.gitignore`). 이미 채워진 값은 바꾸지 않는다.
@@ -83,7 +82,11 @@ PATH="$PWD/target/compose-test-venv/bin:$PATH" bash infra/compose/smoke.sh
 
 객체 저장소는 Docker에서 얻은 양쪽 컨테이너 IP에 직접 TCP 연결을 시도한다. 각 포트에서 같은 영역 연결이 성공해야 하며, 상대 영역 연결은 시간 초과 또는 네트워크·호스트 도달 불가로 끝나야 한다. 두 검사 컨테이너에서 방향을 바꾸어 실행한다.
 
-실기동 시험은 기본적으로 이전 공개 S3 포트도 임의로 배정받는다. 포트 18334가 비어 있는 호스트에서는 `ONJEON_SMOKE_LEGACY_PORT=18334 bash infra/compose/smoke.sh`로 해당 포트를 쓰던 설치의 갱신을 재현할 수 있다.
+실기동 시험은 기본적으로 이전 공개 S3 포트도 임의로 배정받는다. 포트 18334가 비어 있는 호스트에서는 위에서 준비한 Python 환경을 사용해 해당 포트를 쓰던 설치의 갱신을 재현할 수 있다.
+
+```bash
+ONJEON_SMOKE_LEGACY_PORT=18334 PATH="$PWD/target/compose-test-venv/bin:$PATH" bash infra/compose/smoke.sh
+```
 
 docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 코드 1이다. 정적 시험만 돌리려면 `ONJEON_SMOKE_STATIC_ONLY=1`(이때는 `LIVE: SKIPPED`, 종료 코드 0이며 완료의 근거가 아니다). 완료의 근거는 `LIVE: PASSED`뿐이다.
 

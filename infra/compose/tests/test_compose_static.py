@@ -47,58 +47,77 @@ def shipped_files():
     return out
 
 
-class ComposeSourceLoader(yaml.SafeLoader):
-    """Keep aliases at their use sites so masking stays at the declared YAML paths."""
-
-    def compose_node(self, parent, index):
-        if self.check_event(yaml.AliasEvent):
-            alias = self.get_event()
-            return yaml.Node("!alias", None, alias.start_mark, alias.end_mark)
-        return super().compose_node(parent, index)
-
-
-def mapping_fields(node):
+def resolve_image_field(loader, node, other_nodes):
     if not isinstance(node, yaml.MappingNode):
-        return {}
-    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
+        other_nodes.append(node)
+        return None
+    loader.flatten_mapping(node)
+    image = None
+    for key, value in node.value:
+        other_nodes.append(key)
+        if isinstance(key, yaml.ScalarNode) and key.value == "image":
+            image = value
+            if isinstance(value, yaml.ScalarNode):
+                continue
+        other_nodes.append(value)
+    return image
 
 
-def resolved_service_images(text):
-    """Read every service's final image after YAML aliases and merge keys resolve."""
+def compose_image_fields(text):
+    """Resolve service images and collect the roots of non-image YAML fields."""
     loader = yaml.SafeLoader(text)
     try:
-        document = mapping_fields(loader.get_single_node())
+        document = loader.get_single_node()
         images = {}
-        for name, service in mapping_fields(document.get("services")).items():
-            if isinstance(service, yaml.MappingNode):
-                loader.flatten_mapping(service)
-            images[name] = mapping_fields(service).get("image")
-        return images
+        other_nodes = []
+        if isinstance(document, yaml.MappingNode):
+            for key, value in document.value:
+                other_nodes.append(key)
+                field = key.value if isinstance(key, yaml.ScalarNode) else ""
+                if field == "services" and isinstance(value, yaml.MappingNode):
+                    for name, service in value.value:
+                        other_nodes.append(name)
+                        if isinstance(name, yaml.ScalarNode):
+                            images[name.value] = resolve_image_field(loader, service, other_nodes)
+                        else:
+                            other_nodes.append(service)
+                elif field.startswith("x-"):
+                    # Top-level extensions may declare a shared image or a service template.
+                    if not isinstance(value, yaml.ScalarNode):
+                        resolve_image_field(loader, value, other_nodes)
+                else:
+                    other_nodes.append(value)
+        return images, other_nodes
     finally:
         loader.dispose()
 
 
-def declared_image_nodes(text):
-    """Find the source fields where service images and shared images can be declared."""
-    document = mapping_fields(yaml.compose(text, Loader=ComposeSourceLoader))
-    for service in mapping_fields(document.get("services")).values():
-        yield mapping_fields(service).get("image")
-    for name, extension in document.items():
-        if name.startswith("x-"):
-            yield extension if isinstance(extension, yaml.ScalarNode) else mapping_fields(extension).get("image")
+def referenced_nodes(roots):
+    """Include all descendants, visiting shared or recursive aliases once."""
+    nodes = set()
+    pending = list(roots)
+    while pending:
+        node = pending.pop()
+        if node in nodes:
+            continue
+        nodes.add(node)
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                pending.extend((key, value))
+        elif isinstance(node, yaml.SequenceNode):
+            pending.extend(node.value)
+    return nodes
 
 
 def mask_compose_image_digests(name, text):
     if name not in COMPOSE_FILES:
         return text
 
-    # The resolved image must also originate at a declared image field or shared image.
-    image_starts = {image.start_mark.index for image in resolved_service_images(text).values()
-                    if isinstance(image, yaml.ScalarNode)}
+    images, other_nodes = compose_image_fields(text)
+    # Aliases share the same YAML node and source span as their anchor.
+    image_nodes = {image for image in images.values() if isinstance(image, yaml.ScalarNode)}
     spans = []
-    for value in declared_image_nodes(text):
-        if not isinstance(value, yaml.ScalarNode) or value.start_mark.index not in image_starts:
-            continue
+    for value in image_nodes - referenced_nodes(other_nodes):
         match = PINNED_IMAGE.fullmatch(value.value)
         if match:
             start = text.rfind(match[0], value.start_mark.index, value.end_mark.index)
@@ -198,6 +217,19 @@ class NoSecrets(unittest.TestCase):
         text = f"services:\n  db:\n    labels:\n      image: &label {reference}\n    image: *label\n"
         self.assertEqual(mask_compose_image_digests("docker-compose.yml", text), text)
 
+    def test_image_anchor_reused_in_labels_is_scanned(self):
+        reference = "postgres:16.15-alpine@sha256:" + "b" * 64
+        for name in COMPOSE_FILES:
+            for text in (
+                f"services:\n  db:\n    image: &pg {reference}\n    labels: {{image: *pg}}\n",
+                f"x-image: &pg {reference}\nservices:\n  db:\n    image: *pg\n    labels: {{image: *pg}}\n",
+                f"x-db: &db {{image: {reference}}}\nservices:\n  db:\n    <<: *db\n    labels:\n      <<: *db\n",
+            ):
+                with self.subTest(name=name, text=text):
+                    masked = mask_compose_image_digests(name, text)
+                    self.assertEqual(masked, text)
+                    self.assertRegex(masked, SECRET_LOOKING)
+
     def test_extension_used_as_labels_does_not_exempt_its_image_key(self):
         digest = "b" * 64
         reference = f"postgres:16.15-alpine@sha256:{digest}"
@@ -252,7 +284,7 @@ class ComposeShape(unittest.TestCase):
                 self.assert_service_images_pinned(name, read(name))
 
     def assert_service_images_pinned(self, name, text):
-        images = resolved_service_images(text)
+        images, _ = compose_image_fields(text)
         self.assertTrue(images, f"{name}: expected services")
         for service, image in images.items():
             reference = image.value if isinstance(image, yaml.ScalarNode) else ""

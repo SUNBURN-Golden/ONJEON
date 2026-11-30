@@ -34,17 +34,9 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 
 ## 증거 (`codegen/evidence/`)
 
-TypeScript 런타임 시험과 세 언어 빌드 결과는 [Audit 8 검증 기록](../../docs/blueprint/audits/2026-11-28_ts_runtime_enum_reject.md)에 있다. 이전 세 언어 빌드와 태그 호환 검사 결과는 [Audit 7 기록](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 있다. 아래 로그는 T-CT-01·02 당시 트리의 기록이다. Audit 2 어휘 1.8.0 변경의 결과는 [별도 색인](../../tools/evidence/audit2-engine-string-literals/README.md)에 있다.
+[`codegen/evidence/EVIDENCE.md`](codegen/evidence/EVIDENCE.md)에 현재 공유 계약의 검증 명령, 종료 코드, 실행 환경과 `packages/schemas` 트리 SHA-256을 기록한다. 이 디렉터리의 최상위 로그는 명령의 표준 출력과 표준 오류 전체를 담는다. 과거 개별 과제의 기록은 [T-CT-03](codegen/evidence/ct03/EVIDENCE.md), [T-CT-04](codegen/evidence/ct04/EVIDENCE.md), [Audit 2](../../tools/evidence/audit2-engine-string-literals/README.md), [Audit 7](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에서 볼 수 있다.
 
-각 검증 명령의 실제 출력은 [`codegen/evidence/EVIDENCE.md`](codegen/evidence/EVIDENCE.md)에서 찾을 수 있다. 색인은 명령·종료 코드·도구 버전·로그를 만든 부모 커밋·`packages/schemas` 트리(증거 디렉터리 제외)의 sha256을 기록한다.
-
-- `build_check.log`: `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`가 `RESULT: all three languages build`로 끝났다.
-- `cargo_test.log`: `cargo test -p onjeon-contracts`(파이썬 시험 묶음, `gen.py --check`, `check_compat.sh --selftest` 포함).
-- `vocab_check.log`: `python3 tools/vocab_check.py`.
-- `check_compat.log`: `check_compat.sh --selftest`와 태그 없는 호출. `contracts-*` 태그가 없어 **실제 이전 태그와의 비교는 일어나지 않았다**(미검증). 자체 시험이 보이는 것은 필드 삭제가 실패한다는 것까지다.
-- `rule02.log`: `ONJ_REQUIRE_RULE_02=1 cargo test -p onjeon-contracts`. rule-0.2를 지원하는 `main`의 엔진과 합친 트리에서 돌려 round-trip 시험이 건너뛰지 않는다.
-
-로그는 실행 당시 트리 해시를 보존한다. `bash packages/schemas/codegen/tree_hash.sh`로 현재 해시를 대조할 수 있다. `codegen/tests/test_evidence.py`는 로그의 존재·통과 기록과 절대 경로·비밀값·버전 붙은 식별자의 부재를 검사한다. 로그에 절대 경로·모델 식별자·비밀값을 넣지 않는다(기록 전에 치환하고 grep으로 확인).
+`codegen/tests/test_evidence.py`는 로그의 형식·결과와 경로·비밀값 누출 여부를 검사하고, 색인의 해시를 `bash packages/schemas/codegen/tree_hash.sh`의 현재 출력과 대조한다. 스키마 트리가 바뀌면 [증거 색인의 재생성 절차](codegen/evidence/EVIDENCE.md#refresh)를 실행한다.
 
 ## 규칙
 

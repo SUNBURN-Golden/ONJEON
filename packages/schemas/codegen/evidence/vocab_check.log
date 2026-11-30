@@ -1,3 +1,3 @@
 $ python3 tools/vocab_check.py
-vocabulary ok: 45 axes, 228 values
+vocabulary ok: 50 axes, 271 values
 exit code: 0

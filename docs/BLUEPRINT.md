@@ -1,6 +1,6 @@
 # 온전 설계도 (Blueprint) v1.0
 
-2026-10-09 최초 작성·채택(ADR-0011) | 2026-11-24 현황 갱신(Audit 8, §7·§9·§11·§13 — 완료 범위 P01~P20 확장) | 이 문서가 구현의 단일 기준이다.
+2026-10-09 최초 작성·채택(ADR-0011) | 2026-11-30 현황 갱신(Audit 8, §4·§6·§8·§9·§11·§12) | 이 문서가 구현의 단일 기준이다.
 
 ## 0. 이 문서의 역할
 
@@ -115,10 +115,10 @@ flowchart TD
 | L5 | 상품·담보·가격의 정규 모델 | ProductVersion, CoverageOccurrence, RiderOccurrence, 관계 그래프 | 이름 유사도로 버전 병합 | 설계 |
 | L6 | 승인된 의미를 실행 규칙으로 | Rule(DSL), EvaluationResult | 부동소수점, 허용 목록 밖 연산, 미확인을 0으로 | 부분 구현(`packages/rules-engine/` DSL 로더·평가기; 합성·실제 조항 `fixture_only` 검증, 승인 데이터→규칙→서비스 연결 미완료) |
 | L7 | 불변 공개본 | ReleaseManifest | 검증 안 된 변경 배포, 공개본 수정 | 설계 |
-| L8 | 화면이 받는 유일한 형식 | PlanView, CoverageDetail, CompareView, EvidenceView | 화면 쪽 계산 | 설계 |
-| L9 | 보여주고 조작 | Flutter 앱, 공개 웹 `/coverage`, 관제 콘솔 | 데이터 상태를 넘는 표현 | 설계 |
+| L8 | 화면이 받는 유일한 형식 | PlanView, CoverageDetail, CompareView, EvidenceView | 화면 쪽 계산 | 부분 구현(공유 뷰모델·OpenAPI 생성 타입과 `services/scenario-api/` 계산 어댑터. HTTP 경로와 실제 공개본·개인 데이터 연결 미완료) |
+| L9 | 보여주고 조작 | Flutter 앱, 공개 웹 `/coverage`, 관제 콘솔 | 데이터 상태를 넘는 표현 | 부분 구현(`apps/mobile/` 탐색·공통 상태 프레임. 실제 기능 화면·공개 웹·관제 콘솔 미완료) |
 
-부분 구현의 근거와 남은 관문은 §11 및 [Audit 2 계층 상태 검증](blueprint/audits/2026-10-27_blueprint_layer_status.md)을 따른다. V1 표본의 R2 보존·다운로드 대조는 2026-10-09 관측 기록이다. 첫 출시 완료는 [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 완료 증거와 T-OP-08 관문으로 별도 판정한다.
+부분 구현의 현재 근거와 남은 관문은 §11을 따른다. V1 표본의 R2 보존·다운로드 대조는 2026-10-09 관측 기록이다. 첫 출시 완료는 09의 완료 증거와 T-OP-08 관문으로 판정한다. [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md) · [Audit 2 계층 상태 검증](blueprint/audits/2026-10-27_blueprint_layer_status.md).
 
 L1 보관 도구의 예산 예외는 HTTP(S) `localhost`·`127.0.0.1` 에뮬레이터에만 적용한다. 원격 저장소는 HTTPS R2와 예산 작업을 요구하며, 호스트 해석이 엇갈릴 수 있는 역슬래시가 주소의 호스트 구간에 있으면 SDK 클라이언트 생성 전에 거부한다. [Audit 8 보관소 제공자 회귀 검증](blueprint/audits/2026-11-28_emulator_provider_bypass.md).
 
@@ -191,7 +191,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 ## 6. 공유 어휘 (enum 레지스트리)
 
-상태값의 정본은 [`packages/schemas/vocabulary.json`](../packages/schemas/vocabulary.json)이다. 사람이 읽는 표는 [`docs/blueprint/VOCABULARY.md`](blueprint/VOCABULARY.md)이며 같은 파일에서 생성된다. 코드는 M1에서 같은 정본으로 생성한다. 새 값은 정본에 먼저 추가한다. `tools/vocab_check.py`가 CI에서 정본의 무결성, 생성 문서의 최신성, 계약 문서의 폐기된 이름과 `data/registry/*.csv` 상태 열의 축별 코드·필수 열·CSV 구조를 검사한다. CSV의 원문 접근 결과·상세·메모는 보존한다([Audit 2 검사 증거](blueprint/audits/2026-10-27_registry_excluded_not_normalized.md)).
+상태값의 정본은 [`packages/schemas/vocabulary.json`](../packages/schemas/vocabulary.json)이다. 사람이 읽는 표와 Rust·TypeScript·Dart 어휘 타입은 같은 정본에서 생성한다. M1 관문은 §9.2, 현재 축 수는 §11 자동 생성 표를 따른다. 새 값은 정본에 먼저 추가한다. `tools/vocab_check.py`가 CI에서 정본의 무결성, 생성 문서의 최신성, 계약 문서의 폐기된 이름과 `data/registry/*.csv` 상태 열의 축별 코드·필수 열·CSV 구조를 검사한다. CSV의 원문 접근 결과·상세·메모는 보존한다. [생성 어휘표](blueprint/VOCABULARY.md) · [계약 생성기](../packages/schemas/codegen/gen.sh) · [Audit 2 검사 증거](blueprint/audits/2026-10-27_registry_excluded_not_normalized.md).
 
 기관 원장 정규화기는 빈 파일·헤더만 있는 CSV를 보존하고, 비어 있지 않은 CSV는 파일별로 임시 파일 동기화 후 원자적으로 교체한다. 누락된 `disclosure_access`를 접근 성공으로 해석하지 않으며, 임시 CSV 기반 회귀 시험을 CI에서 실행한다([Audit 4 검증](blueprint/audits/2026-11-03_registry_normalize_tests.md)).
 
@@ -212,7 +212,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 | `policy_holdings_status` / `contract_version_match` | 내 가입내역을 얼마나 아나 / 어느 버전인가 | confirmed, pending_confirmation, none_declared, unknown, skipped / matched, ambiguous, unmatched |
 | `clause_path_basis` / `relation_type` / `amount_form` | 조항 번호를 읽었나 추정했나 / 간선의 종류 / 원문이 금액을 적은 형식 | printed, inferred / attached_to, routes_to, parameter_from … / example_amount, per_unit_krw … |
 
-전체 축과 화면 문구, 폐기된 표기의 대응은 VOCABULARY.md에 있다. §11의 자동 생성 표에서 정본의 현재 축 수를 확인할 수 있다. 제3부 §44.3·§56, 화면 설계서 §6의 이전 표기는 이 정본으로 대체된다.
+전체 축과 화면 문구, 폐기된 표기의 대응은 VOCABULARY.md에 있다. 제3부 §44.3·§56, 화면 설계서 §6의 이전 표기는 이 정본으로 대체된다.
 
 어휘 확장 과제는 정본과 함께 계약 생성물·스키마 README를 갱신한다. 대기 축별 담당 과제는 [계약 패키지의 대기 축 표](../packages/schemas/README.md#어휘-승격-대기-축-x-onjeon-pending-axis)에서 확인한다. T-CT-02의 재생성 경로와 잔여 축 배정은 [Audit 8 검증 기록](blueprint/audits/2026-11-20_t_ct_02_allowed_paths.md)을 따른다.
 
@@ -287,7 +287,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | 정적 검사 | 미구현 |
 | I11 | private_health·genetic_private는 로그·분석에 나가지 않는다. 외부 AI는 별도 동의·최소화·처리 조건 게이트, DNA의 보험사·설계사 전달은 금지 | 누출 테스트 | 미구현 |
-| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | 스키마 | 미구현 |
+| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크 | 부분 구현. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |
 | I13 | 원문 속 지시문은 실행되지 않는다(추출 워커에 권한 없음) | 워커 권한 설정, 테스트 | 미구현 |
 | I14 | 에이전트 불일치는 다수결이 아니라 보류다 | 검수 정책 테스트 | 미구현 |
 | I15 | 출시 문구에 "전문가 검수"가 없다 | 문구 린트 | 미구현 |
@@ -316,8 +316,8 @@ ADR-0020의 한정 예외: 이미 존재하는 T-TW-02 rule-0.2 구현은 로컬
 | M0 | 초기 규칙 엔진과 합성 규칙 | 기반 | 완료. I1~I5, I18 | 완료(엔진 범위). 현재 빌드 식별자·시험 등록 수·재실행 증거는 §11을 따른다. 실제 상품 트윈·소비자 화면 완료 판정은 별도다 |
 | V0 | 전체 수집 대상 목록(분모 최상위): 보험사·우체국보험과 공시 진입점, 접근 결과, 미확보 사유 | 전체 | `data/registry/`에 증거와 함께 존재. 하위 상품·특약은 미열거 상태로 추적 | 기관 분모 완료. `data/registry/`의 공시 진입점·접근 결과를 기록했으며 상품·특약·판매본 분모는 미열거다. V0 완료가 전 상품 확보 완료는 아니다 |
 | V1 | 설계 확정: (a) 상태 어휘 정본 (b) 실제 조항·별표·가격표로 표현력 검증 (c) 소비자 화면 연결 검증 | A1, A2, A4 | (a) `vocabulary.json`과 검사기 (b) 표본별 매핑과 부족분 목록, 부족분의 설계 반영 (c) 같은 자료로 "무엇을 보장하나·언제 못 받나·왜 이 가격인가"가 선택 화면에 나타남. **설계 탐색 완료(2026-10-09), 관문 미통과**: [validation/](blueprint/validation/README.md), 부족분 G01~G26. 보관소는 [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)에 따라 Cloudflare R2로 확정(ADR-0015의 S3 결정을 대체), 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치(2026-10-09, 원본 해시·인용 14/14, 파생 결과까지 완전 재현 8/14, 나머지 6건은 재생성 도구 없음으로 미검증). 남은 조건: 파생 6건의 재생성 도구와 재현 검증, 다른 계열 AI 검수, 화면 열린 항목(S1·S6). 담당·순서·필수 증거는 [V1 종료 결정](decisions/audit2-v1-gate-closure.md)을 따른다 | 설계 탐색 완료·관문 미통과. 2026-10-09 보존·대조는 역사 기록이며 전체 14/14 재현·실제 이종 계열 검수·S1·S6 해결 증거가 남아 있다 |
-| M1 | 데이터 척추: `packages/schemas`의 §6 어휘와 §5.1 T-CT-10 공유 스키마로 Rust·Dart·TS 타입 생성, 공개/개인 분리 DB 스키마 초안 | 기반 | 어휘와 공유 스키마의 타입 생성, T-CT-10의 스키마·왕복·호환 검증, I7·I12 스키마 제약 | 부분 구현·관문 미통과. `packages/schemas/src/generated/`와 `packages/schemas/codegen/generated/`에 Rust·Dart·TS 생성 타입, `infra/db/`에 공개·개인 분리 스키마·제약 시험 기록이 있다. 공유 스키마 5종은 T-CT-10 구현 대기다. DB는 검토본이며 I7의 원시 가격 보존·저장 조건과 전체 I12 서비스 권한 연결은 미완료다. §8 I7·I12는 미승격 |
-| M2 | 걸어가는 뼈대: V1 표본 문서들을 L1~L9까지 관통 | A1, A2, A4 | 화면 숫자 하나에서 원문 좌표까지 따라감(I6), 보류 경로가 실제로 작동, 그림자 비교 1회 | 부분 구현·관문 미통과. `services/collect/`·`services/docproc/`·`packages/ontology/`·`packages/twin-runtime/`와 앱 프레임은 있으나 실제 표본 L1~L9 연결·I6 근거 사슬 화면·hold 경로·그림자 비교는 미완료다. 컴포넌트 픽스처 시험을 관문 통과로 세지 않는다 |
+| M1 | 데이터 척추: `packages/schemas`의 §6 어휘와 §5.1 T-CT-10 공유 스키마로 Rust·Dart·TS 타입 생성, 공개/개인 분리 DB 스키마 초안 | 기반 | 어휘와 공유 스키마의 타입 생성, T-CT-10의 스키마·왕복·호환 검증, I7·I12 스키마 제약 | 부분 구현·관문 미통과. `packages/schemas/src/generated/`와 `packages/schemas/codegen/generated/`에 Rust·Dart·TS 생성 타입, `infra/db/`에 공개·개인 분리 스키마·제약 시험 기록, `infra/compose/`에 로컬 영역 격리가 있다. 공유 스키마 5종은 T-CT-10 구현 대기다. DB는 검토본이며 I7의 원시 가격 보존·저장 조건과 I12의 서비스 권한 연결은 미완료다. §8 I7·I12의 전체 구현 판정은 미승격 |
+| M2 | 걸어가는 뼈대: V1 표본 문서들을 L1~L9까지 관통 | A1, A2, A4 | 화면 숫자 하나에서 원문 좌표까지 따라감(I6), 보류 경로가 실제로 작동, 그림자 비교 1회 | 부분 구현·관문 미통과. `services/collect/`·`services/docproc/`·`packages/ontology/`·`packages/twin-runtime/`·`services/scenario-api/`와 앱 프레임이 있다. 실제 표본 L1~L9 연결·I6 근거 사슬 화면·hold 경로·그림자 비교는 미완료다. 컴포넌트 픽스처 시험을 관문 통과로 세지 않는다 |
 | M3 | 분모와 수집 확장: AI 분모 조사, 어댑터 표준, 일일 스케줄, `/coverage` | A1~A3의 범위 | 분모 공개, 일일 확인 달성률 측정, I17 | 부분 구현·관문 미통과. `tools/crawler/`·`tools/registry_normalize.py`가 있으나 상품·특약·판매본은 미열거이며 국내 IP 실행 환경 O19가 남아 있다. 전 대상 일일 확인·실제 `/coverage` 공개 응답·I17 증거는 미완료다 |
 | M4 | 같은 담보 비교와 공개 가격 | A3, A4 | I7, I8, 비교 기준 동작 | 관문 미통과. 가격·비교 계약과 DB 초안은 있으나 실제 비교 뷰모델·화면 연결 및 I7·I8 통합 증거는 미완료다. 가격 열 대외 표시는 D-18(O10) 뒤이며 수집·저장·내부 개발은 범위 안이다 |
 | M5 | 계약 트윈과 내 설계: PDF 가져오기, 두 안 비교, 만약에 | A5, A6 | I9, I11 | 부분 구현·관문 미통과. `packages/twin-runtime/`의 판매 구성 선택·입력 연결과 `apps/mobile/` 프레임은 픽스처·골격 범위다. 개인 가입내역 PDF→계약 트윈→내 설계·두 안 비교·만약에 실제 흐름과 I9·I11 증거는 미완료다 |
@@ -348,7 +348,11 @@ M2의 산출물이 DSL·라벨 사전·FieldAssertion 스키마의 첫 실증이
 
 문자열 조건을 컴파일할 때 입력은 `{"input":"event"}`, 고정 라벨은 `{"str":"surgery"}`처럼 명시한다(rule-0.1·rule-0.2). 일반 문자열의 기존 입력명 우선·요율 해석은 유지하므로 새 문자열 상수에 사용하지 않는다. [Audit 2 결정·회귀 검증](decisions/audit2-engine-string-literals.md).
 
-V1-b가 실제 표본으로 미리 찾은 부족분은 [GAP_REPORT.md](blueprint/validation/GAP_REPORT.md)에 있다. 그에 따른 순서: M1은 CodeSet·ParameterTable·`value_kind`·`amount_form`을 스키마에 넣는다. M2는 V1 표본의 보류 항목(표 셀 좌표, 미발췌 조항)을 실제 파이프라인으로 해소한다. rule-0.2 연산(`multiply_count`, `subtract_floor0`, `pro_rata`, `divide_count`, `anniversary_band`, 목록 입력과 `max_over`, `contract_effect`)의 서비스 상품군 적용은 마일스톤(M5·M6)에서 실제 사례와 검수·릴리스 증거를 갖춘 뒤 허용한다. ADR-0020에 따라 T-TW-02의 로컬 엔진·픽스처 검증(`fixture_only`)을 위한 조기 구현은 한정 예외로 보존한다. 이는 서비스 사용 승인이나 엔진의 자동 차단 기능이 아니며 서비스 적재·릴리스 검증과 해당하는 DEC-O12 연산별 S6는 별도다. 코드 판정·시간 단위 판정·누적 사용량·외부 파라미터 조회는 DSL에 넣지 않고 입력 단계가 맡는다.
+M1은 CodeSet·ParameterTable·`value_kind`·`amount_form`을 스키마에 넣는다. M2는 V1 표본의 보류 항목(표 셀 좌표, 미발췌 조항)을 실제 파이프라인으로 해소한다. 코드 판정·시간 단위 판정·누적 사용량·외부 파라미터 조회는 입력 단계가 맡는다. [V1-b 부족분 보고](blueprint/validation/GAP_REPORT.md).
+
+현재 로컬 엔진은 rule-0.2의 `multiply_count`, `subtract_floor0`, `pro_rata`, `divide_count`, `anniversary_band`, 목록 입력과 `max_over`, `contract_effect`를 로드·평가한다. ADR-0020이 허용한 T-TW-02의 로컬 엔진·픽스처 검증(`fixture_only`) 범위에 해당한다. [로더](../packages/rules-engine/src/rule.rs) · [평가기](../packages/rules-engine/src/eval.rs) · [rule-0.2 회귀 시험](../packages/rules-engine/tests/rule_02.rs).
+
+서비스 상품군 적용은 M5·M6에서 실제 사례와 검수·릴리스 증거를 갖춘 뒤 허용한다. 서비스 적재·릴리스 검증과 DEC-O12의 해당 연산별 S6에서 적용 자격을 확인한다. [결정 기록](decisions/DEC-O12.md).
 
 ### 9.4 개발 구역과 레포 방향 (BP-D-15)
 
@@ -410,7 +414,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 
 <a id="11-현재-위치"></a>
 
-## 11. 현재 위치 (2026-11-24)
+## 11. 현재 위치 (2026-11-30)
 
 저장소 코드·결정 기록을 대조한 현황이다. 원본 보존과 시험 수의 과거 관측일은 각 항목에 따로 표시한다. 아래 도구·픽스처 구현과 결정 기록의 존재는 실제 데이터 접근·데몬 가동 승인이나 첫 출시 완료를 뜻하지 않는다. 첫 출시 완료는 [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 P01~P20 완료 증거와 T-OP-08 관문으로 판정한다.
 
@@ -418,14 +422,14 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 |---|---|
 | 목적·원칙·범위 | 확정(이 문서) |
 | 계약 문서 | 데이터 파이프라인, 공개 가격, 소비자 흐름, 화면 부록, 가격 부록 |
-| 코드 | L6 규칙 엔진(`packages/rules-engine/`), 계약 스키마·생성 타입·API 계약(`packages/schemas/`, `packages/api-types/`), 온톨로지·트윈 실행(`packages/ontology/`, `packages/twin-runtime/`), 수집 원본 보존 클라이언트(`services/collect/`), AI 게이트웨이(`services/ai-gateway/`, 실제 제공자 어댑터 없음), 판단 기준 관리(`services/criteria/`), 문서 복원 코드(`services/docproc/`)가 있다. 구현·픽스처 시험 범위이며 전 상품 서비스 연결 완료는 아니다. 엔진은 합성 규칙 1건과 실제 조항 규칙(설계 검증용, `fixture_only`)을 검증하며 현재 등록 수는 아래 자동 생성 표에서 대조한다. 로드 단계 타입 검사(#40, `packages/rules-engine/tests/static_types.rs`)는 비교·조건·금액 식의 타입 불일치를 오류 경로와 함께 거부한다. 역사적 엔진 검증: Rust 단위·통합 테스트 39개 + 문서 시험(doctest) 3개(2026-10-09 당시 합계 42건, 재실행 근거는 [REVERIFY_87a19c5 §2](blueprint/validation/REVERIFY_87a19c5.md#2-실제-실행-범위)). 이 값은 현재 등록 수가 아니며 현재 등록 수는 아래 자동 생성 표에서 대조한다. 2026-10-26 당시의 저장소 전체 시험은 [이전 갱신 검증 증거](blueprint/audits/2026-10-26_blueprint_s11_refresh.md)에 기록한다 |
-| 수집·검증 도구 | `tools/registry_normalize.py`(기관 목록의 정본 어휘 정규화·원문 접근 결과 보존), `tools/crawler/`(수집·변경 감지·표 추출·업로더), 어휘·검증 자료 내부 일관성·본문 해시 검사, `tools/source_archive.py`·`tools/verify_sources.py`(보존·재현·출처 변경 감지), `tools/r2_budget.py`(실행별 제한·원장·체크포인트·잠금 제안 오프라인 검사), `infra/r2/`(작업 명세·비용 정책·체크포인트·버킷 잠금 초안, 적용 승인 별도)가 있다. 비용 장치는 저장소 도구의 폭주 완화이며 계정 전체 과금 상한은 아니다(ADR-0017). R2 접근에는 HTTPS 엔드포인트와 `--job`이 필요하다. 미배포 AWS 템플릿과 Python 기본 AWS 분기를 제거했다. [Audit 7 검증 기록](blueprint/audits/2026-11-20_s3_path_superseded.md) |
-| DB·실행 환경 | `infra/db/`에 공개·개인 분리 SQL·역할·제약과 시험 기록, `infra/compose/`에 로컬 실행 환경이 있다. DB는 검토본 구현이며 전체 서비스 적재·권한 연결·운영 적용 완료 증거가 아니다. I7은 특약 구성·기준일이 빈 원시 관측을 비교 불가로 저장할 수 있어 §8의 저장 불변식 전체와 차이가 있다([DB 제약·한계](../infra/db/README.md)). I7·I12 전체 구현 판정은 미승격 |
+| 코드 | L6 규칙 엔진(`packages/rules-engine/`), 계약 스키마·OpenAPI에서 Rust·TypeScript·Dart 타입을 만드는 codegen(`packages/schemas/codegen/`, `packages/api-types/`), 온톨로지·트윈 실행(`packages/ontology/`, `packages/twin-runtime/`), 수집 원본 보존 클라이언트(`services/collect/`), AI 게이트웨이(`services/ai-gateway/`, 실제 제공자 어댑터 없음), 판단 기준 관리(`services/criteria/`), 문서 복원 코드(`services/docproc/`)가 있다. 구현·픽스처 시험 범위이며 전 상품 서비스 연결 완료는 아니다. 엔진은 rule-0.1과 rule-0.2를 지원하며 합성 규칙과 실제 조항 규칙을 `fixture_only`로 검증한다. 로드 단계 타입 검사(#40, `packages/rules-engine/tests/static_types.rs`)는 비교·조건·금액 식의 타입 불일치를 오류 경로와 함께 거부한다. 역사적 엔진 검증: Rust 단위·통합 테스트 39개 + 문서 시험(doctest) 3개(2026-10-09 당시 합계 42건, 재실행 근거는 [REVERIFY_87a19c5 §2](blueprint/validation/REVERIFY_87a19c5.md#2-실제-실행-범위)). 현재 등록 수는 아래 자동 생성 표에서 대조한다. 2026-10-26 당시의 저장소 전체 시험은 [이전 갱신 검증 증거](blueprint/audits/2026-10-26_blueprint_s11_refresh.md)에 기록한다 |
+| 수집·검증 도구 | `tools/registry_normalize.py`(기관 목록의 정본 어휘 정규화·원문 접근 결과 보존), `tools/crawler/`(수집 골격: 어댑터·robots/호스트 제한·변경 감지·표 추출·스풀·업로더), 어휘·검증 자료 내부 일관성·본문 해시 검사, `tools/source_archive.py`·`tools/verify_sources.py`(보존·재현·출처 변경 감지), `tools/r2_budget.py`(실행별 제한·원장·체크포인트·잠금 제안 오프라인 검사), `infra/r2/`(작업 명세·비용 정책·체크포인트·버킷 잠금 초안, 적용 승인 별도)가 있다. 비용 장치는 저장소 도구의 폭주 완화이며 계정 전체 과금 상한은 아니다(ADR-0017). R2 접근에는 HTTPS 엔드포인트와 `--job`이 필요하다. 미배포 AWS 템플릿과 Python 기본 AWS 분기를 제거했다. [Audit 7 검증 기록](blueprint/audits/2026-11-20_s3_path_superseded.md) |
+| DB·실행 환경 | `infra/db/`에 공개·개인 분리 SQL·역할·제약과 시험 기록, `infra/compose/`에 공개·개인 DB·객체 저장소를 분리하는 로컬 실행 환경이 있다. DB는 검토본 구현이며 전체 서비스 적재·권한 연결·운영 적용 완료 증거가 아니다. I7은 특약 구성·기준일이 빈 원시 관측을 비교 불가로 저장할 수 있어 §8의 저장 불변식 전체와 차이가 있다([DB 제약·한계](../infra/db/README.md)). I7·I12 전체 구현 판정은 미승격 |
 | 개발 도구 | `tools/daemon/`의 T-OP-00 모의 전이·검증 코어와 `tools/daemon/runner_verify/`의 T-OP-09 실제 실행기 검증 도구가 있다. 개발 도구이며 출시 완성품의 일부가 아니다(09 §5). 모의 시험·격리 실행기 검증은 상주 데몬 가동 승인이 아니다. [각 도구의 범위·한계](../tools/daemon/README.md)와 [실행기 검증 한계](../tools/daemon/runner_verify/README.md)를 따른다. [Audit 4 정적 검사 허용 목록·회귀 증거](blueprint/audits/2026-11-03_daemon_static_check_bypass.md) |
 | S0 선행 병합 | T-CT-01(`#102`)과 T-OP-01(`#101`)은 이미 병합됐다. 연결된 T-CT-03·04·05·06, T-KN-01·03, T-DT-01도 선행 병합 이후 기준 이력에 들어왔다. T-OP-09(`#98`)는 먼저 병합된 개발 도구다. 병합 순서와 계약·Compose 재검증은 [Audit 7 S0 선행 경로](blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 기록한다. V1·M1과 첫 출시 판정은 §9.2·§9.5의 증거를 따른다 |
 | 데이터 | 전체 수집 대상 목록 V0: 보험사 53, 공제 등 16(공제는 범위 제외, 우체국보험 포함, ADR-0018), 제외·과거 49, 근거 75(2026-10-09 1차 조사 66건 + 2026-11-10 감독당국 재조회 9건, `data/registry/sources.csv`). ‘두 곳 이상 출처’ 43/43곳을 포함한 보험사 53/53곳의 FISIS·파인 기관 ID를 조회 출처에 연결했다 ([Audit 7 교차검증](blueprint/audits/2026-11-19_registry_supervisory_crosscheck.md)). ADR-0018 기관 분모는 보험사 53곳과 우체국보험 1곳이다. **상품·특약은 54곳 모두 미열거**라 전 상품 목록은 아직 없다. 보험사 공시 진입점은 8곳을 확보했고 45곳은 미확보다. 우체국보험 공시 진입점도 미확보이며, 실데이터 열거는 국내 IP 수집 실행 환경(O19, 미준비) 뒤다(T-DT-04 `real_data`: O19, D-04는 해결). 설계 검증 표본 14개 파일(교보생명·KB손해보험·생명보험협회·법제처)의 인코딩. 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치한 것은 **2026-10-09 관측 기록**이며 이번 갱신에서 R2에 접근하지 않았다. 서비스용 전 상품 데이터는 아직 없다 |
 | 결정 기록·운영 관문 | 2026-11-03 검토: DEC 전체 18개를 원장 §3.1·결정 디렉터리 색인·그록봇 인계에 연결했다. O01·O04·O12의 결정 질문은 해결됐으며 D-02 구성·소유자도 결정된 위임 개발 기준이다. 사용자 확정 상태는 승격하지 않고 접근 확인·게이트 등록·연산별 S6와 별도 실행 승인은 유지한다([검증 증거](../tools/evidence/audit4-decisions-ledger-sync/README.md)). 2026-10-29 검토: 원장 확정 방향의 BP-D-01~BP-D-19 개명과 참조 갱신 완료([대응표](blueprint/DECISIONS.md#11-이전-id-대응표), [검증 증거](../tools/evidence/audit3-dec-id-collision/fix-round1/README.md)). 실행 게이트 D-xx·Oxx와 결정 내용·승인 상태는 유지한다. 병합으로 추가된 ADR-0019의 한정 채택은 BP-D-20으로 기록한다([병합 검증](../tools/evidence/audit3-dec-id-collision/fix-round2/README.md)). 아래는 ADR·DEC 전체 파일 색인이다. DEC는 §0.1의 결정 게이트 기록이며 ADR을 대신하지 않는다. DEC-D-02의 모델 구성·정책 소유자는 위임 결정·사용자 확정 대기이며 접근 확인·게이트 등록이 별도다. DEC-D-02와 [DEC-O12](decisions/DEC-O12.md)는 위임 결정·가역·사용자 확정 아님인 잠정 개발 기준이다. O12는 T-TW-04·T-TW-05의 release 게이트이며 등록과 연산별 S6 검증은 별도다. S6 미충족 연산은 병합해도 capability-blocked를 유지한다(§12·원장 §3). DEC-D-04는 2026-11-10 소유자 위험 수용 재확인으로 해결: 기존 R2 토큰을 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그를 금지한다. O14 잠금 적용 승인·미정값, O17 대량 자동 수집 차단과 다른 관문은 유지한다. DEC-CANON-T-CT-02는 추가 전용·조건부 위임 기록이며 병합 미승인이다. DEC-BUNDLE-STATUS의 실행 기준 채택(사용자 결정 2026-10-13)을 유지하며, ADR-0019로 09·tasks.json의 제품 완료·작업 계약을 BLUEPRINT 하위 정본에 한정 채택했다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 그 밖의 정본 반영은 D-21 경로를 따른다. 다른 DEC의 위임·범위·조건도 각 원문을 따른다. 색인은 `decisions_recorded` 등록이나 관문 통과 증거가 아니다 |
-| 앱·웹·API | `apps/mobile/`에 Flutter 탭·진입점·공통 상태 프레임이 있다. 기능 화면·실데이터 연결·전 화면 상태 캡처·사용자 이해 시험은 미완료. API 타입·OpenAPI 계약은 있으나 서비스 API·공개 웹의 출시 구현은 없다 |
+| 앱·웹·API | `apps/mobile/`에 Flutter 탭·진입점·공통 상태 프레임이 있다. `services/scenario-api/`의 인프로세스 계산 어댑터는 생성 API 요청을 받아 트윈을 실행하고 `ScenarioResult`를 반환한다. HTTP 라우팅·인증·실제 릴리스 및 데이터 조회 연결은 미완료다. 실제 기능 화면·실데이터 연결·공개 웹 `/coverage`·관제 콘솔·전 화면 상태 캡처·사용자 이해 시험도 미완료다. [모바일 골격](../apps/mobile/README.md) · [시나리오 계산 어댑터](../services/scenario-api/README.md) |
 | 출시 증거 | `tools/release_readiness/check.py`는 09 P행과 `tasks.json.feature_registry`에 연결된 과제의 상태·병합 SHA·증거 경로를 [과제 상태 원장](blueprint/progress/tasks_state.json)에서 읽고, `docs/release-readiness/evidence/readiness.json`에서 행·기능별 완료 증거와 수락 실행 로그를 읽는다. 원장에는 확인된 병합 SHA 20건이 있고, 승인 상태·과제 증거와 행·기능별 완료 증거는 미등록이다. 로컬 판정은 P행 open=20·closed=0·excluded=0, 기능 open=64·closed=0·excluded=0으로 종료 코드 1(미완료)이다. T-OP-08 전체 감리와 출시 승인은 별도다. [판정기 안내](../tools/release_readiness/README.md) |
 | 불변식 | §8의 기존 표기는 18개 중 6개 구현(엔진 범위)이다. 이번 현황 갱신으로 다른 불변식을 구현 완료로 승격하지 않는다 |
 | 마일스톤 | M0 완료(엔진 범위), V0 완료(기관 분모만, 상품·특약·판매본 미열거). V1은 설계 탐색·2026-10-09 원본 R2 보존·대조 기록이 있으나 완전 재현 8/14로 관문 미통과다. 남은 파생 6건 재생성 검증·실제 이종 계열 검수·S1·S6 해결이 필요하다. M1~M6는 부분 코드·계약·도구와 관문 증거를 §9.2에서 구분하며 모두 관문 미통과다. 첫 출시 완료는 09·T-OP-08의 실제 데이터·화면·출시 증거로 별도 판정한다 |
@@ -461,12 +465,12 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 공유 어휘 축 | 50 | `packages/schemas/vocabulary.json`의 `axes` |
 <!-- blueprint-counts:end -->
 
-[Audit 7 엔진 빌드·현황·결정·README 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 현재 등록 수와 실행 결과를 기록했다.
+[Audit 8 현황 대조와 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md)에 현재 등록 수, 실행 결과와 결정 근거를 기록했다. 이전 결과는 [Audit 7 현황 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 있다.
 
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 
 <!-- blueprint-decisions:start -->
-결정 기록 대조일: 2026-11-24 | SHA-256(파일명·내용): `a1c7b6fca28558c42fb7fe35bef1cfc235a4f4ec677642464182152250254745`
+결정 기록 대조일: 2026-11-30 | SHA-256(파일명·내용): `a1c7b6fca28558c42fb7fe35bef1cfc235a4f4ec677642464182152250254745`
 
 | 기록 | 전체 파일 색인(상태·조건은 각 원문 참조) |
 |---|---|
@@ -517,10 +521,11 @@ Audit 7의 합성 검증에서 두 rule-0.2 나눗셈의 0 분모는 미확인 �
 | 첫 출시 최소 접근성 | 기존 T-OP-08 출시 판정에 소유자 답과 P19 증거 첨부 | [ADR-0021](decisions/ADR-0021-첫-출시-최소-접근성.md#사용자-확정)은 가역적 위임 기준이다. 소유자가 제3부 §51.4 교체를 확정·수정·거부하면 ADR·BLUEPRINT·원장·관련 계약에 답을 반영한다. 확정 전 §7.2에 따라 개발·검증을 진행한다 |
 | 개인자료 외부 AI·삭제 정책(O08·O09) | T-PS-01~03 real_data·출시 | [DEC-D-17](decisions/DEC-D-17.md)(위임 결정·사용자 확정 아님)로 결정됨: 학습 미사용·보존 최소·처리 지역 확인과 별도 동의, 백업 보존 기한은 지원되는 가장 짧은 기간으로 정해 삭제 안내에 명시. 제공자 조건·동의 구현·기간 값은 미완료, 그 전 합성 자료만. 실제 개인·민감 자료 외부 전송 금지 |
 | 소스별 수집·재사용 조건(O02) | T-DT-06 real_data·어댑터 가동 | [DEC-O02](decisions/DEC-O02.md)(위임 결정·사용자 확정 아님)로 결정됨: 소스별 조건·한도 확인·기록 뒤 가동. 제한 우회·미확인 대량 조회 금지. 구체 조건·한도 확인과 게이트 등록은 별도 |
+| 원본·파생 보관소(O13) | 버킷 잠금(O14) 승인·적용, 수집에는 O17·O19와 ADR-0017 적용 | 보관소 선택은 [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)의 Cloudflare R2로 해결. 2026-10-09 원본 58키·파생 v2 61키 보존 및 다시 받은 파일의 바이트 일치는 당시 관측이다. 기존 토큰 사용은 아래 D-04 결정을 따른다. [결정 원장](blueprint/DECISIONS.md#3-결정-상태와-남은-차단-조건) |
 | R2 기존 토큰 사용(D-04 해결) | 실행 전 환경·비용 점검 | [DEC-D-04](decisions/DEC-D-04.md)·[위험 수용 기록](blueprint/audits/2026-11-10_d04_token_risk_acceptance.md)으로 해결: 준태님(소유자)의 2026-10-13 17:53 KST 결정, 2026-11-02 확인, 2026-11-10 재확인. 기존 R2 토큰은 폐기하지 않는다. 재발급 없이 ONJEON box secrets env에서만 읽고 값 출력·로그 금지. D-04 차단 제거. O14·O17·D-02·O19·ADR-0017은 별도 관문 |
 | 대량 자동 수집 관문(O17): 원장 체크포인트, 버킷 잠금, 실행 환경·동시성·예약 실행 통제 등 | 대량 자동 수집 | [DEC-O17](decisions/DEC-O17.md)(위임 결정·사용자 확정 아님)로 결정됨: 기본 운영 범위 결정, 대량 자동 수집 차단 유지. 체크포인트·O14·토큰 재발급·청구 대조·실제 R2 검증은 잔여. 그 전에는 지정 환경 하나·동시 1개·수동 실행, 고정 키 작업만. 원장 기록 상한 100(ADR-0017, infra/r2/BUDGET.md §6) |
 | R2 버킷 잠금 대상·기간·해제 권한(O14) | 버킷 잠금 적용 | [DEC-O14](decisions/DEC-O14.md)(위임 결정·사용자 확정 아님)로 결정됨: 조건부 쓰기·삭제 명령 없음·별도 사본의 기본값. 기간·잘못 잠긴 객체 처리·ledger/ 보호·파생 버킷 선택 미정. 승인 전 적용 금지, 무기한 잠금 금지. 잠금 미적용·객체 삭제 가능 상태 유지 |
-| 소비자 앱 원문 이미지·발췌 표시(D-12·O16) | 앱 표시 플래그·게이트 등록, 다음 원문 발췌 추가(공개 저장소, O16 잔여) | [DEC-D-12](decisions/DEC-D-12.md)로 앱 표시 범위 해결: 소비자 앱의 원문 이미지·발췌 표시 허용(준태님, 2026-10-14 07:23 KST, 선택 C). 외부 검토 없음, 법적 위험은 소유자가 감수. 기존 발췌·Git 이력 유지. 공개 저장소의 새 원문 발췌 추가는 승인하지 않음. 표시 플래그 적용·게이트 등록은 별도이며 저장소 공개 범위·그 밖의 재배포 조건은 남음 |
+| 소비자 앱 원문 이미지·발췌 표시(D-12·O16) | 앱 표시 플래그·T-AP-02/T-OP-07 release 게이트 등록, 다음 원문 발췌 추가(공개 저장소, O16 잔여) | [DEC-D-12](decisions/DEC-D-12.md)로 앱 표시 범위 해결: 소비자 앱의 원문 이미지·발췌 표시 허용(준태님, 2026-10-14 07:23 KST, 선택 C). 외부 검토 없음, 법적 위험은 소유자가 감수. 표시 플래그가 꺼져 있으면 조항 참조·출처 링크까지만 표시한다. 기존 발췌·Git 이력 유지. 공개 저장소의 새 원문 발췌 추가는 승인하지 않음. 저장소 공개 범위·그 밖의 재배포 조건은 남음 |
 | 외부 검토 담당 지정 요건(D-18·O10) | 대외 출시 | [DEC-D-18](decisions/DEC-D-18.md)(위임 결정, 2026-10-15)로 결정됨. 추천·가격 비교·향후 상담의 적용 요건에 대해 대외 출시 판정 전에 외부 검토 담당을 지정한다. 외부 검토 담당은 아직 지정되지 않았다. 가격 열 대외 공개 표시는 D-18(O10) 외부 검토 담당 지정 뒤이며, 그 전에도 저장·비교 자격 판정·내부 개발 화면은 허용한다. 동일 조건·묶음 규칙(O04)은 [DEC-O04](decisions/DEC-O04.md)로 기록됐다. 공개 가격은 첫 출시 범위에서 빠지지 않는다(ADR-0010). 이 행은 법적 판단이 아니다 |
 
 ### 12.2 아직 결정되지 않은 사항

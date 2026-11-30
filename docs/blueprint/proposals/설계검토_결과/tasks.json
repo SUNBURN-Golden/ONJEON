@@ -2948,7 +2948,7 @@
         "docker-compose.yml, 초기화 스크립트, 환경 변수 예시(비밀값 없음)"
       ],
       "tests": [
-        "bash infra/compose/smoke.sh"
+        "python3 -m venv target/compose-test-venv && target/compose-test-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt && PATH=\"$PWD/target/compose-test-venv/bin:$PATH\" bash infra/compose/smoke.sh"
       ],
       "done_criteria": [
         "새 클론에서 한 명령으로 뜨고 내려간다",

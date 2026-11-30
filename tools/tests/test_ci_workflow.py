@@ -28,8 +28,23 @@ class CodeCIWorkflow(unittest.TestCase):
         ])
         self.assertIn("        shell: bash", step)
         self.assertEqual(block(step, "        run: |"), [
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          source "$RUNNER_TEMP/compose-venv/bin/activate"',
             "          shellcheck --version",
             "          bash infra/compose/smoke.sh",
+        ])
+
+    def test_compose_policy_uses_its_yaml_test_dependency(self):
+        name = "Local Compose policy and probe regressions"
+        step = self.step("rules-engine", name)
+        job = block(self.jobs, "  rules-engine:")
+        self.assertLess(job.index("      - name: Registry CSV references and access evidence"),
+                        job.index(f"      - name: {name}"))
+        self.assertEqual(block(step, "        run: |"), [
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -I -m unittest discover -s infra/compose/tests -v',
         ])
 
     def test_registry_normalization_and_read_only_integrity_both_run(self):

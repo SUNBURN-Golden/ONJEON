@@ -30,6 +30,9 @@ jobs:
           ONJEON_SMOKE_STATIC_ONLY: "0"
         shell: bash
         run: |
+          python3 -m venv "$RUNNER_TEMP/compose-venv"
+          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt
+          source "$RUNNER_TEMP/compose-venv/bin/activate"
           shellcheck --version
           bash infra/compose/smoke.sh
 
@@ -47,8 +50,6 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_workflow_pins.py -v
       - name: Tracked credentials and virtual environments
         run: python3 -I tools/check_tracked_secrets.py
-      - name: Local Compose policy and probe regressions
-        run: python3 -I -m unittest discover -s infra/compose/tests -v
       - name: Product purpose progress
         continue-on-error: true
         shell: bash
@@ -57,6 +58,11 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -p test_registry_normalize.py -v
       - name: Registry CSV references and access evidence
         run: python3 -I tools/registry_check.py
+      - name: Local Compose policy and probe regressions
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compose-venv"
+          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt
+          "$RUNNER_TEMP/compose-venv/bin/python" -I -m unittest discover -s infra/compose/tests -v
       - name: Vocabulary (canonical states, generated doc, deprecated names, registry CSVs)
         run: python3 tools/vocab_check.py
       - name: Validation set internal consistency (extracts and metadata; originals are checked by the manual `sources` workflow)

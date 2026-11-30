@@ -36,6 +36,8 @@ CASES = (
     "aws-session",
     "bare-aws-secret-key",
     "bare-aws-secret-key-alphanumeric",
+    "bare-aws-secret-key-path-shaped",
+    "bare-aws-secret-key-path-shaped-json",
     "github-classic",
     "github-fine-grained",
     "github-fine-grained-shorter",
@@ -61,6 +63,7 @@ def corpus():
     """Provider shapes, not issued credentials (all payloads repeat test characters)."""
     hex32, hex64 = "a1" * 16, "b2" * 32
     opaque = "SyntheticValue" * 3
+    path_shaped = "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "Mn"))
     return {
         "r2-env": "R2_SECRET_ACCESS_KEY=" + hex64,
         "r2-env-quoted": 'export R2_SECRET_ACCESS_KEY="' + hex64 + '"',
@@ -85,6 +88,9 @@ def corpus():
         "aws-session": "ASIA" + "Z" * 16,
         "bare-aws-secret-key": "zZ8+/" * 8,
         "bare-aws-secret-key-alphanumeric": "zZ8G" * 10,
+        "bare-aws-secret-key-path-shaped": path_shaped,
+        "bare-aws-secret-key-path-shaped-json": json.dumps(
+            {"$ref": "#/components/schemas/ProfileCreateRequest", "value": path_shaped}),
         "github-classic": "ghp_" + "z" * 36,
         "github-fine-grained": "github_pat_" + "z" * 22 + "_" + "y" * 59,
         "github-fine-grained-shorter": "github_pat_" + "z" * 30,
@@ -130,6 +136,12 @@ def non_secret():
         "openapi-reference": '"$ref": "#/components/schemas/ProfileCreateRequest"',
         "codegen-output-path": "  packages/schemas/codegen/generated/dart/       Dart",
         "schema-property-path": "  properties/required/additionalProperties (false for structs)",
+        "registry-company-name": "dart-847cc169," + "PYRAMISGROUPTRUSTFOR" + "EMPLOYEEBENEFITPLANS,",
+        "public-http-route": "POST /gw/api/product/disclosure/product/" + "prdt/{salesPrdtList}",
+        "public-url-path": "kpub.knia.or.kr/productDisc/" + "lostHealth/lostHealthInfo.do",
+        "public-source-path": "services/personal/src/consultation/" + "share.rs",
+        "evidence-path": "audit7-ci-static/docs/blueprint/" + "validation/samples.csv",
+        "synthetic-invalid-sha-log": "(sha='" + "g" * 40 + "') ... FAIL",
         "github-prefix-only": "github_pat_",
         "github-short-placeholder": "github_pat_" + "example",
         "hex-63": "a" * 63,

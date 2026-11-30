@@ -35,6 +35,10 @@ EXCLUDED = (
     "TARGET/keep.txt", "nested/Node_Modules/keep.txt",
 )
 KEPT = ("src/app.py", "nested/settings.json", "environment.txt", ".envoy", "keynote.md")
+PUBLIC_FILES = (
+    "data/registry/excluded_or_historical.csv",
+    "docs/research/2026-10-10_source_survey/C_life.md",
+)
 
 
 class SecretCorpus(unittest.TestCase):
@@ -46,7 +50,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 38)
+        self.assertEqual(len(corpus()), 40)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -125,9 +129,11 @@ class SecretCorpus(unittest.TestCase):
         self.assertGreaterEqual(env.ports.git.commit_count, 1)
         self.assertEqual(env.ports.git.push_count, 1)
 
-    def test_product_paths_openapi_references_and_codegen_do_not_stop_handoff(self):
-        for rel in ("apps/mobile/pubspec.yaml", "packages/schemas/openapi/personal.v1.yaml",
-                    "packages/schemas/codegen/gen.py", "packages/schemas/codegen/schema_model.py"):
+    def test_public_values_and_product_paths_do_not_stop_handoff(self):
+        for rel in (*PUBLIC_FILES, "apps/mobile/pubspec.yaml", "apps/mobile/pubspec.lock",
+                    "packages/schemas/openapi/personal.v1.yaml", "packages/schemas/codegen/gen.py",
+                    "packages/schemas/codegen/schema_model.py", "tools/ci/check_leak.py",
+                    "tools/evidence/audit6-daemon-push-refspec-validation/before.log"):
             with self.subTest(file=rel):
                 env, path = sc.handoff_bench(str(RULES), str(TASKS))
                 env.ports.worktree.write(path, rel, (ROOT / rel).read_text(encoding="utf-8"))
@@ -136,6 +142,25 @@ class SecretCorpus(unittest.TestCase):
                 self.assertEqual(env.state(sc.HANDOFF), "leased")
                 self.assertGreaterEqual(env.ports.git.commit_count, 1)
                 self.assertEqual(env.ports.git.push_count, 1)
+
+    def test_public_context_does_not_exempt_another_value(self):
+        ordinary = non_secret()
+        key = corpus()["bare-aws-secret-key-path-shaped"]
+        for label, public in (("registry", ordinary["registry-company-name"]),
+                              ("route", ordinary["public-http-route"])):
+            with self.subTest(label=label):
+                self.assertEqual(secret_scan.count(self.pats, public), 0)
+                self.assertEqual(secret_scan.count(self.pats, public + " " + key), 1)
+        standalone = {
+            "registry": ordinary["registry-company-name"].split(",")[1],
+            "route": ordinary["public-http-route"].split()[1].split("{")[0],
+            "codegen-path": ordinary["codegen-output-path"].split()[0],
+            "schema-properties": ordinary["schema-property-path"].split()[0],
+        }
+        for label, value in standalone.items():
+            with self.subTest(label=label):
+                self.assertEqual(secret_scan.count(self.pats, value), 1)
+                self.assertEqual(secret_scan.count(self.pats, json.dumps({"value": value})), 1)
 
     def test_bare_aws_keys_still_match_in_plain_text_and_json(self):
         for key in ("/zZ8G" * 8, "zZ8+/" * 8, "zZ8G" * 10, "AbCz" * 10,
@@ -302,6 +327,23 @@ class RealPreserveScan(unittest.TestCase):
         sc.switch(self.env)
         self.assert_returned_without_preserving()
         self.assertNotIn(key.decode(), json.dumps(self.env.journal()))
+
+    def test_public_files_pass_the_git_blob_scan_and_other_values_still_block(self):
+        for rel in PUBLIC_FILES:
+            target = self.layout.clone / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / rel).read_bytes())
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([], 0))
+
+        key = corpus()["bare-aws-secret-key-path-shaped"]
+        target = self.layout.clone / PUBLIC_FILES[0]
+        with target.open("a", encoding="utf-8") as csv_file:
+            csv_file.write("\n" + key + "\n")
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([PUBLIC_FILES[0]], 1))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.journal()))
 
     def test_handoff_scans_utf8_blob_created_from_utf16le_worktree_file(self):
         key = corpus()["github-oauth"]
@@ -498,6 +540,22 @@ class RunnerPreflight(unittest.TestCase):
         for label in ("bare-r2-key-32", "bare-r2-key-64", "bare-r2-key-json",
                       "bare-r2-key-mixed-with-digest"):
             self.assertIn(f"missing-format:{label}", failures)
+
+    def test_preflight_rejects_a_path_shape_exception_for_bare_aws_keys(self):
+        original = json.loads(RULES.read_text(encoding="utf-8"))
+        patterns = original["preserve_manifest"]["secret_patterns"]["patterns"]
+        index, = (i for i, pattern in enumerate(patterns) if "[A-Za-z0-9+/]{40}" in pattern)
+        # The round 2 pattern mistook any lowercase or lowerCamelCase path for a public value.
+        patterns[index] = (r"(?<![A-Za-z0-9_+/])(?!(?<=[.#])/)"
+                           r"(?!(?:[a-z]{3,}(?:[A-Z][a-z]+)*/){2,}"
+                           r"(?:[a-z]{3,}(?:[A-Z][a-z]+)*)?(?![A-Za-z0-9_+/]))"
+                           r"(?![A-Fa-f0-9]{40})[A-Za-z0-9+/]{40}(?![A-Za-z0-9_+/])")
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            path = Path(tmp) / "rules.json"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            failures = secret_scan_preflight.missing_cases(path)
+        self.assertIn("missing-format:bare-aws-secret-key-path-shaped", failures)
+        self.assertIn("missing-format:bare-aws-secret-key-path-shaped-json", failures)
 
     def test_empty_and_all_matching_patterns_are_rejected(self):
         original = json.loads(RULES.read_text(encoding="utf-8"))

@@ -68,3 +68,17 @@
 | 워크플로 정책·비밀 경로·제품 목적·설계 명세 검사 | 모두 통과 |
 
 첫 도구 시험 실행에서 작업 트리 아래로 `TMPDIR`를 지정하자 임시 파일이 저장소 밖에 있어야 한다는 온톨로지 시험 3개가 실패했다. 시스템 기본 임시 디렉터리에서 세 시험과 전체 도구 시험을 다시 실행해 통과를 확인했다.
+
+## 재검토 4차
+
+`main`과의 병합에서 `compose-smoke` 단계는 ShellCheck 확인, PyYAML 가상 환경 설치, 정적·실기동 시험을 모두 유지했다. 두 건너뜀 설정은 `0`이며 `smoke.sh`는 가상 환경의 Python을 사용한다. `rules-engine`의 별도 Compose 정적 시험도 가상 환경에서 실행한다. 워크플로 회귀 시험은 가상 환경을 뺀 `main` 단계, 실기동 건너뜀, ShellCheck 누락, 가상 환경 밖에서의 정적 시험 실행을 각각 거부했다. [CI 설정](../../../.github/workflows/ci.yml) · [워크플로 회귀 시험](../../tests/test_ci_workflow.py)
+
+실제 Compose 설정에서 `-c log_min_messages=log`만 지우고 기존 주석을 남겼다. 기존 문자열 검사는 통과했고, YAML의 실제 명령을 읽는 검사는 `db-private command must set log_min_messages=log`로 실패했다. 원본 설정은 통과했다. [Compose 회귀 시험](../../../infra/compose/tests/test_compose_static.py)
+
+| 재실행 | 결과 |
+|---|---|
+| `ci.yml`의 두 Compose 시험 단계 | 별도 가상 환경에서 ShellCheck를 포함한 정적 시험 각 46개 통과. 격리된 Docker 26.1.5 및 Compose 2.26.1에서 개인 DB 로그, 양방향 네트워크 격리, 객체 권한, 시험 자원 정리를 확인했다. `LIVE: PASSED`, 종료 코드 0. |
+| 도구 및 실행기 Python 전체 시험 | 도구 시험 1,835개 중 1,829개 통과, 기존 선택 시험 6개 건너뜀. 실행기 시험 81개와 CI 검사기 시험 21개 통과. |
+| `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` | rule-0.2 효과 왕복을 포함한 Rust 시험·문서 시험 566개 통과, 기존 재생성 시험 1개 ignored. 별도 순서·시나리오 API·온톨로지 실행기 시험 각각 2개, 4개, 4개 통과. |
+| 계약 빌드 및 호환 검사 | Rust·TypeScript·Dart 빌드, 이전 태그 부재 시 필드 삭제 자체 시험, 합성 태그와 잠금 회귀를 포함한 코드 생성 Python 시험 145개 통과. |
+| 추가 검사 | Rust 형식·Clippy, 워크플로 권한과 액션 고정, 추적 파일, 기관 원장, 어휘, 출처 검증 자료와 변이 40개, BLUEPRINT 수치, 제품 목적, 설계 명세 및 데몬 필수 dry run 통과. |

@@ -141,6 +141,7 @@ def non_secret():
         "public-url-path": "kpub.knia.or.kr/productDisc/" + "lostHealth/lostHealthInfo.do",
         "public-source-path": "services/personal/src/consultation/" + "share.rs",
         "evidence-path": "audit7-ci-static/docs/blueprint/" + "validation/samples.csv",
+        "codegen-evidence-log": "packages/schemas/codegen/evidence/rule02.log",
         "synthetic-invalid-sha-log": "(sha='" + "g" * 40 + "') ... FAIL",
         "github-prefix-only": "github_pat_",
         "github-short-placeholder": "github_pat_" + "example",

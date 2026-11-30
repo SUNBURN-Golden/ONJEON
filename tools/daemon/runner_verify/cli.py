@@ -80,7 +80,7 @@ def main(argv=None):
     texts = outputs + [("report", json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n")]
     leaks = [f"{name}: {bad}" for name, text in texts for bad in static_checks.no_leak_in_outputs(text)]
     model_ids = static_checks.model_violations(texts)
-    secrets = static_checks.secret_violations(pats, texts)
+    secrets = static_checks.secret_violations(pats, texts, json_outputs=("report", "summary.json"))
     static = static_checks.all_static(args.rules, pats=pats) + [
         ("산출물에 원문·세션 ID·사용자 경로 누출 없음", leaks), ("산출물에 모델 식별자 모양·비밀값 없음", model_ids + secrets),
         ("runner_profile에는 확인된 종료 코드만", static_checks.runner_profile_confirmed_only(report["runner_profile"])),
@@ -93,8 +93,10 @@ def main(argv=None):
     static_log = "\n".join(static_lines) + "\n"
     final_report = json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n"
     # Scan the diagnostics too, including their copy embedded in the final JSON.
-    if (static_checks.secret_violations(pats, [("static_checks.log", static_log)])
-            or (not secrets and static_checks.secret_violations(pats, [("report", final_report)]))):
+    diagnostics = [("static_checks.log", static_log)]
+    if not secrets:
+        diagnostics.append(("report", final_report))
+    if static_checks.secret_violations(pats, diagnostics, json_outputs=("report",)):
         print("report withheld: secret pattern match in diagnostics", file=sys.stderr)
         return 1
     (out_dir / "static_checks.log").write_text(static_log, encoding="utf-8")

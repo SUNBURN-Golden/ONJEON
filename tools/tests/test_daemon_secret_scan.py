@@ -170,6 +170,26 @@ class SecretCorpus(unittest.TestCase):
         named = json.dumps({"aws_secret_access_key": "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "Mn"))})
         self.assertGreater(secret_scan.count(self.pats, named), 0)
 
+    def test_result_accepts_codegen_evidence_path_and_still_rejects_credentials(self):
+        path = "packages/schemas/codegen/evidence/rule02.log"
+        self.assertTrue((ROOT / path).is_file())
+        self.assertEqual(secret_scan.count(self.pats, path.removesuffix(".log")), 1)
+        self.assertEqual(secret_scan.count(self.pats, path + ".backup"), 1)
+        for key in (None, corpus()["bare-aws-secret-key-path-shaped"]):
+            with self.subTest(has_key=key is not None):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.ports.catalog.task(sc.BASIC)["allowed_paths"].append("packages/schemas/codegen/evidence/**")
+                env.bring_to_building(sc.BASIC)
+                envelope = env.builder_for(sc.BASIC).result_envelope(
+                    env.instr(sc.BASIC), "pr_opened", touched_paths=[path], details=key)
+                out = env.submit(sc.BASIC, "result", envelope)
+                self.assertEqual(out["accepted"], key is None)
+                if key is None:
+                    self.assertEqual(env.state(sc.BASIC), "pr_open")
+                else:
+                    self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+                    self.assertNotIn(key, json.dumps(env.core.snapshot()))
+
     def test_mixed_digest_and_bare_key_stops_handoff_before_commit_or_push(self):
         # A digest on the line must not exempt a bare R2 key: the preservation scan has to return
         # R-10 before any commit or push, and the value must not reach the journal.
@@ -357,6 +377,33 @@ class RealPreserveScan(unittest.TestCase):
         sc.switch(self.env)
         self.assert_returned_without_preserving()
         self.assertNotIn(key, json.dumps(self.env.journal()))
+
+    def test_handoff_detects_secrets_in_bom_marked_git_blobs(self):
+        key = corpus()["github-oauth"]
+        encodings = ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+        files = sorted(f"{encoding}.txt" for encoding in encodings)
+        for encoding in encodings:
+            (self.layout.clone / f"{encoding}.txt").write_bytes(("\ufeff" + key + "\n").encode(encoding))
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), (files, len(files)))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.journal()))
+
+    def test_clean_utf16_blob_does_not_stop_handoff(self):
+        content = "ordinary text\n"
+        (self.layout.clone / "config.txt").write_bytes(("\ufeff" + content).encode("utf-16-be"))
+        self.assertEqual(self.git.included_files(self.layout.clone), {"config.txt": content})
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
+
+    def test_malformed_utf16_blob_blocks_after_quiescence_retries(self):
+        (self.layout.clone / "config.txt").write_bytes(b"\xfe\xff\x00")
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
 
     def test_scan_reads_symlink_blob_from_snapshot_without_following_target(self):
         target = self.layout.clone / "target"

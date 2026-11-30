@@ -15,6 +15,7 @@ MERGE_STR = re.compile(r"merge_pull_request|enable_pr_auto_merge|enable_auto_mer
 # the shape of a model identifier: a family word followed by a version number
 MODEL_ID = re.compile(r"\b(?:claude|gpt|glm|grok|gemini|swe|sonnet|opus|haiku|fable)[-_ ]?\d", re.I)
 UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"')
 
 
 def sources():
@@ -89,10 +90,28 @@ def secrets_absent(rules_path, extra_texts=()):
     return [f"{name}: secret scan unreadable" for name in unreadable] + secret_violations(pats, texts + list(extra_texts))
 
 
-def secret_violations(pats, texts):
-    # Same matcher as the daemon: a hex value assigned to a digest label is not a credential, so a
-    # checksum fixture is not reported while a bare key next to one still is.
-    return [f"{name}: secret pattern match" for name, text in texts if secret_scan.count(pats, text)]
+def _escaped_json_strings(text):
+    """Decode escaped string literals (including object keys) in a serialized JSON artifact."""
+    for match in _JSON_STRING.finditer(text):
+        literal = match[0]
+        if "\\" in literal:
+            yield json.loads(literal)
+
+
+def secret_violations(pats, texts, *, json_outputs=()):
+    """Check the rendered text and any strings changed by JSON escaping.
+
+    Scanning the rendered text preserves the assignment context of ordinary digest values.
+    Scanning escaped strings separately recovers credential syntax hidden by serialization.
+    """
+    violations = []
+    for name, text in texts:
+        has_match = bool(secret_scan.count(pats, text))
+        if not has_match and name in json_outputs:
+            has_match = any(secret_scan.count(pats, decoded) for decoded in _escaped_json_strings(text))
+        if has_match:
+            violations.append(f"{name}: secret pattern match")
+    return violations
 
 
 def no_model_identifiers(extra_texts=()):

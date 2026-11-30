@@ -826,9 +826,11 @@ class StaticChecks(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    def run_without_remote(self, report, actual="public result"):
+    def run_without_remote(self, report, actual="public result", *, evidence=None):
         def scenario(rep, _cx):
             rep.eq("test result", "public result", actual)
+            if evidence is not None:
+                rep.evid("details", evidence)
 
         entry = ("R1", None, "reporting test", scenario, [], [])
         with mock.patch.object(reporting, "select", return_value=[entry]), \
@@ -839,7 +841,9 @@ class Cli(unittest.TestCase):
     def test_runner_writes_all_outputs_when_reporting_checks_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "runner_verify.json"
-            self.assertEqual(self.run_without_remote(report), 0)
+            digest = "b2" * 32
+            evidence = {"sha256": digest, "items": [json.dumps({"api_key": "short"})]}
+            self.assertEqual(self.run_without_remote(report, evidence=evidence), 0)
             self.assertEqual({p.name for p in report.parent.iterdir()}, {
                 "RESULTS.md", "exit_code_table.md", "runner_verify.json", "runner_verify.log", "static_checks.log", "summary.json"})
             checks = json.loads(report.read_text(encoding="utf-8"))["static_checks"]
@@ -865,6 +869,22 @@ class Cli(unittest.TestCase):
                 if target != "static diagnostics":
                     self.assertIn("secret pattern match", outputs["static_checks.log"])
                     self.assertIn("summary.json" if target == "summary" else "runner_verify.log", outputs["static_checks.log"])
+
+    def test_runner_withholds_quotes_escaped_by_json_serialization(self):
+        snippet = secret_scan_preflight.corpus()["json-api-key"]
+        for target, data in (("report", {"items": [snippet]}), ("report", {snippet: "detail"}),
+                             ("summary.json", {"items": [snippet]})):
+            with self.subTest(target=target, snippet_is_key=snippet in data), tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp) / "runner_verify.json"
+                summary = (mock.patch.object(reporting, "render_summary_json", return_value=[data])
+                           if target == "summary.json" else contextlib.nullcontext())
+                with summary, mock.patch.object(Path, "write_text", autospec=True) as writes:
+                    self.assertEqual(self.run_without_remote(report, evidence=data if target == "report" else None), 1)
+                writes.assert_called_once()
+                path, logged = writes.call_args.args
+                self.assertEqual(path.name, "static_checks.log")
+                self.assertIn(f"{target}: secret pattern match", logged)
+                self.assertNotIn(json.loads(snippet)["api_key"], logged)
 
     def test_runner_scans_the_final_json_after_adding_static_violations(self):
         with tempfile.TemporaryDirectory() as tmp:

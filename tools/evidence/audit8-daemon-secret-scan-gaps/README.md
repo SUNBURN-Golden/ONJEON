@@ -83,3 +83,26 @@ python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토
 | 데몬 단위·모의 실행 및 명세 | 단위 시험 320개, 모의 검사 695개와 필수 ID 33/33, 공용 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47 및 존재 검사 72/72 통과. |
 | Rust 및 코드 생성 | 워크스페이스 565개 통과, ignored 1개. 별도 순서 시험 2개, 시나리오 API 4개, 온톨로지 실행기 4개, 코드 생성 Python 138개 통과. 태그 호환 픽스처의 로컬 커밋을 피하기 위해 Rust의 전체 코드 생성 래퍼와 해당 픽스처를 제외했다. |
 | Compose | 정적 시험 40개 통과, 환경에 따른 skip 1개. Docker Compose가 없어 실제 기동은 생략했다. |
+
+## Fix round 4
+
+- 검토된 `9c2a3b0`에서 BOM이 있는 Git blob의 토큰 탐지 누락, JSON 증거 문자열의 따옴표 대입 누락, 정상 결과 봉투의 `R-10` 반송을 재현했다.
+- Git이 변환하지 않은 UTF-16·UTF-32 blob의 양쪽 바이트 순서에서 합성 토큰이 탐지됐다. 인계는 `R-10`을 반환하고 보존 커밋·푸시를 각각 0회 호출했다. 정상 UTF-16 blob은 인계를 통과했고, 잘린 UTF-16 blob은 정지 확인 재시도 한도를 넘겨 `handoff_blocked`로 전이했다.
+- CLI는 보고서와 요약의 이스케이프된 문자열을 디코딩해 쓰기 전에 검사한다. 증거의 중첩 값·키 또는 요약에 JSON 따옴표 대입을 넣으면 종료 코드 1과 값이 없는 `static_checks.log`만 남는다. 정상 보고서는 일반 digest와 짧은 값이 담긴 JSON 문자열을 포함해 산출물 6개를 생성했다.
+- `packages/schemas/codegen/evidence/rule02.log`가 포함된 결과 봉투는 `pr_open`에 도달했다. 같은 봉투의 별도 AWS 형태 합성 값과 확장자가 달라진 경로 모양은 탐지됐다. 추적 경로 3,596개를 비교한 결과 Audit 8 기준 `c4a8c3d`와 최종 규칙에서 일치 경로는 0개였다. 검토된 규칙은 제보 경로 1개와 일치했다. 규칙 구조 비교에서 단독 AWS 패턴 한 개만 바뀌었고 O13 회귀의 해당 체크섬을 갱신했다.
+
+| 검사 | 결과 |
+| --- | --- |
+| 보존·실행기·O13 집중 회귀 | 62개 통과. 실제 Git blob을 읽었고 인계 커밋·푸시는 대역으로 검증했다. |
+| 프로젝트 Python | 1,856개 실행, 1,850개 통과, 기존 skip 6개. 전체 발견 실행에서 실패한 세 시험은 모두 작업 트리 밖 임시 파일을 요구하는 `test_ontology_check_tempfile` 사례였다. 해당 세 시험을 제외해 다시 실행했다. |
+| 실행기 단위 시험 및 CLI | 단위 시험 39개 통과. 로컬 커밋·푸시가 필요한 통합 시험은 제외했다. `run.sh --scenario R7 --no-cli`는 종료 코드 0과 산출물 6개를 반환했고 벤더 CLI 검사 6개는 미확인으로 기록했다. |
+| 데몬 모의 실행 및 명세 | 모의 검사 695개와 필수 ID 33/33, 공용 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47 및 존재 검사 72/72 통과. |
+| Rust 및 코드 생성 | 워크스페이스 565개 통과, ignored 1개. 별도 순서 시험 2개, 시나리오 API 4개, 온톨로지 실행기 4개와 온톨로지 제약 검사 통과. 로컬 커밋을 생성하는 태그 호환 픽스처를 제외해 코드 생성 Python 시험 138개를 별도로 실행했다. |
+| Compose | 정적 시험 40개 통과, 환경에 따른 skip 1개. |
+
+```sh
+python3 -m unittest -v tools/tests/test_daemon_secret_scan.py
+python3 -m unittest -v tools.daemon.runner_verify.tests.test_runner_verify.StaticChecks \
+  tools.daemon.runner_verify.tests.test_runner_verify.Cli.test_runner_withholds_quotes_escaped_by_json_serialization \
+  tools.daemon.runner_verify.tests.test_runner_verify.Cli.test_runner_writes_all_outputs_when_reporting_checks_pass
+```

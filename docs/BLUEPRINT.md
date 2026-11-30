@@ -1,6 +1,6 @@
 # 온전 설계도 (Blueprint) v1.0
 
-2026-10-09 최초 작성·채택(ADR-0011) | 2026-11-24 현황 갱신(Audit 8, §7·§9·§11·§13 — 완료 범위 P01~P20 확장) | 이 문서가 구현의 단일 기준이다.
+2026-10-09 최초 작성·채택(ADR-0011) | 2026-11-30 현황 갱신(Audit 8, §4·§5·§7·§11 — ADR 상태와 객체 저장소 대조) | 이 문서가 구현의 단일 기준이다.
 
 ## 0. 이 문서의 역할
 
@@ -141,7 +141,7 @@ L1 보관 도구는 마지막 허용 입장에서 월별 마감을 기록하고,
 추출·OCR 명령당 120초, 도구 버전 조회당 10초를 적용하고 임시 원본과 OCR 이미지를 정리한다.
 [Audit 7 다운로드·재현 시간 제한](blueprint/audits/2026-11-20_verify_sources_deadlines.md)은 P02·P03의 수집·재현 도구 로컬 증거다.
 
-의존 방향은 위에서 아래뿐이다. 앱은 L8만 본다. 계산은 L6만 한다(ADR-0003). 개인 영역은 공개 데이터 영역(L0~L7)과 저장·권한·로그가 분리된다.
+의존 방향은 위에서 아래뿐이다. 앱은 L8만 본다. 계산은 L6만 한다([ADR-0003](decisions/ADR-0003-규칙-엔진-단일-구현.md)). 개인 영역은 공개 데이터 영역(L0~L7)과 저장·권한·로그가 분리된다.
 
 **디지털 트윈의 정의:** L5의 상품 모델과 개인 영역의 계약 모델을 L6 규칙으로 실행해, 사용자가 고른 가정에서 무엇이 지급되고 무엇이 막히는지 재현하는 것. 보험사의 인수·지급 결정을 복제한다는 뜻이 아니다.
 
@@ -153,7 +153,7 @@ L1 보관 도구는 마지막 허용 입장에서 월별 마감을 기록하고,
 |---|---|---|---|
 | SourceRegistry / DiscoveryManifest | 소스, 조회 조합, 종료 증거, 차단 구간 | L0 | DATA_PIPELINE_CONTRACT §1 |
 | ExpectedDocument / ExpectedPrice | 기대 문서·가격 지점, 발견 상태, 누락 사유 | L0 | 위와 가격 수집 명세 §4.4 |
-| RawAsset | 바이트 해시(=보관 키), URL, 관측 시각, 응답 증거. R2 원본 버킷, 덮어쓰기 없음 | L1 | 제2부 §24, DATA_PIPELINE_CONTRACT §3.1, ADR-0015·0016 |
+| RawAsset | 바이트 해시(=보관 키), URL, 관측 시각, 응답 증거. R2 원본 버킷, 덮어쓰기 없음 | L1 | 제2부 §24, DATA_PIPELINE_CONTRACT §3.1, [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) |
 | SourceObservation | 한 번의 수집: URL, 시각, 받은 바이트의 해시·크기·형식, 변경 감지 결과 | L0~L1 | DATA_PIPELINE_CONTRACT §3.1 |
 | DerivedOutput | 원본 해시별 추출·OCR 결과와 도구·버전. 원본과 다른 버킷 | L2 | DATA_PIPELINE_CONTRACT §3.1 |
 | ClauseOccurrence | 문서 버전, 조항 경로, 페이지, 좌표, 정확 인용 | L2 | DATA_PIPELINE_CONTRACT §3 |
@@ -248,8 +248,10 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | 분모 조사 | AI 두 경로 대조·조회 증거·미탐색 공개. 통계로 누락 없음 판정 금지 | ADR-0006·0012 |
 | 출시 | 한 번. 베타·단계 공개 없음 | ADR-0007 |
 | 스택 | Rust(API·엔진·워커), Python(문서 복원·OCR 격리), Flutter, Next.js, PostgreSQL | ADR-0001 |
-| 원본·파생 보관소 | Cloudflare R2 비공개 버킷, 원본·파생 분리. 비용 제한은 ADR-0017, 접근·잠금·대량 수집 관문은 §12 | ADR-0015·0016·0017 |
-| 계산 | 서버의 규칙 엔진 하나 | ADR-0003 |
+| 로컬 객체 저장소 | Compose의 S3 호환 SeaweedFS. 공개·개인 영역별 독립 서버, 합성 픽스처용 | [ADR-0001](decisions/ADR-0001-기술-스택.md), [로컬 Compose](../infra/compose/README.md) |
+| 원본·파생 보관소 | Cloudflare R2 비공개 버킷, 원본·파생 분리. 접근·잠금·대량 수집 관문은 §12 | [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md), 비용 제한 [ADR-0017](decisions/ADR-0017-R2-비용-제한.md) |
+| 개발·검증 자료 | 엔진·앱·관제 검증은 합성 픽스처로 시작하고 실제 공시 수집·검수는 병행한다. 실데이터 관문과 제품 완료 증거는 §9를 따른다 | [ADR-0002](decisions/ADR-0002-합성-픽스처-우선.md) |
+| 계산 | 서버의 규칙 엔진 하나 | [ADR-0003](decisions/ADR-0003-규칙-엔진-단일-구현.md) |
 | 접근성 | 첫 출시 소비자 앱·공개 웹의 최소 접근성 개발·검증 기준. 위임 결정·가역·사용자 확정 아님(§12.1) | [ADR-0021](decisions/ADR-0021-첫-출시-최소-접근성.md) |
 | 판단 기준 | 소비자의 알 권리 | PRINCIPLES |
 | 제품 완료·작업 계약 | 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준으로 한정 채택. 상위 계약 우선, 공통 PR 기준·묶음의 나머지 채택 제외 | ADR-0019 |
@@ -263,12 +265,15 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 - [제3부 §51.4의 접근성 제외](masterplan/ONJEON_Masterplan_v0.4_제3부_구현계획.md#514-접근성-목표-아님-사용자-결정)는 당시 사용자 결정이다. 잠정 개발·검증에는 §7.2를 적용한다. [화면·조작 설계서 §0](design/화면_조작_설계서.md#0-문서의-지위)의 접근성 제외와 시안 변경 제한은 기준을 충족하기 위한 색상·치수·줄바꿈·시맨틱 변경에 §7.2를 우선 적용한다. 공식 교체는 §12.1의 사용자 확정 절차를 따른다.
 
 - ADR-0014 결정 6의 선행 구현 금지 → [ADR-0020](decisions/ADR-0020-작업-단계와-V1-관문-정합화.md)의 T-TW-02 로컬 엔진·픽스처 한정 예외. 서비스 상품군 적용은 M5·M6 실제 사례·검수·릴리스 증거 뒤다.
-- ADR-0015의 AWS S3·서울 리전·S3 고유 설정 → ADR-0016의 Cloudflare R2와 호환 설정으로 대체. 원본·파생 분리, SHA-256 경로, 덮어쓰기 금지 등 나머지 보존 규칙은 유지([Audit 2 정정·검증 증거](blueprint/audits/2026-10-27_blueprint_s3_r2_drift.md)).
+- [제3부 §48.2](masterplan/ONJEON_Masterplan_v0.4_제3부_구현계획.md#482-후보-스택)의 로컬 MinIO는 최초 후보 기록이다. 현행 로컬 Compose는 SeaweedFS를 사용한다. [ADR-0001](decisions/ADR-0001-기술-스택.md).
+- ADR-0015의 AWS S3·서울 리전·S3 고유 설정은 ADR-0016의 Cloudflare R2와 호환 설정으로 대체됐다. 원본·파생 분리, SHA-256 경로, 덮어쓰기 금지 등 나머지 보존 규칙은 유지한다. [ADR-0015](decisions/ADR-0015-원본-보관소-S3.md) · [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) · [Audit 2 정정·검증 증거](blueprint/audits/2026-10-27_blueprint_s3_r2_drift.md).
 - ADR-0007의 "DNA를 제외한 전 기능 출시" → ADR-0008의 범위로 대체.
 - ADR-0008의 가격·예산 없음, 가족력 제외, 기본 격자 지도, 시나리오 슬라이더로 예산 대체 → ADR-0009·0010으로 대체.
 - 근거 없는 필요액·충족률·채움 게이지 → 폐기(ADR-0009).
 - 가격 구간 추정·연령 보간 → 폐기(PREMIUM_DATA_CONTRACT).
 - 사람 검수, 사람 정답셋 → AI 검수로 대체(ADR-0006).
+
+[Audit 8 ADR 상태·저장소 대조 증거](blueprint/audits/2026-12-01_adr_status_sweep.md).
 
 ## 8. 설계 불변식
 
@@ -410,7 +415,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 
 <a id="11-현재-위치"></a>
 
-## 11. 현재 위치 (2026-11-24)
+## 11. 현재 위치 (2026-11-30)
 
 저장소 코드·결정 기록을 대조한 현황이다. 원본 보존과 시험 수의 과거 관측일은 각 항목에 따로 표시한다. 아래 도구·픽스처 구현과 결정 기록의 존재는 실제 데이터 접근·데몬 가동 승인이나 첫 출시 완료를 뜻하지 않는다. 첫 출시 완료는 [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 P01~P20 완료 증거와 T-OP-08 관문으로 판정한다.
 
@@ -466,7 +471,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 
 <!-- blueprint-decisions:start -->
-결정 기록 대조일: 2026-11-24 | SHA-256(파일명·내용): `a1c7b6fca28558c42fb7fe35bef1cfc235a4f4ec677642464182152250254745`
+결정 기록 대조일: 2026-11-30 | SHA-256(파일명·내용): `784f183592720b3293cb9b924b12d4577f700af1c947f67b69897fa76e68bacf`
 
 | 기록 | 전체 파일 색인(상태·조건은 각 원문 참조) |
 |---|---|

@@ -13,7 +13,7 @@
 | `docs/BLUEPRINT.md` | **설계도. 단일 기준** |
 | `docs/PRINCIPLES.md` | 불변 원칙 10개와 PR 체크리스트 |
 | `docs/masterplan/ONJEON_Masterplan_v0.3.md` | 제1부(제품·UX·아키텍처) + 제2부(수집·라벨링·검증) |
-| `docs/masterplan/ONJEON_Masterplan_v0.4_제3부_구현계획.md` | 제3부: 앱·사이트 구현 계획, 일정, 위험 |
+| `docs/masterplan/ONJEON_Masterplan_v0.4_제3부_구현계획.md` | 제3부의 앱·사이트 구현 계획, 일정, 위험. §48.2의 로컬 MinIO는 후보 이력이다. 현행 로컬 SeaweedFS와 공시 보관소는 [BLUEPRINT §7.2](docs/BLUEPRINT.md#72-방식)를 따른다 |
 | `docs/review/2026-10-08_Masterplan_v0.3_평가.md` | v0.3 평가와 보완 권고 |
 | `docs/design/README.md` | 선택된 무드 원본, 네 화면 견본, 상태별 UX/UI 구현 기준 |
 | `docs/design/화면_조작_설계서.md` | 내 설계 탭 화면·조작 상세 부록(시안 실측 치수·색, 조작, 보장·불이익 비교 모델). 상위: CONSUMER_FLOW_SPEC |

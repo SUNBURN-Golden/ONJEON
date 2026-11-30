@@ -632,8 +632,7 @@ class DrainPoisonMessage(unittest.TestCase):
             w.queue_file({"msg_type": "heartbeat", "task_id": BASIC, "envelope": "x"}, name="1-poison-envelope.json")
             (w.layout.daemon_inbox / "2-poison-json.json").write_text("{not json", encoding="utf-8")
             w.queue_file({"msg_type": "push_requested", "task_id": BASIC,
-                          "payload": dict(base, envelope_id="POISON-PUSH", via="daemon",
-                                          branch=lease["branch"], sha="0" * 40)}, name="3-poison-push.json")
+                          "payload": dict(base, envelope_id="POISON-PUSH", sha="0" * 40)}, name="3-poison-push.json")
             w.queue_file({"msg_type": "first_heartbeat", "task_id": BASIC,
                           "envelope": dict(base, envelope_id="GOOD-HB", at=w.clock.now())}, name="4-good.json")
             res = w.drain()

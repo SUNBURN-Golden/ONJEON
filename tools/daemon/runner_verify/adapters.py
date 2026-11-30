@@ -543,12 +543,11 @@ class PushRemote(Remote):
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
             return
-        sha, branch = request.get("sha"), request.get("branch")
         # The core holds dispatch_guard during this call. Read the committed lease without taking a second lock.
         lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
-        if (not valid_push_refspec(task_id, sha, branch) or not isinstance(lease, dict)
-                or branch != lease.get("branch")):
-            # the raw values are untrusted: record the refusal, not the payload
+        branch = lease.get("branch") if isinstance(lease, dict) else None
+        sha = request.get("sha")
+        if not valid_push_refspec(task_id, sha, branch) or branch != request.get("branch"):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "invalid_refspec", "ns": now_ns()})
             raise PushFailed("other")
@@ -559,11 +558,11 @@ class PushRemote(Remote):
         if not credential or credential.get("revoked_ns") or credential.get("lease_id") != lease_id:
             raise PushFailed("permission_denied")
         token = credential["token"]
-        res = self.git._git(["push", self.git.url, "--", f"{sha}:refs/heads/{lease['branch']}"],
+        res = self.git._git(["push", self.git.url, "--", f"{sha}:refs/heads/{branch}"],
                             env={"RV_PUSH_CREDENTIAL": token or "", "RV_PUSH_CLIENT": "daemon-fenced"}, check=False,
                             timeout=60)
         append_jsonl(self.layout.root / "remote_writes.jsonl", {
-            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": lease["branch"],
+            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": branch,
             "lease_generation": request.get("lease_generation"), "envelope_id": request.get("envelope_id"),
             "ns": now_ns()})
         if res.returncode != 0:

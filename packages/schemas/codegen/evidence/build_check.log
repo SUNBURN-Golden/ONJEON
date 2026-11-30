@@ -1,13 +1,51 @@
 $ env ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh
 == generated files are up to date
-ok: 14 generated files are up to date
-== Rust: cargo build -p onjeon-contracts
+ok: 31 generated files are up to date
+== Rust: cargo build --locked -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)
 Rust: built
-== TypeScript: tsc --noEmit
-TypeScript: built, fixtures type-check (node /tmp/tsc/tsc.js Version 5.9.3)
+Rust API: built (default and skeleton feature)
+== TypeScript: tsc + Node fixture decoding
+TypeScript: built, fixtures type-check (Version 5.9.3)
+✔ decode Assertion.relation.fixture.json (2.693074ms)
+✔ decode Assertion.value.fixture.json (0.434118ms)
+✔ decode CompareView.fixture.json (0.486405ms)
+✔ decode ContractSnapshot.fixture.json (0.307905ms)
+✔ decode CoverageDetail.fixture.json (0.413134ms)
+✔ decode ErrorResponse.fixture.json (0.239287ms)
+✔ decode EvaluationResult.payable.fixture.json (0.317601ms)
+✔ decode EvaluationResult.undetermined.fixture.json (0.144175ms)
+✔ decode EvidenceView.fixture.json (0.309846ms)
+✔ decode NeedResult.fixture.json (0.532788ms)
+✔ decode PlanView.fixture.json (0.698488ms)
+✔ decode PremiumObservation.full.fixture.json (0.460524ms)
+✔ decode PremiumObservation.raw.fixture.json (0.317387ms)
+✔ decode PremiumObservation.unavailable.fixture.json (0.124636ms)
+✔ decode ReleaseManifest.fixture.json (0.336288ms)
+✔ decode ScenarioResult.blocked.fixture.json (0.212739ms)
+✔ decode ScenarioResult.evaluated.fixture.json (0.207366ms)
+✔ decode ScenarioResult.zero_denominator.fixture.json (0.32979ms)
+✔ all vocabulary metadata matches the registry and cannot change wire decoding (2.821671ms)
+✔ two-plan comparison reads the screen text from the change group (0.276773ms)
+✔ decode JSON from another realm and validate its nested enums (4.866081ms)
+✔ reject unknown enums at a document field and inside nested objects and arrays (0.323471ms)
+✔ check present optional enum fields (0.153352ms)
+✔ require keys even for nullable fields and preserve explicit null where allowed (0.327217ms)
+✔ reject missing keys, wrong scalar types and wrong container shapes (1.066711ms)
+✔ ignore unknown struct fields and preserve open map keys (0.243612ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 26.520997
+TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed
+TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
 == Dart: dart analyze + fixture round trip
 Analyzing ....
 No issues found!
+ok   vocabulary labels, aliases and typed mappings
 ok   Assertion.relation.fixture.json
 ok   Assertion.value.fixture.json
 ok   CompareView.fixture.json
@@ -21,11 +59,27 @@ ok   NeedResult.fixture.json
 ok   PlanView.fixture.json
 ok   PremiumObservation.full.fixture.json
 ok   PremiumObservation.raw.fixture.json
+ok   PremiumObservation.unavailable.fixture.json
 ok   ReleaseManifest.fixture.json
 ok   ScenarioResult.blocked.fixture.json
 ok   ScenarioResult.evaluated.fixture.json
+ok   ScenarioResult.zero_denominator.fixture.json
 ok   unknown criticality rejected
 ok   missing required field rejected
-Dart: analyzed and round-tripped (Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "linux_x64")
+Dart: analyzed, round-tripped and checked vocabulary (Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "linux_x64")
+Analyzing lib, api_roundtrip.dart...
+No issues found!
+ok   CurrentReleaseResponse.fixture.json
+ok   DeletionJobResponse.fixture.json
+ok   EvaluationResponse.fixture.json
+ok   ListProductsQuery.fixture.json
+ok   PolicyImportDetail.fixture.json
+ok   PolicyUpdateRequest.fixture.json
+ok   ProductListResponse.fixture.json
+ok   ReleaseListResponse.fixture.json
+ok   body without release_id rejected
+ok   unknown sale_status rejected
+ok   default operations contain no skeleton operation
+Dart API: analyzed, round-tripped, skeleton not exported by onjeon_api.dart
 RESULT: all three languages build
 exit code: 0

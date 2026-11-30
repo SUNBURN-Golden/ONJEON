@@ -689,6 +689,43 @@ class DrainPoisonMessage(unittest.TestCase):
             self.assertEqual(list(w.layout.daemon_inbox.iterdir()), [])
             self.assertEqual(w.drain().result, [])
 
+    def test_real_drain_quarantines_poison_at_the_filename_limit(self):
+        from daemon.runner_verify.harness import BASIC
+
+        with Ctx().world() as w:
+            self.assertTrue(w.init_task(BASIC).ok)
+            self.assertTrue(w.grant(BASIC).ok)
+            lease = w.lease(BASIC)
+            limit = os.pathconf(w.layout.daemon_inbox, "PC_NAME_MAX")
+            repeated, padding = divmod(limit - len("2-.json"), len(os.fsencode("한")))
+            files = {
+                "1-" + "x" * (limit - len("1-.json")) + ".json": (b"{not json", "JSONDecodeError"),
+                "2-" + "한" * repeated + "x" * padding + ".json": (b"[]", "TypeError"),
+            }
+            for name, (raw, _) in files.items():
+                self.assertEqual(len(os.fsencode(name)), limit)
+                (w.layout.daemon_inbox / name).write_bytes(raw)
+            good = w.queue_file({"msg_type": "first_heartbeat", "task_id": BASIC, "envelope": {
+                "task_id": BASIC, "envelope_id": "AFTER-LONG-NAMES", "lease_id": lease["lease_id"],
+                "lease_generation": lease["lease_generation"], "fencing_token": lease["fencing_token"],
+                "at": w.clock.now(),
+            }}, name="3-good.json")
+
+            drained = w.drain()
+            self.assertTrue(drained.ok, drained.payload or drained.stderr)
+            self.assertEqual([r["name"] for r in drained.result], [*files, good])
+            for result in drained.result[:-1]:
+                name = result["name"]
+                raw, error = files[name]
+                self.assertEqual((result["ok"], result["error"]), (False, error))
+                archived = w.layout.daemon_done / name
+                self.assertEqual(archived.read_bytes(), raw)
+                self.assertEqual(json.loads(archived.with_suffix(".log").read_text(encoding="utf-8")), result)
+            self.assertTrue(drained.result[-1]["outcome"]["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+            self.assertEqual(list(w.layout.daemon_inbox.iterdir()), [])
+            self.assertEqual(w.drain().result, [])
+
     def test_an_inbox_error_can_be_recorded_and_printed_with_escaped_unicode(self):
         from daemon.runner_verify.harness import BASIC
 

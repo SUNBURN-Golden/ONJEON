@@ -8,6 +8,7 @@ R18, R19 and R22. This is not the daemon: it has no loop and starts nothing by i
 Prints one line `RV_RESULT <json>` on exit. A process killed at a fault point prints nothing and has exit code -9.
 """
 import argparse
+import errno
 import json
 import os
 import sys
@@ -69,9 +70,17 @@ def op_drain(layout, core, args):
             done.append(res)
             continue
         core.ports.faults.check("drain:processed_unmoved")
+        archived = layout.daemon_done / path.name
         # Escape Unicode in diagnostics so lone surrogates cannot prevent quarantine.
-        (layout.daemon_done / (path.name + ".out")).write_text(json.dumps(res), encoding="utf-8")
-        os.replace(path, layout.daemon_done / path.name)
+        record = json.dumps(res)
+        try:
+            archived.with_name(f"{path.name}.out").write_text(record, encoding="utf-8")
+        except OSError as exc:
+            if exc.errno != errno.ENAMETOOLONG:
+                raise
+            # Replacing .json with .log fits wherever the original name fits.
+            archived.with_suffix(".log").write_text(record, encoding="utf-8")
+        os.replace(path, archived)
         done.append(res)
     return done
 

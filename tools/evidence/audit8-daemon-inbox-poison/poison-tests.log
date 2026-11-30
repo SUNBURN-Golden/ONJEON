@@ -7,10 +7,11 @@ test_http_delivery_answers_a_poison_message_and_keeps_serving (tools.daemon.runn
 test_real_drain_archives_bad_json_and_non_objects_only_once (tools.daemon.runner_verify.tests.test_runner_verify.DrainPoisonMessage.test_real_drain_archives_bad_json_and_non_objects_only_once) ... ok
 test_real_drain_quarantines_poison_and_delivers_the_rest (tools.daemon.runner_verify.tests.test_runner_verify.DrainPoisonMessage.test_real_drain_quarantines_poison_and_delivers_the_rest)
 The real daemon process over the real adapters: `"envelope": "x"` raises AttributeError in the core, ... ok
+test_real_drain_quarantines_poison_at_the_filename_limit (tools.daemon.runner_verify.tests.test_runner_verify.DrainPoisonMessage.test_real_drain_quarantines_poison_at_the_filename_limit) ... ok
 test_unparseable_json_is_quarantined_not_left_in_the_inbox (tools.daemon.runner_verify.tests.test_runner_verify.DrainPoisonMessage.test_unparseable_json_is_quarantined_not_left_in_the_inbox) ... ok
 test_a_waiting_envelope_stays_in_the_inbox (tools.daemon.runner_verify.tests.test_runner_verify.DrainGuardWait.test_a_waiting_envelope_stays_in_the_inbox) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 5.074s
+Ran 10 tests in 4.618s
 
 OK

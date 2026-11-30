@@ -781,12 +781,15 @@ class StaticChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source, fixture = Path(tmp) / "example.py", Path(tmp) / "example.json"
             cases = secret_scan_preflight.corpus()
-            for p in (source, fixture):
-                p.write_text("\n".join(cases.values()), encoding="utf-8")
+            source.write_text("\n".join(cases.values()), encoding="utf-8")
             with mock.patch.object(static_checks, "sources", return_value=[source]), \
                     mock.patch.object(static_checks, "fixtures", return_value=[fixture]):
-                self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=cases.items()),
-                                 [f"{name}: secret pattern match" for name in (source.name, fixture.name, *cases)])
+                for label, value in cases.items():
+                    with self.subTest(case=label):
+                        serialized = json.dumps({"origin": "fixture", "fixture_only": True, "details": [value]})
+                        fixture.write_text(serialized, encoding="utf-8")
+                        self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("report", serialized)]),
+                                         [f"{name}: secret pattern match" for name in (source.name, fixture.name, "report")])
 
     def test_secret_scan_reports_unreadable_sources_and_continues(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -804,7 +807,7 @@ class StaticChecks(unittest.TestCase):
                 "missing.py", "invalid.py", "fixture.json", "missing.json"))
             invalid.write_bytes(b"\xff")
             fixture.write_text(json.dumps({"origin": "fixture", "fixture_only": True,
-                                           "value": secret_scan_preflight.corpus()["github-oauth"]}), encoding="utf-8")
+                                           "value": secret_scan_preflight.corpus()["json-api-key"]}), encoding="utf-8")
             with mock.patch.object(static_checks, "sources", return_value=static_checks.sources() + [missing]), \
                     mock.patch.object(static_checks, "test_sources", return_value=[invalid]), \
                     mock.patch.object(static_checks, "fixtures", return_value=[fixture, missing_fixture]):

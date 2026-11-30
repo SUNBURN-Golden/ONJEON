@@ -106,3 +106,21 @@ python3 -m unittest -v tools.daemon.runner_verify.tests.test_runner_verify.Stati
   tools.daemon.runner_verify.tests.test_runner_verify.Cli.test_runner_withholds_quotes_escaped_by_json_serialization \
   tools.daemon.runner_verify.tests.test_runner_verify.Cli.test_runner_writes_all_outputs_when_reporting_checks_pass
 ```
+
+## Fix round 5
+
+- `91fc909`의 코드에서 새 회귀 5개로 실패 8건을 재현했다. 이전 픽스처 시험은 여러 합성 값을 한 파일에 이어 썼다. 이번 시험은 40개 corpus 사례를 하나씩 `json.dumps`로 직렬화한 유효한 픽스처와 보고서에 넣어 각각 대조했다.
+- 공용 검사기가 JSON 문자열 리터럴의 이스케이프를 한 번 푼다. 따옴표가 있는 합성 `api_key` 대입을 JSON 키나 중첩 값에 넣었을 때 보존과 보고서 검사가 모두 차단했다. 값이 짧은 대입과 `sha256`에 대입된 digest가 포함된 JSON 문자열은 통과했다. 닫히지 않은 문자열의 이스케이프 따옴표는 리터럴 시작으로 다시 검사하지 않으며, 뒤의 대입은 계속 찾는다.
+- 실제 Git이 보관한 BOM 없는 UTF-16LE/BE·UTF-32LE/BE blob 네 개에서 합성 토큰을 찾았다. 각 blob은 토큰 앞에 ASCII가 아닌 텍스트를 담았다. 인계는 `R-10`으로 반송됐으며 커밋·푸시 호출은 각각 0회였다. BOM 유무와 양쪽 바이트 순서를 조합한 일반 파일 여덟 개는 인계를 통과했다. 바이트 정렬에 맞는 ASCII 구간을 기준으로 BOM 없는 인코딩의 검사 후보를 고른다. 직렬화한 corpus 40개와 BOM 없는 인코딩 4개의 조합 160개도 인메모리 검사에서 탐지됐다.
+- 추적 경로 3,596개에서 비밀 패턴과 일치한 경로는 0개였다. 새 디코딩 후보인 추적 파일 192개를 이전 판정과 비교해 추가·제거된 일치가 없음을 확인했다.
+
+| 검사 | 결과 |
+| --- | --- |
+| 보존·실행기·O13 집중 회귀 | 65개 통과. 실제 Git blob 읽기와 모의 인계의 보존 호출 수를 확인했다. |
+| 프로젝트 Python | 1,859개 실행, 1,853개 통과, 기존 skip 6개. 작업 트리 밖 임시 파일이 필요한 온톨로지 시험 3개는 제외했다. 닫히지 않은 문자열 처리를 보강한 뒤 데몬 관련 시험을 다시 실행했다. |
+| 실행기 단위 시험 및 CLI | 단위 시험 39개 통과. `run.sh --scenario R7 --no-cli`는 종료 코드 0과 산출물 6개를 반환했고 벤더 CLI 검사 6개를 미확인으로 기록했다. |
+| 데몬 및 명세 | 단위 시험 320개, 모의 검사 695개와 필수 ID 33/33, 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47과 존재 검사 72/72 통과. |
+| Rust 및 코드 생성 | 워크스페이스 565개 통과, ignored 1개. 별도 순서 시험 2개, 시나리오 API 4개, 온톨로지 실행기 4개, 온톨로지 제약 검사 및 코드 생성 Python 시험 138개 통과. |
+| Compose 및 원장 | Compose 정적 시험 40개 통과, 환경에 따른 skip 1개. 기관 원장 검사 통과. |
+
+커밋·푸시를 요구하는 실행기 통합 시험과 태그 호환 픽스처는 실행 범위에서 제외했다. Rust 워크스페이스에서는 태그 호환 픽스처가 포함된 Python 래퍼를 건너뛰고 나머지 코드 생성 시험을 별도로 실행했다.

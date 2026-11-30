@@ -124,7 +124,7 @@ class Git(ABC):
         """{relative path: content} of the files the tree identity function would put into the tree."""
 
     def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
-        """Yield (relative path, complete text) from the specified tree or the current manifest.
+        """Yield (relative path, complete text or blob bytes) from the specified tree or current manifest.
 
         Raise CommitFailed if the scan input is incomplete. The in-memory adapter reads the live model.
         """

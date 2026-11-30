@@ -103,6 +103,21 @@ class SecretCorpus(unittest.TestCase):
         digests_only = json.dumps({"sha256": digest, "content_hash": "e5" * 32})
         self.assertEqual(secret_scan.count(self.pats, digests_only), 0)
 
+    def test_serialized_json_strings_keep_assignment_context(self):
+        digest = "c3" * 32
+        example = json.dumps({"sha256": digest, "api_key": "short"})
+        snippet = corpus()["json-api-key"]
+        self.assertEqual(secret_scan.count(self.pats, json.dumps({"example": example})), 0)
+        for data in ({"example": [snippet]}, {snippet: "example"}):
+            with self.subTest(location="key" if snippet in data else "value"):
+                self.assertEqual(secret_scan.count(self.pats, json.dumps(data)), 1)
+        escaped_key = snippet.replace('"api_key"', r'"\u0061pi_key"')
+        self.assertEqual(secret_scan.count(self.pats, escaped_key), 1)
+        malformed = r'{"invalid": "\q", "example": ' + json.dumps(snippet) + "}"
+        self.assertEqual(secret_scan.count(self.pats, malformed), 1)
+        unterminated = '"' + r'\"' * 10_000 + "\n"
+        self.assertEqual(secret_scan.count(self.pats, unterminated + snippet), 1)
+
     def test_corpus_stops_handoff_before_commit_or_push(self):
         for label, value in corpus().items():
             with self.subTest(case=label):
@@ -390,10 +405,39 @@ class RealPreserveScan(unittest.TestCase):
         self.assert_returned_without_preserving()
         self.assertNotIn(key, json.dumps(self.env.journal()))
 
-    def test_clean_utf16_blob_does_not_stop_handoff(self):
-        content = "ordinary text\n"
-        (self.layout.clone / "config.txt").write_bytes(("\ufeff" + content).encode("utf-16-be"))
-        self.assertEqual(self.git.included_files(self.layout.clone), {"config.txt": content})
+    def test_handoff_detects_secrets_in_bomless_git_blobs(self):
+        key = corpus()["github-oauth"]
+        encodings = ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+        files = sorted(f"{encoding}.txt" for encoding in encodings)
+        for encoding in encodings:
+            # The first run of ASCII can be far from the start of a wide text file.
+            content = "한글" * 128 + "\n" + key + "\n"
+            (self.layout.clone / f"{encoding}.txt").write_bytes(content.encode(encoding))
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), (files, len(files)))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.journal()))
+
+    def test_handoff_detects_credentials_inside_serialized_json_strings(self):
+        snippet = corpus()["json-api-key"]
+        for name, details in (("value.json", {"items": [snippet]}), ("key.json", {snippet: "example"})):
+            (self.layout.clone / name).write_text(json.dumps(details), encoding="utf-8")
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), (["key.json", "value.json"], 2))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(json.loads(snippet)["api_key"], json.dumps(self.env.journal()))
+
+    def test_clean_wide_blobs_do_not_stop_handoff(self):
+        example = json.dumps({"sha256": "c3" * 32, "api_key": "short"})
+        content = json.dumps({"example": example}) + "\n"
+        for encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            for label, bom in (("bom", "\ufeff"), ("plain", "")):
+                (self.layout.clone / f"{encoding}-{label}.json").write_bytes((bom + content).encode(encoding))
+        included = self.git.included_files(self.layout.clone)
+        self.assertEqual({text for name, text in included.items() if name.endswith("-bom.json")}, {content})
+        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([], 0))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assertEqual(self.env.state(sc.HANDOFF), "leased")
@@ -414,7 +458,7 @@ class RealPreserveScan(unittest.TestCase):
         oid = self.git.git_write_tree_oid(self.layout.clone)
         link.unlink()
         link.symlink_to("absent")
-        self.assertEqual(dict(self.scan_adapter(self.path, tree_oid=oid)), {"link": "target/file.txt"})
+        self.assertEqual(dict(self.scan_adapter(self.path, tree_oid=oid)), {"link": b"target/file.txt"})
         self.assertEqual(self.git.included_files(self.layout.clone), {"link": "absent"})
 
     def test_blob_replacement_does_not_hide_staged_content(self):

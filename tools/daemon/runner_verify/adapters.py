@@ -4,7 +4,6 @@ worktrees and pushes, a file queue sender, and a fault injector that kills the r
 
 The core is the same code the mock bench runs (execution_core in daemon_rules.json); only these adapters differ.
 """
-import codecs
 import contextlib
 import hashlib
 import json
@@ -16,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..core import Rules
+from ..core import Rules, secret_scan
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
                           Store, Worktree)
@@ -417,7 +416,7 @@ class RealGit(Git):
                     os.unlink(idx + suffix)
 
     def included_files(self, worktree, excludes=()):
-        return dict(self.iter_included_files(worktree, excludes))
+        return {path: secret_scan.decode_blob(blob) for path, blob in self.iter_included_files(worktree, excludes)}
 
     def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
         try:
@@ -430,14 +429,7 @@ class RealGit(Git):
                 if kind != b"blob":
                     raise CommitFailed("unsupported_preserve_entry")
                 blob = self._preserve_git(["cat-file", "blob", oid.decode("ascii")], worktree, text=False)
-                # UTF-32LE shares the UTF-16LE prefix. Check the longer BOMs first.
-                if blob.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
-                    content = blob.decode("utf-32")
-                elif blob.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-                    content = blob.decode("utf-16")
-                else:
-                    content = blob.decode("utf-8", errors="replace")
-                yield os.fsdecode(path), content
+                yield os.fsdecode(path), blob
         except (CommitFailed, ValueError):
             raise CommitFailed("preserve_scan_incomplete") from None
 

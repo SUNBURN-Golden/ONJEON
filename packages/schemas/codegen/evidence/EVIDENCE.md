@@ -8,10 +8,10 @@
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `18eed84aa621613e44626e48c4eaee95aaa57439` |
+| 수집 시작 시 HEAD | `d4adbe90ce41d84ca55ba846380cf665e3ac6014` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `3aebe0535241922952365d570b58d4503083047b6badfff52181543debacb523` |
-| 로그 묶음 sha256 | `f77abe5d95a8e4b453e5a33299003d41e7c5cea2ab4cdeb8c08da529ebe829dc` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `edb63cdf38d48d95aa04019a64e6ea6528c1991f03a3d84043667936bb2fe381` |
+| 로그 묶음 sha256 | `8b00148500e63f9ab97332866333579d650079caf058e258681eefffeb6b2c4a` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-11-30 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -26,11 +26,12 @@
 | [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 31개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 런타임 시험과 Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 정본과 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
+| 이전 계약 릴리스 호환 검사 | HEAD 이력에 이전 `contracts-*` 태그가 없어 필드 삭제 자체 시험을 실행했다. 이전 릴리스를 요구한 호출은 종료 코드 2를 반환했다. 이전 릴리스와의 호환성은 미검증이다. |
 | [cargo_test.log](cargo_test.log) | `ONJ_REQUIRE_RULE_02=1` 계약 시험. 로그를 읽는 Python 시험의 Cargo 호출은 수집 중 제외하고, 완성된 임시 증거로 Python 모음 전체를 실행한다. 종료 0 |
 | [rule02.log](rule02.log) | 위 계약 시험 출력에 `ONJ_REQUIRE_RULE_02=1`과 `--nocapture`를 사용한 `rule_02` 집중 시험 출력을 이어 붙였다. 시험 두 호출 모두 종료 0 |
 | [generic_checks.log](generic_checks.log) | Rust 형식·Clippy·작업 공간 시험, 가상 환경의 도구 Python 시험, 어휘·검증 자료·설계 묶음·생성물 검사. 아홉 명령 모두 종료 0. 도구 시험의 상세 출력에 boto3를 사용하는 시험의 통과 여부와 각 건너뜀 사유가 남는다 |
 
-이 체크아웃에는 앞선 `contracts-*` 태그가 없었다. `--latest`는 필드 삭제 자체 시험을 실행했고 `ONJ_REQUIRE_BASELINE=1`을 준 호출은 종료 코드 2를 반환했다. 실제 이전 릴리스와의 호환성은 미검증이다. 계약 시험에 포함된 합성 태그는 세 언어의 태그 비교 경로를 시험한다.
+계약 시험에 포함된 합성 태그는 세 언어의 태그 비교 경로를 시험한다.
 
 <a id="refresh"></a>
 
@@ -42,9 +43,9 @@
 bash packages/schemas/codegen/refresh_evidence.sh
 ```
 
-스크립트는 `target/` 아래 고유한 임시 디렉터리에 로그와 색인을 준비한다. 수집한 로그를 Cargo 시험이 다시 읽는 일을 피하기 위해 수집 중에는 `python_codegen_suite_passes`만 제외한다. 모든 로그를 모은 뒤 임시 증거에 대해 합성 태그 비교와 증거 자체 검사를 포함한 Python 코드 생성 모음 전체를 실행한다. 수집이나 검사에 실패하면 공개된 색인과 로그는 그대로 유지되고 수집 출력은 임시 디렉터리에 남는다. 모두 통과하고 수집 전후의 HEAD와 스키마 트리 해시가 일치하면 로그를 옮긴 뒤 색인을 마지막으로 교체한다. 실행 환경이 달라지면 성공 후 위 도구 기록을 실제 값에 맞춰 갱신한다.
+스크립트는 `target/` 아래 고유한 임시 디렉터리에 로그와 색인을 준비한다. 두 `--latest` 호출의 결과를 대조해 이전 계약 릴리스 호환 검사 행을 생성한다. 수집한 로그를 Cargo 시험이 다시 읽는 일을 피하기 위해 수집 중에는 `python_codegen_suite_passes`만 제외한다. 모든 로그를 모은 뒤 임시 증거에 대해 합성 태그 비교와 증거 자체 검사를 포함한 Python 코드 생성 모음 전체를 실행한다. 수집이나 검사에 실패하면 공개된 색인과 로그는 그대로 유지되고 수집 출력은 임시 디렉터리에 남는다. 모두 통과하고 수집 전후의 HEAD와 스키마 트리 해시가 일치하면 로그를 옮긴 뒤 색인을 마지막으로 교체한다. 실행 환경이 달라지면 성공 후 위 도구 기록을 실제 값에 맞춰 갱신한다.
 
-`test_evidence.py`는 현재 스키마 트리와 로그 묶음의 SHA-256을 각각 색인과 대조한다. 로그 묶음은 이름순으로 정렬한 여섯 로그의 `sha256sum` 출력에 SHA-256을 적용한다. 로그 하나만 교체된 상태도 검사에 실패한다. 명령, 종료 코드, boto3 시험 실행, 경로·비밀값 누출도 검사한다. 재생성 회귀 시험은 수집 실패, 가상 환경의 의존성 누락, 임시 증거 검사 실패 및 정상 게시를 재현한다. 첫 출시 완료는 [09 제품목적 대응표](../../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 실제 완료 증거를 따른다.
+`test_evidence.py`는 현재 스키마 트리와 로그 묶음의 SHA-256을 각각 색인과 대조한다. 로그 묶음은 이름순으로 정렬한 여섯 로그의 `sha256sum` 출력에 SHA-256을 적용한다. 로그 하나만 교체된 상태도 검사에 실패한다. 명령, 종료 코드, 호환 검사 요약, boto3 시험 실행, 경로·비밀값 누출도 검사한다. 재생성 회귀 시험은 태그 비교 결과에 따른 요약 갱신, 수집 실패, 가상 환경의 의존성 누락, 임시 증거 검사 실패 및 정상 게시를 재현한다. 첫 출시 완료는 [09 제품목적 대응표](../../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 실제 완료 증거를 따른다.
 
 ## 재검토 1차 검증
 

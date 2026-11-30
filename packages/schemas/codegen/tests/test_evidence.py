@@ -3,11 +3,16 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CODEGEN = HERE.parent
+sys.path.insert(0, str(CODEGEN))
+
+from compat_evidence import SUMMARY_PREFIX, baseline_summary_row  # noqa: E402
+
 EVIDENCE = Path(os.environ.get("ONJ_SCHEMA_EVIDENCE_DIR", CODEGEN / "evidence"))
 LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log",
         "generic_checks.log"]
@@ -86,17 +91,12 @@ class EvidenceFiles(unittest.TestCase):
         self.assertIn("structural diff: deleted field detected", selftest)
         self.assertIn("compile probe: previous client cannot read documents without the deleted field", selftest)
         self.assertIn("self-test ok", selftest)
-        self.assertIn("ONJ_COMPAT_ALL_CLIENTS=1", latest.splitlines()[0])
-        self.assertTrue(latest.splitlines()[0].endswith("check_compat.sh --latest"))
-        self.assertIn("ONJ_REQUIRE_BASELINE=1", required.splitlines()[0])
-        if "BASELINE: no previous contracts-* tag in HEAD history" in latest:
-            self.assertIn("self-test ok", latest)
-            self.assertIn("ONJ_REQUIRE_BASELINE=1 requires a previous release", required)
-            self.assertEqual(exit_codes(text), [0, 0, 0, 2])
-        else:
-            self.assertIn("compatible with contracts-", latest)
-            self.assertIn("compatible with contracts-", required)
-            self.assertEqual(exit_codes(text), [0, 0, 0, 0])
+        self.assertEqual(exit_codes(selftest), [0])
+        command = "ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest"
+        self.assertEqual(latest.splitlines()[0], f"env {command}")
+        self.assertEqual(required.splitlines()[0], f"env ONJ_REQUIRE_BASELINE=1 {command}")
+        rows = [line for line in self.read("EVIDENCE.md").splitlines() if line.startswith(SUMMARY_PREFIX)]
+        self.assertEqual(rows, [baseline_summary_row(text)], "compatibility summary differs from the captured result")
 
     def test_vocab_check_log_passes(self):
         text = self.read("vocab_check.log")

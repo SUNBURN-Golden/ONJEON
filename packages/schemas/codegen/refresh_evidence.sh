@@ -49,10 +49,10 @@ capture python3 tools/vocab_check.py >"$stage/vocab_check.log"
   capture env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash "$codegen/check_compat.sh" --latest || status=$?
 } >"$stage/check_compat.log"
 case "$status" in
-  0) ;;
-  2) grep -Fq 'ONJ_REQUIRE_BASELINE=1 requires a previous release' "$stage/check_compat.log" ;;
+  0|2) ;;
   *) exit "$status" ;;
 esac
+baseline_row=$(python3 -I "$codegen/compat_evidence.py" "$stage/check_compat.log")
 
 # The Python suite reads these logs. Run that suite once the staged logs are complete.
 capture env ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline \
@@ -80,6 +80,7 @@ sed -E \
   -e "s/^(\| 수집 시작 시 HEAD \| \x60)[0-9a-f]{40}(\x60 \|)$/\1$head\2/" \
   -e "s/^(\| \x60packages\/schemas\x60 트리 sha256 .* \| \x60)[0-9a-f]{64}(\x60 \|)$/\1$source_hash\2/" \
   -e "s/^(\| 로그 묶음 sha256 \| \x60)[0-9a-f]{64}(\x60 \|)$/\1$logs_hash\2/" \
+  -e "s~^\| 이전 계약 릴리스 호환 검사 \| .* \|$~$baseline_row~" \
   "$evidence/EVIDENCE.md" >"$stage/EVIDENCE.md"
 
 ONJ_SCHEMA_EVIDENCE_DIR="$stage" ONJ_COMPAT_ALL_CLIENTS=1 "$test_python" -I -m unittest discover -s "$codegen/tests" -v

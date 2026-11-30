@@ -3,6 +3,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,16 +30,61 @@ class EvidenceRefresh(unittest.TestCase):
         (self.evidence / "EVIDENCE.md").write_text(
             f"| 수집 시작 시 HEAD | `{'0' * 40}` |\n"
             f"| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `{'0' * 64}` |\n"
-            f"| 로그 묶음 sha256 | `{'0' * 64}` |\n", encoding="utf-8",
+            f"| 로그 묶음 sha256 | `{'0' * 64}` |\n"
+            "| 이전 계약 릴리스 호환 검사 | 이전 릴리스와의 호환성은 미검증이다. |\n", encoding="utf-8",
         )
         self.before = self.evidence_bytes()
-        for name in ("capture_evidence.sh", "refresh_evidence.sh"):
+        for name in ("capture_evidence.sh", "compat_evidence.py", "refresh_evidence.sh"):
             shutil.copyfile(CODEGEN / name, self.codegen / name)
         self.stub("packages/schemas/codegen/tree_hash.sh", f"printf '%s\\n' {TREE_HASH}")
         self.stub("packages/schemas/codegen/build_check.sh", "echo captured build")
-        self.stub("packages/schemas/codegen/check_compat.sh", "echo captured compatibility check")
-        self.stub("bin/git", f'if [[ $1 == rev-parse ]]; then echo {HEAD}; fi')
-        self.stub("bin/python3", "echo captured Python check")
+        self.stub("packages/schemas/codegen/check_compat.sh", f"""
+selftest() {{
+  echo '   structural diff: deleted field detected'
+  echo '   compile probe: previous client cannot read documents without the deleted field'
+  echo 'self-test ok'
+}}
+if [[ $1 == --selftest ]]; then
+  selftest
+  exit 0
+fi
+if [[ -z $REFRESH_BASELINE || $REFRESH_BASELINE == setup-error ]]; then
+  if [[ ${{ONJ_REQUIRE_BASELINE:-0}} == 1 ]]; then
+    if [[ $REFRESH_BASELINE == setup-error ]]; then
+      echo 'error: the compile probe could not be prepared or built' >&2
+    else
+      echo 'error: no previous contracts-* tag in HEAD history; ONJ_REQUIRE_BASELINE=1 requires a previous release' >&2
+    fi
+    exit 2
+  fi
+  echo 'BASELINE: no previous contracts-* tag in HEAD history; nothing to compare with.'
+  selftest
+  exit 0
+fi
+tag=contracts-0.1.0
+if [[ $REFRESH_BASELINE == different-tag && ${{ONJ_REQUIRE_BASELINE:-0}} == 1 ]]; then
+  tag=contracts-0.2.0
+fi
+echo "== structural diff against $tag ({HEAD})"
+if [[ $REFRESH_BASELINE == major ]]; then
+  echo "compatible with $tag (breaking, major bumped)"
+else
+  echo "compatible with $tag"
+fi
+""")
+        self.stub("bin/git", f"""
+if [[ $1 == rev-parse ]]; then
+  echo {HEAD}
+elif [[ -n $REFRESH_BASELINE && $REFRESH_BASELINE != setup-error ]]; then
+  echo contracts-0.1.0
+fi
+""")
+        self.stub("bin/python3", """
+if [[ $2 == packages/schemas/codegen/compat_evidence.py ]]; then
+  exec "$REFRESH_TEST_PYTHON" "$@"
+fi
+echo captured Python check
+""")
         self.stub("bin/cargo", """
 if [[ ${REFRESH_FAILURE:-} == capture && $* == 'test --all --locked --offline -- --skip python_codegen_suite_passes' ]]; then
   echo 'workspace test failed' >&2
@@ -56,7 +102,8 @@ else
   test -f "$ONJ_SCHEMA_EVIDENCE_DIR/ct04/history.log" || exit 22
   test "$(cat packages/schemas/codegen/evidence/generic_checks.log)" = 'previous capture' || exit 23
   echo 'validated staged evidence'
-  [[ ${REFRESH_FAILURE:-} != validation ]]
+  [[ ${REFRESH_FAILURE:-} != validation ]] || exit 1
+  "$REFRESH_TEST_PYTHON" -I -m unittest discover -s "$REFRESH_CODEGEN/tests" -p test_evidence.py -k check_compat_log
 fi
 """)
 
@@ -70,8 +117,10 @@ fi
         return {path.relative_to(self.evidence): path.read_bytes()
                 for path in self.evidence.rglob("*") if path.is_file()}
 
-    def refresh(self, failure=""):
-        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", REFRESH_FAILURE=failure)
+    def refresh(self, failure="", baseline=""):
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}",
+                   REFRESH_FAILURE=failure, REFRESH_BASELINE=baseline, REFRESH_TEST_PYTHON=sys.executable,
+                   REFRESH_CODEGEN=str(CODEGEN), ONJ_REQUIRE_BASELINE="0")
         return subprocess.run(["bash", str(self.codegen / "refresh_evidence.sh")], cwd=self.root,
                               env=env, capture_output=True, text=True, timeout=20)
 
@@ -96,12 +145,18 @@ fi
         self.assertEqual(self.evidence_bytes(), self.before)
 
     def test_success_publishes_validated_logs_and_index(self):
+        index_path = self.evidence / "EVIDENCE.md"
+        index = index_path.read_text(encoding="utf-8")
+        index = index.replace("이전 릴리스와의 호환성은 미검증이다.", "이전 클라이언트 탐침을 통과했다.")
+        index_path.write_text(index, encoding="utf-8")
         result = self.refresh()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("validated staged evidence", result.stdout)
-        index = (self.evidence / "EVIDENCE.md").read_text(encoding="utf-8")
+        index = index_path.read_text(encoding="utf-8")
         self.assertIn(f"`{HEAD}`", index)
         self.assertIn(f"`{TREE_HASH}`", index)
+        self.assertIn("이전 릴리스와의 호환성은 미검증이다.", index)
+        self.assertNotIn("이전 클라이언트 탐침을 통과했다.", index)
         digest = hashlib.sha256()
         for name in LOGS:
             contents = (self.evidence / name).read_bytes()
@@ -112,6 +167,32 @@ fi
         for name in ("ct03", "ct04"):
             path = Path(name) / "history.log"
             self.assertEqual((self.evidence / path).read_bytes(), self.before[path])
+
+    def test_passing_tag_replaces_the_previous_no_baseline_summary(self):
+        result = self.refresh(baseline="compatible")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        index = (self.evidence / "EVIDENCE.md").read_text(encoding="utf-8")
+        self.assertIn("Rust·TypeScript·Dart 클라이언트 탐침을 통과했다.", index)
+        self.assertNotIn("이전 릴리스와의 호환성은 미검증이다.", index)
+
+    def test_declared_major_break_reports_the_skipped_probes(self):
+        result = self.refresh(baseline="major")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        index = (self.evidence / "EVIDENCE.md").read_text(encoding="utf-8")
+        self.assertIn("이전 클라이언트 탐침은 건너뛰었다.", index)
+        self.assertNotIn("Rust·TypeScript·Dart 클라이언트 탐침을 통과했다.", index)
+
+    def test_different_tag_results_abort_without_publishing(self):
+        result = self.refresh(baseline="different-tag")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("does not contain matching --latest and required-baseline results", result.stderr)
+        self.assertEqual(self.evidence_bytes(), self.before)
+
+    def test_compatibility_setup_error_aborts_without_publishing(self):
+        result = self.refresh(baseline="setup-error")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("does not contain matching --latest and required-baseline results", result.stderr)
+        self.assertEqual(self.evidence_bytes(), self.before)
 
 
 if __name__ == "__main__":

@@ -125,5 +125,4 @@ docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 
 - 각 영역 안에서 자체 filer 등 보조 포트에 연결할 수 있다. S3 신원 권한은 S3 API에 적용된다. 같은 영역의 직접 filer 접근에는 이 권한이 적용되지 않으며, 익명 쓰기 차단 여부는 이번 시험 범위 밖이다. [분리 결정](../../docs/decisions/audit8-s3-single-gateway-zones.md)
 - pgvector는 넣지 않았다(검색은 계산 권위 데이터가 아니고 이 과제 범위 밖). 필요해지면 공개 영역 이미지만 바꾼다.
 - 신원 파일 `.generated/s3-public.json`·`.generated/s3-private.json`(비밀키 포함)은 **644**이고 디렉터리 `.generated/`는 **700**이다. 컨테이너에 바인드 마운트되는 것은 파일이라, 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다(변이로 확인). 다른 호스트 사용자는 디렉터리에서 막힌다. 비밀값 보호를 디렉터리 권한에 맡기므로 `ONJEON_COMPOSE_STATE_DIR`를 다른 곳으로 둘 때도 `render_s3_config`가 디렉터리를 700으로 만든다. 현재 이미지는 root로 돈다(uid 0 확인).
-- 이미지 태그는 고정했고(세 태그 모두 실제로 당겨 기동했다) 다이제스트로 고정하지는 않았다.
 - 개인 DB는 ERROR·WARNING을 서버 로그에서 뺀다(`log_min_messages=log`). 개발 중 개인 DB의 SQL 오류는 클라이언트 출력으로만 보인다. 서버 로그 설정은 I11의 일부일 뿐이고 앱 로그·분석 쪽 누출 시험은 후속 과제다.

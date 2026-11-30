@@ -2,6 +2,7 @@
 
 지키는 것:
 - 저장소의 어느 파일에도 비밀값이 없다(compose는 값 없이 .env 참조만, .env.example의 비밀 항목은 비어 있다).
+- Compose PR 본문 초안은 PR 설명에 둔다.
 - 공개 DB와 개인 DB는 서로 다른 서버·사용자·비밀번호·볼륨·네트워크이고, 환경 변수 이름도 겹치지 않는다.
 - 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 태그가 고정되어 있다.
 - up.sh가 만드는 .env는 모든 비밀값이 채워지고 서로 다르며, 다시 실행해도 바뀌지 않는다.
@@ -68,6 +69,12 @@ def parse_env(path):
     return out
 
 
+class RepositoryHygiene(unittest.TestCase):
+    def test_compose_pr_body_draft_is_absent(self):
+        draft = COMPOSE / "PR_본문.md"
+        self.assertFalse(os.path.lexists(draft), f"{draft.name}: keep this text in the PR description")
+
+
 class NoSecrets(unittest.TestCase):
     def test_compose_has_no_literal_credentials(self):
         for n, line in enumerate(read("docker-compose.yml").splitlines(), 1):
@@ -87,8 +94,6 @@ class NoSecrets(unittest.TestCase):
         hexish = re.compile(r"\b[0-9a-f]{32,}\b|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
         for p in shipped_files():
             text = p.read_text(encoding="utf-8")
-            if p.name == "PR_본문.md":  # 대상 커밋 SHA(40자리)는 여기서만 허용한다. 그 외 패턴은 그대로 검사한다.
-                text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
             self.assertIsNone(hexish.search(text), f"{p.name}: secret-looking string")
 
     def test_no_model_identifiers_in_shipped_files(self):

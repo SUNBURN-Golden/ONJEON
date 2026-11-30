@@ -2,7 +2,7 @@
 
 지키는 것:
 - 저장소의 어느 파일에도 비밀값이 없다(compose는 값 없이 .env 참조만, .env.example의 비밀 항목은 비어 있다).
-- Compose PR 본문 초안은 PR 설명에 둔다.
+- Compose와 VM 점검의 PR 본문 초안은 PR 설명에 둔다.
 - 공개 DB와 개인 DB는 서로 다른 서버·사용자·비밀번호·볼륨·네트워크이고, 환경 변수 이름도 겹치지 않는다.
 - 호스트 포트는 127.0.0.1에만 묶이고, 이미지는 태그가 고정되어 있다.
 - up.sh가 만드는 .env는 모든 비밀값이 채워지고 서로 다르며, 다시 실행해도 바뀌지 않는다.
@@ -70,9 +70,16 @@ def parse_env(path):
 
 
 class RepositoryHygiene(unittest.TestCase):
-    def test_compose_pr_body_draft_is_absent(self):
-        draft = COMPOSE / "PR_본문.md"
-        self.assertFalse(os.path.lexists(draft), f"{draft.name}: keep this text in the PR description")
+    def test_pr_body_drafts_are_absent(self):
+        root = COMPOSE.parent.parent
+        for draft in (
+            "infra/compose/PR_본문.md",
+            "docs/vm_check/2026-10-16/PR_본문.md",
+        ):
+            with self.subTest(draft=draft):
+                self.assertFalse(
+                    os.path.lexists(root / draft), f"{draft}: keep this text in the PR description"
+                )
 
 
 class NoSecrets(unittest.TestCase):

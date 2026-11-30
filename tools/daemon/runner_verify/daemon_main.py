@@ -43,6 +43,8 @@ def build_core(args):
 
 def handle_message(core, msg):
     """One message of the daemon's inbox (file queue or HTTP): an envelope or a push/PR request."""
+    if not isinstance(msg, dict):
+        raise TypeError("inbox message must be a JSON object")
     kind, task_id = msg["msg_type"], msg["task_id"]
     if kind in MSG_EVENTS:
         return core.handle_event({"event": kind, "task_id": task_id, "payload": msg["payload"]})
@@ -67,7 +69,8 @@ def op_drain(layout, core, args):
             done.append(res)
             continue
         core.ports.faults.check("drain:processed_unmoved")
-        (layout.daemon_done / (path.name + ".out")).write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+        # Escape Unicode in diagnostics so lone surrogates cannot prevent quarantine.
+        (layout.daemon_done / (path.name + ".out")).write_text(json.dumps(res), encoding="utf-8")
         os.replace(path, layout.daemon_done / path.name)
         done.append(res)
     return done
@@ -212,7 +215,8 @@ def main(argv=None):
         # any operation failure still answers with the one RV_RESULT line the harness parses, never a raw traceback
         payload = {"ok": False, "error": type(exc).__name__, "msg": str(exc)[:500],
                    "trace": traceback.format_exc()[-800:]}
-    sys.stdout.write("RV_RESULT " + json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+    # Keep RV_RESULT on one line even when a diagnostic includes Unicode line separators.
+    sys.stdout.write("RV_RESULT " + json.dumps(payload, default=str) + "\n")
     sys.stdout.flush()
     return 0 if payload["ok"] else 3
 

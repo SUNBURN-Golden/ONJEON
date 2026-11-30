@@ -329,6 +329,17 @@ class ResponseAdmission(unittest.TestCase):
                     vs.fetch("https://www.kyobo.com/start", attempts=attempts)
                 run.assert_not_called()
 
+    def test_fetch_worker_has_one_deadline_for_all_attempts(self):
+        url = "https://www.kyobo.com/start"
+        with mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5), \
+                mock.patch.object(vs.subprocess, "run", side_effect=subprocess.TimeoutExpired("worker", 1.5)) as run:
+            with self.assertRaisesRegex(vs.FetchRejected, r"^deadline_exceeded: source fetch exceeded 1\.5s$"):
+                vs.fetch(url, attempts=3, max_bytes=1024)
+
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout"], 1.5)
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]), [url, 3, 1024, "pdf"])
+
     def test_network_failures_are_retried_but_http_errors_are_not(self):
         opener = mock.Mock()
         opener.open.side_effect = [urllib.error.URLError("offline"), Response(PDF)]
@@ -373,12 +384,12 @@ class DetectLocalHTTPS(unittest.TestCase):
                 if self.path == "/disconnect":
                     self.close_connection = True
                     return
-                if self.path in ("/slow-redirect", "/slow-redirect-then-pdf"):
+                if self.path == "/slow-redirect-then-pdf":
                     time.sleep(0.65)
                 if self.path == "/slow-pdf":
                     time.sleep(1.2)
                 targets = {"/start": "/middle", "/middle": "/document?edition=2",
-                           "/slow-redirect": "/drip",
+                           "/redirect-then-drip": "/drip",
                            "/slow-redirect-then-pdf": "/slow-pdf",
                            "/redirect-body": "/document", "/chain-external": "/external",
                            "/relative-external": f"//localhost:{self.server.server_port}/must-not-fetch",
@@ -471,11 +482,10 @@ class DetectLocalHTTPS(unittest.TestCase):
     def test_deadline_covers_redirect_then_continuously_streamed_body(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5):
             root = Path(d)
-            start = time.monotonic()
             before = len(self.requests)
-            code, result = self.run_detect(root, "/slow-redirect")
-            self.assertLess(time.monotonic() - start, 3.5)
-            self.assertEqual(self.requests[before:], ["/slow-redirect", "/drip"])
+            code, result = self.run_detect(root, "/redirect-then-drip")
+            # The worker deadline is independent of how long detect takes to write its report.
+            self.assertEqual(self.requests[before:], ["/redirect-then-drip", "/drip"])
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
             self.assertFalse((root / "downloads").exists())

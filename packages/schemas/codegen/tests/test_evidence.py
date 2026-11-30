@@ -1,4 +1,6 @@
 """Validate the current schema evidence and the format of historical evidence."""
+import hashlib
+import os
 import re
 import subprocess
 import unittest
@@ -6,13 +8,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CODEGEN = HERE.parent
-EVIDENCE = CODEGEN / "evidence"
+EVIDENCE = Path(os.environ.get("ONJ_SCHEMA_EVIDENCE_DIR", CODEGEN / "evidence"))
 LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log",
         "generic_checks.log"]
+TOOLS_COMMAND = "target/test-venv/bin/python -m unittest discover -s tools/tests -v"
 TREE_HASH_ROW = re.compile(
     r"^\| `packages/schemas` 트리 sha256 \(`codegen/evidence/` 제외\) \| `([0-9a-f]{64})` \|$",
     re.M,
 )
+LOGS_HASH_ROW = re.compile(r"^\| 로그 묶음 sha256 \| `([0-9a-f]{64})` \|$", re.M)
 # absolute paths, credentials, and the message cargo prints when two builds collide
 LEAK = re.compile(
     r"/workspace|/home/|/Users/|[A-Z]:\\\\|AKIA[0-9A-Z]{12}|sk-[A-Za-z0-9]{16}|ghp_[A-Za-z0-9]{20}|"
@@ -31,7 +35,7 @@ def exit_codes(text):
 class EvidenceFiles(unittest.TestCase):
     def read(self, name):
         path = EVIDENCE / name
-        self.assertTrue(path.is_file(), f"missing {path.relative_to(HERE.parent.parent)}")
+        self.assertTrue(path.is_file(), f"missing {path}")
         return path.read_text(encoding="utf-8")
 
     def test_every_log_and_the_index_exist(self):
@@ -113,11 +117,32 @@ class EvidenceFiles(unittest.TestCase):
         actual = subprocess.check_output(["bash", str(CODEGEN / "tree_hash.sh")], text=True).strip()
         self.assertEqual(hashes[0], actual, "schema evidence is stale; regenerate the logs using EVIDENCE.md")
 
+    def test_log_bytes_match_the_index(self):
+        hashes = LOGS_HASH_ROW.findall(self.read("EVIDENCE.md"))
+        self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one SHA-256 for the logs")
+        digest = hashlib.sha256()
+        for name in sorted(LOGS):
+            log_hash = hashlib.sha256((EVIDENCE / name).read_bytes()).hexdigest()
+            digest.update(f"{log_hash}  {name}\n".encode("ascii"))
+        self.assertEqual(hashes[0], digest.hexdigest(), "evidence logs differ from the published index")
+
     def test_generic_checks_log_passes(self):
         text = self.read("generic_checks.log")
         self.assertEqual(exit_codes(text), [0] * 9)
         self.assertIn("Running tests/vocabulary.rs", text)
         self.assertRegex(text, r"Ran \d+ tests in ")
+
+    def test_generic_checks_ran_the_boto_backed_tests(self):
+        text = self.read("generic_checks.log")
+        header = f"$ {TOOLS_COMMAND}\n"
+        self.assertIn(header, text)
+        tools_output = text.split(header, 1)[1].split("\nexit code:", 1)[0]
+        for name in ("test_successful_last_admission_closes_before_reserving",
+                     "test_r2_without_a_job_sends_nothing", "test_real_botocore_classes_when_installed"):
+            with self.subTest(test=name):
+                self.assertRegex(tools_output, rf"(?m)^{name} \(test_\w+\.\w+\.{name}\) \.\.\. ok$")
+        missing_boto = r"(?im)^.*\.\.\. skipped '[^']*(?:boto.*(?:not installed|missing|needed)|requires botocore)"
+        self.assertNotRegex(tools_output, missing_boto)
 
     def test_ct03_logs_are_complete_and_indexed(self):
         ct03 = EVIDENCE / "ct03"

@@ -14,4 +14,6 @@ Decided by Claude Sonnet 5.5 xhigh (ONJEON autoloop, 2026-12-01 13:11 KST); reve
 
 [ADR-0023](ADR-0023-제품-완료-증거의-출처.md)과 BP-D-24에 행별 실증 기준을 채택했다. 판정기는 감사 해시와 함께 결정 ID·공시 원본·결과를 확인한다. P04는 승인 기록의 주장 ID·종류·조항과 basis를 대조한다. 서비스·개인 계약·모바일 보고서는 실행과 입력 식별자, 관찰 결과가 일치해야 해당 행을 닫는다. 등록된 행 추적을 고정하고 관찰 파일만 바꾸는 회귀 결과와 현재 등록부 판정은 [2차 수정 검증](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round2.md)에 기록한다.
 
+3차 수정에서는 다섯 행의 지정 시험이 실행되어 통과했는지 로그에서 확인한다. P08은 공시 검수와 연결된 릴리스의 공유 ID 형식과 `released` 상태를 확인한다. P04는 가입 제약의 요약서를 교차 확인에만 쓰고, P06은 보류된 경로의 결정 ID와 해당 공시 원본을 감사 기록과 대조한다. [수정 전후 판정과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round3.md)
+
 **Revisit if:** D-02·D-17 조건에 따라 실증 자료가 등록되면 T-OP-08이 승인 기록·검수 원장·원문과 화면을 대조하고 해당 행을 개별 재판정한다.

@@ -159,6 +159,20 @@ are lowercase hex digests of the referenced file's exact bytes.
 | P08 | `integration_test what_if_boundary_days` | `released_product_twin` | `disclosure`, `d02`, `release`, `boundary_calculation`, `mobile_boundary` |
 | P10 | `integration_test home_states_4` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `four_state_api`, `four_state_screens` |
 
+For these five rows, `acceptance_log` points to the runner output from the
+registered execution. The checker reads the same bytes whose digest it verifies.
+
+- P04, P06 and P07 use Cargo's plain libtest output. The named case must have
+  one `ok` result in a completed, successful test binary. Rust function names
+  can use underscores for the registered hyphens and can have a module prefix.
+  Other tests may be filtered or ignored.
+- P08 and P10 use the JSON event stream from `flutter test --machine` on the
+  integration suite. Keep reporter stdout in the log. The suite path must
+  contain the `integration_test` directory. Use the case name in the table
+  with or without the `integration_test ` prefix. Its start and visible,
+  successful, unskipped completion must share a test ID, and the run must
+  finish successfully.
+
 #### Public disclosure and review
 
 For P04, P06 and P08 the `disclosure` export has `kind: "public_disclosure"`
@@ -189,7 +203,10 @@ dictionary kind to a distinct `assertion_id`, `origin: "pipeline"`,
 `label_kind`, `clause_ref`, `origin: "pipeline"` and `criticality`. The public
 disclosure basis export maps the clause in `clauses` to the reviewed original's
 raw ID. The embedded source hash prefix must match. A C0 clause must belong
-to terms, rider terms or an annex. Several assertions may cite the same clause.
+to terms, rider terms or an annex. For `가입 제약` (enrollment restrictions)
+at C1 or C2, a `business_method` clause is also eligible. A summary can
+serve only as a cross-check for an enrollment restriction. Several assertions
+may cite the same clause. [Implementation contract §6a](../../docs/blueprint/proposals/설계검토_결과/02_구현계약.md#6a-근거-정책-주장-종류별-허용-근거-f12-대응)
 
 **P06.** The trace records `profile: "service_conformance"`,
 `fixture_rejected: true` and integer `hold_engine_calls: 0`. Each of the three
@@ -197,11 +214,17 @@ observations specifies that profile, `is_service_evidence: true`, the public
 disclosure kind and the matching run ID. The constraints report lists the
 reviewed `review_decision_ids`, their `disclosure_ids`, and integer
 `violations: 0`. The loader report records `fixture_rejected: true` for its
-negative probe. The hold trace records integer `hold_engine_calls: 0`.
+negative probe. The hold trace records integer `hold_engine_calls: 0` and the
+`review_decision_id` and `disclosure_id` observed on that path. The decision's
+audit must name that exact source. An export can also supply singleton
+`review_decision_ids` and `disclosure_ids` for this pair. A combined report
+covering several decisions identifies the individual hold with the singular
+fields and lists the corresponding audited sources in its plural fields.
 
-**P08.** The trace's `release_id` matches the production release export's `id`.
-The export has `release_kind: "production"` and the same `review_decision_ids`
-as the trace. Both boundary reports identify the same release, run and twin
+**P08.** The trace's `release_id` matches the production release export's `id`
+and the shared `ReleaseId` schema (`rel:<yyyymmdd>-<n>`). The export has
+`release_kind: "production"`, `publication_state: "released"` and the same
+`review_decision_ids` as the trace. Both boundary reports identify the same release, run and twin
 kind. The calculation's `boundary_results` maps `reduction` and `exemption`
 to references identifying the normalized boundary-day results. The mobile
 export supplies the independently observed `displayed_results` and a capture

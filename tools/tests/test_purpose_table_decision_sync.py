@@ -128,13 +128,15 @@ class PurposeTableDecisionSync(unittest.TestCase):
             self.assertIn(term, adr_text)
 
     def test_completion_evidence_still_requires_real_records_and_participant_tests(self):
+        self.assertIn("그 행에 지정된 시험이 실제로 실행되어 통과", self.text.split("## 1. ", 1)[0])
         for row, required in {
             "P03": ("R2 관측", "변경 감지→영향 재처리 실행 기록"),
-            "P04": ("label-kinds-complete", "원문 조항", "basis", "accepted", "production ReviewDecision", "fixture_assumption"),
+            "P04": ("label-kinds-complete", "원문 조항", "basis", "accepted", "production ReviewDecision", "fixture_assumption",
+                    "가입 제약의 요약서는 교차 확인"),
             "P06": ("D-02 충족 후", "실제 공시", "2개 이상 이종 계열", "production ReviewDecision", "서비스 제약",
-                    "픽스처 거부", "hold 경로 실행 기록", "엔진 호출 0회"),
+                    "픽스처 거부", "hold 경로 실행 기록", "검수 결정 ID·해당 공시 원본", "엔진 호출 0회"),
             "P07": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "판·담보·금액", "계약 상세 화면", "결론만 보류"),
-            "P08": ("실제 공시", "production ReviewDecision", "릴리스 상품 트윈", "감액·면책 경계일", "모바일"),
+            "P08": ("실제 공시", "production ReviewDecision", "릴리스 상품 트윈", "공유 ReleaseId", "released", "감액·면책 경계일", "모바일"),
             "P10": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "사용자 확인 스냅샷",
                     "개인 계약 트윈 계산 결과", "네 가지별 API 응답", "0원·무보험"),
             "P11": ("진술 입력 → 조건부 계산 → 확인 주체 표시 기록",),

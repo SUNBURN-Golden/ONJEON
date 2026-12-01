@@ -30,10 +30,25 @@ ROW_RUNS = {
             ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
 }
 REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
-
-
+RELEASE = "rel:20261201-1"
 SOURCE = "raw:sha256:" + "a" * 64
 KINDS = "보장 대상/지급 사유/제외/면책/감액/한도/갱신/가입 제약/담보 간 관계/특약 종속".split("/")
+
+
+def cargo_log(name, outcome="ok"):
+    return (f"running 1 test\ntest acceptance::{name.replace('-', '_')} ... {outcome}\n\n"
+            f"test result: ok. {int(outcome == 'ok')} passed; 0 failed; {int(outcome == 'ignored')} ignored; "
+            "0 measured; 0 filtered out; finished in 0.01s\n")
+
+
+def flutter_log(name, *, skipped=False, result="success", done_id=7, success=True, directory="integration_test"):
+    events = [
+        {"type": "suite", "suite": {"id": 0, "path": f"{directory}/home_test.dart"}},
+        {"type": "testStart", "test": {"id": 7, "suiteID": 0, "name": name, "metadata": {"skip": skipped}}},
+        {"type": "testDone", "testID": done_id, "result": result, "skipped": skipped, "hidden": False},
+        {"type": "done", "success": success},
+    ]
+    return "".join(json.dumps(event) + "\n" for event in events)
 
 
 class ReleaseReadinessTests(unittest.TestCase):
@@ -118,7 +133,7 @@ class ReleaseReadinessTests(unittest.TestCase):
                    "is_service_evidence": True, "run_id": "run-P06"}
         self.put("service_constraints", dict(service, review_decision_ids=[REVIEW], disclosure_ids=[SOURCE], violations=0))
         self.put("fixture_rejection", dict(service, fixture_rejected=True))
-        self.put("hold_trace", dict(service, hold_engine_calls=0))
+        self.put("hold_trace", dict(service, review_decision_id=REVIEW, disclosure_id=SOURCE, hold_engine_calls=0))
 
         sample = {"sample_id": "sample-1", "kind": "redacted_enrollment_pdf"}
         self.put("sample_approval", dict(sample, gate="D-17", approved_for_use=True))
@@ -136,8 +151,9 @@ class ReleaseReadinessTests(unittest.TestCase):
         self.put("four_state_api", dict(home, states=states))
         self.put("four_state_screens", dict(home, displayed_states=states, captures=home_captures))
 
-        self.put("release", {"id": "release-1", "release_kind": "production", "review_decision_ids": [REVIEW]})
-        twin = {"kind": "released_product_twin", "run_id": "run-P08", "release_id": "release-1"}
+        self.put("release", {"id": RELEASE, "release_kind": "production", "publication_state": "released",
+                             "review_decision_ids": [REVIEW]})
+        twin = {"kind": "released_product_twin", "run_id": "run-P08", "release_id": RELEASE}
         boundaries = {"reduction": "result-at-reduction-boundary", "exemption": "result-at-exemption-boundary"}
         boundary_captures = {key: self.capture(key) for key in boundaries}
         self.put("boundary_calculation", dict(twin, boundary_results=boundaries))
@@ -150,6 +166,8 @@ class ReleaseReadinessTests(unittest.TestCase):
             record["evidence"].extend([record["origin"], *roles])
             record["evidence"].extend(item["path"] for item in captures.get(row, {}).values())
             record["acceptance_tests"][0]["name"] = test
+            log = flutter_log(test.removeprefix("integration_test ")) if row in ("P08", "P10") else cargo_log(test)
+            (self.evidence / f"{row}.log").write_text(log, encoding="utf-8")
             trace = {"row": row, "acceptance_log": f"{row}.log", "acceptance_log_sha256": self.digest(f"{row}.log"),
                      "artifacts": {role: role for role in roles}}
             if row != "P04":
@@ -164,7 +182,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             elif row == "P06":
                 trace.update(profile="service_conformance", fixture_rejected=True, hold_engine_calls=0)
             elif row == "P08":
-                trace.update(kind="released_product_twin", release_id="release-1")
+                trace.update(kind="released_product_twin", release_id=RELEASE)
             self.put(record["origin"], trace)
 
     def write(self):
@@ -430,7 +448,7 @@ class ReleaseReadinessTests(unittest.TestCase):
     def test_boundary_run_must_use_the_reviewed_release(self):
         release = self.get("release")
         for change in ({"release_kind": "test"}, {"review_decision_ids": []},
-                       {"review_decision_ids": ["another-decision"]}, {"id": "other-release"}):
+                       {"review_decision_ids": ["another-decision"]}, {"id": "other-release"}, {"release_id": "rel:case-r26"}):
             self.put("release", dict(release, **change))
             self.assert_open(self.report(1), "P08", "does not trace")
         self.put("release", release)
@@ -469,26 +487,134 @@ class ReleaseReadinessTests(unittest.TestCase):
         for row in ROW_RUNS:
             self.assert_open(report, row, "acceptance log hash mismatch")
 
-    def test_p04_original_clause_reference_checks_source_hash_and_c0_document_role(self):
+    def replace_log(self, row, content):
+        log = f"{row}.log"
+        (self.evidence / log).write_text(content, encoding="utf-8")
+        self.put(f"{row}.json", self.get(f"{row}.json") | {"acceptance_log_sha256": self.digest(log)})
+
+    def test_rehashed_skipped_or_unrelated_tests_cannot_close_any_affected_row(self):
+        for status in ("ignored", "other pass", "summary only"):
+            with self.subTest(status=status):
+                for row, (name, _) in ROW_RUNS.items():
+                    if row in ("P08", "P10"):
+                        case = name.removeprefix("integration_test ")
+                        log = flutter_log(case + "_other" if status == "other pass" else case, skipped=status == "ignored")
+                    else:
+                        log = cargo_log(name, "ignored") if status == "ignored" else cargo_log(name + "-other")
+                    self.replace_log(row, log if status != "summary only" else f"{name}\n1 passed\n")
+                report = self.report(1)
+                self.assertEqual(len(ROW_RUNS), report["rows_counts"]["open"])
+                for row, (name, _) in ROW_RUNS.items():
+                    self.assert_open(report, row, name)
+
+    def test_cargo_pass_must_belong_to_the_named_cases_completed_suite(self):
+        name = ROW_RUNS["P04"][0]
+        passed = cargo_log(name)
+        skipped = cargo_log(name, "ignored")
+        for log in (skipped + cargo_log("another-test"), passed.split("test result:")[0],
+                    passed.replace("1 passed; 0 failed; 0 ignored", "0 passed; 0 failed; 1 ignored"),
+                    skipped + passed, passed + skipped.split("\n\n")[1]):
+            with self.subTest(log=log):
+                self.replace_log("P04", log)
+                self.assert_open(self.report(1), "P04", name)
+        self.replace_log("P04", cargo_log("unrelated", "ignored") + passed)
+        self.report(0)
+        # A subprocess can write on the same line as an unrelated case result.
+        self.replace_log("P04", cargo_log("unrelated").replace("test acceptance::", "...test acceptance::") + passed)
+        self.report(0)
+
+    def test_flutter_requires_matching_successful_completion(self):
+        for change in ({"done_id": 8}, {"skipped": True}, {"result": "error"}, {"success": False},
+                       {"directory": "test"}):
+            with self.subTest(change=change):
+                self.replace_log("P10", flutter_log("home_states_4", **change))
+                self.assert_open(self.report(1), "P10", "integration_test home_states_4")
+        suite, start, end, done = flutter_log("home_states_4").splitlines()
+        conflicting = start.replace("home_states_4", "other")
+        for events in ([suite, end, start, done], [suite, start, conflicting, end, done],
+                       [suite, start, done], [suite, start, end], [suite, start, end, done, done],
+                       [suite, start, end.replace('"hidden": false', '"hidden": true'), done]):
+            with self.subTest(events=events):
+                self.replace_log("P10", "\n".join(events))
+                self.assert_open(self.report(1), "P10", "integration_test home_states_4")
+
+    def test_p08_requires_released_publication_and_canonical_id_independently(self):
+        for release_id, state in (("rel:case-r26", "fixture_only"), ("rel:case-r26", "released"),
+                                  (RELEASE, "fixture_only"), (RELEASE, "candidate"), (RELEASE, None)):
+            with self.subTest(release_id=release_id, publication_state=state):
+                for role in ("P08.json", "boundary_calculation", "mobile_boundary"):
+                    self.put(role, self.get(role) | {"release_id": release_id})
+                release = self.get("release") | {"id": release_id, "publication_state": state}
+                if state is None:
+                    del release["publication_state"]
+                self.put("release", release)
+                self.assert_open(self.report(1), "P08", "release")
+        self.put("release", self.get("release") | {"publication_state": "released"})
+        for role in ("P08.json", "boundary_calculation", "mobile_boundary"):
+            original = self.get(role)
+            self.put(role, original | {"publication_state": "fixture_only"})
+            self.assert_open(self.report(1), "P08", "release")
+            self.put(role, original)
+
+    def test_p06_hold_must_identify_the_reviewed_decision_and_its_own_source(self):
+        hold = self.get("hold_trace")
+        other_decision = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAW"
+        other_source = "raw:sha256:" + "b" * 64
+        # Both pairs are genuinely present in this run. Crossing them is still incorrect.
+        self.put("review-audit-2", self.get("review-audit") | {"review_decision_id": other_decision,
+                                                               "disclosure_id": other_source})
+        self.put("decision-2", self.get("decision") | {"id": other_decision, "disclosure_id": other_source,
+                 "audit_log": "review-audit-2", "audit_log_sha256": self.digest("review-audit-2")})
+        self.manifest["rows"]["P06"]["evidence"].extend(["decision-2", "review-audit-2"])
+        trace = self.get("P06.json")
+        self.put("P06.json", trace | {"review_decisions": trace["review_decisions"] | {other_decision: "decision-2"}})
+        self.put("disclosure", self.get("disclosure") | {"disclosure_ids": [SOURCE, other_source]})
+        self.put("service_constraints", self.get("service_constraints") | {
+            "review_decision_ids": [REVIEW, other_decision], "disclosure_ids": [SOURCE, other_source]})
+        self.report(0)
+        plural = {k: v for k, v in hold.items() if k not in ("review_decision_id", "disclosure_id")}
+        self.put("hold_trace", plural | {"review_decision_ids": [other_decision], "disclosure_ids": [other_source]})
+        self.report(0)
+        self.put("hold_trace", plural | {"review_decision_ids": [REVIEW], "disclosure_ids": [other_source]})
+        self.assert_open(self.report(1), "P06", "hold")
+        for change in ({"review_decision_id": other_decision}, {"disclosure_id": other_source}, {"decision_id": other_decision},
+                       {"review_decision_id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAX", "disclosure_id": "other"},
+                       {"review_decision_ids": [other_decision], "disclosure_ids": [other_source]}):
+            with self.subTest(change=change):
+                self.put("hold_trace", hold | change)
+                self.assert_open(self.report(1), "P06", "hold")
+        for field in ("disclosure_id", "review_decision_id"):
+            self.put("hold_trace", {k: v for k, v in hold.items() if k != field})
+            self.assert_open(self.report(1), "P06", "hold")
+
+    def test_p04_basis_checks_source_hash_c0_and_enrollment_document_roles(self):
         trace, basis = self.get("P04.json"), self.get("disclosure")
         audit = self.get("review-audit")
-        claim = trace["label_kinds"]["한도"]
-        approved = audit["approved_assertions"][claim["assertion_id"]]
-        original = claim["clause_ref"]
-        for clause, criticality, expected in (
-            (original.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb"), "c0", 1),
-            (original.replace(":terms:", ":summary:"), "c0", 1),
-            (original.replace(":terms:", ":summary:"), "c1", 0),
+        for kind, old, new, criticality, expected in (
+            ("한도", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "c0", 1),
+            ("한도", ":terms:", ":summary:", "c0", 1),
+            ("한도", ":terms:", ":summary:", "c1", 0),
+            ("가입 제약", ":terms:", ":summary:", "c1", 1),
+            ("가입 제약", ":terms:", ":summary:", "c2", 1),
+            ("가입 제약", ":terms:", ":guide_page:", "c2", 1),
+            ("가입 제약", ":terms:", ":business_method:", "c1", 0),
+            ("가입 제약", ":terms:", ":rider_terms:", "c1", 0),
         ):
-            claim["clause_ref"] = approved["clause_ref"] = clause
-            approved["criticality"] = criticality
-            self.put("P04.json", trace)
-            self.put("disclosure", basis | {"clauses": basis["clauses"] | {clause: SOURCE}})
-            self.put("review-audit", audit)
-            self.put("decision", self.get("decision") | {"audit_log_sha256": self.digest("review-audit")})
-            report = self.report(expected)
-            if expected:
-                self.assert_open(report, "P04", "basis is not an original clause")
+            with self.subTest(kind=kind, replacement=new, criticality=criticality):
+                claim = trace["label_kinds"][kind]
+                approved = audit["approved_assertions"][claim["assertion_id"]]
+                original = claim["clause_ref"]
+                clause = original.replace(old, new)
+                claim["clause_ref"] = approved["clause_ref"] = clause
+                approved["criticality"] = criticality
+                self.put("P04.json", trace)
+                self.put("disclosure", basis | {"clauses": basis["clauses"] | {clause: SOURCE}})
+                self.put("review-audit", audit)
+                self.put("decision", self.get("decision") | {"audit_log_sha256": self.digest("review-audit")})
+                report = self.report(expected)
+                if expected:
+                    self.assert_open(report, "P04", "basis is not an original clause")
+                claim["clause_ref"] = approved["clause_ref"] = original
 
     def test_observation_substitutions_keep_valid_origin_and_other_rows_closed(self):
         # Replace the referenced file in place. Ledger, manifest, origin and approval stay valid.

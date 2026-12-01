@@ -225,6 +225,64 @@ def verified_bytes(path, digest, name):
     return content
 
 
+def cargo_test_passed(log, name):
+    # Cargo may run several test binaries, including ones with no selected cases.
+    suites = re.split(r"^running ([0-9]+) tests?\n", log, flags=re.MULTILINE)
+    if log.count("\ntest result: ") != len(suites[1::2]):
+        return False
+    outcomes = []
+    for count, suite in zip(suites[1::2], suites[2::2]):
+        output, _, summary = suite.partition("\ntest result: ")
+        totals = re.match(r"ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored; 0 measured; [0-9]+ filtered out;", summary)
+        if not totals:
+            return False
+        total_passed, total_ignored = map(int, totals.groups())
+        cases = re.findall(r"^test (.+?) \.\.\. (.+)$", output, re.MULTILINE)
+        passed = sum(status == "ok" for _, status in cases)
+        ignored = sum(status.partition(", ")[0] == "ignored" for _, status in cases)
+        # Unrelated tests may interleave their output with libtest's lines.
+        if (int(count) != total_passed + total_ignored or len(cases) != passed + ignored
+                or passed > total_passed or ignored > total_ignored):
+            return False
+        outcomes.extend(status for case, status in cases
+                        if case.split("::")[-1] in (name, name.replace("-", "_")))
+    return outcomes == ["ok"]
+
+
+def flutter_test_passed(log, name):
+    try:
+        events = [json.loads(line, object_pairs_hook=unique_object) for line in log.splitlines() if line.strip()]
+    except ValueError:
+        return False
+    if not events or not all(isinstance(event, dict) for event in events):
+        return False
+    if (events[-1].get("type") != "done" or events[-1].get("success") is not True
+            or any(event.get("type") == "done" for event in events[:-1])):
+        return False
+    starts = [(i, event["test"]) for i, event in enumerate(events)
+              if event.get("type") == "testStart" and isinstance(event.get("test"), dict)]
+    named = [(i, case) for i, case in starts if case.get("name") in (name, name.removeprefix("integration_test "))]
+    if len(named) != 1:
+        return False
+    start, case = named[0]
+    case_id = case.get("id")
+    suites = [event.get("suite") for event in events[:start] if event.get("type") == "suite"]
+    suite = [s for s in suites if isinstance(s, dict) and s.get("id") == case.get("suiteID")]
+    if (type(case_id) is not int or sum(t.get("id") == case_id for _, t in starts) != 1
+            or type(case.get("suiteID")) is not int or len(suite) != 1
+            or not isinstance(suite[0].get("path"), str)
+            or "integration_test" not in Path(suite[0]["path"].replace("\\", "/")).parts[:-1]
+            or not isinstance(case.get("metadata"), dict) or case["metadata"].get("skip") is not False):
+        return False
+    finished = [(i, event) for i, event in enumerate(events)
+                if event.get("type") in ("testDone", "error") and event.get("testID") == case_id]
+    if len(finished) != 1:
+        return False
+    end, result = finished[0]
+    return (end > start and result["type"] == "testDone" and type(result["testID"]) is int
+            and result.get("result") == "success" and result.get("skipped") is False and result.get("hidden") is False)
+
+
 def check_captures(report, keys, artifact):
     captures = report.get("captures")
     require(isinstance(captures, dict) and set(captures) == set(keys), "missing screen captures")
@@ -274,14 +332,13 @@ def check_review_decisions(trace, reports, artifact, row):
     return audits
 
 
-def check_label_kinds(trace, reports, audits, artifact):
+def check_label_kinds(trace, reports, audits, artifact, definitions):
     dictionary = reports["label_dictionary"]
     kinds = dictionary.get("label_kinds")
     require(dictionary.get("approved") is True and strings(kinds) and LABEL_KINDS <= set(kinds),
             "missing approved label dictionary")
     claims = trace.get("label_kinds")
     require(isinstance(claims, dict) and set(kinds) == claims.keys(), "missing label kinds")
-    definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
     counted = set()
     for label, claim in claims.items():
         require(isinstance(claim, dict) and claim.get("origin") == "pipeline"
@@ -308,9 +365,11 @@ def check_label_kinds(trace, reports, audits, artifact):
         clauses = basis.get("clauses")
         source = audit["disclosure_id"]
         _, _, source_prefix, _, doc_role, _ = clause.split(":", 5)
+        terms_clause = doc_role in ("terms", "rider_terms", "annex")
         require(basis.get("kind") == "public_disclosure" and isinstance(clauses, dict)
                 and clauses.get(clause) == source and source.removeprefix("raw:sha256:").startswith(source_prefix)
-                and (approved["criticality"] != "c0" or doc_role in ("terms", "rider_terms", "annex")),
+                and (approved["criticality"] != "c0" or terms_clause)
+                and (label != "가입 제약" or terms_clause or doc_role == "business_method"),
                 f"{label}: basis is not an original clause in the reviewed disclosure")
 
 
@@ -333,20 +392,38 @@ def check_service_run(trace, reports, audits):
             "service constraints did not pass for the reviewed decisions")
     require(reports["fixture_rejection"].get("fixture_rejected") is True,
             "service loader did not reject fixture")
-    calls = reports["hold_trace"].get("hold_engine_calls")
+    hold = reports["hold_trace"]
+    decisions = hold.get("review_decision_ids", [hold.get("review_decision_id")])
+    sources = hold.get("disclosure_ids", [hold.get("disclosure_id")])
+    require(strings(decisions) and set(decisions) <= audits.keys() and strings(sources)
+            and set(sources) == {audits[d]["disclosure_id"] for d in decisions},
+            "hold trace must identify the reviewed decision and its disclosure")
+    if len(decisions) > 1 or "review_decision_id" in hold or "disclosure_id" in hold:
+        decision = hold.get("review_decision_id")
+        require(decision in decisions and hold.get("disclosure_id") == audits[decision]["disclosure_id"],
+                "hold trace decision and disclosure do not match its reviewed inputs")
+    else:
+        decision = decisions[0]
+    require(hold.get("decision_id", decision) == decision, "hold trace has conflicting decision IDs")
+    calls = hold.get("hold_engine_calls")
     require(type(calls) is int and calls == 0, "hold trace must record zero engine calls")
 
 
-def check_boundary_run(trace, reports, artifact):
+def check_boundary_run(trace, reports, artifact, definitions):
     release = reports["release"]
-    require(nonempty(trace.get("release_id"))
-            and release.get("id") == trace["release_id"] and release.get("release_kind") == "production"
+    release_id = trace.get("release_id")
+    require(isinstance(release_id, str) and re.fullmatch(definitions["ReleaseId"]["pattern"], release_id)
+            and release.get("id") == release_id and release.get("release_id", release_id) == release_id
+            and release.get("release_kind") == "production"
+            and release.get("publication_state") == "released"
             and strings(release.get("review_decision_ids"))
             and set(release["review_decision_ids"]) == trace["review_decisions"].keys(),
             "product release does not trace to the reviewed decisions")
+    require(trace.get("publication_state", "released") == "released", "trace contradicts the released publication state")
     for role in ("boundary_calculation", "mobile_boundary"):
         report = reports[role]
-        require(report.get("release_id") == trace["release_id"] and report.get("run_id") == trace["run_id"]
+        require(report.get("release_id") == release_id and report.get("run_id") == trace["run_id"]
+                and report.get("publication_state", "released") == "released"
                 and report.get("kind") == trace["kind"], f"{role.replace('_', ' ')} does not trace to release run")
     results = reports["boundary_calculation"].get("boundary_results")
     mobile = reports["mobile_boundary"]
@@ -409,7 +486,10 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
     test, roles = ROW_CHECKS[row]
     require(test in valid_logs and trace.get("acceptance_log") == valid_logs[test],
             f"origin must reference the passing {test} log")
-    verified_bytes(directory / valid_logs[test], trace.get("acceptance_log_sha256"), "acceptance log")
+    log_bytes = verified_bytes(directory / valid_logs[test], trace.get("acceptance_log_sha256"), "acceptance log")
+    log = log_bytes.decode("utf-8").replace("\r\n", "\n")
+    passed = flutter_test_passed(log, test) if row in ("P08", "P10") else cargo_test_passed(log, test)
+    require(passed, f"acceptance log does not show a completed pass for {test}")
     files = trace.get("artifacts")
     require(isinstance(files, dict) and set(roles) <= files.keys(), "missing observed artifacts")
     reports = {role: evidence_object(artifact(files[role])) for role in roles}
@@ -422,12 +502,14 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
     kind = "released_product_twin" if row == "P08" else "public_disclosure"
     require(trace.get("kind") == kind, f"origin must be {kind}")
     audits = check_review_decisions(trace, reports, artifact, row)
-    if row == "P04":
-        check_label_kinds(trace, reports, audits, artifact)
-    elif row == "P06":
+    if row == "P06":
         check_service_run(trace, reports, audits)
+        return
+    definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
+    if row == "P04":
+        check_label_kinds(trace, reports, audits, artifact, definitions)
     else:
-        check_boundary_run(trace, reports, artifact)
+        check_boundary_run(trace, reports, artifact, definitions)
 
 
 def inspect_item(item, record, task_problems, directory):

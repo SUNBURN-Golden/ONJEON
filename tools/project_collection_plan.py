@@ -15,6 +15,8 @@ CONTRACT = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 REHEARSAL_OWNERS = ("T-DT-05", "T-OP-05")
 OWNERS = ("T-DT-03", "T-DT-04", *REHEARSAL_OWNERS)
 REQUEUE_TASKS = (*OWNERS, "T-DT-06", "T-OP-07")
+COLLECTION_TASKS = ("T-DT-01", "T-DT-02", *REQUEUE_TASKS)
+ADAPTER_FORMAT_CRITERION = "CRAWL-14 형식 분류:"
 RETIRED_CRAWL = {
     "CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
     "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor",
@@ -69,34 +71,43 @@ def project(program, tasks):
     require_rehearsal_path(nodes, "deps")
     require_rehearsal_path(tasks, "prereq_tasks")
     changed = []
-    for owner in OWNERS:
+    for owner in COLLECTION_TASKS:
+        if owner not in nodes:
+            raise ValueError(f"missing canonical task node: {owner}")
         node, task = nodes[owner], tasks[owner]
-        # program.json serializes the imported task spec as a JSON string.
-        spec = json.loads(node["spec"])
-        projected = spec.copy()
-        for field in ("inputs", "outputs", "produces", "consumes"):
-            projected[field] = include(spec[field], task[field])
-        # Phase gates travel in the builder's spec. Graph deps would block fixture work as well.
-        for field in ("decision_gates", "blocked_by", "notes"):
-            projected[field] = task[field]
+        required = task["prereq_tasks"]
+        if missing := set(required).difference(nodes):
+            raise ValueError(f"missing {owner} prerequisite nodes: {', '.join(sorted(missing))}")
+        deps = include(node["deps"], required)
+        if owner == "T-DT-04":
+            # D-04 is resolved. O19 belongs only to the real_data phase.
+            deps = [dep for dep in deps if dep not in ("DEC-D-04", "DEC-O19", "O19")]
         updates = {}
-        if owner in ("T-DT-04", "T-OP-05"):
-            if not set(task["prereq_tasks"]).issubset(nodes):
-                raise ValueError(f"missing {owner} prerequisite in the supervisor plan")
-            deps = include(node["deps"], task["prereq_tasks"])
-            if owner == "T-DT-04":
-                # D-04 is resolved. O19 belongs only to the real_data phase.
-                deps = [dep for dep in deps if dep not in ("DEC-D-04", "DEC-O19", "O19")]
-            if deps != node["deps"]:
-                updates["deps"] = deps
-        if projected != spec:
-            updates["spec"] = json.dumps(projected, ensure_ascii=False)
-        for field, source in (("acceptance", "done_criteria"), ("tests", "tests"),
-                              ("tests_all", "tests"), ("allowed_paths", "allowed_paths"),
-                              ("conflict_paths", "conflict_paths")):
-            values = include(node[field], task[source])
-            if values != node[field]:
-                updates[field] = values
+        if deps != node["deps"]:
+            updates["deps"] = deps
+        if owner in OWNERS:
+            # program.json serializes the imported task spec as a JSON string.
+            spec = json.loads(node["spec"])
+            projected = spec.copy()
+            for field in ("inputs", "outputs", "produces", "consumes"):
+                projected[field] = include(spec[field], task[field])
+            # Phase gates travel in the builder's spec. Graph deps would block fixture work as well.
+            for field in ("decision_gates", "blocked_by", "notes"):
+                projected[field] = task[field]
+            if projected != spec:
+                updates["spec"] = json.dumps(projected, ensure_ascii=False)
+            for field, source in (("acceptance", "done_criteria"), ("tests", "tests"),
+                                  ("tests_all", "tests"), ("allowed_paths", "allowed_paths"),
+                                  ("conflict_paths", "conflict_paths")):
+                existing = node[field]
+                if owner == "T-DT-04" and field == "acceptance" and isinstance(existing, list):
+                    existing = [criterion for criterion in existing
+                                if not (isinstance(criterion, str)
+                                        and criterion.startswith(ADAPTER_FORMAT_CRITERION)
+                                        and criterion not in task[source])]
+                values = include(existing, task[source])
+                if values != node[field]:
+                    updates[field] = values
         if updates:
             node.update(updates)
             changed.append(owner)
@@ -147,7 +158,7 @@ def replace_state(path, state):
 
 
 def resume(run_dir, tasks):
-    """Under the daemon lock, requeue only handoff states whose dependencies are merged."""
+    """Under the daemon lock, recover eligible skips along the handoff's dependency paths."""
     state_dir = run_dir / "state"
     with (state_dir / "daemon.lock").open("a") as lock:
         try:
@@ -159,17 +170,40 @@ def resume(run_dir, tasks):
             raise ValueError("install the projected plan before requeuing: " + ", ".join(changed))
         nodes = {node["id"]: node for node in program["nodes"]}
         pending = {}
-        for task_id in REQUEUE_TASKS:
+        visited = set()
+
+        def requeue(task_id):
+            if task_id in visited:
+                return
+            visited.add(task_id)
+            if task_id not in nodes:
+                print(f"{task_id} blocked: missing from the installed plan")
+                return
             old = read_state(state_dir, task_id)
             phase = old["phase"]
             parked_adapter = task_id == "T-DT-04" and phase == "PARKED"
-            skipped_dependency = phase == "SKIPPED" and old.get("note") == "dependency parked/blocked"
+            skipped_dependency = (task_id in tasks and phase == "SKIPPED"
+                                  and old.get("note") == "dependency parked/blocked")
             if "pre_collection_handoff" in old or not (parked_adapter or skipped_dependency):
-                continue
-            waiting = [dep for dep in nodes[task_id]["deps"] if read_state(state_dir, dep)["phase"] != "MERGED"]
+                if phase in ("PARKED", "SKIPPED", "NO_DIFF", "DECISION_REQUIRED"):
+                    print(f"{task_id} blocked: {phase} ({old.get('note', 'supervisor review required')})")
+                return
+
+            installed = nodes[task_id]["deps"]
+            required = tasks.get(task_id, {}).get("prereq_tasks", [])
+            # Upstream owners may have a newer task contract than the installed plan.
+            # Require their edges before reviving a state on the older definition.
+            missing = [dep for dep in required if dep not in installed or dep not in nodes]
+            waiting = [dep for dep in include(installed, required)
+                       if dep not in nodes or read_state(state_dir, dep)["phase"] != "MERGED"]
+            if missing:
+                print(f"{task_id} blocked: install canonical prerequisites: {', '.join(missing)}")
             if waiting:
                 print(f"{task_id} waiting for: {', '.join(waiting)}")
-                continue
+                for dep in waiting:
+                    requeue(dep)
+            if missing or waiting:
+                return
 
             hist = old.get("hist", [])
             if not isinstance(hist, list) or (old.get("pr") and not old.get("head")):
@@ -183,8 +217,13 @@ def resume(run_dir, tasks):
             entry = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {new_phase} {note}"
             state.update(phase=new_phase, fix=0, note=note, hist=[*hist, entry], pre_collection_handoff=old)
             if new_phase == "REVIEW":
-                state["force_fix"] = FIX_INSTRUCTION
+                state["force_fix"] = (FIX_INSTRUCTION if task_id in OWNERS else
+                                      "Resume the existing branch against its task contract. "
+                                      "Address the previous review findings and rerun the task tests.")
             pending[task_id] = state
+
+        for task_id in REQUEUE_TASKS:
+            requeue(task_id)
 
         for task_id, state in pending.items():
             replace_state(state_dir / f"{task_id}.json", state)

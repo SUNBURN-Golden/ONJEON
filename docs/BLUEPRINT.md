@@ -120,7 +120,7 @@ flowchart TD
 
 부분 구현의 현재 근거와 남은 관문은 §11을 따른다. V1 표본의 R2 보존·다운로드 대조는 2026-10-09 관측 기록이다. 첫 출시 완료는 09의 완료 증거와 T-OP-08 관문으로 판정한다. [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md) · [Audit 2 계층 상태 검증](blueprint/audits/2026-10-27_blueprint_layer_status.md).
 
-L0~L1 수집과 후속 문서 복원의 작업·수락 기준은 T-DT-01~06이다. 병합된 CRAWL 도구·시험은 해당 작업의 입력으로 재사용한다. CRAWL-14의 공개 공시 보조 표 추출과 형식 분류는 각각 T-DT-03과 T-DT-04가 맡는다. ONJEON box 실행·복구는 T-DT-05, 수집 운영 런북은 T-OP-05가 맡는다. [수집 계획 결정과 과제별 대응표](decisions/audit9-collection-plan-fork.md)
+L0~L1 수집과 후속 문서 복원의 작업·수락 기준은 T-DT-01~06이다. 병합된 CRAWL 도구·시험은 해당 작업의 입력으로 재사용한다. CRAWL-14의 공개 공시 보조 표 추출과 형식 진단은 T-DT-03·04에서 모의 제공자로 검증하며 실 DeepSeek Flash 어댑터는 수집 계획에서 폐기한다. 통합 수집의 모델 호출 0건과 ONJEON box 실행·복구는 T-DT-05, 수집 운영 런북은 T-OP-05가 맡는다. [수집 계획 결정과 과제별 대응표](decisions/audit9-collection-plan-fork.md)
 
 L1 보관 도구의 예산 예외는 HTTP(S) `localhost`·`127.0.0.1` 에뮬레이터에만 적용한다. 원격 저장소는 HTTPS R2와 예산 작업을 요구하며, 호스트 해석이 엇갈릴 수 있는 역슬래시가 주소의 호스트 구간에 있으면 SDK 클라이언트 생성 전에 거부한다. [Audit 8 보관소 제공자 회귀 검증](blueprint/audits/2026-11-28_emulator_provider_bypass.md).
 

@@ -20,6 +20,14 @@ UNFINISHED = ("CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
               "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor")
 REQUEUE_TASKS = ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05", "T-DT-06", "T-OP-07")
 RUNBOOK_DEPS = ["T-WB-02", "T-KN-07", "T-AP-06", "T-OP-03"]
+REHEARSAL_DEPS = ["T-OP-05", "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11",
+                  "T-OP-04", "T-DT-05"]
+S1_DEPS = ["T-MB-02", "T-KN-07", "T-KN-06", "T-OP-10"]
+OLD_ADAPTER_CRITERION = (
+    "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 시험은 모의 분류기의 "
+    "라벨·신뢰도, 형식 미확인 시 gap, 모델 호출 0건인 정규 열거·변경 감지·스풀·업로드를 확인한다. "
+    "분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다."
+)
 
 
 def imported_node(task_id):
@@ -37,8 +45,8 @@ def supervisor_plan():
     runbook = {**imported_node("T-OP-05"), "deps": RUNBOOK_DEPS}
     return {"nodes": [
         restoration, adapter, runner, runbook,
-        {"id": "T-DT-06", "deps": ["T-DT-04", "DEC-O02"]},
-        {"id": "T-OP-07", "deps": ["T-OP-05", "T-DT-05"]},
+        {"id": "T-DT-06", "deps": ["T-DT-04", "T-KN-09", "DEC-O02"]},
+        {"id": "T-OP-07", "deps": REHEARSAL_DEPS.copy()},
         {"id": "T-OP-08", "deps": ["T-OP-07", "CRAWL-13-runbook", "later-audit"], "final": True},
         {"id": "CRAWL-02-polite-fetch", "deps": []},
         {"id": UNFINISHED[0], "deps": ["CRAWL-02-polite-fetch"], "spec": "parked scheduler"},
@@ -51,12 +59,20 @@ def supervisor_plan():
          "spec": "DeepSeek Flash table extraction and format classification, owner-approved 2026-11-05"},
         {"id": "DEC-D-04", "deps": []},
         {"id": "DEC-O02", "deps": []},
-        {"id": "T-DT-01", "deps": ["DEC-D-04"]},
+        {"id": "T-DT-01", "deps": ["DEC-D-04", "T-OP-01", "T-CT-04"]},
         {"id": "T-DT-02", "deps": ["T-DT-01"]},
-        {"id": "T-OP-02", "deps": []},
+        {"id": "T-OP-02", "deps": S1_DEPS.copy()},
+        {"id": "T-OP-10", "deps": ["T-MB-02", "T-KN-07", "T-KN-06"]},
+        {"id": "T-KN-07", "deps": ["T-TW-03"]},
+        {"id": "T-TW-03", "deps": ["T-KN-04", "T-TW-01", "T-TW-02"]},
+        {"id": "T-KN-04", "deps": ["T-CT-05", "T-KN-01", "T-KN-02"]},
+        {"id": "T-KN-09", "deps": ["T-KN-04"]},
         {"id": "existing-prerequisite", "deps": []},
         {"id": "later-audit", "deps": []},
-        *({"id": task_id, "deps": []} for task_id in RUNBOOK_DEPS),
+        *({"id": task_id, "deps": []} for task_id in (
+            "T-WB-02", "T-AP-06", "T-OP-03", "T-MB-02", "T-KN-06", "T-OP-01", "T-CT-04",
+            "T-TW-01", "T-TW-02", "T-CT-05", "T-KN-01", "T-KN-02",
+            "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11", "T-OP-04")),
     ]}
 
 
@@ -90,7 +106,7 @@ class CollectionPlanHandoff(unittest.TestCase):
                     mapping[task_id] = owner.strip()
         owners = ["T-DT-04", "T-DT-04", "T-DT-05", "T-DT-04", "T-DT-04", "T-DT-05",
                   "T-DT-01", "T-DT-04", "T-DT-01", "T-DT-03", "T-DT-05", "T-DT-05", "T-OP-05",
-                  "T-DT-03, T-DT-04"]
+                  "T-DT-03, T-DT-04, T-DT-05"]
         self.assertEqual({f"CRAWL-{i:02}": owner for i, owner in enumerate(owners, 1)}, mapping)
         self.assertNotIn("unstarted", decision.splitlines()[0].lower())
 
@@ -136,16 +152,21 @@ class CollectionPlanHandoff(unittest.TestCase):
         self.assertIn("O17", self.tasks["T-DT-05"]["decision_gates"]["release"])
         self.assertIn("T-DT-05", self.tasks["T-OP-05"]["prereq_tasks"])
 
-    def test_deepseek_approval_and_acceptance_follow_both_canonical_owners(self):
+    def test_live_deepseek_adapter_is_retired_and_fixture_checks_have_owners(self):
         decision = DECISION.read_text()
-        for term in ("2026-11-05", "DeepSeek Flash", "월 상한", "호출별 사용량"):
+        for term in ("2026-11-05", "DeepSeek Flash", "월 상한", "호출별 사용량",
+                     "실 DeepSeek Flash 제공자 어댑터는 수집 계획에서 폐기한다"):
             self.assertIn(term, decision)
+        self.assertIn("실 DeepSeek Flash 제공자 어댑터는 수집 계획에서 폐기한다",
+                      self.tasks["T-DT-03"]["notes"])
         for task_id, command, terms in (
             ("T-DT-03", "python3 -m pytest -q services/docproc/tests/test_table_candidate_extraction.py",
              ("AI 게이트웨이", "공개 보험사 공시", "source_raw_sha256", "source_page", "needs_review",
               "깨진 JSON", "잔액 부족", "큐 보존", "비밀값", "호출별 사용량", "모의 제공자")),
             ("T-DT-04", "cargo test -p onjeon-collect adapters",
-             ("format_label", "confidence", "gap", "모델 호출 0건", "확보 판정")),
+             ("format_label", "confidence", "gap", "정규 어댑터 열거", "모델 호출 0건", "확보 판정")),
+            ("T-DT-05", "cargo test -p onjeon-collect --test box_runner",
+             ("box_runner", "정상 열거", "변경 감지", "스풀", "검증 업로드", "호출 계수기", "모델 호출 0건")),
         ):
             with self.subTest(task_id=task_id):
                 task = self.tasks[task_id]
@@ -155,6 +176,9 @@ class CollectionPlanHandoff(unittest.TestCase):
                                        if criterion.startswith("CRAWL-14"))
                 for term in terms:
                     self.assertIn(term, acceptance)
+                if task_id == "T-DT-04":
+                    for term in ("변경 감지", "스풀", "업로드", "box_runner"):
+                        self.assertNotIn(term, acceptance)
 
     def test_scheduler_acceptance_keeps_cadences_caps_and_terms(self):
         task = self.tasks["T-DT-05"]
@@ -259,6 +283,54 @@ class CollectionPlanHandoff(unittest.TestCase):
                     check = run_projection(path)
                     self.assertEqual(1, check.returncode, check.stderr)
                     self.assertEqual("Supervisor changes pending: T-DT-04", check.stdout.strip())
+
+    def test_recheck_replaces_obsolete_adapter_acceptance_in_an_installed_plan(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "program.json"
+            path.write_text(json.dumps(supervisor_plan()))
+            candidate = json.loads(run_projection(path, "--emit").stdout)
+            nodes = {node["id"]: node for node in candidate["nodes"]}
+            adapter = nodes["T-DT-04"]
+            current, = [c for c in adapter["acceptance"] if c.startswith("CRAWL-14")]
+            adapter["acceptance"][adapter["acceptance"].index(current)] = OLD_ADAPTER_CRITERION
+            path.write_text(json.dumps(candidate))
+            check = run_projection(path)
+            self.assertEqual(1, check.returncode, check.stderr)
+            self.assertEqual("Supervisor changes pending: T-DT-04", check.stdout.strip())
+            repaired = run_projection(path, "--emit")
+            self.assertEqual(0, repaired.returncode, repaired.stderr)
+            nodes = {node["id"]: node for node in json.loads(repaired.stdout)["nodes"]}
+            self.assertEqual(set(self.tasks["T-DT-04"]["done_criteria"]) | {"supervisor check"},
+                             set(nodes["T-DT-04"]["acceptance"]))
+            self.assertIn("모델 호출 0건", "\n".join(nodes["T-DT-05"]["acceptance"]))
+            path.write_text(repaired.stdout)
+            self.assertEqual(0, run_projection(path).returncode)
+
+    def test_recheck_restores_missing_canonical_collection_edges(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "program.json"
+            path.write_text(json.dumps(supervisor_plan()))
+            candidate = run_projection(path, "--emit")
+            self.assertEqual(0, candidate.returncode, candidate.stderr)
+            for owner in ("T-DT-01", "T-DT-02", *REQUEUE_TASKS):
+                deps = self.tasks[owner]["prereq_tasks"]
+                if owner == "T-OP-07":
+                    deps = [dep for dep in deps if dep not in ("T-DT-05", "T-OP-05")]
+                for missing in deps:
+                    with self.subTest(owner=owner, missing=missing):
+                        program = json.loads(candidate.stdout)
+                        node = next(n for n in program["nodes"] if n["id"] == owner)
+                        node["deps"].remove(missing)
+                        path.write_text(json.dumps(program))
+                        check = run_projection(path)
+                        self.assertEqual(1, check.returncode, check.stderr)
+                        self.assertEqual(f"Supervisor changes pending: {owner}", check.stdout.strip())
+                        repaired = run_projection(path, "--emit")
+                        self.assertEqual(0, repaired.returncode, repaired.stderr)
+                        node["deps"].append(missing)
+                        self.assertEqual(program, json.loads(repaired.stdout))
+                        path.write_text(repaired.stdout)
+                        self.assertEqual(0, run_projection(path).returncode)
 
     def test_recheck_retires_reintroduced_nodes_and_preserves_the_archive(self):
         with TemporaryDirectory() as tmp:
@@ -375,8 +447,16 @@ def import_tasks():
             self.assertEqual(before, snapshot(state))
 
             nodes = supervisor["nodes"]()
-            for task_id in REQUEUE_TASKS:
+            skipped = (set(REQUEUE_TASKS) - {"T-DT-04"}) | {
+                "T-TW-03", "T-KN-07", "T-KN-09", "T-OP-02", "T-OP-10",
+            }
+            for task_id in set(nodes) - skipped - {"T-DT-04", "T-KN-04", "T-OP-08"}:
+                write_state(state, task_id, "MERGED")
+            for task_id in skipped:
                 write_state(state, task_id, "SKIPPED", hist=[], fix=0, note="dependency parked/blocked")
+            write_state(state, "T-KN-07", "SKIPPED", hist=["previous review"], fix=2,
+                        pr=17, head="b" * 40, note="dependency parked/blocked")
+            write_state(state, "T-KN-04", "PARKED", hist=["its own failed review"])
             write_state(state, "T-DT-04", "PARKED", hist=[], fix=6, fable_fix=2,
                         pr=144, head="a" * 40, issue=143, retry_after=9999999999)
 
@@ -387,17 +467,47 @@ def import_tasks():
             stubs["ensure_issue"] = lambda task_id, node, saved: None
             fixes = []
             stubs["redo"] = lambda *args: fixes.append(args)
-            for task_id in REQUEUE_TASKS:
-                with self.subTest(task_id=task_id):
-                    node = nodes[task_id]
-                    for dep in node["deps"]:
-                        write_state(state, dep, "MERGED")
-                    self.assertFalse(supervisor["runnable"](task_id, node))
-                    resumed = run_projection(root, "--resume")
-                    self.assertEqual(0, resumed.returncode, resumed.stderr)
-                    self.assertTrue(supervisor["runnable"](task_id, node))
-                    if task_id == "T-DT-04":
-                        step(task_id, node)
+
+            def assert_wave(*expected):
+                resumed = run_projection(root, "--resume")
+                self.assertEqual(0, resumed.returncode, resumed.stderr)
+                self.assertEqual(set(expected),
+                                 {line.split()[0] for line in resumed.stdout.splitlines() if " requeued as " in line},
+                                 resumed.stdout)
+                for task_id in expected:
+                    self.assertTrue(supervisor["runnable"](task_id, nodes[task_id]))
+                    self.assertTrue(stubs["deps_ok"](nodes[task_id]))
+                    saved = supervisor["sload"](task_id)
+                    previous = saved["pre_collection_handoff"]
+                    self.assertEqual("PARKED" if task_id == "T-DT-04" else "SKIPPED", previous["phase"])
+                return resumed.stdout
+
+            parked = snapshot(state)["T-KN-04.json"]
+            self.assertFalse(supervisor["runnable"]("T-DT-04", nodes["T-DT-04"]))
+            self.assertIn("T-KN-04 blocked: PARKED", assert_wave("T-DT-04"))
+            step("T-DT-04", nodes["T-DT-04"])
+            write_state(state, "T-DT-04", "MERGED")
+            self.assertIn("T-KN-04 blocked: PARKED", assert_wave())
+            self.assertEqual(parked, snapshot(state)["T-KN-04.json"])
+
+            # An independently parked review must be resolved by its own supervisor workflow.
+            write_state(state, "T-KN-04", "MERGED")
+            for wave in (
+                ("T-TW-03", "T-KN-09"),
+                ("T-KN-07", "T-DT-06"),
+                ("T-OP-10", "T-DT-05"),
+                ("T-OP-02", "T-OP-05"),
+                ("T-DT-03", "T-OP-07"),
+            ):
+                with self.subTest(wave=wave):
+                    assert_wave(*wave)
+                    if "T-KN-07" in wave:
+                        resumed = supervisor["sload"]("T-KN-07")
+                        self.assertEqual(("REVIEW", 17, 0), (resumed["phase"], resumed["pr"], resumed["fix"]))
+                        self.assertIn("against its task contract", resumed["force_fix"])
+                    for task_id in wave:
+                        write_state(state, task_id, "MERGED")
+            assert_wave()
 
             self.assertEqual(1, len(fixes))
             task_id, node, saved, worktree, reason = fixes[0]
@@ -478,15 +588,19 @@ def import_tasks():
             self.assertEqual(before, snapshot(state))
 
     def test_missing_canonical_dependency_refuses_to_emit(self):
-        with TemporaryDirectory() as tmp:
-            plan = supervisor_plan()
-            plan["nodes"] = [n for n in plan["nodes"] if n["id"] != "T-DT-01"]
-            path = Path(tmp) / "program.json"
-            path.write_text(json.dumps(plan))
-            result = run_projection(path, "--emit")
-            self.assertEqual(2, result.returncode)
-            self.assertIn("T-DT-04 prerequisite", result.stderr)
-            self.assertEqual("", result.stdout)
+        for missing, message in (
+            ("T-DT-01", "missing canonical task node: T-DT-01"),
+            ("T-KN-09", "missing T-DT-06 prerequisite nodes: T-KN-09"),
+        ):
+            with self.subTest(missing=missing), TemporaryDirectory() as tmp:
+                plan = supervisor_plan()
+                plan["nodes"] = [n for n in plan["nodes"] if n["id"] != missing]
+                path = Path(tmp) / "program.json"
+                path.write_text(json.dumps(plan))
+                result = run_projection(path, "--emit")
+                self.assertEqual(2, result.returncode)
+                self.assertIn(message, result.stderr)
+                self.assertEqual("", result.stdout)
 
         for task_id, missing in (("T-OP-07", "T-DT-05"), ("T-OP-07", "T-OP-05"),
                                  ("T-OP-08", "T-OP-07")):
@@ -500,6 +614,32 @@ def import_tasks():
                 self.assertEqual(2, result.returncode)
                 self.assertIn("T-OP-07", result.stderr)
                 self.assertEqual("", result.stdout)
+
+    def test_resume_reports_stale_external_gate_without_dispatching_it(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            state = root / "state"
+            state.mkdir()
+            program = supervisor_plan()
+            program["nodes"] = [n for n in program["nodes"] if n["id"] != "T-OP-10"]
+            gate = next(n for n in program["nodes"] if n["id"] == "T-OP-02")
+            gate["deps"] = ["T-MB-02", "T-KN-07"]
+            path.write_text(json.dumps(program))
+            candidate = run_projection(path, "--emit")
+            self.assertEqual(0, candidate.returncode, candidate.stderr)
+            path.write_text(candidate.stdout)
+            for task_id in ("T-DT-03", "T-OP-02"):
+                write_state(state, task_id, "SKIPPED", note="dependency parked/blocked")
+            for task_id in ("T-DT-02", "T-MB-02", "T-KN-07", "T-KN-06"):
+                write_state(state, task_id, "MERGED")
+            before = snapshot(state)
+            resumed = run_projection(root, "--resume")
+            self.assertEqual(0, resumed.returncode, resumed.stderr)
+            self.assertIn("T-OP-02 blocked: install canonical prerequisites: T-KN-06, T-OP-10", resumed.stdout)
+            self.assertIn("T-OP-10 blocked: missing from the installed plan", resumed.stdout)
+            self.assertNotIn("requeued as", resumed.stdout)
+            self.assertEqual(before, snapshot(state))
 
 
 if __name__ == "__main__":

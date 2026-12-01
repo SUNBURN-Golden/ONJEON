@@ -5022,7 +5022,7 @@
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
-      "notes": "S1 관문(T-OP-02) 통과 뒤 시작(BLUEPRINT §9.2 관문 순서)"
+      "notes": "S1 관문(T-OP-02) 통과 뒤 시작(BLUEPRINT §9.2 관문 순서). CRAWL-14의 실 DeepSeek Flash 제공자 어댑터는 수집 계획에서 폐기한다. AI 게이트웨이 인계는 모의 제공자로 검증한다."
     },
     {
       "id": "T-KN-08",
@@ -5762,7 +5762,7 @@
         "robots 확인 불가 호스트는 보류",
         "200 로그인 HTML을 성공으로 세지 않는다",
         "두 기관 원장의 in_denominator=true 행을 적재해 우체국보험을 포함한다. 공제는 분모에서 제외하고 사유를 남긴다(ADR-0018)",
-        "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 시험은 모의 분류기의 라벨·신뢰도, 형식 미확인 시 gap, 모델 호출 0건인 정규 열거·변경 감지·스풀·업로드를 확인한다. 분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다.",
+        "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 픽스처 시험은 모의 분류기의 라벨·신뢰도, 형식 미확인 시 gap, 정규 어댑터 열거에서 모델 호출 0건을 확인한다. 분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다.",
         "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다"
       ],
       "required_test_ids": [
@@ -5798,7 +5798,7 @@
         "tools/html_content_hash.py",
         "DATA_PIPELINE_CONTRACT §7",
         "D15 분리 조건",
-        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-03·06·11·12, ONJEON box 실행 계약)"
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-03·06·11·12, ONJEON box 실행 계약과 CRAWL-14 통합 실행 시험)"
       ],
       "prereq_tasks": [
         "T-DT-04",
@@ -5875,6 +5875,7 @@
         "CRAWL-03 큐 시험은 plan(now)가 입출력 없이 호스트별 가용 시각을 지키며 기한이 이른 소스부터 선택하는지 확인한다. 소스별 daily_cap에 도달하면 그날 추가 배정은 0건이고 다른 소스의 한도는 유지된다. 다음 날에는 기한이 된 소스를 다시 배정한다.",
         "CRAWL-03 약관 시험은 sources.csv 헤더를 복사한 임시 CSV와 합성 행을 읽고 원본 바이트가 보존되는지 검사한다. terms_status=allowed만 실행 큐에 넣는다. unknown, restricted, 누락은 모두 skipped_terms에 기록하고 배정과 요청은 각각 0건이다.",
         "CRAWL-11: 기본 dry-run. 실제 요청은 실행 플래그·네트워크 설정·환경 허용을 모두 확인한다. 오프라인 전 경로 시험에서 허용 소스만 조회하고 약관 미확인 소스는 보류한다. 403은 재시도 없이 gap, 같은 내용 재실행은 스풀 추가 0건이며 상태 JSON을 남긴다.",
+        "CRAWL-14 통합 음성 시험(box_runner)은 합성 소스와 로컬 모의 보관소로 정상 열거·변경 감지·스풀·검증 업로드가 완료되는 것을 확인하고, 같은 경로에서 호출 계수기를 단 모의 제공자의 모델 호출 0건을 검증한다.",
         "호스트별 동시 1개와 전체 작업자 상한, 64 KiB 스트리밍·객체당 64 MiB·목록 쪽 상한, 스풀 1.5 GB를 지킨다. 48 MiB 합성 본문과 여러 목록 쪽을 스트리밍할 때 할당기가 측정한 최대 동시 힙 사용량은 32 MiB 미만, 전체 실행기의 최대 상주 메모리(RSS)는 300 MB 이하여야 통과한다. 스풀은 업로드 검증 뒤에만 정리한다.",
         "CRAWL-12: ONJEON box(tini)의 단일 인스턴스를 flock으로 잠근다. 임시 base-dir과 모의 프로세스로 중복 시작, STOP 후 종료·재시작 억제, 주기별 heartbeat, 강제 종료·재부팅 뒤 저널 복구(중복 0건), heartbeat가 3주기 넘게 늦을 때 watchdog 재시작을 시험한다. nice 15·idle I/O, cgroup 또는 ulimit 메모리 제한과 로그 회전을 확인한다.",
         "CRAWL-12 O17 음성 시험은 임시 base-dir에 state/ENABLE_EXECUTE를 만들고 network_enabled=true와 ONJEON_CRAWLER_ALLOW_NETWORK=1을 함께 설정한다. 현행 O17은 수동 단일 실행만 허용한다. 예약·부팅 시 시작과 watchdog 재시작은 모두 launch_scheduled.sh를 통해 dry-run으로 실행돼야 한다. 모의 실행기가 받은 인수에 --execute가 없고 수집 요청과 R2 쓰기가 각각 0건인지 확인한다."

@@ -1,4 +1,4 @@
-"""Audit 6: design summaries must match daemon tools and their evidence limits."""
+"""Design summaries must agree with their revision history and verification evidence."""
 import json
 import re
 import unittest
@@ -24,6 +24,61 @@ class SpecDocsDaemonStatus(unittest.TestCase):
         cls.tasks = json.loads(read(BUNDLE / "tasks.json"))["tasks"]
         cls.rules = json.loads(read(BUNDLE / "daemon_rules.json"))
         cls.report = json.loads(read(REPORT))
+
+    def test_revision_summary_matches_sha_labeled_history(self):
+        text = read(BUNDLE / "README.md")
+        history = section(text, "## 1.", "## 2.")
+        rows = re.findall(r"^\| 수정판 (\d+)차\(([^)]+)\) \|", history, re.M)
+        self.assertEqual([int(round_no) for round_no, _ in rows], list(range(1, 8)))
+        heading = text.split("## 0.", 1)[0]
+        for round_no, sha in rows:
+            with self.subTest(revision=round_no):
+                self.assertRegex(sha, r"^[0-9a-f]{7}$")
+                self.assertIn(f"{sha}(수정판 {round_no}차", heading)
+        self.assertIn(f"상태: **수정판 {rows[-1][0]}차", heading)
+
+    def test_spec_check_snapshot_matches_linked_log(self):
+        text = read(BUNDLE / "README.md")
+        verification = section(text, "## 2.", "## 3.")
+        log_path = "검증/실행로그_spec_check.txt"
+        summaries = re.findall(r"^요약: (.+)$", read(BUNDLE / log_path), re.M)
+        self.assertEqual(len(summaries), 1)
+        result = next(line for line in verification.splitlines()
+                      if line.startswith("| `python3 -I ") and "spec_check.py" in line)
+        self.assertIn(f"]({log_path})", result)
+        self.assertIn(summaries[0], result)
+        self.assertIn("보존", result)
+        responses = section(read(BUNDLE / "07_수정대응표.md"), "## 4.", "## 5.")
+        self.assertIn("](README.md#2-검증-실행-기록)", responses)
+        self.assertNotRegex(responses, r"기계 검사 \d+/\d+")
+
+    def test_handoff_current_coverage_matches_task_and_run(self):
+        handoff = read(BUNDLE / "그록봇_인계/README.md")
+        stage = next(line for line in handoff.splitlines() if line.startswith("| 2 모의 코어"))
+        required = next(task["required_test_ids"] for task in self.tasks if task["id"] == "T-OP-00")
+        count = len(required)
+        self.assertGreater(count, 0)
+        self.assertIn(f"필수 시험 ID {count}개 전부", stage)
+        self.assertIn("완료", stage)
+        self.assertIn("--require-all", stage)
+        report_link = re.search(r"\[모의 실행 보고서\]\(([^)]+)\)", stage)
+        self.assertIsNotNone(report_link)
+        report_path = ROOT / "tools/daemon/reports/dry_run.log"
+        self.assertEqual((BUNDLE / "그록봇_인계" / report_link[1]).resolve(), report_path)
+        daemon = read(ROOT / "tools/daemon/README.md")
+        self.assertIn(f"필수 시험 ID {count}개 전부", daemon)
+        run = read(report_path)
+        self.assertIn(f"필수 시험 ID {count}개 중 이번에 실행한 것 {count}개, 실행하지 않은 것 0개", run)
+
+    def test_partial_handoff_coverage_is_marked_as_historical(self):
+        handoff = read(BUNDLE / "그록봇_인계/README.md")
+        unconfirmed = section(handoff, "## 8.", "## 9.")
+        history = section(handoff, "## 9.", "## 10.")
+        followups = section(handoff, "### 10.1", "### 10.2")
+        self.assertIn("인계 시점", history)
+        self.assertIn("16개", history)
+        self.assertNotIn("16개만 구현", unconfirmed)
+        self.assertNotIn("나머지 M 시나리오를 구현", followups)
 
     def test_task_counts_match_unique_live_tasks(self):
         ids = [task["id"] for task in self.tasks]

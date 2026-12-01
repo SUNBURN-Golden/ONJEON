@@ -12,4 +12,6 @@ Decided by Claude Sonnet 5.5 xhigh (ONJEON autoloop, 2026-12-01 13:11 KST); reve
 
 [회귀 시험](../../tools/tests/test_release_readiness.py)은 선행 과제·병합 SHA·증거 파일·성공 로그를 모두 갖춘 임시 등록부에서 환경만 바꿔도 출처 없는 다섯 행이 계속 open인지 확인한다. 실제 공시 대신 픽스처를 표시한 경우, 한 라벨에만 fixture_assumption이 섞인 경우, test 결정 또는 모의 제공자 실행, 다른 표본·스냅샷·릴리스에 연결된 계산도 검사한다. 실행 명령은 `python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py -v`다. 실제 등록부에서 `python3 -I tools/release_readiness/check.py`는 종료 코드 1, 제품 행 open 20·closed 0, 기능 open 64·closed 0을 보고했다. [시험 결과와 실제 등록부 판정 로그](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/readiness.log).
 
+[ADR-0023](ADR-0023-제품-완료-증거의-출처.md)과 BP-D-24에 행별 실증 기준을 채택했다. 판정기는 감사 해시와 함께 결정 ID·공시 원본·결과를 확인한다. P04는 승인 기록의 주장 ID·종류·조항과 basis를 대조한다. 서비스·개인 계약·모바일 보고서는 실행과 입력 식별자, 관찰 결과가 일치해야 해당 행을 닫는다. 등록된 행 추적을 고정하고 관찰 파일만 바꾸는 회귀 결과와 현재 등록부 판정은 [2차 수정 검증](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round2.md)에 기록한다.
+
 **Revisit if:** D-02·D-17 조건에 따라 실증 자료가 등록되면 T-OP-08이 승인 기록·검수 원장·원문과 화면을 대조하고 해당 행을 개별 재판정한다.

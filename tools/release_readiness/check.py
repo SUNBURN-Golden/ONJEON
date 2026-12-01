@@ -30,6 +30,8 @@ ROW_CHECKS = {
     "P10": ("integration_test home_states_4",
             ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
 }
+ENROLLMENT_KINDS = ("real_enrollment_pdf", "redacted_enrollment_pdf")
+INPUT_KINDS = ("public_disclosure", "released_product_twin", *ENROLLMENT_KINDS)
 # T-KN-08's acceptance denominator, also listed in data/label-dictionary/README.md.
 LABEL_KINDS = {"보장 대상", "지급 사유", "제외", "면책", "감액", "한도", "갱신", "가입 제약", "담보 간 관계", "특약 종속"}
 
@@ -196,15 +198,52 @@ def task_state_problems(items, states, directory):
     return {tid: task_state_problem(tid, states.get(tid, {}), directory) for tid in linked}
 
 
-def evidence_object(path):
-    data = read_json(path)
-    require(isinstance(data, dict), f"expected a JSON object in {path.name}")
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def service_record(data, name):
+    require(isinstance(data, dict), f"expected a JSON object in {name}")
+    require(data.get("is_service_evidence", True) is True
+            and data.get("profile", "service_conformance") == "service_conformance"
+            and ("kind" not in data or data["kind"] in INPUT_KINDS)
+            and data.get("origin", "pipeline") == "pipeline"
+            and data.get("fixture_only", False) is False,
+            f"{name}: historical or non-service evidence cannot close row")
+    require(data.get("environment", "release") in ("release", "production"),
+            f"{name}: evidence must be production or release")
     return data
 
 
-def check_review_decisions(trace, artifact, row):
+def evidence_object(path):
+    return service_record(read_json(path), path.name)
+
+
+def verified_bytes(path, digest, name):
+    content = path.read_bytes()
+    require(hashlib.sha256(content).hexdigest() == digest, f"{name} hash mismatch")
+    return content
+
+
+def check_captures(report, keys, artifact):
+    captures = report.get("captures")
+    require(isinstance(captures, dict) and set(captures) == set(keys), "missing screen captures")
+    for key, capture in captures.items():
+        require(isinstance(capture, dict), f"invalid {key} capture")
+        verified_bytes(artifact(capture.get("path")), capture.get("sha256"), f"{key} capture")
+
+
+def check_review_decisions(trace, reports, artifact, row):
+    disclosure = reports["disclosure"]
+    sources = disclosure.get("disclosure_ids")
+    require(disclosure.get("kind") == "public_disclosure" and strings(sources)
+            and all(re.fullmatch(r"raw:sha256:[0-9a-f]{64}", source) for source in sources),
+            "missing preserved public disclosure")
+    gate = reports["d02"]
+    require(gate.get("gate") == "D-02" and gate.get("fulfilled") is True, "missing D-02 fulfillment")
     decisions = trace.get("review_decisions")
     require(isinstance(decisions, dict) and decisions, "missing ReviewDecision evidence")
+    audits = {}
     for decision_id, reference in decisions.items():
         decision = evidence_object(artifact(reference))
         require(re.fullmatch(r"rd:[0-9A-HJKMNP-TV-Z]{26}", decision_id)
@@ -212,99 +251,183 @@ def check_review_decisions(trace, artifact, row):
         require(decision.get("environment") == "production", "ReviewDecision must be production")
         allowed = ("accepted", "hold", "rejected") if row == "P06" else ("accepted",)
         require(decision.get("outcome") in allowed, "unusable ReviewDecision outcome")
-        audit_bytes = artifact(decision.get("audit_log")).read_bytes()
-        require(hashlib.sha256(audit_bytes).hexdigest() == decision.get("audit_log_sha256"),
-                "ReviewDecision audit log hash mismatch")
-        audit = json.loads(audit_bytes, object_pairs_hook=unique_object)
+        audit_bytes = verified_bytes(artifact(decision.get("audit_log")), decision.get("audit_log_sha256"),
+                                     "ReviewDecision audit log")
+        audit = service_record(json.loads(audit_bytes, object_pairs_hook=unique_object), "review audit")
+        require(audit.get("review_decision_id") == decision_id
+                and audit.get("decision_id", decision_id) == decision_id
+                and decision.get("disclosure_id") in sources
+                and audit.get("disclosure_id") == decision["disclosure_id"]
+                and audit.get("outcome") == decision["outcome"],
+                "audit does not match the ReviewDecision, disclosure and outcome")
         families = decision.get("provider_family_labels")
-        require(isinstance(audit, dict) and strings(families) and len({f.strip().casefold() for f in families}) >= 2
+        require(strings(families) and len({f.strip().casefold() for f in families}) >= 2
                 and strings(audit.get("provider_family_labels"))
                 and set(families) == set(audit["provider_family_labels"])
                 and audit.get("provider_kind") == "live", "missing live multi-family review execution")
+        if row == "P04":
+            approved = audit.get("approved_assertions")
+            ids = decision.get("approved_assertion_ids")
+            require(strings(ids) and isinstance(approved, dict) and set(ids) == approved.keys(),
+                    "decision and audit disagree on approved assertions")
+        audits[decision_id] = audit
+    return audits
 
 
-def check_private_sample(trace, files, artifact, row):
-    approval = evidence_object(artifact(files["sample_approval"]))
-    sample = trace.get("sample_id")
-    require(isinstance(sample, str) and sample.strip() and approval.get("sample_id") == sample
-            and trace.get("kind") in ("real_enrollment_pdf", "redacted_enrollment_pdf")
-            and approval.get("kind") == trace["kind"] and approval.get("gate") == "D-17"
-            and approval.get("approved_for_use") is True, "missing D-17 approval for the actual sample")
-    snapshot = evidence_object(artifact(files["confirmed_snapshot"]))
-    require(snapshot.get("sample_id") == sample and snapshot.get("user_confirmed") is True
-            and isinstance(snapshot.get("id"), str) and snapshot["id"].strip(),
-            "confirmed snapshot does not trace to approved sample")
-    if row == "P10":
-        calculation = evidence_object(artifact(files["calculation"]))
-        require(calculation.get("snapshot_id") == snapshot["id"],
-                "calculation does not trace to confirmed snapshot")
-
-
-def check_label_kinds(trace, artifact):
+def check_label_kinds(trace, reports, audits, artifact):
+    dictionary = reports["label_dictionary"]
+    kinds = dictionary.get("label_kinds")
+    require(dictionary.get("approved") is True and strings(kinds) and LABEL_KINDS <= set(kinds),
+            "missing approved label dictionary")
     claims = trace.get("label_kinds")
-    require(isinstance(claims, dict) and LABEL_KINDS <= claims.keys(), "missing label kinds")
+    require(isinstance(claims, dict) and set(kinds) == claims.keys(), "missing label kinds")
     definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
+    counted = set()
     for label, claim in claims.items():
         require(isinstance(claim, dict) and claim.get("origin") == "pipeline"
                 and claim.get("review_status") == "accepted"
                 and isinstance(claim.get("decision"), dict) and claim["decision"].get("by") == "review_decision"
                 and isinstance(claim.get("review_decision_id"), str)
-                and claim["review_decision_id"] in trace["review_decisions"],
+                and claim["review_decision_id"] in audits
+                and claim["decision"].get("ref", claim["review_decision_id"]) == claim["review_decision_id"],
                 f"{label}: missing accepted reviewed assertion")
         for field, schema in (("assertion_id", "AssertionId"), ("clause_ref", "ClauseRef")):
             value = claim.get(field)
             require(isinstance(value, str) and re.fullmatch(definitions[schema]["pattern"], value),
                     f"{label}: missing/invalid {field}")
-        artifact(claim.get("basis"))
+        assertion_id, clause = claim["assertion_id"], claim["clause_ref"]
+        require(assertion_id not in counted, f"{label}: assertion already counted")
+        counted.add(assertion_id)
+        audit = audits[claim["review_decision_id"]]
+        approved = audit["approved_assertions"].get(assertion_id)
+        require(isinstance(approved, dict) and approved.get("label_kind") == label
+                and approved.get("clause_ref") == clause and approved.get("origin") == "pipeline"
+                and approved.get("criticality") in ("c0", "c1", "c2"),
+                f"{label}: review did not approve this assertion, kind and clause")
+        basis = evidence_object(artifact(claim.get("basis")))
+        clauses = basis.get("clauses")
+        source = audit["disclosure_id"]
+        _, _, source_prefix, _, doc_role, _ = clause.split(":", 5)
+        require(basis.get("kind") == "public_disclosure" and isinstance(clauses, dict)
+                and clauses.get(clause) == source and source.removeprefix("raw:sha256:").startswith(source_prefix)
+                and (approved["criticality"] != "c0" or doc_role in ("terms", "rider_terms", "annex")),
+                f"{label}: basis is not an original clause in the reviewed disclosure")
+
+
+def check_service_run(trace, reports, audits):
+    require(trace.get("profile") == "service_conformance" and trace.get("fixture_rejected") is True,
+            "missing service fixture rejection")
+    require(type(trace.get("hold_engine_calls")) is int and trace["hold_engine_calls"] == 0,
+            "hold must record zero engine calls")
+    for role in ("service_constraints", "fixture_rejection", "hold_trace"):
+        report = reports[role]
+        require(report.get("profile") == "service_conformance" and report.get("is_service_evidence") is True
+                and report.get("run_id") == trace["run_id"] and report.get("kind") == "public_disclosure",
+                f"{role}: missing matching service run")
+    constraints = reports["service_constraints"]
+    require(strings(constraints.get("review_decision_ids"))
+            and set(constraints["review_decision_ids"]) == trace["review_decisions"].keys()
+            and strings(constraints.get("disclosure_ids"))
+            and set(constraints["disclosure_ids"]) == {audit["disclosure_id"] for audit in audits.values()}
+            and type(constraints.get("violations")) is int and constraints["violations"] == 0,
+            "service constraints did not pass for the reviewed decisions")
+    require(reports["fixture_rejection"].get("fixture_rejected") is True,
+            "service loader did not reject fixture")
+    calls = reports["hold_trace"].get("hold_engine_calls")
+    require(type(calls) is int and calls == 0, "hold trace must record zero engine calls")
+
+
+def check_boundary_run(trace, reports, artifact):
+    release = reports["release"]
+    require(nonempty(trace.get("release_id"))
+            and release.get("id") == trace["release_id"] and release.get("release_kind") == "production"
+            and strings(release.get("review_decision_ids"))
+            and set(release["review_decision_ids"]) == trace["review_decisions"].keys(),
+            "product release does not trace to the reviewed decisions")
+    for role in ("boundary_calculation", "mobile_boundary"):
+        report = reports[role]
+        require(report.get("release_id") == trace["release_id"] and report.get("run_id") == trace["run_id"]
+                and report.get("kind") == trace["kind"], f"{role.replace('_', ' ')} does not trace to release run")
+    results = reports["boundary_calculation"].get("boundary_results")
+    mobile = reports["mobile_boundary"]
+    require(isinstance(results, dict) and {"reduction", "exemption"} <= results.keys()
+            and all(nonempty(value) for value in results.values()) and mobile.get("displayed_results") == results,
+            "mobile results do not match the calculated boundary days")
+    check_captures(mobile, results, artifact)
+
+
+def check_private_sample(trace, reports, artifact, row):
+    approval = reports["sample_approval"]
+    sample = trace.get("sample_id")
+    require(nonempty(sample) and approval.get("sample_id") == sample
+            and trace.get("kind") in ENROLLMENT_KINDS
+            and approval.get("kind") == trace["kind"] and approval.get("gate") == "D-17"
+            and approval.get("approved_for_use") is True, "missing D-17 approval for the actual sample")
+    snapshot = reports["confirmed_snapshot"]
+    require(snapshot.get("sample_id") == sample and snapshot.get("kind") == trace["kind"]
+            and snapshot.get("user_confirmed") is True and nonempty(snapshot.get("id")),
+            "confirmed snapshot does not trace to approved sample")
+    roles = ("contract_detail", "partial_hold") if row == "P07" else ("calculation", "four_state_api", "four_state_screens")
+    for role in roles:
+        report = reports[role]
+        require(report.get("sample_id") == sample and report.get("snapshot_id") == snapshot["id"]
+                and report.get("kind") == trace["kind"] and report.get("run_id") == trace["run_id"],
+                f"{role} does not trace to confirmed snapshot and approved sample run")
+    if row == "P07":
+        fields = snapshot.get("confirmed_fields")
+        detail = reports["contract_detail"]
+        require(isinstance(fields, dict) and {"edition", "coverages", "amounts"} <= fields.keys()
+                and all(nonempty(value) for value in fields.values()) and detail.get("displayed_fields") == fields,
+                "contract detail does not match confirmed edition, coverages and amounts")
+        check_captures(detail, ["contract_detail"], artifact)
+        hold = reports["partial_hold"]
+        require(hold.get("dependent_status") in ("partial", "held") and hold.get("independent_kept") is True,
+                "missing observed partial hold with independent result preserved")
+    else:
+        result = reports["calculation"].get("result_ref")
+        require(nonempty(result), "missing confirmed calculation result")
+        api = reports["four_state_api"].get("states")
+        screens = reports["four_state_screens"]
+        expected = {"confirmed": {"result_ref": result}, "none_declared": {"basis": "user_declaration"},
+                    "unknown": {"holdings_amount": None}, "skipped": {"holdings_amount": None}}
+        require(api == expected and screens.get("displayed_states") == api,
+                "API and screens must agree on confirmed, declared and unsubmitted states")
+        check_captures(screens, expected, artifact)
 
 
 def check_row_origin(row, record, directory, valid_logs, valid_evidence):
     # Only open files already checked by the normal manifest path and log checks.
-    origin = record.get("origin")
-    require(isinstance(origin, str) and origin in valid_evidence, "missing/unregistered origin evidence")
-    trace = evidence_object(directory / origin)
-    require(trace.get("row") == row, "origin trace belongs to a different row")
-    require(trace.get("is_service_evidence", True) is True and trace.get("profile") != "historical_fixture",
-            "historical or non-service evidence cannot close row")
-
-    test, roles = ROW_CHECKS[row]
-    require(test in valid_logs and trace.get("acceptance_log") == valid_logs[test],
-            f"origin must reference the passing {test} log")
-
     def artifact(reference):
         require(isinstance(reference, str) and reference in valid_evidence,
                 f"missing/unregistered origin artifact: {reference}")
         return directory / reference
 
+    origin = record.get("origin")
+    require(isinstance(origin, str) and origin in valid_evidence, "missing/unregistered origin evidence")
+    trace = evidence_object(directory / origin)
+    require(trace.get("row") == row, "origin trace belongs to a different row")
+    test, roles = ROW_CHECKS[row]
+    require(test in valid_logs and trace.get("acceptance_log") == valid_logs[test],
+            f"origin must reference the passing {test} log")
+    verified_bytes(directory / valid_logs[test], trace.get("acceptance_log_sha256"), "acceptance log")
     files = trace.get("artifacts")
-    require(isinstance(files, dict), "missing observed artifacts")
-    for role in roles:
-        require(role in files, f"missing {role} artifact")
-        artifact(files[role])
+    require(isinstance(files, dict) and set(roles) <= files.keys(), "missing observed artifacts")
+    reports = {role: evidence_object(artifact(files[role])) for role in roles}
+    if row != "P04":
+        require(nonempty(trace.get("run_id")), "missing observation run ID")
     if row in ("P07", "P10"):
-        check_private_sample(trace, files, artifact, row)
+        check_private_sample(trace, reports, artifact, row)
         return
 
     kind = "released_product_twin" if row == "P08" else "public_disclosure"
     require(trace.get("kind") == kind, f"origin must be {kind}")
-    check_review_decisions(trace, artifact, row)
+    audits = check_review_decisions(trace, reports, artifact, row)
     if row == "P04":
-        check_label_kinds(trace, artifact)
+        check_label_kinds(trace, reports, audits, artifact)
     elif row == "P06":
-        require(trace.get("profile") == "service_conformance" and trace.get("fixture_rejected") is True,
-                "missing service fixture rejection")
-        require(type(trace.get("hold_engine_calls")) is int and trace["hold_engine_calls"] == 0,
-                "hold must record zero engine calls")
-    elif row == "P08":
-        release = evidence_object(artifact(files["release"]))
-        require(isinstance(trace.get("release_id"), str) and trace["release_id"].strip()
-                and release.get("id") == trace["release_id"] and release.get("release_kind") == "production"
-                and strings(release.get("review_decision_ids"))
-                and set(release["review_decision_ids"]) == trace["review_decisions"].keys(),
-                "product release does not trace to the reviewed decisions")
-        calculation = evidence_object(artifact(files["boundary_calculation"]))
-        require(calculation.get("release_id") == trace["release_id"],
-                "boundary calculation does not trace to the reviewed release")
+        check_service_run(trace, reports, audits)
+    else:
+        check_boundary_run(trace, reports, artifact)
 
 
 def inspect_item(item, record, task_problems, directory):

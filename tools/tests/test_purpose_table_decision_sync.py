@@ -101,6 +101,32 @@ class PurposeTableDecisionSync(unittest.TestCase):
                     self.assertIn(phase, scope)
                     self.assertIn(gate, tasks[task]["decision_gates"][phase])
 
+    def test_evidence_adr_is_synchronized_with_blueprint_ledger_and_contracts(self):
+        adr = next((ROOT / "docs/decisions").glob("ADR-0023-*.md"))
+        ids = ("P04", "P06", "P07", "P08", "P10")
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        tasks = json.loads((PURPOSE.parent / "tasks.json").read_text(encoding="utf-8"))["tasks"]
+        gate = next(task for task in tasks if task["id"] == "T-OP-08")
+        for section in (
+            blueprint.split("## 7. ", 1)[1].split("## 8. ", 1)[0],
+            blueprint.split("### 9.5 ", 1)[1].split("### 9.6 ", 1)[0],
+            blueprint.split("## 13. ", 1)[1],
+            next(line for line in (ROOT / "docs/blueprint/DECISIONS.md").read_text().splitlines()
+                 if line.startswith("| BP-D-24 |")),
+            self.text.split("## 1. ", 1)[0],
+            " ".join(gate["tests"]),
+            (ROOT / "docs/blueprint/SYSTEM_CONTRACT.md").read_text().split("## 13. ", 1)[1],
+            (ROOT / "docs/blueprint/REQUIREMENTS.md").read_text().split("## 완료 보고 규칙", 1)[1],
+        ):
+            self.assertIn("ADR-0023", section)
+            for row in ids:
+                self.assertIn(row, section)
+        adr_text = adr.read_text(encoding="utf-8")
+        for row in ids:
+            self.assertIn(f"| {row} |", adr_text)
+        for term in ("D-02", "D-17", "production ReviewDecision", "비식별", "BP-D-24"):
+            self.assertIn(term, adr_text)
+
     def test_completion_evidence_still_requires_real_records_and_participant_tests(self):
         for row, required in {
             "P03": ("R2 관측", "변경 감지→영향 재처리 실행 기록"),

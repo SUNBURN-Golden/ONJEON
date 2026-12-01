@@ -32,6 +32,10 @@ ROW_RUNS = {
 REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
+SOURCE = "raw:sha256:" + "a" * 64
+KINDS = "보장 대상/지급 사유/제외/면책/감액/한도/갱신/가입 제약/담보 간 관계/특약 종속".split("/")
+
+
 class ReleaseReadinessTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -79,41 +83,84 @@ class ReleaseReadinessTests(unittest.TestCase):
     def get(self, name):
         return json.loads((self.evidence / name).read_text(encoding="utf-8"))
 
+    def digest(self, name):
+        return hashlib.sha256((self.evidence / name).read_bytes()).hexdigest()
+
+    def capture(self, name):
+        path = f"{name}.capture"
+        (self.evidence / path).write_bytes(f"stand-in for reviewed capture of {name}".encode())
+        return {"path": path, "sha256": self.digest(path)}
+
     def write_example_traces(self):
         families = ["family-a", "family-b"]
-        self.put("review-audit", {"provider_kind": "live", "provider_family_labels": families})
+        claims = {}
+        approvals = {}
+        clauses = {}
+        for i, kind in enumerate(KINDS):
+            assertion = f"a:{i:026d}"
+            clause = f"clause:seg:aaaaaaaaaaaa:p1-2:terms:rules/art{i}#p1:text@1"
+            claims[kind] = {"assertion_id": assertion, "origin": "pipeline", "review_status": "accepted",
+                            "decision": {"by": "review_decision"}, "review_decision_id": REVIEW,
+                            "basis": "disclosure", "clause_ref": clause}
+            approvals[assertion] = {"label_kind": kind, "clause_ref": clause, "origin": "pipeline", "criticality": "c0"}
+            clauses[clause] = SOURCE
+        self.put("disclosure", {"kind": "public_disclosure", "disclosure_ids": [SOURCE], "clauses": clauses})
+        self.put("d02", {"gate": "D-02", "fulfilled": True})
+        self.put("label_dictionary", {"approved": True, "label_kinds": KINDS})
+        self.put("review-audit", {"review_decision_id": REVIEW, "disclosure_id": SOURCE, "outcome": "accepted",
+                                  "provider_kind": "live", "provider_family_labels": families,
+                                  "approved_assertions": approvals})
         self.put("decision", {"id": REVIEW, "environment": "production", "outcome": "accepted",
-                              "provider_family_labels": families, "audit_log": "review-audit",
-                              "audit_log_sha256": hashlib.sha256((self.evidence / "review-audit").read_bytes()).hexdigest()})
+                              "disclosure_id": SOURCE, "approved_assertion_ids": list(approvals), "provider_family_labels": families,
+                              "audit_log": "review-audit", "audit_log_sha256": self.digest("review-audit")})
+
+        service = {"kind": "public_disclosure", "profile": "service_conformance",
+                   "is_service_evidence": True, "run_id": "run-P06"}
+        self.put("service_constraints", dict(service, review_decision_ids=[REVIEW], disclosure_ids=[SOURCE], violations=0))
+        self.put("fixture_rejection", dict(service, fixture_rejected=True))
+        self.put("hold_trace", dict(service, hold_engine_calls=0))
+
         sample = {"sample_id": "sample-1", "kind": "redacted_enrollment_pdf"}
         self.put("sample_approval", dict(sample, gate="D-17", approved_for_use=True))
-        self.put("confirmed_snapshot", {"sample_id": "sample-1", "user_confirmed": True, "id": "snapshot-1"})
-        self.put("calculation", {"snapshot_id": "snapshot-1"})
+        fields = {"edition": "edition-A", "coverages": "set-B", "amounts": "set-C"}
+        self.put("confirmed_snapshot", dict(sample, id="snapshot-1", user_confirmed=True, confirmed_fields=fields))
+        contract = dict(sample, snapshot_id="snapshot-1", run_id="run-P07")
+        detail_capture = {"contract_detail": self.capture("contract_detail")}
+        self.put("contract_detail", dict(contract, displayed_fields=fields, captures=detail_capture))
+        self.put("partial_hold", dict(contract, dependent_status="held", independent_kept=True))
+        home = dict(contract, run_id="run-P10")
+        self.put("calculation", dict(home, result_ref="result-1"))
+        states = {"confirmed": {"result_ref": "result-1"}, "none_declared": {"basis": "user_declaration"},
+                  "unknown": {"holdings_amount": None}, "skipped": {"holdings_amount": None}}
+        home_captures = {state: self.capture(state) for state in states}
+        self.put("four_state_api", dict(home, states=states))
+        self.put("four_state_screens", dict(home, displayed_states=states, captures=home_captures))
+
         self.put("release", {"id": "release-1", "release_kind": "production", "review_decision_ids": [REVIEW]})
-        self.put("boundary_calculation", {"release_id": "release-1"})
+        twin = {"kind": "released_product_twin", "run_id": "run-P08", "release_id": "release-1"}
+        boundaries = {"reduction": "result-at-reduction-boundary", "exemption": "result-at-exemption-boundary"}
+        boundary_captures = {key: self.capture(key) for key in boundaries}
+        self.put("boundary_calculation", dict(twin, boundary_results=boundaries))
+        self.put("mobile_boundary", dict(twin, displayed_results=boundaries, captures=boundary_captures))
+
+        captures = {"P07": detail_capture, "P08": boundary_captures, "P10": home_captures}
         for row, (test, roles) in ROW_RUNS.items():
             record = self.manifest["rows"][row]
             record["origin"] = f"{row}.json"
-            record["evidence"].append(record["origin"])
+            record["evidence"].extend([record["origin"], *roles])
+            record["evidence"].extend(item["path"] for item in captures.get(row, {}).values())
             record["acceptance_tests"][0]["name"] = test
-            for role in roles:
-                if not (self.evidence / role).exists():
-                    self.put(role, {"example": role})
-            record["evidence"].extend(roles)
-            trace = {"row": row, "acceptance_log": f"{row}.log", "artifacts": {role: role for role in roles}}
+            trace = {"row": row, "acceptance_log": f"{row}.log", "acceptance_log_sha256": self.digest(f"{row}.log"),
+                     "artifacts": {role: role for role in roles}}
+            if row != "P04":
+                trace["run_id"] = f"run-{row}"
             if row in ("P07", "P10"):
                 trace.update(sample)
             else:
                 trace.update(kind="public_disclosure", review_decisions={REVIEW: "decision"})
                 record["evidence"].extend(["decision", "review-audit"])
             if row == "P04":
-                trace["label_kinds"] = {
-                    kind: {"assertion_id": f"a:{i:026d}", "origin": "pipeline", "review_status": "accepted",
-                           "decision": {"by": "review_decision"}, "review_decision_id": REVIEW,
-                           "basis": "disclosure",
-                           "clause_ref": f"clause:seg:aaaaaaaaaaaa:p1-2:terms:rules/art{i}#p1:text@1"}
-                    for i, kind in enumerate("보장 대상/지급 사유/제외/면책/감액/한도/갱신/가입 제약/담보 간 관계/특약 종속".split("/"))
-                }
+                trace["label_kinds"] = claims
             elif row == "P06":
                 trace.update(profile="service_conformance", fixture_rejected=True, hold_engine_calls=0)
             elif row == "P08":
@@ -361,6 +408,7 @@ class ReleaseReadinessTests(unittest.TestCase):
         trace = self.get("P04.json")
         claim = trace["label_kinds"]["한도"]
         for change in ({"origin": "fixture"}, {"decision": {"by": "fixture_assumption"}},
+                       {"decision": {"by": "review_decision", "ref": "other"}},
                        {"review_status": "hold"}, {"basis": "absent"}, {"clause_ref": "fixture-only"},
                        {"assertion_id": ""}, {"review_decision_id": None}):
             with self.subTest(change=change):
@@ -395,9 +443,12 @@ class ReleaseReadinessTests(unittest.TestCase):
                        {"kind": "synthetic_pdf"}):
             self.put("sample_approval", dict(approval, **change))
             report = self.report(1)
+            reason = "non-service evidence" if "kind" in change else "D-17 approval"
             for row in ("P07", "P10"):
-                self.assert_open(report, row, "D-17 approval")
-        self.put("sample_approval", dict(approval, kind="real_enrollment_pdf"))
+                self.assert_open(report, row, reason)
+        for role in ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold",
+                     "calculation", "four_state_api", "four_state_screens"):
+            self.put(role, dict(self.get(role), kind="real_enrollment_pdf"))
         for row in ("P07", "P10"):
             self.put(f"{row}.json", dict(self.get(f"{row}.json"), kind="real_enrollment_pdf"))
         self.report(0)
@@ -410,6 +461,177 @@ class ReleaseReadinessTests(unittest.TestCase):
         self.put("confirmed_snapshot", snapshot)
         self.put("calculation", {"snapshot_id": "unrelated"})
         self.assert_open(self.report(1), "P10", "calculation does not trace")
+
+    def test_swapped_named_log_cannot_be_reused_by_a_valid_trace(self):
+        for row in ROW_RUNS:
+            (self.evidence / f"{row}.log").write_text("historical fixture 21/21")
+        report = self.report(1)
+        for row in ROW_RUNS:
+            self.assert_open(report, row, "acceptance log hash mismatch")
+
+    def test_p04_original_clause_reference_checks_source_hash_and_c0_document_role(self):
+        trace, basis = self.get("P04.json"), self.get("disclosure")
+        audit = self.get("review-audit")
+        claim = trace["label_kinds"]["한도"]
+        approved = audit["approved_assertions"][claim["assertion_id"]]
+        original = claim["clause_ref"]
+        for clause, criticality, expected in (
+            (original.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb"), "c0", 1),
+            (original.replace(":terms:", ":summary:"), "c0", 1),
+            (original.replace(":terms:", ":summary:"), "c1", 0),
+        ):
+            claim["clause_ref"] = approved["clause_ref"] = clause
+            approved["criticality"] = criticality
+            self.put("P04.json", trace)
+            self.put("disclosure", basis | {"clauses": basis["clauses"] | {clause: SOURCE}})
+            self.put("review-audit", audit)
+            self.put("decision", self.get("decision") | {"audit_log_sha256": self.digest("review-audit")})
+            report = self.report(expected)
+            if expected:
+                self.assert_open(report, "P04", "basis is not an original clause")
+
+    def test_observation_substitutions_keep_valid_origin_and_other_rows_closed(self):
+        # Replace the referenced file in place. Ledger, manifest, origin and approval stay valid.
+        historical = json.loads((C.BUNDLE / "tasks.json").read_text())["test_profiles"]["historical_fixture"]
+        for row, roles, contradictions in (
+            ("P06", ("service_constraints", "fixture_rejection", "hold_trace"),
+             [historical, {"profile": "historical_fixture"}, {"is_service_evidence": False},
+              {"kind": "golden"}, {"run_id": "other-service-run"}]),
+            ("P07", ("contract_detail", "partial_hold"),
+             [{"kind": "synthetic_pdf"}, {"snapshot_id": "other-snapshot"}, {"sample_id": "other-sample"}]),
+            ("P08", ("boundary_calculation", "mobile_boundary"),
+             [{"kind": "golden"}, {"release_id": "other-release"}, {"run_id": "some-other-boundary-run"}]),
+            ("P10", ("calculation", "four_state_api", "four_state_screens"),
+             [{"kind": "synthetic_pdf"}, {"snapshot_id": "other-snapshot"}, {"run_id": "unrelated-run"}]),
+        ):
+            for role in roles:
+                original = self.get(role)
+                for change in contradictions + [{"fixture_only": True}, {"environment": "test"}]:
+                    with self.subTest(row=row, role=role, change=change):
+                        self.put(role, original | change)
+                        report = self.report(1)
+                        self.assert_open(report, row, f"{row} origin")
+                        self.assertEqual(report["rows_counts"]["open"], 1)
+                self.put(role, {"example": role})  # Legacy presence-only report.
+                self.assert_open(self.report(1), row, f"{row} origin")
+                self.put(role, original)
+
+    def test_observed_results_must_satisfy_each_role(self):
+        states = self.get("four_state_api")["states"]
+        for row, role, change in (
+            ("P06", "service_constraints", {"violations": 1}),
+            ("P06", "service_constraints", {"review_decision_ids": ["other"]}),
+            ("P06", "service_constraints", {"disclosure_ids": ["other"]}),
+            ("P06", "fixture_rejection", {"fixture_rejected": False}),
+            ("P06", "hold_trace", {"hold_engine_calls": False}),
+            ("P06", "hold_trace", {"hold_engine_calls": 1}),
+            ("P07", "contract_detail", {"displayed_fields": {"edition": "wrong"}}),
+            ("P07", "partial_hold", {"dependent_status": "calculated"}),
+            ("P07", "partial_hold", {"independent_kept": False}),
+            ("P08", "mobile_boundary", {"displayed_results": {"exemption": "other-result"}}),
+            ("P10", "four_state_api", {"states": states | {"confirmed": {"result_ref": "other-calculation"}}}),
+            ("P10", "four_state_screens", {"displayed_states": states | {"skipped": states["none_declared"]}}),
+        ):
+            with self.subTest(row=row, role=role, change=change):
+                original = self.get(role)
+                self.put(role, original | change)
+                self.assert_open(self.report(1), row, f"{row} origin")
+                self.put(role, original)
+        # Even matching output must meet the row's acceptance conditions.
+        for api in (states | {"skipped": {"holdings_amount": 0}}, {k: v for k, v in states.items() if k != "unknown"}):
+            self.put("four_state_api", self.get("four_state_api") | {"states": api})
+            self.put("four_state_screens", self.get("four_state_screens") | {"displayed_states": api})
+            self.assert_open(self.report(1), "P10", "API and screens")
+        self.put("boundary_calculation", self.get("boundary_calculation") | {"boundary_results": {"exemption": "x"}})
+        self.put("mobile_boundary", self.get("mobile_boundary") | {"displayed_results": {"exemption": "x"}})
+        self.assert_open(self.report(1), "P08", "boundary days")
+
+    def test_screen_exports_bind_the_registered_captures(self):
+        for row, role in (("P07", "contract_detail"), ("P08", "mobile_boundary"), ("P10", "four_state_screens")):
+            original = self.get(role)
+            captures = original["captures"]
+            key = next(iter(captures))
+            for change in ({}, captures | {key: {"path": "../screen", "sha256": "0" * 64}},
+                           captures | {key: captures[key] | {"sha256": "0" * 64}}):
+                with self.subTest(row=row, captures=change):
+                    self.put(role, original | {"captures": change})
+                    self.assert_open(self.report(1), row, f"{row} origin")
+            self.put(role, original)
+
+    def test_rehashed_live_audit_must_name_the_decision_and_preserved_source(self):
+        decision, audit = self.get("decision"), self.get("review-audit")
+        other = "raw:sha256:" + "b" * 64
+        for decision_change, audit_change in (
+            ({}, {"review_decision_id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAW"}),
+            ({}, {"disclosure_id": other}), ({"disclosure_id": other}, {"disclosure_id": other}),
+            ({}, {"outcome": "rejected"}), ({}, {"review_decision_id": None}), ({}, {"disclosure_id": None}),
+        ):
+            with self.subTest(decision=decision_change, audit=audit_change):
+                self.put("review-audit", audit | audit_change)
+                self.put("decision", decision | decision_change | {"audit_log_sha256": self.digest("review-audit")})
+                report = self.report(1)
+                for row in ("P04", "P06", "P08"):
+                    self.assert_open(report, row, "audit does not match")
+        for outcome in ("hold", "rejected"):
+            self.put("review-audit", audit | {"outcome": outcome})
+            self.put("decision", decision | {"outcome": outcome, "audit_log_sha256": self.digest("review-audit")})
+            self.assertEqual(self.report(1)["rows"]["P06"]["status"], "closed")
+
+    def test_p04_rejects_reused_mislabeled_and_unapproved_assertions(self):
+        trace = self.get("P04.json")
+        claim = trace["label_kinds"]["한도"]
+        first = trace["label_kinds"][KINDS[0]]
+        self.put("P04.json", trace | {"label_kinds": dict.fromkeys(KINDS, first)})
+        self.assert_open(self.report(1), "P04", "assertion already counted")
+        self.put("P04.json", trace)
+        decision, audit = self.get("decision"), self.get("review-audit")
+        approvals = audit["approved_assertions"]
+        key = claim["assertion_id"]
+        for change in ({"label_kind": "갱신"}, {"clause_ref": trace["label_kinds"]["갱신"]["clause_ref"]},
+                       {"origin": "fixture"}):
+            self.put("review-audit", audit | {"approved_assertions": approvals | {key: approvals[key] | change}})
+            self.put("decision", decision | {"audit_log_sha256": self.digest("review-audit")})
+            self.assert_open(self.report(1), "P04", "review did not approve")
+        self.put("review-audit", audit)
+        self.put("decision", decision | {"approved_assertion_ids": [key]})
+        self.assert_open(self.report(1), "P04", "disagree on approved assertions")
+        # Both decision records agree, but neither approved the counted ID.
+        remaining = {k: v for k, v in approvals.items() if k != key}
+        self.put("review-audit", audit | {"approved_assertions": remaining})
+        self.put("decision", decision | {"approved_assertion_ids": list(remaining),
+                                         "audit_log_sha256": self.digest("review-audit")})
+        self.assert_open(self.report(1), "P04", "review did not approve")
+
+    def test_p04_basis_must_resolve_the_approved_clause_in_the_same_original(self):
+        trace = self.get("P04.json")
+        claim = trace["label_kinds"]["한도"]
+        claim["basis"] = "basis"
+        self.put("P04.json", trace)
+        self.manifest["rows"]["P04"]["evidence"].append("basis")
+        basis = self.get("disclosure")
+        self.put("basis", basis)
+        self.report(0)
+        for change in ({"kind": "historical_fixture"}, {"is_service_evidence": False},
+                       {"clauses": {}}, {"clauses": {claim["clause_ref"]: "raw:sha256:" + "b" * 64}}):
+            self.put("basis", basis | change)
+            self.assert_open(self.report(1), "P04", "P04 origin")
+
+    def test_d02_and_approved_dictionary_are_observed(self):
+        for role, change, rows in (
+            ("decision", {"kind": "historical_fixture"}, ("P04", "P06", "P08")),
+            ("release", {"kind": "golden"}, ("P08",)),
+            ("d02", {"gate": "D-17"}, ("P04", "P06", "P08")),
+            ("d02", {"fulfilled": False}, ("P04", "P06", "P08")),
+            ("disclosure", {"kind": "historical_fixture"}, ("P04", "P06", "P08")),
+            ("label_dictionary", {"approved": False}, ("P04",)),
+            ("label_dictionary", {"label_kinds": KINDS[1:]}, ("P04",)),
+        ):
+            original = self.get(role)
+            self.put(role, original | change)
+            report = self.report(1)
+            for row in rows:
+                self.assert_open(report, row, f"{row} origin")
+            self.put(role, original)
 
     def test_empty_escaping_absolute_and_directory_artifacts(self):
         (self.evidence / "empty.log").write_text(" \n")

@@ -108,6 +108,38 @@ class G4cIntegrationRows(unittest.TestCase):
         self.assertIn("2.1 없는 기능", res["G4c"]["detail"])
 
 
+class FinalAuditCoverage(unittest.TestCase):
+    def test_daemon_reintroduced_through_rehearsal_fails_g4b(self):
+        data = tasks()
+        rehearsal = next(t for t in data["tasks"] if t["id"] == "T-OP-07")
+        rehearsal["prereq_tasks"].append("T-OP-09")
+        self.assertFalse(results(T=data)["G4b"]["ok"])
+
+    def test_dropping_a_product_task_fails_graph_and_trace_checks(self):
+        data = tasks()
+        audit = next(t for t in data["tasks"] if t["id"] == "T-OP-08")
+        audit["prereq_tasks"].remove("T-CT-09")
+        res = results(T=data)
+        for check in ("G4b", "G47"):
+            with self.subTest(check=check):
+                self.assertFalse(res[check]["ok"])
+                self.assertIn("T-CT-09", str(res[check]["detail"]))
+
+    def test_daemon_reference_in_a_purpose_row_fails_g47(self):
+        original_read = sc.read
+
+        def read_with_daemon(name):
+            text = original_read(name)
+            if name == "09_제품목적_대응표.md":
+                return text.replace("| T-DT-04, T-DT-05,", "| T-OP-09, T-DT-04, T-DT-05,", 1)
+            return text
+
+        with mock.patch.object(sc, "read", side_effect=read_with_daemon):
+            result = results()["G47"]
+        self.assertFalse(result["ok"])
+        self.assertEqual(["T-OP-09"], result["detail"]["최종 관문 밖"])
+
+
 class G7bStates(unittest.TestCase):
     def test_no_states_fails(self):
         D = rules()

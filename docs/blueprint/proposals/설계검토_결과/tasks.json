@@ -5092,7 +5092,7 @@
       ],
       "tests": [
         "cargo test -p onjeon-knowledge structures",
-        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 basis 근거가 있는 accepted 주장이 하나 이상 있고, 빠진 종류는 공백(KnowledgeGap)으로 기록된다. 종류 하나를 지우면 시험이 실패한다"
+        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 원문 조항 basis와 production ReviewDecision이 연결된 accepted 주장이 하나 이상 있어야 한다. fixture_assumption·origin=fixture·모의 검수는 집계에서 제외하고, 빠진 종류는 공백(KnowledgeGap)으로 기록한다. 종류 하나를 지우면 시험이 실패한다"
       ],
       "done_criteria": [
         "구조마다 관통하거나 '미지원'으로 기록된다",

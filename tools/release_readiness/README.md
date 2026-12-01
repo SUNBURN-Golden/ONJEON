@@ -44,7 +44,8 @@ Both tools can run from a shallow checkout.
   `0/0` means the row has no registered references.
 - **Closed** uses the same evidence checks as the judge. Every linked task needs
   a qualifying ledger record, and the row needs release artifacts and successful
-  acceptance execution logs. T-OP-08 determines release readiness.
+  acceptance execution logs. P04, P06, P07, P08 and P10 also need the row
+  provenance below. T-OP-08 determines release readiness.
 
 ## Task evidence ownership
 
@@ -126,13 +127,70 @@ only; these files and outcomes are not supplied by the scaffold):
 
 An item needs nonempty completion artifacts, nonempty acceptance execution logs,
 and integer exit code 0 for every registered execution. For features, every name
-in the contract's `acceptance_tests` must have a matching execution entry. Purpose
-rows require at least one named acceptance execution; semantic coverage of the
-row's full completion criteria remains a review responsibility. Duplicate test
-names, fixture/test environments, missing or empty files, directories, absolute
+in the contract's `acceptance_tests` must have a matching execution entry. Each
+purpose row requires a named acceptance execution. Five rows require specific
+executions and input provenance. Duplicate test names, fixture/test
+environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
 paths are relative to that directory. JSON keys must be unique; unknown IDs and
 record fields are errors. Logs are read as artifacts and never executed.
+
+### Row provenance
+
+For the five rows below, set `origin` in the manifest row to the relative
+path of a reviewed JSON trace in the row's `evidence` list. An older record
+without this field remains open. The trace identifies its `row`, its input
+`kind`, the `acceptance_log` path of the indicated passing test and an
+`artifacts` object mapping each role below to a path in the row's `evidence`
+list. A trace marked `is_service_evidence: false` or
+`profile: "historical_fixture"` leaves the row open. A report covering several observations may be cited
+under several roles. Register the review decisions, their audit logs, and each
+P04 basis reference in the same evidence list. Each reference must resolve to
+a nonempty file inside the evidence directory.
+
+| Row | Acceptance test | Input kind | Required artifact roles |
+| --- | --- | --- | --- |
+| P04 | `label-kinds-complete` | `public_disclosure` | `disclosure`, `d02`, `label_dictionary` |
+| P06 | `profile-historical-vs-service` | `public_disclosure` | `disclosure`, `d02`, `service_constraints`, `fixture_rejection`, `hold_trace` |
+| P07 | `partial-hold-independent-contract-kept` | `real_enrollment_pdf` or `redacted_enrollment_pdf` | `sample_approval`, `confirmed_snapshot`, `contract_detail`, `partial_hold` |
+| P08 | `integration_test what_if_boundary_days` | `released_product_twin` | `disclosure`, `d02`, `release`, `boundary_calculation`, `mobile_boundary` |
+| P10 | `integration_test home_states_4` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `four_state_api`, `four_state_screens` |
+
+For **P04, P06 and P08**, `disclosure` identifies the preserved public source
+and `d02` records fulfillment of the real-data gate. The trace maps each
+`review_decisions` ID (`rd:<ULID>`) to a reviewed JSON export with matching
+`id`, `environment: "production"`, `outcome`, `provider_family_labels`,
+`audit_log` and `audit_log_sha256`. The referenced audit file must match the
+digest and record `provider_kind: "live"` and the same two or more distinct
+provider family labels. P04 and P08 require accepted decisions. P06 may also
+cite hold or rejected decisions.
+
+- P04's `label_kinds` maps each of the ten T-KN-08 kinds to a reviewed
+  `assertion_id`, `origin: "pipeline"`, `review_status: "accepted"`,
+  `decision.by: "review_decision"`, a registered `review_decision_id`, the
+  original `clause_ref` and its `basis` artifact. The auditor compares the
+  claims and kinds with the approved dictionary.
+- P06 records `profile: "service_conformance"`, `fixture_rejected: true` and
+  integer `hold_engine_calls: 0` alongside the corresponding service reports.
+- P08's `release_id` must match the `release` artifact's `id` and the
+  `boundary_calculation` artifact's `release_id`. The release records
+  `release_kind: "production"` and the `review_decision_ids` for the rules
+  exercised in the boundary run. These IDs must match the decisions in the trace.
+
+For **P07 and P10**, use an opaque `sample_id` in the trace. The `sample_approval`
+JSON record identifies the same sample ID and kind and records
+`gate: "D-17"` and `approved_for_use: true`. The sanitized `confirmed_snapshot`
+record must contain its `id`, the same `sample_id` and `user_confirmed: true`.
+P10's `calculation.snapshot_id` must match that snapshot ID. Both rows may
+cite the same approval and snapshot. Use reviewed, privacy-safe records and
+redacted screen evidence for these references. The source PDF stays in the
+approved private handling environment.
+
+T-OP-08 verifies the provenance exports against their source systems, checks
+the approval and original clause references and compares the observed outputs
+with the screens and acceptance criteria in 09. The checker can verify the
+recorded links and digest locally. Authenticity of the exports and the
+meaning of a screen capture require that review.
 
 ## Exclusions and limits
 

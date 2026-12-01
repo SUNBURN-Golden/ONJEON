@@ -5,6 +5,7 @@ Exit 0: all declared rows/features covered; 1: incomplete; 2: invalid input.
 See README.md beside this script for the task ledger and evidence manifest contracts.
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -17,6 +18,20 @@ TASKS_STATE = ROOT / "docs/blueprint/progress/tasks_state.json"
 POST_MERGE = frozenset({"merged", "audit_queued", "done"})
 ROW_IDS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
+# Artifacts named by a reviewed execution trace, per 09's completion column.
+ROW_CHECKS = {
+    "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
+    "P06": ("profile-historical-vs-service",
+            ("disclosure", "d02", "service_constraints", "fixture_rejection", "hold_trace")),
+    "P07": ("partial-hold-independent-contract-kept",
+            ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold")),
+    "P08": ("integration_test what_if_boundary_days",
+            ("disclosure", "d02", "release", "boundary_calculation", "mobile_boundary")),
+    "P10": ("integration_test home_states_4",
+            ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
+}
+# T-KN-08's acceptance denominator, also listed in data/label-dictionary/README.md.
+LABEL_KINDS = {"보장 대상", "지급 사유", "제외", "면책", "감액", "한도", "갱신", "가입 제약", "담보 간 관계", "특약 종속"}
 
 
 def require(condition, message):
@@ -70,7 +85,9 @@ def read_contract(registry, purpose):
                     f"{pid}: missing implementation tasks column")
             refs = [s.strip().strip("`") for s in cells[columns[0]].split(",")]
             require(strings(refs) and set(refs) <= tasks, f"{pid}: invalid/unknown tasks")
-            rows[pid] = {"tasks": refs}
+            rows[pid] = {"tasks": refs, "row": pid}
+            if pid in ROW_CHECKS:
+                rows[pid]["acceptance_tests"] = [ROW_CHECKS[pid][0]]
     require(set(rows) == ROW_IDS, f"missing purpose rows: {sorted(ROW_IDS - rows.keys())}")
 
     features = {}
@@ -113,7 +130,10 @@ def read_manifest(directory, tasks, rows, features):
     for group in ("rows", "features"):
         for key, record in data[group].items():
             require(isinstance(record, dict), f"{key}: evidence record must be an object")
-            require(set(record) <= {"environment", "evidence", "acceptance_tests", "excluded", "scope_decision"},
+            fields = {"environment", "evidence", "acceptance_tests", "excluded", "scope_decision"}
+            if group == "rows" and key in ROW_CHECKS:
+                fields.add("origin")
+            require(set(record) <= fields,
                     f"{key}: unknown evidence fields")
     return data
 
@@ -176,6 +196,117 @@ def task_state_problems(items, states, directory):
     return {tid: task_state_problem(tid, states.get(tid, {}), directory) for tid in linked}
 
 
+def evidence_object(path):
+    data = read_json(path)
+    require(isinstance(data, dict), f"expected a JSON object in {path.name}")
+    return data
+
+
+def check_review_decisions(trace, artifact, row):
+    decisions = trace.get("review_decisions")
+    require(isinstance(decisions, dict) and decisions, "missing ReviewDecision evidence")
+    for decision_id, reference in decisions.items():
+        decision = evidence_object(artifact(reference))
+        require(re.fullmatch(r"rd:[0-9A-HJKMNP-TV-Z]{26}", decision_id)
+                and decision.get("id") == decision_id, "ReviewDecision ID mismatch")
+        require(decision.get("environment") == "production", "ReviewDecision must be production")
+        allowed = ("accepted", "hold", "rejected") if row == "P06" else ("accepted",)
+        require(decision.get("outcome") in allowed, "unusable ReviewDecision outcome")
+        audit_bytes = artifact(decision.get("audit_log")).read_bytes()
+        require(hashlib.sha256(audit_bytes).hexdigest() == decision.get("audit_log_sha256"),
+                "ReviewDecision audit log hash mismatch")
+        audit = json.loads(audit_bytes, object_pairs_hook=unique_object)
+        families = decision.get("provider_family_labels")
+        require(isinstance(audit, dict) and strings(families) and len({f.strip().casefold() for f in families}) >= 2
+                and strings(audit.get("provider_family_labels"))
+                and set(families) == set(audit["provider_family_labels"])
+                and audit.get("provider_kind") == "live", "missing live multi-family review execution")
+
+
+def check_private_sample(trace, files, artifact, row):
+    approval = evidence_object(artifact(files["sample_approval"]))
+    sample = trace.get("sample_id")
+    require(isinstance(sample, str) and sample.strip() and approval.get("sample_id") == sample
+            and trace.get("kind") in ("real_enrollment_pdf", "redacted_enrollment_pdf")
+            and approval.get("kind") == trace["kind"] and approval.get("gate") == "D-17"
+            and approval.get("approved_for_use") is True, "missing D-17 approval for the actual sample")
+    snapshot = evidence_object(artifact(files["confirmed_snapshot"]))
+    require(snapshot.get("sample_id") == sample and snapshot.get("user_confirmed") is True
+            and isinstance(snapshot.get("id"), str) and snapshot["id"].strip(),
+            "confirmed snapshot does not trace to approved sample")
+    if row == "P10":
+        calculation = evidence_object(artifact(files["calculation"]))
+        require(calculation.get("snapshot_id") == snapshot["id"],
+                "calculation does not trace to confirmed snapshot")
+
+
+def check_label_kinds(trace, artifact):
+    claims = trace.get("label_kinds")
+    require(isinstance(claims, dict) and LABEL_KINDS <= claims.keys(), "missing label kinds")
+    definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
+    for label, claim in claims.items():
+        require(isinstance(claim, dict) and claim.get("origin") == "pipeline"
+                and claim.get("review_status") == "accepted"
+                and isinstance(claim.get("decision"), dict) and claim["decision"].get("by") == "review_decision"
+                and isinstance(claim.get("review_decision_id"), str)
+                and claim["review_decision_id"] in trace["review_decisions"],
+                f"{label}: missing accepted reviewed assertion")
+        for field, schema in (("assertion_id", "AssertionId"), ("clause_ref", "ClauseRef")):
+            value = claim.get(field)
+            require(isinstance(value, str) and re.fullmatch(definitions[schema]["pattern"], value),
+                    f"{label}: missing/invalid {field}")
+        artifact(claim.get("basis"))
+
+
+def check_row_origin(row, record, directory, valid_logs, valid_evidence):
+    # Only open files already checked by the normal manifest path and log checks.
+    origin = record.get("origin")
+    require(isinstance(origin, str) and origin in valid_evidence, "missing/unregistered origin evidence")
+    trace = evidence_object(directory / origin)
+    require(trace.get("row") == row, "origin trace belongs to a different row")
+    require(trace.get("is_service_evidence", True) is True and trace.get("profile") != "historical_fixture",
+            "historical or non-service evidence cannot close row")
+
+    test, roles = ROW_CHECKS[row]
+    require(test in valid_logs and trace.get("acceptance_log") == valid_logs[test],
+            f"origin must reference the passing {test} log")
+
+    def artifact(reference):
+        require(isinstance(reference, str) and reference in valid_evidence,
+                f"missing/unregistered origin artifact: {reference}")
+        return directory / reference
+
+    files = trace.get("artifacts")
+    require(isinstance(files, dict), "missing observed artifacts")
+    for role in roles:
+        require(role in files, f"missing {role} artifact")
+        artifact(files[role])
+    if row in ("P07", "P10"):
+        check_private_sample(trace, files, artifact, row)
+        return
+
+    kind = "released_product_twin" if row == "P08" else "public_disclosure"
+    require(trace.get("kind") == kind, f"origin must be {kind}")
+    check_review_decisions(trace, artifact, row)
+    if row == "P04":
+        check_label_kinds(trace, artifact)
+    elif row == "P06":
+        require(trace.get("profile") == "service_conformance" and trace.get("fixture_rejected") is True,
+                "missing service fixture rejection")
+        require(type(trace.get("hold_engine_calls")) is int and trace["hold_engine_calls"] == 0,
+                "hold must record zero engine calls")
+    elif row == "P08":
+        release = evidence_object(artifact(files["release"]))
+        require(isinstance(trace.get("release_id"), str) and trace["release_id"].strip()
+                and release.get("id") == trace["release_id"] and release.get("release_kind") == "production"
+                and strings(release.get("review_decision_ids"))
+                and set(release["review_decision_ids"]) == trace["review_decisions"].keys(),
+                "product release does not trace to the reviewed decisions")
+        calculation = evidence_object(artifact(files["boundary_calculation"]))
+        require(calculation.get("release_id") == trace["release_id"],
+                "boundary calculation does not trace to the reviewed release")
+
+
 def inspect_item(item, record, task_problems, directory):
     reasons = []
     # No current P row or feature has approved whole-item exclusion. In
@@ -187,6 +318,7 @@ def inspect_item(item, record, task_problems, directory):
     if record.get("environment") != "release":
         reasons.append("missing release evidence environment (fixture/test evidence cannot close item)")
     evidence = record.get("evidence")
+    valid_evidence = set()
     if not strings(evidence):
         reasons.append("missing/invalid evidence references")
     else:
@@ -194,8 +326,11 @@ def inspect_item(item, record, task_problems, directory):
             problem = artifact_problem(directory, reference)
             if problem:
                 reasons.append(problem)
+            else:
+                valid_evidence.add(reference)
     logs = record.get("acceptance_tests")
     names = set()
+    valid_logs = {}
     if not isinstance(logs, list) or not logs:
         reasons.append("missing acceptance_tests execution logs")
     else:
@@ -213,9 +348,17 @@ def inspect_item(item, record, task_problems, directory):
             problem = artifact_problem(directory, log["log"])
             if problem:
                 reasons.append(f"{name}: {problem}")
+            elif type(log["exit_code"]) is int and log["exit_code"] == 0:
+                valid_logs[name] = log["log"]
     for name in item.get("acceptance_tests", []):
         if name not in names:
             reasons.append(f"missing acceptance test: {name}")
+    row = item.get("row")
+    if row in ROW_CHECKS:
+        try:
+            check_row_origin(row, record, directory, valid_logs, valid_evidence)
+        except (ValueError, OSError) as exc:
+            reasons.append(f"{row} origin: {exc}")
     return {"status": "open" if reasons else "closed", "reasons": reasons}
 
 

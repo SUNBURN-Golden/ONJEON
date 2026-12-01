@@ -104,7 +104,13 @@ class PurposeTableDecisionSync(unittest.TestCase):
     def test_completion_evidence_still_requires_real_records_and_participant_tests(self):
         for row, required in {
             "P03": ("R2 관측", "변경 감지→영향 재처리 실행 기록"),
-            "P06": ("실제 이종 계열 2개의 ReviewDecision 기록", "hold 경로 실행 기록"),
+            "P04": ("label-kinds-complete", "원문 조항", "basis", "accepted", "production ReviewDecision", "fixture_assumption"),
+            "P06": ("D-02 충족 후", "실제 공시", "2개 이상 이종 계열", "production ReviewDecision", "서비스 제약",
+                    "픽스처 거부", "hold 경로 실행 기록", "엔진 호출 0회"),
+            "P07": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "판·담보·금액", "계약 상세 화면", "결론만 보류"),
+            "P08": ("실제 공시", "production ReviewDecision", "릴리스 상품 트윈", "감액·면책 경계일", "모바일"),
+            "P10": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "사용자 확인 스냅샷",
+                    "개인 계약 트윈 계산 결과", "네 가지별 API 응답", "0원·무보험"),
             "P11": ("진술 입력 → 조건부 계산 → 확인 주체 표시 기록",),
             "P14": ("화면 숫자 → 원문 좌표 기록", "I6 계약 시험"),
             "P17": ("no-composite-score", "네 결과", "실제 흐름"),
@@ -113,6 +119,8 @@ class PurposeTableDecisionSync(unittest.TestCase):
             for phrase in required:
                 with self.subTest(row=row, phrase=phrase):
                     self.assertIn(phrase, self.rows[row][7])
+        for row, regression in (("P06", "r26"), ("P07", "합성 PDF"), ("P08", "골든")):
+            self.assertNotIn(regression, self.rows[row][7])
         note = next(line for line in self.text.splitlines() if "2026-11-03_purpose_table_sync.md" in line)
         self.assertIn("문서 정합성 finding의 완료 증거", note)
         self.assertIn("출시 완료 증거를 대신하지 않는다", note)

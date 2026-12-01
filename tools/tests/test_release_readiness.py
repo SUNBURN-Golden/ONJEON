@@ -3,6 +3,7 @@
 These tests verify gate mechanics, never supply product completion evidence.
 """
 import copy
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -16,6 +17,19 @@ SCRIPT = ROOT / "tools/release_readiness/check.py"
 SPEC = importlib.util.spec_from_file_location("release_readiness_check", SCRIPT)
 C = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(C)
+
+ROW_RUNS = {
+    "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
+    "P06": ("profile-historical-vs-service",
+            ("disclosure", "d02", "service_constraints", "fixture_rejection", "hold_trace")),
+    "P07": ("partial-hold-independent-contract-kept",
+            ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold")),
+    "P08": ("integration_test what_if_boundary_days",
+            ("disclosure", "d02", "release", "boundary_calculation", "mobile_boundary")),
+    "P10": ("integration_test home_states_4",
+            ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
+}
+REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
 class ReleaseReadinessTests(unittest.TestCase):
@@ -41,6 +55,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             "rows": {f"P{i:02}": self.record(f"P{i:02}") for i in range(1, 21)},
             "features": {"feature": self.record("feature", ["screen flow", "data trace"])},
         }
+        self.write_example_traces()
         self.ledger = {"version": 1, "tasks": {}}
         for task in self.data["tasks"]:
             tid = task["id"]
@@ -57,6 +72,53 @@ class ReleaseReadinessTests(unittest.TestCase):
         return {"environment": "release", "evidence": [f"{key}.txt"],
                 "acceptance_tests": [{"name": name, "log": f"{key}.log", "exit_code": 0}
                                      for name in (names or ["purpose acceptance"])]}
+
+    def put(self, name, data):
+        (self.evidence / name).write_text(json.dumps(data), encoding="utf-8")
+
+    def get(self, name):
+        return json.loads((self.evidence / name).read_text(encoding="utf-8"))
+
+    def write_example_traces(self):
+        families = ["family-a", "family-b"]
+        self.put("review-audit", {"provider_kind": "live", "provider_family_labels": families})
+        self.put("decision", {"id": REVIEW, "environment": "production", "outcome": "accepted",
+                              "provider_family_labels": families, "audit_log": "review-audit",
+                              "audit_log_sha256": hashlib.sha256((self.evidence / "review-audit").read_bytes()).hexdigest()})
+        sample = {"sample_id": "sample-1", "kind": "redacted_enrollment_pdf"}
+        self.put("sample_approval", dict(sample, gate="D-17", approved_for_use=True))
+        self.put("confirmed_snapshot", {"sample_id": "sample-1", "user_confirmed": True, "id": "snapshot-1"})
+        self.put("calculation", {"snapshot_id": "snapshot-1"})
+        self.put("release", {"id": "release-1", "release_kind": "production", "review_decision_ids": [REVIEW]})
+        self.put("boundary_calculation", {"release_id": "release-1"})
+        for row, (test, roles) in ROW_RUNS.items():
+            record = self.manifest["rows"][row]
+            record["origin"] = f"{row}.json"
+            record["evidence"].append(record["origin"])
+            record["acceptance_tests"][0]["name"] = test
+            for role in roles:
+                if not (self.evidence / role).exists():
+                    self.put(role, {"example": role})
+            record["evidence"].extend(roles)
+            trace = {"row": row, "acceptance_log": f"{row}.log", "artifacts": {role: role for role in roles}}
+            if row in ("P07", "P10"):
+                trace.update(sample)
+            else:
+                trace.update(kind="public_disclosure", review_decisions={REVIEW: "decision"})
+                record["evidence"].extend(["decision", "review-audit"])
+            if row == "P04":
+                trace["label_kinds"] = {
+                    kind: {"assertion_id": f"a:{i:026d}", "origin": "pipeline", "review_status": "accepted",
+                           "decision": {"by": "review_decision"}, "review_decision_id": REVIEW,
+                           "basis": "disclosure",
+                           "clause_ref": f"clause:seg:aaaaaaaaaaaa:p1-2:terms:rules/art{i}#p1:text@1"}
+                    for i, kind in enumerate("보장 대상/지급 사유/제외/면책/감액/한도/갱신/가입 제약/담보 간 관계/특약 종속".split("/"))
+                }
+            elif row == "P06":
+                trace.update(profile="service_conformance", fixture_rejected=True, hold_engine_calls=0)
+            elif row == "P08":
+                trace.update(kind="released_product_twin", release_id="release-1")
+            self.put(record["origin"], trace)
 
     def write(self):
         self.registry.write_text(json.dumps(self.data))
@@ -237,6 +299,117 @@ class ReleaseReadinessTests(unittest.TestCase):
         record["acceptance_tests"][0]["exit_code"] = 0
         self.manifest["features"]["feature"]["acceptance_tests"].pop()
         self.assert_open(self.report(1), "feature", "missing acceptance test: data trace")
+
+    def test_environment_change_alone_cannot_promote_fixture_runs(self):
+        for row in ROW_RUNS:
+            self.manifest["rows"][row].pop("origin")
+        for environment in ("test", "release"):
+            for row in ROW_RUNS:
+                self.manifest["rows"][row]["environment"] = environment
+            report = self.report(1)
+            self.assertEqual(len(ROW_RUNS), report["rows_counts"]["open"])
+            for row in ROW_RUNS:
+                self.assert_open(report, row, "missing/unregistered origin evidence")
+
+    def test_synthetic_or_unknown_input_never_counts_as_row_provenance(self):
+        for row, kind in (("P04", "fixture"), ("P06", "historical_fixture"), ("P07", "synthetic_pdf"),
+                          ("P08", "golden"), ("P10", "synthetic_pdf")):
+            path = self.manifest["rows"][row]["origin"]
+            trace = self.get(path)
+            for change in ({"kind": kind}, {"kind": None}, {"row": "P01"}, {"artifacts": {}},
+                           {"is_service_evidence": False}, {"profile": "historical_fixture"}):
+                with self.subTest(row=row, change=change):
+                    self.put(path, dict(trace, **change))
+                    self.assert_open(self.report(1), row, f"{row} origin")
+            self.put(path, trace)
+
+    def test_origin_must_reference_the_required_tests_usable_execution_log(self):
+        row = self.manifest["rows"]["P06"]
+        row["acceptance_tests"][0]["name"] = "historical results"
+        self.assert_open(self.report(1), "P06", "missing acceptance test: profile-historical-vs-service")
+        row["acceptance_tests"].append({"name": "profile-historical-vs-service", "log": "P06.txt", "exit_code": 0})
+        self.assert_open(self.report(1), "P06", "origin must reference the passing")
+        row["origin"] = "P06.txt"  # Nonempty plaintext cannot masquerade as an execution trace.
+        self.assert_open(self.report(1), "P06", "P06 origin")
+
+    def test_decisions_require_production_real_providers_and_matching_run_evidence(self):
+        decision = self.get("decision")
+        audit = self.get("review-audit")
+        for changed, audit_change, reason in (
+            ({"environment": "test"}, {}, "must be production"),
+            ({}, {"provider_kind": "mock"}, "live multi-family"),
+            ({"provider_family_labels": ["one", "one"]}, {"provider_family_labels": ["one", "one"]}, "live multi-family"),
+            ({}, {"provider_family_labels": ["a", "b"]}, "live multi-family"),
+            ({"id": "unrelated"}, {}, "ID mismatch"),
+            ({"audit_log_sha256": "0" * 64}, {}, "hash mismatch"),
+            ({"audit_log": "../other.log"}, {}, "unregistered"),
+        ):
+            with self.subTest(change=changed, run=audit_change):
+                self.put("review-audit", dict(audit, **audit_change))
+                digest = hashlib.sha256((self.evidence / "review-audit").read_bytes()).hexdigest()
+                self.put("decision", dict(decision, audit_log_sha256=digest) | changed)
+                report = self.report(1)
+                for row in ("P04", "P06", "P08"):
+                    self.assert_open(report, row, reason)
+                for row in ("P07", "P10"):
+                    self.assertEqual(report["rows"][row]["status"], "closed")
+        self.put("decision", dict(decision, outcome="hold"))
+        for row in ("P04", "P08"):
+            self.assert_open(self.report(1), row, "unusable ReviewDecision outcome")
+
+    def test_label_kinds_complete_needs_actual_basis_and_review_for_every_kind(self):
+        trace = self.get("P04.json")
+        claim = trace["label_kinds"]["한도"]
+        for change in ({"origin": "fixture"}, {"decision": {"by": "fixture_assumption"}},
+                       {"review_status": "hold"}, {"basis": "absent"}, {"clause_ref": "fixture-only"},
+                       {"assertion_id": ""}, {"review_decision_id": None}):
+            with self.subTest(change=change):
+                trace["label_kinds"]["한도"] = dict(claim, **change)
+                self.put("P04.json", trace)
+                self.assert_open(self.report(1), "P04", "P04 origin")
+        del trace["label_kinds"]["한도"]
+        self.put("P04.json", trace)
+        self.assert_open(self.report(1), "P04", "missing label kinds")
+
+    def test_historical_constraints_and_nonzero_hold_calls_cannot_close_p06(self):
+        trace = self.get("P06.json")
+        for change in ({"profile": "historical_fixture"}, {"fixture_rejected": False},
+                       {"hold_engine_calls": False}, {"hold_engine_calls": 1}, {"review_decisions": {}}):
+            with self.subTest(change=change):
+                self.put("P06.json", dict(trace, **change))
+                self.assert_open(self.report(1), "P06", "P06 origin")
+
+    def test_boundary_run_must_use_the_reviewed_release(self):
+        release = self.get("release")
+        for change in ({"release_kind": "test"}, {"review_decision_ids": []},
+                       {"review_decision_ids": ["another-decision"]}, {"id": "other-release"}):
+            self.put("release", dict(release, **change))
+            self.assert_open(self.report(1), "P08", "does not trace")
+        self.put("release", release)
+        self.put("boundary_calculation", {"release_id": "other-release"})
+        self.assert_open(self.report(1), "P08", "boundary calculation does not trace")
+
+    def test_shared_private_sample_needs_approval_and_confirmed_snapshot(self):
+        approval = self.get("sample_approval")
+        for change in ({"sample_id": "different"}, {"approved_for_use": False}, {"gate": None},
+                       {"kind": "synthetic_pdf"}):
+            self.put("sample_approval", dict(approval, **change))
+            report = self.report(1)
+            for row in ("P07", "P10"):
+                self.assert_open(report, row, "D-17 approval")
+        self.put("sample_approval", dict(approval, kind="real_enrollment_pdf"))
+        for row in ("P07", "P10"):
+            self.put(f"{row}.json", dict(self.get(f"{row}.json"), kind="real_enrollment_pdf"))
+        self.report(0)
+        snapshot = self.get("confirmed_snapshot")
+        for change in ({"sample_id": "different"}, {"user_confirmed": False}):
+            self.put("confirmed_snapshot", dict(snapshot, **change))
+            report = self.report(1)
+            for row in ("P07", "P10"):
+                self.assert_open(report, row, "snapshot does not trace to approved sample")
+        self.put("confirmed_snapshot", snapshot)
+        self.put("calculation", {"snapshot_id": "unrelated"})
+        self.assert_open(self.report(1), "P10", "calculation does not trace")
 
     def test_empty_escaping_absolute_and_directory_artifacts(self):
         (self.evidence / "empty.log").write_text(" \n")

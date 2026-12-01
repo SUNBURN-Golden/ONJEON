@@ -58,9 +58,18 @@ class Blueprint(unittest.TestCase):
     def test_current_decisions_name_r2_archive(self):
         section = self.text.split("### 7.2", 1)[1].split("### 7.3", 1)[0]
         row = next(line for line in section.splitlines() if line.startswith("| 원본·파생 보관소 |"))
-        for phrase in ("Cloudflare R2", "비공개", "ADR-0015", "0016", "0017"):
+        for phrase in ("Cloudflare R2", "비공개", "원본·파생 분리", "§12",
+                       "[ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)",
+                       "[ADR-0017](decisions/ADR-0017-R2-비용-제한.md)"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, row)
+        self.assertNotIn("ADR-0015", row)
+
+    def test_raw_asset_points_to_active_archive_provider(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| RawAsset |"))
+        self.assertIn("R2 원본 버킷, 덮어쓰기 없음", row)
+        self.assertIn("[ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)", row)
+        self.assertNotIn("ADR-0015", row)
 
     def test_superseded_decisions_record_provider_change_only(self):
         section = self.text.split("### 7.3", 1)[1].split("## 8.", 1)[0]
@@ -177,6 +186,19 @@ class Blueprint(unittest.TestCase):
 
 
 class SupersededAwsArchive(unittest.TestCase):
+    def test_adrs_record_the_partial_replacement_in_both_directions(self):
+        original = "ADR-0015-원본-보관소-S3.md"
+        successor = "ADR-0016-원본-보관소-R2.md"
+        s3_status = next(line for line in read(ROOT / "docs/decisions" / original).splitlines()
+                         if line.startswith("상태:"))
+        r2_status = next(line for line in read(ROOT / "docs/decisions" / successor).splitlines()
+                         if line.startswith("상태:"))
+        self.assertIn("부분 대체", s3_status)
+        self.assertIn(f"[ADR-0016]({successor})", s3_status)
+        self.assertIn("나머지 보존 규칙은 유지", s3_status)
+        self.assertIn(f"[ADR-0015]({original})", r2_status)
+        self.assertIn("제공자와 S3 고유 설정", r2_status)
+
     def test_legacy_infra_has_a_retirement_notice_and_no_deploy_assets(self):
         legacy = ROOT / "infra/s3"
         self.assertEqual({p.name for p in legacy.iterdir()}, {"README.md"})

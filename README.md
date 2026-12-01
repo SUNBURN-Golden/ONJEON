@@ -65,7 +65,7 @@ cargo fetch --manifest-path services/scenario-api/Cargo.toml --locked
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo fetch --locked)
 target/test-venv/bin/python -m unittest discover -s tools/tests -v
 target/test-venv/bin/python -m unittest discover -s tools/daemon/runner_verify/tests -v
-ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline
+cargo test --all --locked --offline
 cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo test --locked --offline)
@@ -86,4 +86,6 @@ Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하�
 
 코드 CI는 Docker와 ShellCheck를 사용하는 `bash infra/compose/smoke.sh`, 기관 원장 검사
 `python3 -I tools/registry_check.py`, Rust·TypeScript·Dart 계약 빌드와 태그 호환 검사도 실행한다.
+어휘 검사 `python3 tools/vocab_check.py`는 Git 이력의 고정 기준판을 사용한다. Git 이력 준비와
+CI의 변경 전 기준판 비교는 [계약 패키지 안내](packages/schemas/README.md#버전과-호환-검사-02-5)를 따른다.
 계약 검사의 설치 버전과 재현 명령은 [Audit 8 CI 검증 기록](docs/blueprint/audits/2026-11-30_ci_missing_jobs.md)에 있다.

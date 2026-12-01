@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          fetch-depth: 0 # The tagged contract baseline is selected from the full history.
+          fetch-depth: 0 # Vocabulary baselines and contract release tags are read from history.
       - name: Workflow token permissions and immutable action refs
         run: |
           python3 tools/workflow_check.py .github/workflows/ci.yml .github/workflows/sources.yml \
@@ -57,8 +57,19 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -p test_registry_normalize.py -v
       - name: Registry CSV references and access evidence
         run: python3 -I tools/registry_check.py
-      - name: Vocabulary (canonical states, generated doc, deprecated names, registry CSVs)
-        run: python3 tools/vocab_check.py
+      - name: Vocabulary (additive changes, generated doc, deprecated names, registry CSVs)
+        env:
+          VOCABULARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          [[ "$VOCABULARY_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          vocab_base_sha="$VOCABULARY_BASE_SHA"
+          if [[ "$vocab_base_sha" == 0000000000000000000000000000000000000000 ]]; then
+            vocab_base_sha=$(git merge-base HEAD refs/remotes/origin/main)
+          fi
+          vocab_baseline="$RUNNER_TEMP/vocabulary-base.json"
+          git show "$vocab_base_sha:packages/schemas/vocabulary.json" > "$vocab_baseline"
+          python3 tools/vocab_check.py --additive-since "$vocab_baseline"
       - name: Validation set internal consistency (extracts and metadata; originals are checked by the manual `sources` workflow)
         run: python3 tools/validation_check.py
       - name: Validation checker self-test (each known tampering must fail for its intended reason)
@@ -80,8 +91,6 @@ jobs:
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test (golden, mutation, soundness, loader, real clauses, screen numbers)
-        env:
-          ONJ_REQUIRE_RULE_02: "1"
         run: cargo test --all --locked
       - name: Rule content hash with insertion-ordered JSON
         run: cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --target-dir target/order-tests

@@ -193,6 +193,8 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 상태값의 정본은 [`packages/schemas/vocabulary.json`](../packages/schemas/vocabulary.json)이다. 사람이 읽는 표와 Rust·TypeScript·Dart 어휘 타입은 같은 정본에서 생성한다. M1 관문은 §9.2, 현재 축 수는 §11 자동 생성 표를 따른다. 새 값은 정본에 먼저 추가한다. `tools/vocab_check.py`가 CI에서 정본의 무결성, 생성 문서의 최신성, 계약 문서의 폐기된 이름과 `data/registry/*.csv` 상태 열의 축별 코드·필수 열·CSV 구조를 검사한다. CSV의 원문 접근 결과·상세·메모는 보존한다. [생성 어휘표](blueprint/VOCABULARY.md) · [계약 생성기](../packages/schemas/codegen/gen.sh) · [Audit 2 검사 증거](blueprint/audits/2026-10-27_registry_excluded_not_normalized.md).
 
+어휘 검사는 고정 기준판과 대조해 기존 축·값의 삭제·개명·정의 변경을 거부한다. CI는 PR 대상 커밋 또는 푸시 직전 커밋의 어휘와도 대조한다. [Audit 8 공유 계약 검증 증거](../packages/schemas/codegen/evidence/EVIDENCE.md#어휘-회귀-검증).
+
 기관 원장 정규화기는 빈 파일·헤더만 있는 CSV를 보존하고, 비어 있지 않은 CSV는 파일별로 임시 파일 동기화 후 원자적으로 교체한다. 누락된 `disclosure_access`를 접근 성공으로 해석하지 않으며, 임시 CSV 기반 회귀 시험을 CI에서 실행한다([Audit 4 검증](blueprint/audits/2026-11-03_registry_normalize_tests.md)).
 
 공시 접근 확인 8곳은 `disclosure_access=reachable`과 보관 전 사유를 유지하고 `disclosure_status=unqueried`로 기록한다. 접근 확인만으로 `archived`를 생성하지 않는다. 실제 원장 복사본의 과거 오표기 8건과 빈 접근 로그를 함께 처리하는 CLI·멱등성·변이 검출 증거는 [Audit 5 검증](blueprint/audits/2026-11-10_registry_archived_mislabel.md)에 기록한다. P01·P02의 원장 도구 검증이며 실제 원문 보관·첫 출시 완료 증거는 별도다.

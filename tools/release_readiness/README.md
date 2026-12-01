@@ -145,7 +145,8 @@ decision exports, audits, clause basis records and screen captures in the same
 evidence list. Older incomplete registrations stay open.
 
 P06, P07, P08 and P10 each identify the observation run with a nonempty
-`run_id`. Use that ID on the row's execution results. A report can cover
+`run_id`. Use that ID on the row's execution results and in the named test's
+output. A report can cover
 multiple roles if it contains each role's observed fields. An export marked
 `is_service_evidence: false`, `fixture_only: true` or with a test environment,
 fixture origin or historical profile leaves the row open. All SHA-256 values
@@ -165,13 +166,26 @@ registered execution. The checker reads the same bytes whose digest it verifies.
 - P04, P06 and P07 use Cargo's plain libtest output. The named case must have
   one `ok` result in a completed, successful test binary. Rust function names
   can use underscores for the registered hyphens and can have a module prefix.
-  Other tests may be filtered or ignored.
+  For P06 and P07 pass `--show-output` after Cargo's `--` so libtest retains
+  the passing case's captured stdout under its fully qualified name.
 - P08 and P10 use the JSON event stream from `flutter test --machine` on the
   integration suite. Keep reporter stdout in the log. The suite path must
   contain the `integration_test` directory. Use the case name in the table
   with or without the `integration_test ` prefix. Its start and visible,
   successful, unskipped completion must share a test ID, and the run must
   finish successfully.
+
+For P06, P07, P08 and P10, the named test emits exactly one line starting with
+`ONJEON_ACCEPTANCE ` followed by a JSON object with `run_id`, `kind` and the
+fields below. Emit the values observed by the test as it runs. For Flutter,
+use `print` inside the test so the reporter attributes the message to its test
+ID between start and completion.
+
+| Row | Additional run binding fields |
+| --- | --- |
+| P06 | `profile: "service_conformance"`, `review_decision_ids` and `disclosure_ids` from the constraints report, plus `review_decision_id` and `disclosure_id` from the hold path |
+| P07 and P10 | `sample_id` and `snapshot_id` from the approved enrollment run |
+| P08 | `release_id` of the production twin used in the boundary calculation and display |
 
 #### Public disclosure and review
 
@@ -203,7 +217,14 @@ dictionary kind to a distinct `assertion_id`, `origin: "pipeline"`,
 `label_kind`, `clause_ref`, `origin: "pipeline"` and `criticality`. The public
 disclosure basis export maps the clause in `clauses` to the reviewed original's
 raw ID. The embedded source hash prefix must match. A C0 clause must belong
-to terms, rider terms or an annex. For `가입 제약` (enrollment restrictions)
+to a terms, rider terms or annex segment linked to a confirmed `TermsEdition`
+under K1. In the basis export's `realizes` map, key the link by the clause's
+`SegmentRef` and record its `assertion_id`, `review_decision_id`,
+`review_status: "accepted"` and `current: true`. The named production
+decision must review the same disclosure. Its `approved_assertions` entry
+for the link ID records `predicate: "realizes"`, the exact segment as
+`subject`, a `TermsEditionId` (`ted:<ULID>`) as `object` and `origin: "pipeline"`.
+For `가입 제약` (enrollment restrictions)
 at C1 or C2, a `business_method` clause is also eligible. A summary can
 serve only as a cross-check for an enrollment restriction. Several assertions
 may cite the same clause. [Implementation contract §6a](../../docs/blueprint/proposals/설계검토_결과/02_구현계약.md#6a-근거-정책-주장-종류별-허용-근거-f12-대응)

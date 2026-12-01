@@ -32,6 +32,7 @@ ROW_CHECKS = {
 }
 ENROLLMENT_KINDS = ("real_enrollment_pdf", "redacted_enrollment_pdf")
 INPUT_KINDS = ("public_disclosure", "released_product_twin", *ENROLLMENT_KINDS)
+RUN_BINDING_PREFIX = "ONJEON_ACCEPTANCE "
 # T-KN-08's acceptance denominator, also listed in data/label-dictionary/README.md.
 LABEL_KINDS = {"보장 대상", "지급 사유", "제외", "면책", "감액", "한도", "갱신", "가입 제약", "담보 간 관계", "특약 종속"}
 
@@ -225,45 +226,55 @@ def verified_bytes(path, digest, name):
     return content
 
 
-def cargo_test_passed(log, name):
+def cargo_test_output(log, name):
+    """Return the named passing case's captured lines, or None if it did not pass."""
     # Cargo may run several test binaries, including ones with no selected cases.
     suites = re.split(r"^running ([0-9]+) tests?\n", log, flags=re.MULTILINE)
     if log.count("\ntest result: ") != len(suites[1::2]):
-        return False
+        return None
     outcomes = []
     for count, suite in zip(suites[1::2], suites[2::2]):
         output, _, summary = suite.partition("\ntest result: ")
         totals = re.match(r"ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored; 0 measured; [0-9]+ filtered out;", summary)
         if not totals:
-            return False
+            return None
         total_passed, total_ignored = map(int, totals.groups())
-        cases = re.findall(r"^test (.+?) \.\.\. (.+)$", output, re.MULTILINE)
+        results, _, captures = output.partition("\nsuccesses:\n")
+        cases = re.findall(r"^test (.+?) \.\.\. (.+)$", results, re.MULTILINE)
         passed = sum(status == "ok" for _, status in cases)
         ignored = sum(status.partition(", ")[0] == "ignored" for _, status in cases)
         # Unrelated tests may interleave their output with libtest's lines.
         if (int(count) != total_passed + total_ignored or len(cases) != passed + ignored
                 or passed > total_passed or ignored > total_ignored):
-            return False
-        outcomes.extend(status for case, status in cases
+            return None
+        outcomes.extend((case, status, captures) for case, status in cases
                         if case.split("::")[-1] in (name, name.replace("-", "_")))
-    return outcomes == ["ok"]
+    if len(outcomes) != 1 or outcomes[0][1] != "ok":
+        return None
+    case, _, captures = outcomes[0]
+    # --show-output groups captured lines by the fully qualified case name.
+    captures = captures.partition("\nsuccesses:\n")[0]
+    blocks = re.split(r"^---- (.+) stdout ----\n", captures, flags=re.MULTILINE)
+    matching = [lines for owner, lines in zip(blocks[1::2], blocks[2::2]) if owner == case]
+    return matching[0].splitlines() if len(matching) == 1 else []
 
 
-def flutter_test_passed(log, name):
+def flutter_test_output(log, name):
+    """Return print messages from the named passing case, or None if it did not pass."""
     try:
         events = [json.loads(line, object_pairs_hook=unique_object) for line in log.splitlines() if line.strip()]
     except ValueError:
-        return False
+        return None
     if not events or not all(isinstance(event, dict) for event in events):
-        return False
+        return None
     if (events[-1].get("type") != "done" or events[-1].get("success") is not True
             or any(event.get("type") == "done" for event in events[:-1])):
-        return False
+        return None
     starts = [(i, event["test"]) for i, event in enumerate(events)
               if event.get("type") == "testStart" and isinstance(event.get("test"), dict)]
     named = [(i, case) for i, case in starts if case.get("name") in (name, name.removeprefix("integration_test "))]
     if len(named) != 1:
-        return False
+        return None
     start, case = named[0]
     case_id = case.get("id")
     suites = [event.get("suite") for event in events[:start] if event.get("type") == "suite"]
@@ -273,14 +284,28 @@ def flutter_test_passed(log, name):
             or not isinstance(suite[0].get("path"), str)
             or "integration_test" not in Path(suite[0]["path"].replace("\\", "/")).parts[:-1]
             or not isinstance(case.get("metadata"), dict) or case["metadata"].get("skip") is not False):
-        return False
+        return None
     finished = [(i, event) for i, event in enumerate(events)
                 if event.get("type") in ("testDone", "error") and event.get("testID") == case_id]
     if len(finished) != 1:
-        return False
+        return None
     end, result = finished[0]
-    return (end > start and result["type"] == "testDone" and type(result["testID"]) is int
-            and result.get("result") == "success" and result.get("skipped") is False and result.get("hidden") is False)
+    if not (end > start and result["type"] == "testDone" and type(result["testID"]) is int
+            and result.get("result") == "success" and result.get("skipped") is False and result.get("hidden") is False):
+        return None
+    return [event["message"] for event in events[start + 1:end]
+            if event.get("type") == "print" and type(event.get("testID")) is int and event["testID"] == case_id
+            and isinstance(event.get("message"), str)]
+
+
+def check_run_binding(output, trace, **inputs):
+    markers = [line.removeprefix(RUN_BINDING_PREFIX) for line in output if line.startswith(RUN_BINDING_PREFIX)]
+    require(len(markers) == 1, "named acceptance test must emit one run binding")
+    binding = service_record(json.loads(markers[0], object_pairs_hook=unique_object), "acceptance run binding")
+    for field, expected in dict(inputs, run_id=trace["run_id"], kind=trace["kind"]).items():
+        value = binding.get(field)
+        matches = strings(value) and set(value) == expected if isinstance(expected, set) else value == expected
+        require(matches, f"acceptance run binding does not match observed {field}")
 
 
 def check_captures(report, keys, artifact):
@@ -371,9 +396,29 @@ def check_label_kinds(trace, reports, audits, artifact, definitions):
                 and (approved["criticality"] != "c0" or terms_clause)
                 and (label != "가입 제약" or terms_clause or doc_role == "business_method"),
                 f"{label}: basis is not an original clause in the reviewed disclosure")
+        if approved["criticality"] == "c0":
+            segment = clause.removeprefix("clause:").split("/", 1)[0]
+            check_terms_edition(basis, segment, source, audits, definitions, label)
 
 
-def check_service_run(trace, reports, audits):
+def check_terms_edition(basis, segment, source, audits, definitions, label):
+    message = f"{label}: C0 basis needs a current accepted realizes link to a terms edition"
+    realizes = basis.get("realizes")
+    link = realizes.get(segment) if isinstance(realizes, dict) else None
+    require(isinstance(link, dict) and link.get("current") is True and link.get("review_status") == "accepted",
+            message)
+    decision_id, assertion_id = link.get("review_decision_id"), link.get("assertion_id")
+    require(isinstance(decision_id, str) and decision_id in audits and isinstance(assertion_id, str)
+            and re.fullmatch(definitions["AssertionId"]["pattern"], assertion_id), message)
+    audit = audits[decision_id]
+    approved = audit["approved_assertions"].get(assertion_id)
+    require(audit["disclosure_id"] == source and isinstance(approved, dict) and approved.get("origin") == "pipeline"
+            and approved.get("predicate") == "realizes" and approved.get("subject") == segment
+            and isinstance(approved.get("object"), str)
+            and re.fullmatch(definitions["TermsEditionId"]["pattern"], approved["object"]), message)
+
+
+def check_service_run(trace, reports, audits, output):
     require(trace.get("profile") == "service_conformance" and trace.get("fixture_rejected") is True,
             "missing service fixture rejection")
     require(type(trace.get("hold_engine_calls")) is int and trace["hold_engine_calls"] == 0,
@@ -407,9 +452,12 @@ def check_service_run(trace, reports, audits):
     require(hold.get("decision_id", decision) == decision, "hold trace has conflicting decision IDs")
     calls = hold.get("hold_engine_calls")
     require(type(calls) is int and calls == 0, "hold trace must record zero engine calls")
+    check_run_binding(output, trace, profile=trace["profile"], review_decision_ids=set(audits),
+                      disclosure_ids={audit["disclosure_id"] for audit in audits.values()},
+                      review_decision_id=decision, disclosure_id=audits[decision]["disclosure_id"])
 
 
-def check_boundary_run(trace, reports, artifact, definitions):
+def check_boundary_run(trace, reports, artifact, definitions, output):
     release = reports["release"]
     release_id = trace.get("release_id")
     require(isinstance(release_id, str) and re.fullmatch(definitions["ReleaseId"]["pattern"], release_id)
@@ -431,9 +479,10 @@ def check_boundary_run(trace, reports, artifact, definitions):
             and all(nonempty(value) for value in results.values()) and mobile.get("displayed_results") == results,
             "mobile results do not match the calculated boundary days")
     check_captures(mobile, results, artifact)
+    check_run_binding(output, trace, release_id=release_id)
 
 
-def check_private_sample(trace, reports, artifact, row):
+def check_private_sample(trace, reports, artifact, row, output):
     approval = reports["sample_approval"]
     sample = trace.get("sample_id")
     require(nonempty(sample) and approval.get("sample_id") == sample
@@ -470,6 +519,7 @@ def check_private_sample(trace, reports, artifact, row):
         require(api == expected and screens.get("displayed_states") == api,
                 "API and screens must agree on confirmed, declared and unsubmitted states")
         check_captures(screens, expected, artifact)
+    check_run_binding(output, trace, sample_id=sample, snapshot_id=snapshot["id"])
 
 
 def check_row_origin(row, record, directory, valid_logs, valid_evidence):
@@ -488,28 +538,28 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
             f"origin must reference the passing {test} log")
     log_bytes = verified_bytes(directory / valid_logs[test], trace.get("acceptance_log_sha256"), "acceptance log")
     log = log_bytes.decode("utf-8").replace("\r\n", "\n")
-    passed = flutter_test_passed(log, test) if row in ("P08", "P10") else cargo_test_passed(log, test)
-    require(passed, f"acceptance log does not show a completed pass for {test}")
+    output = flutter_test_output(log, test) if row in ("P08", "P10") else cargo_test_output(log, test)
+    require(output is not None, f"acceptance log does not show a completed pass for {test}")
     files = trace.get("artifacts")
     require(isinstance(files, dict) and set(roles) <= files.keys(), "missing observed artifacts")
     reports = {role: evidence_object(artifact(files[role])) for role in roles}
     if row != "P04":
         require(nonempty(trace.get("run_id")), "missing observation run ID")
     if row in ("P07", "P10"):
-        check_private_sample(trace, reports, artifact, row)
+        check_private_sample(trace, reports, artifact, row, output)
         return
 
     kind = "released_product_twin" if row == "P08" else "public_disclosure"
     require(trace.get("kind") == kind, f"origin must be {kind}")
     audits = check_review_decisions(trace, reports, artifact, row)
     if row == "P06":
-        check_service_run(trace, reports, audits)
+        check_service_run(trace, reports, audits, output)
         return
     definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
     if row == "P04":
         check_label_kinds(trace, reports, audits, artifact, definitions)
     else:
-        check_boundary_run(trace, reports, artifact, definitions)
+        check_boundary_run(trace, reports, artifact, definitions, output)
 
 
 def inspect_item(item, record, task_problems, directory):

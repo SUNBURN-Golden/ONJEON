@@ -128,11 +128,13 @@ class PurposeTableDecisionSync(unittest.TestCase):
             self.assertIn(term, adr_text)
 
     def test_completion_evidence_still_requires_real_records_and_participant_tests(self):
-        self.assertIn("그 행에 지정된 시험이 실제로 실행되어 통과", self.text.split("## 1. ", 1)[0])
+        standard = self.text.split("## 1. ", 1)[0]
+        self.assertIn("그 행에 지정된 시험이 실제로 실행되어 통과", standard)
+        self.assertIn("P06·P07·P08·P10은 지정 시험이 출력한 실행 ID와 입력 식별자", standard)
         for row, required in {
             "P03": ("R2 관측", "변경 감지→영향 재처리 실행 기록"),
             "P04": ("label-kinds-complete", "원문 조항", "basis", "accepted", "production ReviewDecision", "fixture_assumption",
-                    "가입 제약의 요약서는 교차 확인"),
+                    "가입 제약의 요약서는 교차 확인", "본문 판에 잇는 현재 유효한 accepted `realizes`"),
             "P06": ("D-02 충족 후", "실제 공시", "2개 이상 이종 계열", "production ReviewDecision", "서비스 제약",
                     "픽스처 거부", "hold 경로 실행 기록", "검수 결정 ID·해당 공시 원본", "엔진 호출 0회"),
             "P07": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "판·담보·금액", "계약 상세 화면", "결론만 보류"),

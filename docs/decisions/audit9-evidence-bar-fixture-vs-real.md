@@ -16,4 +16,8 @@ Decided by Claude Sonnet 5.5 xhigh (ONJEON autoloop, 2026-12-01 13:11 KST); reve
 
 3차 수정에서는 다섯 행의 지정 시험이 실행되어 통과했는지 로그에서 확인한다. P08은 공시 검수와 연결된 릴리스의 공유 ID 형식과 `released` 상태를 확인한다. P04는 가입 제약의 요약서를 교차 확인에만 쓰고, P06은 보류된 경로의 결정 ID와 해당 공시 원본을 감사 기록과 대조한다. [수정 전후 판정과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round3.md)
 
+4차 수정에서는 P06·P07·P08·P10 지정 시험의 출력마다 실행 ID와 입력 식별자를 관찰 보고서와 대조한다. P04는 C0 근거의 조항 구획을 본문 판에 잇는 현재 유효한 accepted `realizes` 주장을 같은 공시의 검수 감사에서 확인한다. [수정 전후 판정과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round4.md)
+
+5차 수정에서는 스키마 증거 시험이 실행 중인 작업 트리를 읽도록 수정했다. 다른 패키지 디렉터리에서 같은 시험 바이너리를 실행해 재현했다. [재현과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round5.md)
+
 **Revisit if:** D-02·D-17 조건에 따라 실증 자료가 등록되면 T-OP-08이 승인 기록·검수 원장·원문과 화면을 대조하고 해당 행을 개별 재판정한다.

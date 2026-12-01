@@ -58,8 +58,10 @@ are relative to the evidence directory, e.g.
 `T-DT-04/denominator-report.md` and `T-DT-04/acceptance.log`. Evidence may be
 referenced by multiple purpose rows/features without copying it.
 
-Developer-tool tasks T-OP-00 and T-OP-09 write verification records under
-`tools/evidence/<task-id>/` for the operational part of the final audit.
+For axis 5, T-OP-08 consults the paths in `axis5_record_sources`, including
+`tools/evidence/<task-id>/` for T-OP-00 and T-OP-09. The auditor cites existing
+reports and records missing reports and unverified items. The audit can queue
+with either or both daemon tasks unmerged.
 Path grants do not waive data, privacy, publication or release decision gates.
 Python CI discovery runs `test_evidence_paths.py` against every registered task
 using the daemon's R-01 scope predicate.

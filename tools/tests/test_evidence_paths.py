@@ -78,16 +78,22 @@ class EvidencePathTests(unittest.TestCase):
             with self.subTest(task=tid):
                 self.assertFalse(paths_within_scope([path], task))
 
-    def test_final_auditor_declares_developer_tool_evidence_as_inputs(self):
-        # 09 §0 says the daemon records feed final-audit axis 5, so the
-        # dependency contract must name those directories as consumed inputs.
+    def test_final_auditor_can_cite_daemon_records_without_requiring_them(self):
+        audit = self.tasks[FINAL]
+        sources = audit["axis5_record_sources"]
+        self.assertIn("axis5_record_sources", " ".join(audit["inputs"]))
+        self.assertIn("tools/daemon/reports/dry_run.log", sources)
+        self.assertIn("docs/vm_check/**", sources)
+        for ref in audit["consumes"]:
+            kind, _, path = ref.partition(":")
+            if kind == "path":
+                self.assertFalse(any(patterns_overlap(path, source) for source in sources), ref)
         for owner in DEVELOPER_TOOLS:
             with self.subTest(task=owner):
                 grant = f"{TOOL_EVIDENCE}/{owner}/**"
-                self.assertIn(f"path:{grant}", self.tasks[FINAL]["consumes"])
+                self.assertIn(grant, sources)
                 self.assertIn(f"path:{grant}", self.tasks[owner]["produces"])
-                # Reading is declared through consumes only; no write grant leaks.
-                self.assertNotIn(grant, self.tasks[FINAL]["allowed_paths"])
+                self.assertNotIn(grant, audit["allowed_paths"])
 
     def test_09_puts_acceptance_results_in_manifest_and_state_in_ledger(self):
         # The manifest aggregation recorded by T-OP-08 must stay limited to row

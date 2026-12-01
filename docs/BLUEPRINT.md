@@ -291,8 +291,8 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더 | 구현(엔진) |
 | I5 | 허용 목록 밖 연산과 타입이 맞지 않는 식은 로드되지 않는다 | 엔진 로더·`static_types`(#40: 로드 단계 타입 검사)·`range_comparisons`(범위 가능 금액 비교의 로드 거부, [Audit 3 증거](blueprint/audits/2026-10-28_engine_moneyrange_compare_load_check.md)) | 구현(엔진) |
 | I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
-| I7 | 원문 근거와 관측 시각이 있는 가격은 원시 관측으로 보존한다. 조건·특약 구성·기준일 중 하나라도 빠지면 `missing_dimensions`에 기록하고 `comparison_eligible=false`로 저장한다. 같은 기준에서 조건과 구성이 확인되고 검수를 통과한 적격 가격만 비교·정렬·합산·예산 필터에 쓴다 | [DB 저장·거부 시험](../infra/db/public/evidence/test.log), [서비스 비교 시험](../services/knowledge/premium/evidence/test.log) | 공개 DB와 서비스 함수에서 합성 자료 검증. 실제 릴리스·화면 연결은 미완료 |
-| I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | [지식 서비스 부분 합계 시험](../services/knowledge/premium/evidence/test.log) | 합성 시험에서 같은 가격 대상의 중복 관측은 한 번만 합산하고, 선택한 원문 판이나 금액이 충돌하면 그 대상을 미포함 처리한다. 뷰모델 합산 검증은 미완료 |
+| I7 | 원문 근거와 관측 시각이 있는 가격은 원시 관측으로 보존한다. 조건·특약 구성·기준일 중 하나라도 빠지면 `missing_dimensions`에 기록하고 `comparison_eligible=false`로 저장한다. 같은 기준에서 조건·가격 대상·구성·원문 판·적용 기간을 확인하고 검수를 통과한 적격 가격만 비교·정렬·합산·예산 필터에 쓴다 | [DB 저장·거부·이력 재현 시험](../infra/db/public/evidence/test.log), [서비스 비교 시험](../services/knowledge/premium/evidence/test.log) | 공개 DB와 서비스 함수에서 합성 자료 검증. 실제 릴리스·화면 연결은 미완료 |
+| I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | [지식 서비스 부분 합계 시험](../services/knowledge/premium/evidence/test.log) | 합성 시험에서 같은 판매 구성의 중복 관측은 한 번만 합산하고, 원문 판·실제 담보 대상·금액이 충돌하면 해당 구성을 미포함 한 건으로 센다. 뷰모델 합산 검증은 미완료 |
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | 정적 검사 | 미구현 |
 | I11 | private_health·genetic_private는 로그·분석에 나가지 않는다. 외부 AI는 별도 동의·최소화·처리 조건 게이트, DNA의 보험사·설계사 전달은 금지 | 누출 테스트 | 미구현 |
@@ -479,7 +479,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 
 <!-- blueprint-decisions:start -->
-결정 기록 대조일: 2026-12-01 | SHA-256(파일명·내용): `543d74f414df2a622faee13640a81ca6217c7a03cf7b1bc4075d499a4dd33247`
+결정 기록 대조일: 2026-12-01 | SHA-256(파일명·내용): `4c0d1e783ffa63c19b17e6dc7c0f6f4fbf842513d0d466aca6eeee4bdd00b45f`
 
 | 기록 | 전체 파일 색인(상태·조건은 각 원문 참조) |
 |---|---|

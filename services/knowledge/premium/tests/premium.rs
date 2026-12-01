@@ -256,6 +256,42 @@ fn kind_mapping(id: usize, row: &PremiumObservation, index: usize, kind: &str) -
 }
 
 #[test]
+fn subtotal_holds_conflicting_whole_product_coverage_targets() {
+    let mut first = insurer_bundle(1, 100);
+    first.package_binding = Some("none".into());
+    let mut repeat = first.clone();
+    repeat.id = format!("premium:{:026}", 2);
+    repeat.components.as_mut().unwrap().reverse();
+    let mut conflict = first.clone();
+    conflict.id = format!("premium:{:026}", 3);
+    conflict.components.as_mut().unwrap()[2].cov_ref = format!("cov:ted:{:026}/other-rider", 1);
+
+    let mappings = [
+        kind_mapping(0, &first, 0, "death"),
+        kind_mapping(1, &first, 1, "surgery"),
+        kind_mapping(2, &first, 2, "disability"),
+        kind_mapping(3, &conflict, 2, "disability"),
+    ];
+    let rows = [first.clone(), repeat.clone(), conflict.clone()];
+    let prices = compare_price(&first.id, &rows, &mappings);
+    assert_eq!(prices.by_price().len(), 3);
+    assert_eq!(
+        prices.selected_subtotal(&[&first.id, &repeat.id]),
+        Subtotal {
+            known_krw: Some(100),
+            unpriced_count: 0
+        }
+    );
+    assert_eq!(
+        prices.selected_subtotal(&[&conflict.id, &repeat.id, &first.id]),
+        Subtotal {
+            known_krw: None,
+            unpriced_count: 1
+        }
+    );
+}
+
+#[test]
 fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
     let first = insurer_bundle(1, 100);
     let mut other = insurer_bundle(2, 130);

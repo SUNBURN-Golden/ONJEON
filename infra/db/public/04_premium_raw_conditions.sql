@@ -11,3 +11,17 @@ ALTER TABLE public.premium_observation
     );
 -- 일부 조건만 확인했으면 누락 차원을 함께 기록할 수 있다.
 -- chk_premium_raw_vs_eligible은 조건·구성·기준일, 빈 공백 목록과 accepted 결정을 요구한다.
+
+-- Canonical member content for freezing and replaying premium observations.
+CREATE FUNCTION public.premium_observation_snapshot(p public.premium_observation)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path = pg_catalog SET TimeZone = 'UTC' AS $$
+    SELECT to_jsonb(p);
+$$;
+
+CREATE VIEW public.premium_observation_content WITH (security_invoker = true) AS
+SELECT p.id, public.premium_observation_snapshot(p) AS content
+FROM public.premium_observation p;
+
+REVOKE ALL ON FUNCTION public.premium_observation_snapshot(public.premium_observation) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.premium_observation_snapshot(public.premium_observation) TO data_writer, knowledge_writer, personal;
+GRANT SELECT ON public.premium_observation_content TO data_writer, knowledge_writer, personal;

@@ -108,18 +108,21 @@ RIDER_COMPONENT="{\"cov_ref\":\"cov:$TED/rider\",\"insured_amount_krw\":10000000
 SINGLE="'[$MAIN_COMPONENT]'::jsonb"
 BUNDLE="'[$MAIN_COMPONENT,$RIDER_COMPONENT]'::jsonb"
 
-# P ID ELIGIBLE STATUS ORIGIN DECISION_SQL CONDITIONS_SQL BINDING_SQL ASOF_SQL MISSING_SQL [COMPONENTS_SQL]
+# P ID ELIGIBLE STATUS ORIGIN DECISION_SQL CONDITIONS_SQL BINDING_SQL ASOF_SQL MISSING_SQL [COMPONENTS_SQL for a 05 subject]
 P() {
   local column="" value=""
-  if [ "$#" -eq 10 ]; then column=",components"; value=",${10}"; fi
+  if [ "$#" -eq 10 ]; then
+    column=",components,product_ref,sales_config_ref,source_revision,effective_from,effective_to"
+    value=",${10},'product:fixture/plan','sc:$(uid 1)','$RAW','2026-01-01','2026-12-31'"
+  fi
   printf "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,review_decision_id,origin,comparison_basis_id,payment_cycle%s) VALUES ('premium:%s','%s'::jsonb,12000,'table_derived',now(),%s,%s,%s,%s,%s,'observed','%s',%s,'%s','cb-test','monthly'%s);\n" \
     "$column" "$(uid "$1")" "$EV_OBS_RAW" "$8" "$6" "$7" "$9" "$2" "$3" "$5" "$4" "$value"
 }
 members() { printf '{"raw_assets":[],"segments":[],"terms_editions":[],"terms_lineages":[],"clauses":[],"nodes":[],"assertions":%s,"conflicts":[],"gaps":[],"premium_observations":%s}' "$1" "${2:-[]}"; }
-# R RELEASE_NUM KIND MEMBERS_JSON [ENGINE_VERSION]
+# R RELEASE_NUM KIND MEMBERS_JSON [ENGINE_VERSION [CONTENT_SHA256]]
 R() {
   printf "INSERT INTO release_manifest (release_id,release_kind,created_at,frozen_at,members,rule_files,input_stage_edition,content_sha256,onto_version,vocabulary_version,label_dictionary_version,schema_version,extractor_versions,model_versions,engine_version,rule_schema_versions,capability_table_hash,explain_template_hash,shadow_compare_report_id,constraint_report_id) VALUES ('rel:20260101-%s','%s',now(),now(),'%s'::jsonb,'{}','case-0.2','%s','onto-0.2','1.6.0','dict-1','0.1.0','[]','[]','%s','[]','%s','%s','shadow-1','constraints-1');\n" \
-    "$1" "$2" "$3" "$SHA_A" "${4:-engine-1}" "$SHA_B" "$SHA_C"
+    "$1" "$2" "$3" "${5:-$SHA_A}" "${4:-engine-1}" "$SHA_B" "$SHA_C"
 }
 
 say "server: $(psql_admin postgres -At -c 'SHOW server_version')${tmp_cluster:+ (temporary cluster, binaries: $(dirname "$PG_CTL"))}"
@@ -168,16 +171,50 @@ INSERT INTO review_decision (id,environment,outcome,provider_family_labels,famil
 VALUES ('$RD_OK','production','accepted','{family_a,family_b}',2,true,0,true,'p1','$SHA_A',now());
 $(P 307 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'" "'source_bundle'" "'2026-01-01'" "'{}'")"
 old_bundle="premium:$(uid 307)"
-bundle_before="$(q "$MUT" "SELECT to_jsonb(p) FROM premium_observation p WHERE id='$old_bundle'")"
+frozen_members="$(members '[]' "[\"$legacy_price\",\"$old_bundle\"]")"
+# Use the ordinary member-content view when freezing the fixture and replaying it.
+premium_release_content_sql() {
+  printf "SELECT jsonb_build_object('premium_observations', jsonb_agg(p.content ORDER BY p.id),
+     'rule_files', m.rule_files, 'input_stage_edition', m.input_stage_edition) FROM %s, LATERAL
+     jsonb_array_elements_text(m.members -> 'premium_observations') AS member(id)
+     JOIN premium_observation_content p ON p.id = member.id %s GROUP BY m.rule_files, m.input_stage_edition" "$1" "$2"
+}
+premium_release_hash() {
+  python3 -I -c 'import hashlib, json, sys
+content = json.dumps(json.load(sys.stdin), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+print(hashlib.sha256(content.encode("utf-8")).hexdigest())'
+}
+freeze_sql="$(premium_release_content_sql \
+    "(VALUES ('{}'::jsonb, 'case-0.2', '$frozen_members'::jsonb)) AS m(rule_files, input_stage_edition, members)" '')"
+frozen_hash="$(q "$MUT" "$freeze_sql" | premium_release_hash)" || exit 1
+must_ok "04 freezes a release over the historical premium observations and their content hash" "$MUT" knowledge_writer \
+  "$(R 4 production "$frozen_members" engine-1 "$frozen_hash")"
+replay_sql="$(premium_release_content_sql 'release_manifest m' "WHERE m.release_id='rel:20260101-4'")"
+release_before="$(q "$MUT" "$replay_sql")"
+manifest_before="$(q "$MUT" "SELECT to_jsonb(m) FROM release_manifest m WHERE release_id='rel:20260101-4'")"
 psql_admin "$MUT" --single-transaction -f "$here/05_premium_components.sql" || exit 1
-run_sql "$MUT" knowledge_writer "SELECT NOT comparison_eligible AND missing_dimensions = '{components}'
-    AND components IS NULL FROM premium_observation WHERE id='$old_bundle';"
-[ "$rc" -eq 0 ] && [ "$out" = t ] && ok "05 holds the historical bundle with its composition gap" || bad "legacy eligibility" "$out"
-bundle_history="$(q "$MUT" "SELECT (to_jsonb(p) - 'qualification_v4' - 'components') || qualification_v4
-    FROM premium_observation p WHERE id='$old_bundle'")"
-[ -n "$bundle_before" ] && [ "$bundle_before" = "$bundle_history" ] && ok "05 preserves the full 04 observation and prior qualification" || bad "legacy bundle readback"
-[ "$legacy_before" = "$(q "$MUT" "SELECT to_jsonb(p) - 'components' - 'qualification_v4' FROM premium_observation p WHERE id='$legacy_price'")" ] \
-  && ok "05 preserves all 04 fields of raw observations with a declared package gap" || bad "legacy raw readback"
+run_sql "$MUT" knowledge_writer "SET TIME ZONE 'America/Los_Angeles'; $replay_sql;"
+if [ "$rc" -eq 0 ] && [ -n "$release_before" ] && [ "$release_before" = "$out" ]; then
+  ok "05 replays the exact 04 premium member content through the same view"
+else
+  bad "frozen premium content changed" "$out"
+fi
+replayed_hash="$(printf '%s\n' "$out" | premium_release_hash)"
+stored_hash="$(q "$MUT" "SELECT content_sha256 FROM release_manifest WHERE release_id='rel:20260101-4'")"
+if [ "$stored_hash" = "$frozen_hash" ] && [ "$replayed_hash" = "$frozen_hash" ] && [ -n "$manifest_before" ] \
+  && [ "$manifest_before" = "$(q "$MUT" "SELECT to_jsonb(m) FROM release_manifest m WHERE release_id='rel:20260101-4'")" ]; then
+  ok "05 preserves the frozen manifest and its replayed content hash"
+else
+  bad "frozen premium hash changed" "$replayed_hash"
+fi
+run_sql "$MUT" knowledge_writer "SELECT comparison_eligible AND missing_dimensions = '{}' AND
+    NOT EXISTS (SELECT 1 FROM premium_comparison_candidates WHERE id='$old_bundle')
+    FROM premium_observation WHERE id='$old_bundle';"
+if [ "$rc" -eq 0 ] && [ "$out" = t ]; then
+  ok "05 keeps the historical qualification and excludes the observation from current comparison"
+else
+  bad "legacy eligibility" "$out"
+fi
 must_fail "05 rejects a new eligible row sent by the 04 bundle writer" "$MUT" knowledge_writer "chk_premium_missing_components" \
   "$(P 308 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'" "'source_bundle'" "'2026-01-01'" "'{}'")"
 must_fail "05 keeps upgraded prices immutable" "$MUT" admin "append_only" \
@@ -306,9 +343,32 @@ bundle_price() { # ID ELIGIBLE MISSING_SQL COMPONENTS_SQL
 }
 must_ok "I7 reviewed bundle persists both coverage references and insured amounts" "$PUB" knowledge_writer \
   "$(bundle_price 310 true "'{}'" "$BUNDLE")"
-run_sql "$PUB" knowledge_writer "SELECT comparison_eligible AND components = $BUNDLE
-    FROM premium_observation WHERE id='premium:$(uid 310)';"
+run_sql "$PUB" knowledge_writer "SELECT components = $BUNDLE
+    FROM premium_comparison_candidates WHERE id='premium:$(uid 310)';"
 [ "$rc" -eq 0 ] && [ "$out" = t ] && ok "I7 eligible bundle composition round-trips" || bad "eligible bundle readback" "$out"
+# Use the same full contract fixture that Rust promotes to a reviewed pipeline observation.
+full_fixture="$repo_root/packages/schemas/codegen/tests/fixtures/PremiumObservation.full.fixture.json"
+if stored="$(psql_admin "$PUB" -At -v full_fixture="$(cat "$full_fixture")" -v decision="$RD_OK" <<'SQL'
+SET ROLE knowledge_writer;
+SET TIME ZONE 'UTC';
+INSERT INTO premium_observation
+SELECT (jsonb_populate_record(NULL::premium_observation, :'full_fixture'::jsonb || jsonb_build_object(
+    'comparison_eligible', true, 'origin', 'pipeline', 'review_status', 'accepted',
+    'review_decision_id', :'decision', 'recorded_at', now()))).*;
+WITH fixture AS (SELECT :'full_fixture'::jsonb AS content)
+SELECT p.content @> (fixture.content || jsonb_build_object(
+    'comparison_eligible', true, 'origin', 'pipeline', 'review_status', 'accepted',
+    'review_decision_id', :'decision',
+    'observed_at', (fixture.content ->> 'observed_at')::timestamptz,
+    'source_published_at', (fixture.content ->> 'source_published_at')::timestamptz))
+FROM premium_comparison_candidates c JOIN premium_observation_content p USING (id)
+CROSS JOIN fixture WHERE c.id = fixture.content ->> 'id';
+SQL
+)" && [ "$stored" = t ]; then
+  ok "I7 the shared reviewed bundle keeps all contract fields and qualifies for comparison"
+else
+  bad "I7 shared reviewed bundle comparison readback" "$stored"
+fi
 for incomplete in NULL "'null'" "'{}'" "'[]'" "$SINGLE" "'[$MAIN_COMPONENT,$MAIN_COMPONENT]'" \
     "jsonb_set($BUNDLE,'{1,cov_ref}','\"rider label\"')" \
     "($BUNDLE #- '{1,insured_amount_krw}')" \
@@ -329,25 +389,64 @@ run_sql "$PUB" knowledge_writer "SELECT NOT comparison_eligible AND components =
 
 # Hold every other field fixed on the accepted bundle for each single-field rejection.
 bundle_variant() {
+  local fields="jsonb_build_object('$1', $2)"
+  if [ "$#" -eq 3 ]; then fields="$fields || $3"; fi
   printf "INSERT INTO premium_observation SELECT (jsonb_populate_record(NULL::premium_observation,
-    to_jsonb(p) || jsonb_build_object('id','premium:%s','%s',%s))).*
-    FROM premium_observation p WHERE id='premium:%s';" "$(uid 314)" "$1" "$2" "$(uid 310)"
+    to_jsonb(p) || jsonb_build_object('id','premium:%s') || %s)).*
+    FROM premium_observation p WHERE id='premium:%s';" "$(uid 314)" "$fields" "$(uid 310)"
 }
-for field in comparison_basis_id payment_cycle; do
+for field in comparison_basis_id payment_cycle product_ref sales_config_ref source_revision effective_from effective_to; do
   must_fail "I7 comparison requires $field" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" "$(bundle_variant "$field" NULL)"
 done
-for conditions in '{"age":null}' '{"age":" "}' '{"":"40"}' '{"age":40}'; do
-  must_fail "I7 comparison requires known condition values ($conditions)" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
-    "$(bundle_variant conditions "'$conditions'::jsonb")"
+must_fail "I7 product reference rejects a display name" "$PUB" knowledge_writer "chk_premium_priced_subject" \
+  "$(bundle_variant product_ref "'display name'")"
+must_fail "I7 sales configuration reference needs a sales configuration ID" "$PUB" knowledge_writer "chk_premium_priced_subject" \
+  "$(bundle_variant sales_config_ref "'sc:wrong'")"
+must_fail "I7 source revision needs an immutable raw reference" "$PUB" knowledge_writer "chk_premium_source_revision" \
+  "$(bundle_variant source_revision "'price-table.html'")"
+must_fail "I7 coverage-specific price must match its sole component" "$PUB" knowledge_writer "chk_premium_missing_components" \
+  "$(bundle_variant coverage_ref "'cov:$TED/main'")"
+must_fail "I7 coverage-specific price cannot name a different coverage" "$PUB" knowledge_writer "chk_premium_missing_components" \
+  "$(bundle_variant coverage_ref "'cov:$TED/rider'" "jsonb_build_object('components', $SINGLE, 'package_binding', 'none')")"
+must_ok "I7 accepts coverage-specific price with its matching component" "$PUB" knowledge_writer \
+  "$(bundle_variant coverage_ref "'cov:$TED/main'" "jsonb_build_object('id','premium:$(uid 315)','components', $SINGLE, 'package_binding', 'none')")"
+for date in 2025-12-31 2027-01-01 infinity; do
+  must_fail "I7 comparison period must cover a valid basis date ($date)" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
+    "$(bundle_variant source_as_of "'$date'")"
 done
+must_ok "I7 comparison includes the end of the effective period" "$PUB" knowledge_writer \
+  "$(bundle_variant source_as_of "'2026-12-31'" "jsonb_build_object('id','premium:$(uid 316)')")"
+must_fail "I7 rejects a reversed effective period" "$PUB" knowledge_writer "chk_premium_effective_period" \
+  "$(bundle_variant effective_to "'2025-12-31'")"
+must_fail "I7 rejects an open-ended period with an end date" "$PUB" knowledge_writer "chk_premium_effective_period" \
+  "$(bundle_variant effective_open_ended true)"
+must_ok "I7 accepts a confirmed open end beyond the original end date" "$PUB" knowledge_writer \
+  "$(bundle_variant effective_to NULL "jsonb_build_object('id','premium:$(uid 317)','effective_open_ended', true,'source_as_of','2027-01-01')")"
+must_fail "I7 a false open-end flag cannot supply a missing end date" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
+  "$(bundle_variant effective_to NULL "jsonb_build_object('effective_open_ended', false)")"
+for conditions in '{"age":null,"sex":"male"}' '{"age":" "}' '{"":"40"}' '{"age":40}' '{"age":["40"]}'; do
+  must_fail "I7 comparison requires known condition values ($conditions)" "$PUB" knowledge_writer "chk_premium_missing_conditions" \
+    "$(bundle_variant conditions "'$conditions'::jsonb")"
+  must_fail "I7 raw row must declare its known condition gap ($conditions)" "$PUB" data_writer "chk_premium_missing_conditions" \
+    "$(P 319 false pending pipeline NULL "'$conditions'::jsonb" "'none'" "'2026-01-01'" "'{}'" "$SINGLE")"
+done
+partial_conditions='{"age":null,"sex":"male"}'
+must_ok "I7 raw row preserves partial conditions with the gap declared" "$PUB" data_writer \
+  "$(P 319 false pending pipeline NULL "'$partial_conditions'::jsonb" "'none'" "'2026-01-01'" "'{conditions}'" "$SINGLE")"
+run_sql "$PUB" knowledge_writer "SELECT content->'conditions' = '$partial_conditions'::jsonb AND content->'missing_dimensions' = '[\"conditions\"]'::jsonb
+    AND NOT EXISTS (SELECT 1 FROM premium_comparison_candidates WHERE id=p.id)
+    FROM premium_observation_content p WHERE id='premium:$(uid 319)';"
+if [ "$rc" -eq 0 ] && [ "$out" = t ]; then
+  ok "I7 partial conditions and their declared gap round-trip outside current comparison"
+else
+  bad "raw condition readback" "$out"
+fi
 must_fail "I7 comparison requires an observed or derived amount" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(bundle_variant value_state "'conflicting'")"
 must_fail "I7 comparison requires a public price basis" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(bundle_variant price_basis "'contract_observed'")"
 must_fail "I7 comparison requires a known package binding" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(bundle_variant package_binding "'unknown'")"
-must_fail "new observations cannot claim historical qualification" "$PUB" knowledge_writer "append_only" \
-  "$(bundle_variant qualification_v4 "'{}'::jsonb")"
 
 say "== K8: 공개 스키마에 개인 식별자 접두어 =="
 for pfx in contract person upload del consent assume; do

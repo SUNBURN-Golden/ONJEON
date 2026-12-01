@@ -30,11 +30,6 @@ fn eligible_amount(row: &PremiumObservation) -> Option<i64> {
             row.package_binding.as_deref(),
             Some("none" | "source_bundle" | "requires_main" | "requires_base_contract")
         )
-        || row
-            .conditions
-            .iter()
-            .flatten()
-            .any(|(name, value)| name.trim().is_empty() || value.trim().is_empty())
         || !is_rfc3339(&row.observed_at)
         || row.evidence.iter().any(|e| validate(&e.ref_).is_err())
         || !check_premium_observation(row).is_empty()
@@ -178,20 +173,29 @@ impl<'a> ComparisonPrices<'a> {
                 unpriced_count += 1;
                 continue;
             };
-            // This comparison already fixes the composition and conditions. An edition-specific
-            // coverage reference can change between observations of the same purchase.
             let subject = (&row.product_ref, &row.sales_config_ref);
+            // Comparable concepts can refer to different concrete coverages of this purchase.
+            let components: BTreeSet<_> = row
+                .components
+                .iter()
+                .flatten()
+                .map(|component| (component.cov_ref.as_str(), component.insured_amount_krw))
+                .collect();
             let quote = row
                 .raw_amount
-                .map(|krw| (&row.source_revision, &row.coverage_ref, krw));
-            let consensus = items.entry(subject).or_insert(quote);
-            if *consensus != quote {
-                *consensus = None;
-            }
+                .map(|krw| (&row.source_revision, &row.coverage_ref, components, krw));
+            items
+                .entry(subject)
+                .and_modify(|consensus| {
+                    if *consensus != quote {
+                        *consensus = None;
+                    }
+                })
+                .or_insert(quote);
         }
         let mut known_krw = None;
         for quote in items.into_values() {
-            if let Some((_, _, krw)) = quote {
+            if let Some((_, _, _, krw)) = quote {
                 *known_krw.get_or_insert(0) += i128::from(krw);
             } else {
                 unpriced_count += 1;

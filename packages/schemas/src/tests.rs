@@ -520,6 +520,19 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
     let mut no_as_of = eligible.clone();
     no_as_of.source_as_of = None;
     assert_eq!(check_premium_observation(&no_as_of).len(), 1);
+
+    for (name, value) in [("age", " \t"), (" ", "40")] {
+        let mut incomplete = eligible.clone();
+        incomplete
+            .conditions
+            .as_mut()
+            .unwrap()
+            .insert(name.into(), value.into());
+        assert_eq!(
+            check_premium_observation(&incomplete)[0].rule,
+            "chk_premium_raw_vs_eligible"
+        );
+    }
 }
 
 fn eligible_premium_bundle() -> PremiumObservation {

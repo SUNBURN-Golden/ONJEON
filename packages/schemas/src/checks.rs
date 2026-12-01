@@ -154,7 +154,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs an observed or derived amount",
             ));
         }
-        let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
+        let conditions_complete = p.conditions.as_ref().is_some_and(|conditions| {
+            !conditions.is_empty()
+                && conditions
+                    .iter()
+                    .all(|(name, value)| !name.trim().is_empty() && !value.trim().is_empty())
+        });
         let composition_complete = !components.is_empty()
             && components.iter().all(|c| c.insured_amount_krw.is_some())
             && p.coverage_ref
@@ -167,7 +172,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                     && start.is_some_and(|from| from <= as_of)
                     && (open_ended || end.is_some_and(|to| as_of <= to))
             });
-        if conditions_missing
+        if !conditions_complete
             || p.evidence.is_empty()
             || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
             || p.comparison_basis_id.as_deref().is_none_or(|id| !no_ws(id))

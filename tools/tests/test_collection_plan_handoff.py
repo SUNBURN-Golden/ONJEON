@@ -22,12 +22,16 @@ def imported_node(task_id):
 
 
 def supervisor_plan():
+    adapter = imported_node("T-DT-04")
+    adapter["deps"] = ["DEC-D-04", "T-DT-01", "existing-prerequisite"]
     return {"nodes": [
-        imported_node("T-DT-05"), imported_node("T-OP-05"),
+        adapter, imported_node("T-DT-05"), imported_node("T-OP-05"),
         {"id": "T-OP-07", "deps": ["T-OP-05", "T-DT-05"]},
         {"id": "T-OP-08", "deps": ["T-OP-07", "CRAWL-13-runbook", "later-audit"], "final": True},
         {"id": "CRAWL-13-runbook", "deps": ["CRAWL-12-systemd-unit-template"]},
         {"id": "CRAWL-12-systemd-unit-template", "deps": []},
+        {"id": "DEC-D-04", "deps": []},
+        {"id": "T-DT-01", "deps": ["DEC-D-04"]},
         {"id": "existing-prerequisite", "deps": []},
         {"id": "later-audit", "deps": []}
     ]}
@@ -83,6 +87,33 @@ class CollectionPlanHandoff(unittest.TestCase):
                       self.tasks["T-OP-05"]["tests"])
         self.assertIn("O17", self.tasks["T-DT-05"]["decision_gates"]["release"])
 
+    def test_scheduler_acceptance_keeps_cadences_caps_and_terms(self):
+        task = self.tasks["T-DT-05"]
+        self.assertIn("cargo test -p onjeon-collect --test scheduler_queue", task["tests"])
+        cases = {
+            "CRAWL-03 주기": ("주입한 시계", "A=매일", "B=매주", "C=매월", "D=일회성 백필",
+                               "재등록 0건", "last_attempt", "last_success", "JSON"),
+            "CRAWL-03 큐": ("plan(now)", "호스트별 가용 시각", "소스별 daily_cap", "추가 배정은 0건",
+                            "다른 소스", "다음 날"),
+            "CRAWL-03 약관": ("임시 CSV", "원본 바이트", "terms_status=allowed", "unknown",
+                              "restricted", "누락", "skipped_terms", "배정과 요청은 각각 0건"),
+        }
+        for case, expected in cases.items():
+            with self.subTest(case=case):
+                criterion, = [c for c in task["done_criteria"] if c.startswith(case)]
+                for term in expected:
+                    self.assertIn(term, criterion)
+
+    def test_scheduled_launcher_stays_dry_run_with_all_local_switches_enabled(self):
+        task = self.tasks["T-DT-05"]
+        criterion, = [c for c in task["done_criteria"] if c.startswith("CRAWL-12 O17")]
+        for term in ("ENABLE_EXECUTE", "network_enabled=true", "ONJEON_CRAWLER_ALLOW_NETWORK=1",
+                     "수동 단일 실행", "예약·부팅", "watchdog", "dry-run", "--execute", "각각 0건"):
+            self.assertIn(term, criterion)
+        command = ["bash", "services/collect/ops/test_scheduled_launcher.sh"]
+        self.assertIn(" ".join(command), task["tests"])
+        subprocess.run(command, cwd=ROOT, check=True)
+
     def test_existing_program_can_be_projected_without_changing_history_or_other_dependencies(self):
         plan = supervisor_plan()
         with TemporaryDirectory() as tmp:
@@ -91,7 +122,7 @@ class CollectionPlanHandoff(unittest.TestCase):
             path.write_text(original)
             check = run_projection(path)
             self.assertEqual(1, check.returncode, check.stderr)
-            self.assertIn("T-DT-05, T-OP-05, T-OP-08", check.stdout)
+            self.assertIn("T-DT-04, T-DT-05, T-OP-05, T-OP-08", check.stdout)
             result = run_projection(path, "--emit")
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual(original, path.read_text())
@@ -104,26 +135,67 @@ class CollectionPlanHandoff(unittest.TestCase):
                 if task_id == "T-OP-08":
                     expected = {**original_node, "deps": ["T-OP-07", "later-audit"]}
                     self.assertEqual(expected, node)
-                elif task_id in ("T-DT-05", "T-OP-05"):
+                elif task_id in ("T-DT-04", "T-DT-05", "T-OP-05"):
                     task = self.tasks[task_id]
                     self.assertEqual(["supervisor check", *task["done_criteria"]], node["acceptance"])
                     self.assertEqual(task["tests"], node["tests"])
                     self.assertEqual(task["tests"], node["tests_all"])
                     spec = json.loads(node["spec"])
-                    for key in ("inputs", "outputs", "produces", "consumes"):
+                    for key in ("inputs", "outputs", "produces", "consumes",
+                                "decision_gates", "blocked_by", "notes"):
                         self.assertEqual(task[key], spec[key])
                     self.assertEqual("existing", spec["zone"])
                     for key in ("allowed_paths", "conflict_paths"):
                         self.assertEqual(task[key], node[key])
-                    for key in ("deps", "forbidden_paths"):
-                        self.assertEqual(original_node[key], node[key])
+                    self.assertEqual(original_node["forbidden_paths"], node["forbidden_paths"])
+                    if task_id == "T-DT-04":
+                        self.assertEqual(["T-DT-01", "existing-prerequisite"], node["deps"])
+                        self.assertEqual(["O19"], spec["decision_gates"]["real_data"])
+                        self.assertEqual([], spec["decision_gates"]["start"])
+                    else:
+                        self.assertEqual(original_node["deps"], node["deps"])
                 else:
                     self.assertEqual(original_node, node)
             path.write_text(result.stdout)
             self.assertEqual(0, run_projection(path).returncode)
             self.assertEqual(projected, json.loads(run_projection(path, "--emit").stdout))
 
+    def test_recheck_detects_a_stale_adapter_dependency_or_real_data_gate_in_isolation(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "program.json"
+            path.write_text(json.dumps(supervisor_plan()))
+            candidate = run_projection(path, "--emit")
+            self.assertEqual(0, candidate.returncode, candidate.stderr)
+            for drift in ("DEC-D-04", "DEC-O19", "O19", "missing prerequisite", "missing O19", "wrong phase"):
+                with self.subTest(drift=drift):
+                    plan = json.loads(candidate.stdout)
+                    node = next(n for n in plan["nodes"] if n["id"] == "T-DT-04")
+                    if drift in ("DEC-D-04", "DEC-O19", "O19"):
+                        node["deps"].append(drift)
+                    elif drift == "missing prerequisite":
+                        node["deps"].remove("T-DT-01")
+                    else:
+                        spec = json.loads(node["spec"])
+                        spec["decision_gates"]["real_data"] = []
+                        if drift == "wrong phase":
+                            spec["decision_gates"]["start"] = ["O19"]
+                        node["spec"] = json.dumps(spec, ensure_ascii=False)
+                    path.write_text(json.dumps(plan))
+                    check = run_projection(path)
+                    self.assertEqual(1, check.returncode, check.stderr)
+                    self.assertEqual("Supervisor changes pending: T-DT-04", check.stdout.strip())
+
     def test_missing_canonical_dependency_refuses_to_emit(self):
+        with TemporaryDirectory() as tmp:
+            plan = supervisor_plan()
+            plan["nodes"] = [n for n in plan["nodes"] if n["id"] != "T-DT-01"]
+            path = Path(tmp) / "program.json"
+            path.write_text(json.dumps(plan))
+            result = run_projection(path, "--emit")
+            self.assertEqual(2, result.returncode)
+            self.assertIn("T-DT-04 prerequisite", result.stderr)
+            self.assertEqual("", result.stdout)
+
         for task_id, missing in (("T-OP-07", "T-DT-05"), ("T-OP-07", "T-OP-05"),
                                  ("T-OP-08", "T-OP-07")):
             with self.subTest(task_id=task_id, missing=missing), TemporaryDirectory() as tmp:

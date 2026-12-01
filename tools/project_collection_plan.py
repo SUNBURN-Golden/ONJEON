@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
-OWNERS = ("T-DT-05", "T-OP-05")
+REHEARSAL_OWNERS = ("T-DT-05", "T-OP-05")
+OWNERS = ("T-DT-04", *REHEARSAL_OWNERS)
 
 
 def require_rehearsal_path(nodes, deps):
@@ -16,7 +17,7 @@ def require_rehearsal_path(nodes, deps):
     rehearsal = nodes["T-OP-07"][deps]
     if not isinstance(final, list) or not isinstance(rehearsal, list):
         raise ValueError(f"{deps} must be a list of task IDs")
-    if "T-OP-07" not in final or not set(OWNERS).issubset(rehearsal):
+    if "T-OP-07" not in final or not set(REHEARSAL_OWNERS).issubset(rehearsal):
         raise ValueError(f"{deps} must link T-OP-08 through T-OP-07 to both collection owners")
 
 
@@ -27,7 +28,7 @@ def include(existing, required):
 
 
 def project(program, tasks):
-    """Update the two imported contracts and the obsolete final edge in memory."""
+    """Refresh the imported collection contracts and retire superseded dependencies."""
     nodes = {node["id"]: node for node in program["nodes"]}
     if len(nodes) != len(program["nodes"]):
         raise ValueError("duplicate supervisor node ID")
@@ -41,7 +42,18 @@ def project(program, tasks):
         projected = spec.copy()
         for field in ("inputs", "outputs", "produces", "consumes"):
             projected[field] = include(spec[field], task[field])
+        # Phase gates travel in the builder's spec. Graph deps would block fixture work as well.
+        for field in ("decision_gates", "blocked_by", "notes"):
+            projected[field] = task[field]
         updates = {}
+        if owner == "T-DT-04":
+            if not set(task["prereq_tasks"]).issubset(nodes):
+                raise ValueError("missing T-DT-04 prerequisite in the supervisor plan")
+            deps = include(node["deps"], task["prereq_tasks"])
+            # D-04 is resolved. O19 belongs only to the real_data phase.
+            deps = [dep for dep in deps if dep not in ("DEC-D-04", "DEC-O19", "O19")]
+            if deps != node["deps"]:
+                updates["deps"] = deps
         if projected != spec:
             updates["spec"] = json.dumps(projected, ensure_ascii=False)
         for field, source in (("acceptance", "done_criteria"), ("tests", "tests"),

@@ -1,21 +1,28 @@
-"""Check the supervisor's collection handoff or print an updated plan to stdout."""
+"""Project the collection plan or requeue its eligible tasks in a stopped supervisor."""
 
 import argparse
+from datetime import datetime, timezone
+import fcntl
 import importlib.util
 import json
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 REHEARSAL_OWNERS = ("T-DT-05", "T-OP-05")
 OWNERS = ("T-DT-03", "T-DT-04", *REHEARSAL_OWNERS)
+REQUEUE_TASKS = (*OWNERS, "T-DT-06", "T-OP-07")
 RETIRED_CRAWL = {
     "CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
-    "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook",
+    "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor",
 }
+FIX_INSTRUCTION = (
+    "Resume the existing branch against the current Audit 9 collection task contract above. "
+    "Bring it up to date with main, address the previous review findings, and run the updated task tests."
+)
 
 
 def fresh_program(supervisor_path, contract):
@@ -73,12 +80,13 @@ def project(program, tasks):
         for field in ("decision_gates", "blocked_by", "notes"):
             projected[field] = task[field]
         updates = {}
-        if owner == "T-DT-04":
+        if owner in ("T-DT-04", "T-OP-05"):
             if not set(task["prereq_tasks"]).issubset(nodes):
-                raise ValueError("missing T-DT-04 prerequisite in the supervisor plan")
+                raise ValueError(f"missing {owner} prerequisite in the supervisor plan")
             deps = include(node["deps"], task["prereq_tasks"])
-            # D-04 is resolved. O19 belongs only to the real_data phase.
-            deps = [dep for dep in deps if dep not in ("DEC-D-04", "DEC-O19", "O19")]
+            if owner == "T-DT-04":
+                # D-04 is resolved. O19 belongs only to the real_data phase.
+                deps = [dep for dep in deps if dep not in ("DEC-D-04", "DEC-O19", "O19")]
             if deps != node["deps"]:
                 updates["deps"] = deps
         if projected != spec:
@@ -115,19 +123,95 @@ def project(program, tasks):
     return changed
 
 
+def read_state(directory, task_id):
+    path = directory / f"{task_id}.json"
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("phase"), str):
+            raise ValueError(f"{path} must contain a supervisor state with a phase")
+        return state
+    except FileNotFoundError:
+        return {"phase": "NEW"}
+
+
+def replace_state(path, state):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        staged = Path(file.name)
+        try:
+            json.dump(state, file, indent=1, ensure_ascii=False)
+            file.write("\n")
+            file.close()
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def resume(run_dir, tasks):
+    """Under the daemon lock, requeue only handoff states whose dependencies are merged."""
+    state_dir = run_dir / "state"
+    with (state_dir / "daemon.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("stop the supervisor before requeuing collection tasks") from error
+        program = json.loads((run_dir / "program.json").read_text(encoding="utf-8"))
+        if changed := project(program, tasks):
+            raise ValueError("install the projected plan before requeuing: " + ", ".join(changed))
+        nodes = {node["id"]: node for node in program["nodes"]}
+        pending = {}
+        for task_id in REQUEUE_TASKS:
+            old = read_state(state_dir, task_id)
+            phase = old["phase"]
+            parked_adapter = task_id == "T-DT-04" and phase == "PARKED"
+            skipped_dependency = phase == "SKIPPED" and old.get("note") == "dependency parked/blocked"
+            if "pre_collection_handoff" in old or not (parked_adapter or skipped_dependency):
+                continue
+            waiting = [dep for dep in nodes[task_id]["deps"] if read_state(state_dir, dep)["phase"] != "MERGED"]
+            if waiting:
+                print(f"{task_id} waiting for: {', '.join(waiting)}")
+                continue
+
+            hist = old.get("hist", [])
+            if not isinstance(hist, list) or (old.get("pr") and not old.get("head")):
+                raise ValueError(f"{task_id} has an invalid history or incomplete PR state")
+            state = old.copy()
+            for field in ("retry_after", "lease", "infra_fail", "err", "transient", "force_fix",
+                          "fable_fix", "rev_cache", "reviews", "review_models", "review_incomplete"):
+                state.pop(field, None)
+            new_phase = "REVIEW" if old.get("pr") else "NEW"
+            note = f"Audit 9 collection handoff requeued from {phase}"
+            entry = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {new_phase} {note}"
+            state.update(phase=new_phase, fix=0, note=note, hist=[*hist, entry], pre_collection_handoff=old)
+            if new_phase == "REVIEW":
+                state["force_fix"] = FIX_INSTRUCTION
+            pending[task_id] = state
+
+        for task_id, state in pending.items():
+            replace_state(state_dir / f"{task_id}.json", state)
+            print(f"{task_id} requeued as {state['phase']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("program", type=Path, nargs="?", help="existing supervisor program.json")
     source.add_argument("--fresh", type=Path, metavar="ONJEONLOOP.PY",
                         help="import the checkout with the trusted supervisor and print a fresh plan")
+    source.add_argument("--resume", type=Path, metavar="RUN_DIR",
+                        help="requeue eligible collection tasks in a stopped supervisor with the projected plan")
     parser.add_argument("--emit", action="store_true", help="print the candidate plan as JSON")
     args = parser.parse_args()
+    if args.resume and args.emit:
+        parser.error("--resume and --emit cannot be combined")
     try:
         contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+        tasks = {task["id"]: task for task in contract["tasks"]}
+        if args.resume:
+            resume(args.resume, tasks)
+            return 0
         program = (fresh_program(args.fresh, contract) if args.fresh else
                    json.loads(args.program.read_text(encoding="utf-8")))
-        changed = project(program, {task["id"]: task for task in contract["tasks"]})
+        changed = project(program, tasks)
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.exit(2, f"invalid collection plan: {error}\n")
     if args.emit or args.fresh:

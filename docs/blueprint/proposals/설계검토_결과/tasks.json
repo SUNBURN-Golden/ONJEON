@@ -4940,7 +4940,8 @@
       "inputs": [
         "GAP_REPORT G15",
         "DATA_PIPELINE_CONTRACT §3",
-        "CRAWL-10 합성 원문 tools/tests/fixtures/crawler/sample_table.txt와 tools/crawler/tables가 쓰는 버전 CSV의 source_raw_sha256·source_page·extractor_version이 있는 표 행"
+        "CRAWL-10 합성 원문 tools/tests/fixtures/crawler/sample_table.txt와 tools/crawler/tables가 쓰는 버전 CSV의 source_raw_sha256·source_page·extractor_version이 있는 표 행",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-14 DeepSeek Flash 보조 표 추출, 2026-11-05 소유자 승인)"
       ],
       "prereq_tasks": [
         "T-DT-02",
@@ -4991,12 +4992,14 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파"
+        "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파",
+        "공개 보험사 공시의 보조 표 추출 후보와 AI 게이트웨이 인계 계약"
       ],
       "tests": [
         "cd services/docproc && python3 -m pytest -q",
         "python3 -I tools/tests/test_crawler_tables.py WriterTest.test_versioned_rows_for_docproc",
-        "python3 -m pytest -q services/docproc/tests/test_table_restoration.py"
+        "python3 -m pytest -q services/docproc/tests/test_table_restoration.py",
+        "python3 -m pytest -q services/docproc/tests/test_table_candidate_extraction.py"
       ],
       "done_criteria": [
         "불확실한 값은 hold_reason=extraction_uncertain",
@@ -5004,7 +5007,9 @@
         "구획 경계가 확정되지 않은 구획은 realizes 후보에서 보류된다",
         "원문 오기는 보존된다",
         "CRAWL-10 인계 시험은 버전 CSV를 다시 읽어 행별 source_raw_sha256을 합성 원문 바이트의 SHA-256과, source_page를 원문의 해당 담보 쪽(3·4·5)과 대조한다. extractor_version과 CSV 파일 내용 해시도 일치해야 한다.",
-        "docproc 표 복원 시험(test_table_restoration.py)은 이 버전 CSV의 행을 시험 입력으로 사용한다. 쪽·담보·셀 값을 원문과 대조하고, 좌표를 확인할 수 있는 표에서는 셀 좌표를 검증한다. 좌표 근거가 없는 합성 행은 hold_reason=extraction_uncertain으로 보류한다."
+        "docproc 표 복원 시험(test_table_restoration.py)은 이 버전 CSV의 행을 시험 입력으로 사용한다. 쪽·담보·셀 값을 원문과 대조하고, 좌표를 확인할 수 있는 표에서는 셀 좌표를 검증한다. 좌표 근거가 없는 합성 행은 hold_reason=extraction_uncertain으로 보류한다.",
+        "CRAWL-14 표 추출: 격리된 docproc은 공개 보험사 공시만 보조 후보 경로에 전달한다. 외부 제공자 호출은 AI 게이트웨이 경계에 맡긴다. 유효한 CRAWL-10 스키마와 원문에 대조한 source_raw_sha256·source_page가 있는 행만 needs_review 후보에 넣는다. 근거 누락·불일치 행은 버리고 계수한다.",
+        "CRAWL-14 모의 시험(test_table_candidate_extraction.py)은 유효 행, 근거 없는 행, 깨진 JSON, 요청 제한과 잔액 부족의 제한된 백오프 및 큐 보존을 확인한다. 개인 문서·비밀값은 전송하거나 로그에 남기지 않고 호출별 사용량은 기록한다. 시험은 모의 제공자만 사용한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -5691,7 +5696,7 @@
         "DATA_PIPELINE_CONTRACT §1·§2",
         "ADR-0018 §3·§4",
         "조사 H1~H14",
-        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-01·02·04·05·08 어댑터와 픽스처)"
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-01·02·04·05·08 어댑터와 픽스처, CRAWL-14 보조 형식 분류)"
       ],
       "prereq_tasks": [
         "T-DT-01"
@@ -5744,7 +5749,8 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표"
+        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표",
+        "신규 사이트 형식 진단의 format_label·confidence 후보"
       ],
       "tests": [
         "cargo test -p onjeon-collect adapters",
@@ -5756,6 +5762,7 @@
         "robots 확인 불가 호스트는 보류",
         "200 로그인 HTML을 성공으로 세지 않는다",
         "두 기관 원장의 in_denominator=true 행을 적재해 우체국보험을 포함한다. 공제는 분모에서 제외하고 사유를 남긴다(ADR-0018)",
+        "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 시험은 모의 분류기의 라벨·신뢰도, 형식 미확인 시 gap, 모델 호출 0건인 정규 열거·변경 감지·스풀·업로드를 확인한다. 분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다.",
         "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다"
       ],
       "required_test_ids": [
@@ -7880,7 +7887,8 @@
         "T-WB-02",
         "T-KN-07",
         "T-AP-06",
-        "T-OP-03"
+        "T-OP-03",
+        "T-DT-05"
       ],
       "decision_gates": {
         "start": [],

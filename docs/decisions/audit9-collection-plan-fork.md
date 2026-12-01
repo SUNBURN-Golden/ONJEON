@@ -1,12 +1,12 @@
-# L0~L1 수집 계획 결정 — T-DT 작업 계약과 CRAWL-01~13의 이관
+# L0~L1 수집 계획 결정 — T-DT 작업 계약과 CRAWL-01~14의 이관
 
 2026-12-01 ONJEON autoloop 채택 · 가역적 설계 결정
 
-**수집·보존과 후속 문서 복원의 정본은 T-DT-01~06이다.** CRAWL-01~13의 독립 발주는 종료한다. 병합된 Python 도구와 픽스처 시험은 아래 과제에서 재사용한다. 소스 장애 운영 런북은 기존 운영 과제 T-OP-05가 맡는다. BLUEPRINT §0.1과 ADR-0019에 따라 작업 소유권·개별 수락 기준은 `tasks.json`, 제품 완료 증거는 09 대응표를 따른다. [BLUEPRINT](../BLUEPRINT.md) · [ADR-0019](ADR-0019-제품-완료와-작업-계약-한정-채택.md) · [작업 계약](../blueprint/proposals/설계검토_결과/tasks.json)
+**수집·보존과 후속 문서 복원의 정본은 T-DT-01~06이다.** CRAWL-01~14의 독립 발주는 종료한다. 병합된 Python 도구와 픽스처 시험은 아래 과제에서 재사용한다. 소스 장애 운영 런북은 기존 운영 과제 T-OP-05가 맡는다. BLUEPRINT §0.1과 ADR-0019에 따라 작업 소유권·개별 수락 기준은 `tasks.json`, 제품 완료 증거는 09 대응표를 따른다. [BLUEPRINT](../BLUEPRINT.md) · [ADR-0019](ADR-0019-제품-완료와-작업-계약-한정-채택.md) · [작업 계약](../blueprint/proposals/설계검토_결과/tasks.json)
 
 ## 병합 현황과 과제별 대응
 
-기준 이력 `3021a4f`에서 T-DT-01의 Rust 원본 보관 클라이언트(`services/collect`, `c915729`)와 T-DT-02의 PDF 구획·조항 복원기(`services/docproc`, `b0b6942`)는 이미 병합됐다. 상태 원장에는 병합 SHA가 있고 수락 상태·과제 증거 경로는 비어 있다. CRAWL 시리즈는 01·02·04~10의 9건이 병합됐고 03은 PARKED, 11~13은 SKIPPED다. [병합 원장](../blueprint/progress/tasks_state.json) · [Python 도구](../../tools/crawler/) · [CRAWL-09 업로더의 검증 범위](../../tools/crawler/UPLOADER.md)
+기준 이력 `3021a4f`에서 T-DT-01의 Rust 원본 보관 클라이언트(`services/collect`, `c915729`)와 T-DT-02의 PDF 구획·조항 복원기(`services/docproc`, `b0b6942`)는 이미 병합됐다. 상태 원장에는 병합 SHA가 있고 수락 상태·과제 증거 경로는 비어 있다. 운영 계획에서 CRAWL-01·02·04~10의 9건은 MERGED, 03은 PARKED, 11~13은 SKIPPED, 14는 NEW였다. [병합 원장](../blueprint/progress/tasks_state.json) · [Python 도구](../../tools/crawler/) · [CRAWL-09 업로더의 검증 범위](../../tools/crawler/UPLOADER.md)
 
 | 기존 과제 | 정본 과제 | 인수할 요구·산출물 |
 |---|---|---|
@@ -18,8 +18,11 @@
 | CRAWL-11 | T-DT-05 | 제한된 메모리로 한 주기를 실행하고 중단 지점부터 재개하는 수집 실행기 |
 | CRAWL-12 | T-DT-05 | ONJEON box에서 단일 실행, 정지, 하트비트 감시와 재부팅 뒤 복구를 담당하는 시작·정지·watchdog 스크립트 |
 | CRAWL-13 | T-OP-05 | T-DT-05 실행기를 사용하는 수집 운영 절차를 소스 장애 런북에 작성한다. T-OP-07이 리허설에서 사용한다 |
+| CRAWL-14 | T-DT-03, T-DT-04 | 공개 공시의 보조 표 후보 추출(T-DT-03)과 신규 사이트 형식 진단(T-DT-04) |
 
 T-DT-02의 텍스트 PDF 복원과 T-DT-06의 공개 가격 격자·조건별 비교에는 대응하는 독립 CRAWL 과제가 없다. 각각 docproc 수락 기준과 O02 소스별 조건·조회 한도를 따른다.
+
+운영 `program.json`의 `CRAWL-14-deepseek-flash-extractor` 제목·명세에는 **2026-11-05 준태님의 DeepSeek Flash 승인**이 있다. 대상은 공개 보험사 공시였고 별도의 크롤러 월 상한 없이 소유자가 충전하며 호출별 사용량을 기록하는 조건이었다. T-DT-03은 격리된 문서 복원 경계와 AI 게이트웨이 인계를 담당한다. 모의 제공자 시험에서 CRAWL-10 행 검증, 원문 해시·쪽 대조, `needs_review`, 제한된 백오프와 큐 보존, 호출별 계량을 확인한다. T-DT-04는 `format_label`·`confidence`를 진단 후보로 다루고 현재 수집·변경 감지·스풀·업로드 경로가 규칙 기반인지 시험한다. 두 과제의 수락 시험은 픽스처와 모의 제공자를 쓴다. 실제 제공자 경로는 AI 게이트웨이의 실행·비용 정책과 문서별 전송 범위를 적용받는다. [AI 게이트웨이](../../services/ai-gateway/README.md)
 
 ## 스케줄러·실행기와 운영에 남기는 요구
 
@@ -34,12 +37,12 @@ T-DT-02의 텍스트 PDF 복원과 T-DT-06의 공개 가격 격자·조건별 �
 
 ## 감독자 계획 이관
 
-감독자의 정본 선행 경로는 **T-OP-08 → T-OP-07 → T-DT-05 및 T-OP-05**다(화살표는 선행 과제를 가리킨다). 2026-12-01 운영 계획에는 T-OP-08에서 SKIPPED 상태인 CRAWL-13으로 가는 간선도 있었다. 감독자는 최종 과제에서 SKIPPED를 종료 상태로 취급하므로 이 간선으로는 런북 수락을 확인할 수 없다. 같은 날 T-DT-05·T-OP-05·T-OP-07도 선행 차단으로 SKIPPED였다. 각 정본 선행이 충족되면 감독자가 해당 작업을 재개해 실행기·런북·리허설 증거를 받는다.
+감독자의 정본 선행 경로는 **T-OP-08 → T-OP-07 → T-DT-05 및 T-OP-05**다(화살표는 선행 과제를 가리킨다). T-OP-05는 런북이 사용하는 T-DT-05 실행기를 기다린다. 종전 CRAWL-13 간선의 SKIPPED는 감독자에서 최종 과제의 종료 상태로 취급됐으며 런북 수락 근거에는 포함되지 않는다. 2026-12-01 운영 상태에서 T-DT-04는 수정 횟수를 소진해 PARKED였고 T-DT-03·05·06과 T-OP-05·07은 선행 차단으로 SKIPPED였다. 두 상태 모두 감독자 자동 발주를 멈추므로 계획 교체 후 상태 재등록 단계가 필요하다.
 
 기존 계획의 이관 후보는 다음과 같이 구성한다.
 
 - T-DT-03·T-DT-04·T-DT-05·T-OP-05에 정본 입력·수락 조건·시험을 반영한다. T-DT-04는 T-DT-01과 감독자의 기존 선행 작업을 기다린다. 해결된 D-04 간선을 제거하고 O19는 `spec.decision_gates.real_data`에 둔다. T-DT-05의 예약 실수집 관문 O17은 `spec.decision_gates.release`에 둔다.
-- T-OP-08의 `CRAWL-13-runbook` 간선을 제거한다. 미완료 CRAWL-03·11·12·13의 노드 정의 전체를 ID별 `retired_nodes`에 보존한다. 감독자의 `run_round()`가 순회하는 `nodes`에서 빠지므로 상태 파일이 NEW로 바뀌어도 발주할 수 없다. 병합된 9개 노드와 그 참조, 외부 `state/` 이력은 보존한다. 다른 실행 과제에 미이관 선행 간선이 있거나 같은 ID의 보존본이 다르면 도구가 해당 ID를 보고하고 후보 생성을 중단한다.
+- T-OP-08의 `CRAWL-13-runbook` 간선을 제거한다. 미완료 CRAWL-03·11·12·13·14의 노드 정의 전체를 ID별 `retired_nodes`에 보존한다. 감독자의 `run_round()`가 순회하는 `nodes`에서 빠지므로 상태 파일이 NEW여도 발주할 수 없다. 병합된 9개 노드와 그 참조, 외부 `state/` 이력은 보존한다. 다른 실행 과제에 미이관 선행 간선이 있거나 같은 ID의 보존본이 다르면 도구가 해당 ID를 보고하고 후보 생성을 중단한다.
 
 저장소 루트에서 기존 계획의 후보를 생성·검사한다. `--emit` 없이 운영 계획을 직접 검사하면 이관할 ID를 출력하고 1을 반환한다. 후보의 재검사 결과는 0이어야 한다. [감독자 계획 변환 도구](../../tools/project_collection_plan.py)
 
@@ -58,19 +61,31 @@ python3 -I tools/project_collection_plan.py --fresh /workspace/onjeon-run/onjeon
 python3 -I tools/project_collection_plan.py target/fresh-collection-program.json
 ```
 
-외부 `program.json` 설치는 감독자가 맡는다. 기존 계획은 발주와 계획 쓰기를 멈춘 상태에서 최신본으로 후보를 다시 생성·대조해 원자적으로 교체한다. 새 계획은 검증된 새 후보를 먼저 설치한 뒤 기동한다. 두 경로 모두 기존 파일을 읽는 `ensure_program()`으로 이어진다. 독립 CRAWL 시리즈를 주입하던 `add_crawler_nodes.py` 단계는 폐기한다.
+외부 계획·상태 설치는 감독자가 맡는다. 기존 계획의 이관 순서는 다음과 같다.
+
+1. 감독자와 다른 계획 쓰기 작업을 멈춘다. 최신 `program.json`으로 위 후보를 다시 생성·검사한다. 원본을 백업한 다음 같은 파일시스템에서 후보를 `program.json`으로 원자적으로 교체한다.
+2. T-DT-04에 기존 PR이 기록돼 있으면 그 PR·브랜치를 재개할 수 있는지 확인한다(2026-12-01 기록은 PR #144). 그 상태를 포함해 다음 명령을 실행한다. 도구는 감독자의 `state/daemon.lock`을 획득하고 설치된 계획을 다시 검사한 뒤 상태 파일을 건별로 원자적으로 교체한다.
+
+   ```sh
+   python3 -I tools/project_collection_plan.py --resume /workspace/onjeon-run
+   ```
+
+3. `requeued as`로 보고된 과제를 감독자의 정상 발주로 재개한다. T-DT-04의 PARKED와 해당 과제들의 선행 차단 SKIPPED를 대상으로 하며 직접 선행이 모두 MERGED일 때만 재등록한다. 기존 PR이 있으면 `REVIEW`와 `force_fix`로 이관 계약을 적용하고 기존 이슈·PR·head·base를 사용한다. PR이 없는 과제는 `NEW`로 복귀한다. 소진 횟수·리스·재시도·캐시를 초기화하고 원래 상태 전체를 `pre_collection_handoff`에 보존하며 `hist` 끝에 재등록을 기록한다. 재실행은 이미 이관한 상태와 MERGED·결정 대기·타 과제 기록을 그대로 둔다.
+4. `waiting for`로 보고된 선행 과제를 기존 감독자 절차로 해결한다. 선행이 병합되는 차례마다 감독자를 멈추고 같은 명령을 다시 실행한다. 이관 시점에는 T-DT-04부터 재개할 수 있으며 T-DT-05·T-OP-05·T-OP-07은 각 선행이 충족될 때 순서대로 재등록한다.
+
+새 상태 디렉터리에서 시작할 때는 검증된 새 후보를 설치한 뒤 기동한다. 새 상태의 정본 과제는 처음부터 NEW이며 동일한 CRAWL-14 수락 조건을 갖는다. 두 경로 모두 설치된 파일을 읽는 `ensure_program()`으로 이어진다. 독립 CRAWL 시리즈를 주입하던 `add_crawler_nodes.py` 단계는 폐기한다.
 
 ## 이관 검증
 
-2026-12-01 운영 계획 사본 1,644개에서 후보를 만들었다. 실행 목록 1,640개와 보존 목록 4개를 합치면 원래 ID가 모두 남고, 보존된 네 정의는 원본과 일치했다. 실행 목록에서 바뀐 정의는 네 정본 소유 과제와 T-OP-08이었다. 감독자 소스(SHA-256 `faa67cf853a375b091ed4471363dcd8fbc653269e73a1815ef170c870ac4a3e1`)로 생성한 새 후보는 91개(빌드 68·결정 23)였고, 두 후보 모두 재검사에서 0을 반환했다.
+2026-12-01 운영 계획 사본 1,644개에서 실행 목록 1,639개와 보존 목록 5개를 생성했다. 모든 원본 ID가 남았고 보존된 다섯 정의는 원본과 일치했다. 실행 목록에서 바뀐 정의는 네 정본 소유 과제와 T-OP-08이었다. 감독자 소스(SHA-256 `faa67cf853a375b091ed4471363dcd8fbc653269e73a1815ef170c870ac4a3e1`)로 생성한 새 후보는 91개(빌드 68·결정 23)였고, 두 후보 모두 재검사에서 0을 반환했다.
 
-아래 회귀 시험은 설치된 감독자 소스의 사본과 임시 설정·상태를 사용한다. CRAWL-02가 MERGED일 때 NEW로 되돌린 CRAWL-03이 기존 그래프에서는 실행 가능하고 이관 후에는 네 과제 모두 발주 목록에서 빠지는지 확인한다. 새 계획에서는 O19가 NEW여도 T-DT-01·T-OP-09가 MERGED이면 T-DT-04를 실행할 수 있는지 확인한다. [이관 회귀 시험](../../tools/tests/test_collection_plan_handoff.py)
+아래 회귀 시험은 설치된 감독자 소스의 사본과 임시 설정·상태를 사용한다. CRAWL-03과 CRAWL-14는 직접 선행이 MERGED인 기존 그래프에서 실행 가능했다. 이관 후 미완료 다섯 과제 모두 발주 목록에서 빠졌으며 두 계획의 T-DT-03·04에는 CRAWL-14 수락 조건이 들어갔다. 새 계획의 T-DT-04는 O19가 NEW여도 T-DT-01·T-OP-09가 MERGED이면 발주할 수 있었다. 운영 상태 사본에서 T-DT-04의 기존 PR을 REVIEW로 되돌렸고 T-DT-03·05·06과 T-OP-05·07은 각 선행을 합성으로 MERGED 처리한 뒤 NEW에서 발주 가능한 상태가 됐다. 회귀 시험은 재등록 전 발주 불가, 재등록 후 `runnable()` 통과, 기존 PR의 `force_fix` 진입, 원본 이력 보존, 재실행 시 변경 0건, 감독자 잠금 중 변경 0건을 확인한다. [이관 회귀 시험](../../tools/tests/test_collection_plan_handoff.py)
 
 ```sh
 ONJEON_SUPERVISOR=/workspace/onjeon-run/onjeonloop.py python3 -I -m unittest discover -s tools/tests -p test_collection_plan_handoff.py -v
 ```
 
-설치된 감독자를 포함한 인계 회귀 12건이 통과했다. 전체 Python 도구 시험은 표준 임시 디렉터리에서 1,866건 중 생략 6건·실패 0건이었고, 실행기 검증 84건과 Rust 작업 공간·순서·시나리오 API·온톨로지 시험도 통과했다. 설계 명세 검사는 기계 검사 47/47·존재 검사 72/72였다.
+설치된 감독자를 포함한 인계 회귀 14건이 통과했다. 전체 Python 도구 시험은 1,868건 중 생략 6건·실패 0건이었고, 실행기 검증 84건과 Rust 작업 공간·순서·시나리오 API·온톨로지 시험도 통과했다. 설계 명세 검사는 기계 검사 47/47·존재 검사 72/72였다. Compose·docproc의 로컬 시험은 통과했고 두 실기동 시험은 Docker Compose 부재로 실행할 수 없었다. CRAWL-14의 작업별 수락 시험은 해당 과제의 후속 산출물이다.
 
 T-DT-03의 CRAWL-10 인계 시험은 합성 원문에서 버전 CSV를 생성하고 다시 읽는다. 담보별 원문 SHA-256, 쪽 3·4·5, 금액, 검토 상태와 추출기 버전·파일 해시를 대조했다. 잘못된 원문 해시·쪽·추출기 버전을 각각 주입하면 같은 시험이 실패했다. 후속 `services/docproc/tests/test_table_restoration.py`는 T-DT-03 구현 시 제출할 수락 시험이다. 이 행을 입력으로 셀 좌표와 불확실성 보류를 검증해야 한다. [합성 원문](../../tools/tests/fixtures/crawler/sample_table.txt) · [버전 CSV 시험](../../tools/tests/test_crawler_tables.py) · [T-DT-03 작업 계약](../blueprint/proposals/설계검토_결과/tasks.json)
 

@@ -1,5 +1,6 @@
 """Regression coverage for the CRAWL handoff to the canonical task and runner plans."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,9 @@ TASKS = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 DECISION = ROOT / "docs/decisions/audit9-collection-plan-fork.md"
 PROJECT = ROOT / "tools/project_collection_plan.py"
 UNFINISHED = ("CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
-              "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook")
+              "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor")
+REQUEUE_TASKS = ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05", "T-DT-06", "T-OP-07")
+RUNBOOK_DEPS = ["T-WB-02", "T-KN-07", "T-AP-06", "T-OP-03"]
 
 
 def imported_node(task_id):
@@ -27,10 +30,14 @@ def imported_node(task_id):
 
 
 def supervisor_plan():
+    restoration = {**imported_node("T-DT-03"), "deps": ["T-DT-02", "T-OP-02"]}
     adapter = imported_node("T-DT-04")
     adapter["deps"] = ["DEC-D-04", "T-DT-01", "existing-prerequisite"]
+    runner = {**imported_node("T-DT-05"), "deps": ["T-DT-04", "T-KN-07"]}
+    runbook = {**imported_node("T-OP-05"), "deps": RUNBOOK_DEPS}
     return {"nodes": [
-        imported_node("T-DT-03"), adapter, imported_node("T-DT-05"), imported_node("T-OP-05"),
+        restoration, adapter, runner, runbook,
+        {"id": "T-DT-06", "deps": ["T-DT-04", "DEC-O02"]},
         {"id": "T-OP-07", "deps": ["T-OP-05", "T-DT-05"]},
         {"id": "T-OP-08", "deps": ["T-OP-07", "CRAWL-13-runbook", "later-audit"], "final": True},
         {"id": "CRAWL-02-polite-fetch", "deps": []},
@@ -38,10 +45,18 @@ def supervisor_plan():
         {"id": UNFINISHED[1], "deps": [UNFINISHED[0]]},
         {"id": UNFINISHED[2], "deps": [UNFINISHED[1]]},
         {"id": UNFINISHED[3], "deps": [UNFINISHED[2]]},
+        {"id": "CRAWL-04-adapter-interface", "deps": []},
+        {"id": "CRAWL-10-table-extractor-skeleton", "deps": []},
+        {"id": UNFINISHED[4], "deps": ["CRAWL-04-adapter-interface", "CRAWL-10-table-extractor-skeleton"],
+         "spec": "DeepSeek Flash table extraction and format classification, owner-approved 2026-11-05"},
         {"id": "DEC-D-04", "deps": []},
+        {"id": "DEC-O02", "deps": []},
         {"id": "T-DT-01", "deps": ["DEC-D-04"]},
+        {"id": "T-DT-02", "deps": ["T-DT-01"]},
+        {"id": "T-OP-02", "deps": []},
         {"id": "existing-prerequisite", "deps": []},
-        {"id": "later-audit", "deps": []}
+        {"id": "later-audit", "deps": []},
+        *({"id": task_id, "deps": []} for task_id in RUNBOOK_DEPS),
     ]}
 
 
@@ -50,23 +65,32 @@ def run_projection(path, *flags):
                           capture_output=True, text=True, check=False)
 
 
+def write_state(directory, task_id, phase, **fields):
+    (directory / f"{task_id}.json").write_text(json.dumps({"phase": phase, **fields}))
+
+
+def snapshot(directory):
+    return {path.name: path.read_bytes() for path in directory.glob("*.json")}
+
+
 class CollectionPlanHandoff(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tasks = {t["id"]: t for t in json.loads(TASKS.read_text())["tasks"]}
 
-    def test_all_thirteen_nodes_have_canonical_owners(self):
+    def test_all_fourteen_nodes_have_canonical_owners(self):
         decision = DECISION.read_text()
         mapping = {}
         for row in decision.splitlines():
             if row.startswith("| CRAWL-"):
                 _, old, owner, *_ = row.split("|")
-                self.assertIn(owner.strip(), self.tasks)
+                self.assertTrue(set(owner.strip().split(", ")) <= self.tasks.keys())
                 for task_id in old.strip().split(", "):
                     self.assertNotIn(task_id, mapping)
                     mapping[task_id] = owner.strip()
         owners = ["T-DT-04", "T-DT-04", "T-DT-05", "T-DT-04", "T-DT-04", "T-DT-05",
-                  "T-DT-01", "T-DT-04", "T-DT-01", "T-DT-03", "T-DT-05", "T-DT-05", "T-OP-05"]
+                  "T-DT-01", "T-DT-04", "T-DT-01", "T-DT-03", "T-DT-05", "T-DT-05", "T-OP-05",
+                  "T-DT-03, T-DT-04"]
         self.assertEqual({f"CRAWL-{i:02}": owner for i, owner in enumerate(owners, 1)}, mapping)
         self.assertNotIn("unstarted", decision.splitlines()[0].lower())
 
@@ -110,6 +134,27 @@ class CollectionPlanHandoff(unittest.TestCase):
         self.assertIn("python3 -I infra/observability/tests/test_crawler_runbook.py",
                       self.tasks["T-OP-05"]["tests"])
         self.assertIn("O17", self.tasks["T-DT-05"]["decision_gates"]["release"])
+        self.assertIn("T-DT-05", self.tasks["T-OP-05"]["prereq_tasks"])
+
+    def test_deepseek_approval_and_acceptance_follow_both_canonical_owners(self):
+        decision = DECISION.read_text()
+        for term in ("2026-11-05", "DeepSeek Flash", "월 상한", "호출별 사용량"):
+            self.assertIn(term, decision)
+        for task_id, command, terms in (
+            ("T-DT-03", "python3 -m pytest -q services/docproc/tests/test_table_candidate_extraction.py",
+             ("AI 게이트웨이", "공개 보험사 공시", "source_raw_sha256", "source_page", "needs_review",
+              "깨진 JSON", "잔액 부족", "큐 보존", "비밀값", "호출별 사용량", "모의 제공자")),
+            ("T-DT-04", "cargo test -p onjeon-collect adapters",
+             ("format_label", "confidence", "gap", "모델 호출 0건", "확보 판정")),
+        ):
+            with self.subTest(task_id=task_id):
+                task = self.tasks[task_id]
+                self.assertIn("CRAWL-14", "\n".join(task["inputs"]))
+                self.assertIn(command, task["tests"])
+                acceptance = "\n".join(criterion for criterion in task["done_criteria"]
+                                       if criterion.startswith("CRAWL-14"))
+                for term in terms:
+                    self.assertIn(term, acceptance)
 
     def test_scheduler_acceptance_keeps_cadences_caps_and_terms(self):
         task = self.tasks["T-DT-05"]
@@ -180,6 +225,8 @@ class CollectionPlanHandoff(unittest.TestCase):
                         self.assertEqual(["T-DT-01", "existing-prerequisite"], node["deps"])
                         self.assertEqual(["O19"], spec["decision_gates"]["real_data"])
                         self.assertEqual([], spec["decision_gates"]["start"])
+                    elif task_id == "T-OP-05":
+                        self.assertEqual([*RUNBOOK_DEPS, "T-DT-05"], node["deps"])
                     else:
                         self.assertEqual(original_node["deps"], node["deps"])
                 else:
@@ -267,6 +314,11 @@ def import_tasks():
             adapter = next(n for n in program["nodes"] if n["id"] == "T-DT-04")
             self.assertEqual(["T-DT-01"], adapter["deps"])
             self.assertEqual(self.tasks["T-DT-04"]["decision_gates"], json.loads(adapter["spec"])["decision_gates"])
+            self.assertFalse(any(n["id"].startswith("CRAWL-") for n in program["nodes"]))
+            for task_id in ("T-DT-03", "T-DT-04"):
+                node = next(n for n in program["nodes"] if n["id"] == task_id)
+                self.assertIn("CRAWL-14", "\n".join(json.loads(node["spec"])["inputs"]))
+                self.assertIn("CRAWL-14", "\n".join(node["acceptance"]))
             candidate = path / "candidate.json"
             candidate.write_text(result.stdout)
             self.assertEqual(0, run_projection(candidate).returncode)
@@ -290,28 +342,140 @@ def import_tasks():
             self.assertTrue(self.tasks.keys() <= nodes.keys())
             state = root / "state"
             state.mkdir()
-            for task_id in ("T-DT-01", "T-OP-09", "CRAWL-02-polite-fetch"):
-                (state / f"{task_id}.json").write_text(json.dumps({"phase": "MERGED"}))
+            for task_id in ("T-DT-01", "T-OP-09", "CRAWL-02-polite-fetch",
+                            "CRAWL-04-adapter-interface", "CRAWL-10-table-extractor-skeleton"):
+                write_state(state, task_id, "MERGED")
             self.assertIn("DEC-O19", nodes)
             self.assertEqual("NEW", supervisor["sload"]("DEC-O19")["phase"])
             self.assertEqual({"T-DT-01", "T-OP-09"}, set(nodes["T-DT-04"]["deps"]))
             self.assertTrue(supervisor["runnable"]("T-DT-04", nodes["T-DT-04"]))
             for owner in ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05"):
                 self.assertEqual(self.tasks[owner]["decision_gates"], json.loads(nodes[owner]["spec"])["decision_gates"])
+            self.assertIn("T-DT-05", nodes["T-OP-05"]["deps"])
+            for owner in ("T-DT-03", "T-DT-04"):
+                self.assertIn("CRAWL-14", "\n".join(nodes[owner]["acceptance"]))
+            before = snapshot(state)
+            fresh_resume = run_projection(root, "--resume")
+            self.assertEqual(0, fresh_resume.returncode, fresh_resume.stderr)
+            self.assertEqual(before, snapshot(state))
 
-            # Reproduce requeuing the parked scheduler with its prerequisite merged.
+            # Both the parked scheduler and the new extractor can dispatch in the old plan.
             path.write_text(json.dumps(supervisor_plan()))
             for retired in UNFINISHED:
-                (state / f"{retired}.json").write_text(json.dumps({"phase": "NEW", "hist": ["requeued"]}))
-            self.assertTrue(supervisor["runnable"](UNFINISHED[0], supervisor["nodes"]()[UNFINISHED[0]]))
-            before = {p: p.read_bytes() for p in state.iterdir()}
+                write_state(state, retired, "NEW", hist=["requeued"])
+            for task_id in (UNFINISHED[0], UNFINISHED[4]):
+                self.assertTrue(supervisor["runnable"](task_id, supervisor["nodes"]()[task_id]))
+            before = snapshot(state)
             result = run_projection(path, "--emit")
             self.assertEqual(0, result.returncode, result.stderr)
             path.write_text(result.stdout)
             runnable = {tid for tid, n in supervisor["nodes"]().items() if supervisor["runnable"](tid, n)}
             self.assertTrue(runnable.isdisjoint(UNFINISHED))
             self.assertTrue(supervisor["nodes"]().keys().isdisjoint(UNFINISHED))
-            self.assertEqual(before, {p: p.read_bytes() for p in state.iterdir()})
+            self.assertEqual(before, snapshot(state))
+
+            nodes = supervisor["nodes"]()
+            for task_id in REQUEUE_TASKS:
+                write_state(state, task_id, "SKIPPED", hist=[], fix=0, note="dependency parked/blocked")
+            write_state(state, "T-DT-04", "PARKED", hist=[], fix=6, fable_fix=2,
+                        pr=144, head="a" * 40, issue=143, retry_after=9999999999)
+
+            # The REVIEW entry point can run without worktree or remote operations.
+            step = supervisor["_node_step0"]
+            stubs = step.__globals__
+            stubs["ensure_wt"] = lambda task_id, saved: ("existing-worktree", "existing-branch")
+            stubs["ensure_issue"] = lambda task_id, node, saved: None
+            fixes = []
+            stubs["redo"] = lambda *args: fixes.append(args)
+            for task_id in REQUEUE_TASKS:
+                with self.subTest(task_id=task_id):
+                    node = nodes[task_id]
+                    for dep in node["deps"]:
+                        write_state(state, dep, "MERGED")
+                    self.assertFalse(supervisor["runnable"](task_id, node))
+                    resumed = run_projection(root, "--resume")
+                    self.assertEqual(0, resumed.returncode, resumed.stderr)
+                    self.assertTrue(supervisor["runnable"](task_id, node))
+                    if task_id == "T-DT-04":
+                        step(task_id, node)
+
+            self.assertEqual(1, len(fixes))
+            task_id, node, saved, worktree, reason = fixes[0]
+            self.assertEqual(("T-DT-04", "existing-worktree", 144, 0),
+                             (task_id, worktree, saved["pr"], saved["fix"]))
+            self.assertIn("current Audit 9 collection task contract", reason)
+            self.assertIn("CRAWL-14", "\n".join(node["acceptance"]))
+
+    def test_resume_waits_for_dependencies_and_keeps_previous_states(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            state = root / "state"
+            state.mkdir()
+            path.write_text(json.dumps(supervisor_plan()))
+            for task_id in REQUEUE_TASKS:
+                write_state(state, task_id, "SKIPPED", note="dependency parked/blocked",
+                            fix=0, hist=[f"original {task_id}"])
+            write_state(state, "T-DT-04", "PARKED", fix=6, fable_fix=2, infra_fail=5, err=3,
+                        hist=["previous review", "parked"], lease={"expires": 9999999999},
+                        retry_after=9999999999, issue=143, pr=144, head="a" * 40, base="b" * 40,
+                        rev_cache={"head": "a" * 40, "v": {"glm": "pass"}}, note="fix rounds exhausted")
+            write_state(state, UNFINISHED[4], "NEW", hist=["owner approval"])
+            write_state(state, "unrelated", "PARKED", hist=["outside the handoff"])
+            original = snapshot(state)
+            stale = run_projection(root, "--resume")
+            self.assertEqual(2, stale.returncode)
+            self.assertIn("install the projected plan", stale.stderr)
+            self.assertEqual(original, snapshot(state))
+
+            result = run_projection(path, "--emit")
+            self.assertEqual(0, result.returncode, result.stderr)
+            path.write_text(result.stdout)
+            with (state / "daemon.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                locked = run_projection(root, "--resume")
+                self.assertEqual(2, locked.returncode)
+                self.assertIn("stop the supervisor", locked.stderr)
+                self.assertEqual(original, snapshot(state))
+
+            nodes = {n["id"]: n for n in json.loads(result.stdout)["nodes"]}
+            for task_id in REQUEUE_TASKS:
+                with self.subTest(task_id=task_id):
+                    for dep in nodes[task_id]["deps"]:
+                        write_state(state, dep, "MERGED", hist=[f"merged {dep}"])
+                    resumed = run_projection(root, "--resume")
+                    self.assertEqual(0, resumed.returncode, resumed.stderr)
+                    saved = json.loads((state / f"{task_id}.json").read_text())
+                    old = json.loads(original[f"{task_id}.json"])
+                    phase = "REVIEW" if task_id == "T-DT-04" else "NEW"
+                    self.assertEqual(phase, saved["phase"])
+                    self.assertEqual(old, saved["pre_collection_handoff"])
+                    self.assertEqual(old["hist"], saved["hist"][:-1])
+                    self.assertIn(f"{phase} Audit 9 collection handoff requeued from {old['phase']}",
+                                  saved["hist"][-1])
+                    self.assertEqual(0, saved["fix"])
+                    if phase == "REVIEW":
+                        self.assertIn("current Audit 9 collection task contract", saved["force_fix"])
+                        for field in ("pr", "issue", "head", "base"):
+                            self.assertEqual(old[field], saved[field])
+                        for field in ("fable_fix", "infra_fail", "retry_after", "lease", "err", "rev_cache"):
+                            self.assertNotIn(field, saved)
+                    for later in REQUEUE_TASKS[REQUEUE_TASKS.index(task_id) + 1:]:
+                        self.assertEqual(original[f"{later}.json"], snapshot(state)[f"{later}.json"])
+                    before = snapshot(state)
+                    retry = run_projection(root, "--resume")
+                    self.assertEqual(0, retry.returncode, retry.stderr)
+                    self.assertEqual(before, snapshot(state))
+            self.assertEqual(original[f"{UNFINISHED[4]}.json"], snapshot(state)[f"{UNFINISHED[4]}.json"])
+            self.assertEqual(original["unrelated.json"], snapshot(state)["unrelated.json"])
+            self.assertEqual(result.stdout, path.read_text())
+
+            write_state(state, "T-DT-04", "DECISION_REQUIRED", hist=["operator decision"])
+            write_state(state, "T-DT-06", "SKIPPED", hist=["manual skip"], note="operator skip")
+            before = snapshot(state)
+            retry = run_projection(root, "--resume")
+            self.assertEqual(0, retry.returncode, retry.stderr)
+            self.assertEqual(before, snapshot(state))
 
     def test_missing_canonical_dependency_refuses_to_emit(self):
         with TemporaryDirectory() as tmp:

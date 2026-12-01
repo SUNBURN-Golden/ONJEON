@@ -5781,7 +5781,8 @@
         "tools/verify_sources.py detect",
         "tools/html_content_hash.py",
         "DATA_PIPELINE_CONTRACT §7",
-        "D15 분리 조건"
+        "D15 분리 조건",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-03·06·11·12, ONJEON box 실행 계약)"
       ],
       "prereq_tasks": [
         "T-DT-04",
@@ -5826,6 +5827,8 @@
       ],
       "produces": [
         "path:services/collect/src/schedule/**",
+        "path:services/collect/ops/**",
+        "path:services/collect/tests/box_runner.rs",
         "path:docs/release-readiness/evidence/T-DT-05/**"
       ],
       "consumes": [
@@ -5836,16 +5839,22 @@
       "test_outputs_within_allowed": true,
       "outputs": [
         "스케줄러(수동 트리거 모드 기본), 변경 감지, 영향 집합 계산 호출",
-        "data 구역 단독 빌드 스크립트"
+        "data 구역 단독 빌드 스크립트",
+        "수집·상태 조회·별도 업로드가 가능한 메모리 제한 실행기와 services/collect/ops/의 ONJEON box 시작·정지·watchdog 스크립트"
       ],
       "tests": [
         "cargo test -p onjeon-collect schedule",
-        "bash services/collect/build_standalone.sh"
+        "bash services/collect/build_standalone.sh",
+        "cargo test -p onjeon-collect --test box_runner",
+        "bash services/collect/ops/test_box_launcher.sh"
       ],
       "done_criteria": [
         "장애 주입 시 최신성 경고와 마지막 검증 데이터가 유지된다",
         "본문 해시 일치는 bytes_changed_content_same",
-        "예약 실행은 O17 통과 전 기본 off"
+        "예약 실행은 O17 통과 전 기본 off",
+        "CRAWL-11: 기본 dry-run. 실제 요청은 실행 플래그·네트워크 설정·환경 허용을 모두 확인한다. 오프라인 전 경로 시험에서 허용 소스만 조회하고 약관 미확인 소스는 보류한다. 403은 재시도 없이 gap, 같은 내용 재실행은 스풀 추가 0건이며 상태 JSON을 남긴다.",
+        "호스트별 동시 1개와 전체 작업자 상한, 64 KiB 스트리밍·객체당 64 MiB·목록 쪽 상한, 스풀 1.5 GB를 지킨다. 48 MiB 합성 본문과 여러 목록 쪽을 스트리밍할 때 할당기가 측정한 최대 동시 힙 사용량은 32 MiB 미만, 전체 실행기의 최대 상주 메모리(RSS)는 300 MB 이하여야 통과한다. 스풀은 업로드 검증 뒤에만 정리한다.",
+        "CRAWL-12: ONJEON box(tini)의 단일 인스턴스를 flock으로 잠근다. 임시 base-dir과 모의 프로세스로 중복 시작, STOP 후 종료·재시작 억제, 주기별 heartbeat, 강제 종료·재부팅 뒤 저널 복구(중복 0건), heartbeat가 3주기 넘게 늦을 때 watchdog 재시작을 시험한다. nice 15·idle I/O, cgroup 또는 ulimit 메모리 제한과 로그 회전을 확인한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -5857,6 +5866,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/schedule/**",
+        "services/collect/ops/**",
+        "services/collect/tests/box_runner.rs",
         "docs/release-readiness/evidence/T-DT-05/**"
       ],
       "immediate_audit": false,
@@ -7845,7 +7856,8 @@
       "inputs": [
         "제3부 §52·§53.3·§57.5",
         "SYSTEM_CONTRACT §12",
-        "T-OP-03 실측"
+        "T-OP-03 실측",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-13), T-DT-05의 ONJEON box 실행기와 운영 스크립트"
       ],
       "prereq_tasks": [
         "T-WB-02",
@@ -7897,19 +7909,24 @@
       "consumes": [
         "path:apps/web/app/console/**",
         "path:services/api/src/public/error_reports/**",
-        "path:docs/measurements/ai-review/**"
+        "path:docs/measurements/ai-review/**",
+        "path:services/collect/ops/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록"
+        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록",
+        "소스 장애 런북에 수집 운영 절차를 포함한다(docs/runbooks/crawler.md, T-OP-07 리허설 입력)."
       ],
       "tests": [
         "bash tools/drills/circuit_breaker.sh",
-        "bash tools/drills/rollback.sh"
+        "bash tools/drills/rollback.sh",
+        "python3 -I infra/observability/tests/test_crawler_runbook.py"
       ],
       "done_criteria": [
         "연습마다 실행 기록이 있다",
-        "롤백이 문제 있는 결과를 다시 유효하게 만들지 않는다"
+        "롤백이 문제 있는 결과를 다시 유효하게 만들지 않는다",
+        "CRAWL-13: 런북은 수집→스풀→보관 흐름, dry-run·픽스처·status·upload dry-run·중지·재개, gap·예산 80%·업로드 실패·heartbeat 36시간 알림별 대응, ONJEON box 제한과 단계별 확대·종료 기준을 담는다. 픽스처로 절차를 대조하고 추정·실측·실제 가동 상태를 구분한다.",
+        "런북 시험은 O02 소스별 조건·한도, O19 국내 IP, O14 보호, O17 개정 후 소유자 한도 승인·ADR-0017 예산 정책 및 작업 파일 검토, UA 연락처와 D-04 자격 처리 범위를 확인한다. 비밀값과 제한 우회 지침이 있으면 실패한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -7920,6 +7937,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "docs/runbooks/**",
+        "infra/observability/tests/test_crawler_runbook.py",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,

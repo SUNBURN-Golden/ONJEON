@@ -14,6 +14,13 @@ PASS  03 stores a partial observation with open condition dimensions
 PASS  03 rejects the all-gap raw observation
 PASS  04 preserves the entire historical observation
 PASS  04 stores the same all-gap raw observation
+== 공개 DB 04 → 05 업그레이드 ==
+PASS  04 stores a reviewed bundle with unknown riders
+PASS  05 holds the historical bundle with its composition gap
+PASS  05 preserves the full 04 observation and prior qualification
+PASS  05 preserves all 04 fields of raw observations with a declared package gap
+PASS  05 rejects a new eligible row sent by the 04 bundle writer
+PASS  05 keeps upgraded prices immutable
 == 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 ==
 PASS  chk_no_private_ids on every public/criteria table (19)
 PASS  all 15 public + 3 criteria + 9 personal tables exist
@@ -58,6 +65,33 @@ PASS  I7 raw row rejects empty evidence
 PASS  accepted price row without review_decision is rejected
 PASS  price row with conditions but blank package/as-of is preserved with honest missing_dimensions, not eligible
 PASS  complete accepted price row is eligible
+PASS  I7 reviewed bundle persists both coverage references and insured amounts
+PASS  I7 eligible bundle composition round-trips
+PASS  I7 rejects eligible bundle with incomplete components (NULL)
+PASS  I7 rejects eligible bundle with incomplete components ('null')
+PASS  I7 rejects eligible bundle with incomplete components ('{}')
+PASS  I7 rejects eligible bundle with incomplete components ('[]')
+PASS  I7 rejects eligible bundle with incomplete components ('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000}]'::jsonb)
+PASS  I7 rejects eligible bundle with incomplete components ('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000}]')
+PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb,'{1,cov_ref}','"rider label"'))
+PASS  I7 rejects eligible bundle with incomplete components (('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb #- '{1,insured_amount_krw}'))
+PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb,'{1,insured_amount_krw}','null'))
+PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb,'{1,insured_amount_krw}','"1000"'))
+PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb,'{1,insured_amount_krw}','-1'))
+PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_ref":"cov:ted:00000000000000000000000001/main","insured_amount_krw":50000000},{"cov_ref":"cov:ted:00000000000000000000000001/rider","insured_amount_krw":10000000}]'::jsonb,'{1,insured_amount_krw}','1.5'))
+PASS  I7 declaring a component gap cannot grant comparison eligibility
+PASS  I7 retains the known part of an incomplete source bundle
+PASS  I7 partial composition and its gap round-trip
+PASS  I7 comparison requires comparison_basis_id
+PASS  I7 comparison requires payment_cycle
+PASS  I7 comparison requires known condition values ({"age":null})
+PASS  I7 comparison requires known condition values ({"age":" "})
+PASS  I7 comparison requires known condition values ({"":"40"})
+PASS  I7 comparison requires known condition values ({"age":40})
+PASS  I7 comparison requires an observed or derived amount
+PASS  I7 comparison requires a public price basis
+PASS  I7 comparison requires a known package binding
+PASS  new observations cannot claim historical qualification
 == K8: 공개 스키마에 개인 식별자 접두어 ==
 PASS  K8 node.label with 'contract:' is rejected
 PASS  K8 node.label with 'person:' is rejected
@@ -205,5 +239,5 @@ PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=185 failed=0
+RESULT: passed=218 failed=0
 DB CONSTRAINTS: PASSED

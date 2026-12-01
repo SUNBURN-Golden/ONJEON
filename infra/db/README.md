@@ -4,7 +4,7 @@
 
 | 디렉터리 | 대상 DB | 내용 |
 |---|---|---|
-| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), 원시 가격 보존(`04_premium_raw_conditions.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
+| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), 원시 가격 보존(`04_premium_raw_conditions.sql`), 담보 구성에 따른 비교 자격(`05_premium_components.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
 | `criteria/` | 공개 영역 DB의 `criteria` 스키마 | `criterion`·`criterion_version`·`criterion_source`(`01_criteria.sql`), 권한(`02_grants.sql`). `public/apply.sh`가 함께 적용한다 |
 | `personal/` | 개인 영역 DB (다른 서버) | `personal` 스키마 9개 테이블(`01_schema.sql`), 권한, `apply.sh` |
 
@@ -18,17 +18,18 @@ bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<d
 
 마이그레이션은 한 번 적용하는 판이다(단일 트랜잭션, 다시 적용하면 거부된다). 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
-새 공개 DB에는 `public/apply.sh`가 04까지 적용한다. 기존 DB는 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정한 뒤 미적용 파일부터 번호 순서로 실행한다. 02까지 적용한 DB에는 두 명령을, 03까지 적용한 DB에는 두 번째 명령만 실행한다.
+새 공개 DB에는 `public/apply.sh`가 05까지 적용한다. 기존 DB는 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정한 뒤 미적용 파일부터 번호 순서로 실행한다.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/03_engine_version.sql
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/04_premium_raw_conditions.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/05_premium_components.sql
 ```
 
 ## 시험
 
 ```sh
-bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 → 04 업그레이드, 스키마 제약을 검증한다
+bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 → 04 → 05 업그레이드, 스키마 제약을 검증한다
 
 # compose 스택(bash infra/compose/up.sh)의 공개 DB에서 돌릴 때. 관리 역할 이름은 .env의 PUBLIC_DB_ADMIN_USER,
 # 비밀번호는 .env의 PUBLIC_DB_ADMIN_PASSWORD 값을 PGPASSWORD 환경 변수로만 넘긴다(명령줄·URL·파일에 쓰지 않는다).
@@ -40,7 +41,7 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 - 서버: `ONJEON_DB_ADMIN_URL=postgresql://<슈퍼유저>@host:port/postgres`(예: compose의 공개 DB, 비밀번호는 `PGPASSWORD`)로 기존 서버를 쓰거나, `initdb`·`pg_ctl`·`psql`이 PATH(또는 `ONJEON_PG_BIN`)에 있으면 임시 클러스터를 띄운다. Debian/Ubuntu처럼 `initdb`·`pg_ctl`이 PATH에 없고 `/usr/lib/postgresql/<판>/bin`에만 있으면 그중 가장 높은 판을 스스로 찾아 쓴다(첫 줄 `server:`에 어느 바이너리를 썼는지 적는다). `ONJEON_PG_BIN`을 주면 그것이 우선이고, 거기에 바이너리가 없으면 찾지 않고 실패한다. 둘 다 없으면 **통과가 아니라 실패**(`NOT RUN`)로 끝난다. 기존 서버를 쓸 때도 임시 DB 셋만 만들었다 지우며, 클러스터 전역 역할 네 개(NOLOGIN)가 남는다.
 - 거부 시험은 "실패했다"만 보지 않고 제약 이름 등 **이유 문구**를 확인한다. 마지막 변이 시험은 제약 하나를 풀고 같은 입력이 통과함을 보인다.
 - `tests/test_vocab_sync.py`: SQL의 `vocab_*` 도메인이 `packages/schemas/vocabulary.json`과 값까지 같은지, `node.kind`가 온톨로지 tbox 클래스의 부분집합인지 대조한다. 어휘가 바뀌면 이 시험이 실패한다(정본은 여기서 고치지 않는다).
-- `evidence/test.log`는 PostgreSQL 17.12 임시 클러스터에 04까지 적용한 실행 기록이다(`ONJEON_PG_BIN`으로 로컬 바이너리 선택). `evidence/test_compose_pg16.log`는 `infra/compose` 스택(`postgres:16.15-alpine`, 작업 VM에 임시로 올린 Docker 데몬)의 공개 DB 서버와 개인 DB 서버 각각에서 위 URL 경로로 돌린 기록(둘 다 149/0)이고, 이어서 compose가 만든 실제 두 DB에 `apply.sh`를 적용한 결과와 `down.sh --purge` 뒤 남은 것이 없음을 담았다.
+- `evidence/test.log`는 PostgreSQL 17.12 임시 클러스터에 05까지 적용한 실행 기록이다(`ONJEON_PG_BIN`으로 로컬 바이너리 선택). `evidence/test_compose_pg16.log`는 `infra/compose` 스택(`postgres:16.15-alpine`, 작업 VM에 임시로 올린 Docker 데몬)의 공개 DB 서버와 개인 DB 서버 각각에서 위 URL 경로로 돌린 기록(둘 다 149/0)이고, 이어서 compose가 만든 실제 두 DB에 `apply.sh`를 적용한 결과와 `down.sh --purge` 뒤 남은 것이 없음을 담았다.
 
 ## 역할 (I12)
 
@@ -74,7 +75,8 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 
 ## 해석과 한계 (정직한 기록)
 
-- **I7 원시 가격 보존.** 근거 배열·금액·관측 시각은 필수다. 공유 계약처럼 원문에서 확인한 0원은 `observed`·`derived`에서 보존한다. 조건 객체가 NULL 또는 비었으면 `missing_dimensions`에 `conditions`가 필요하다. 특약 구성과 기준일 공백은 각각 `package_binding`과 `as_of`로 기록한다. 일부 조건만 확인한 경우 열린 차원 목록에 미확인 항목을 남길 수 있다. 공백이 하나라도 있으면 비교 자격 부여가 거부된다. DB에서 자격을 부여하려면 조건·구성·기준일이 있고 검수 결정이 accepted여야 한다. 서비스는 공유 계약으로 담보별 가입금액·원문 판·기준일을 덮는 기간을 추가 검증한다. [ADR-0023](../../docs/decisions/ADR-0023-원시-가격-보존과-비교-자격.md).
+- **I7 원시 가격 보존.** 근거 배열·금액·관측 시각은 필수다. 조건·묶음 유형·기준일 공백은 각각 `conditions`·`package_binding`·`as_of`로 기록한다. 묶음 유형은 알지만 담보 목록이나 가입금액이 불완전하면 `missing_dimensions`에 `components`를 적고 확인한 부분까지 저장한다. 비교 적격 행은 공백이 없고, 조건·납입주기·비교 기준 ID·기준일과 accepted 검수 결정이 있어야 한다. `components`에는 서로 다른 담보 참조와 담보별 정수 원 가입금액이 필요하다. 원문 묶음에는 적어도 두 담보가 있어야 한다. 서비스는 상품·판매 구성 판·원문 판과 기준일을 덮는 기간도 검사한다. [ADR-0023](../../docs/decisions/ADR-0023-원시-가격-보존과-비교-자격.md).
+- **04 → 05 이력.** 04에는 담보 목록이 없었다. 05는 종전 적격 행을 모두 비교 보류로 전환하고 묶음 유형이 있는 행에 구성 공백을 기록한다. 자격이나 공백 목록이 바뀐 행은 `qualification_v4`로 이전 값을 복원할 수 있다. 관측 ID·금액·근거·시각·검수 결정은 보존한다. 재검수한 구성은 새 관측으로 적재한다.
 - **K16(판의 근거 묶음 완전성)·K12·B1·B4는 DB가 아니다.** 판 구성 덮음 여부, 코드 우주 비교, R2 관측 목록 대조, 적재기 경로 allowlist는 적재기·릴리스 빌더(T-KN-04·T-KN-07) 몫이다. 이 스키마는 `terms_edition.parts`(역할·지문)와 `realizes` 지문 요건까지만 강제한다. `fk_evidence_clause`는 계약대로 FK가 아니며 `evidence`는 jsonb다.
 - `content_sha256` 재계산, `criteria_release`·`criteria_application`(서비스 적용 승인 관문, D-08), `release_notice`, 오류 신고 격리 테이블, `need_result`는 이 과제의 산출물 목록 밖이다.
 - K8은 문자열 접두어 검사다: `contract:` 등이 **값의 시작이거나 영문·숫자·밑줄이 아닌 문자 바로 뒤**에 오면 거부한다. 자연어 설명에 우연히 들어간 같은 모양도 거부된다(허용 쪽 오류보다 거부 쪽 오류를 택했다).

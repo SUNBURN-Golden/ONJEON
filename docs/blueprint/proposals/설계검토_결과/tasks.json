@@ -580,7 +580,7 @@
       ],
       "evidence": "실제 가격 관측 저장·비교 자격 판정 기록",
       "acceptance_tests": [
-        "cargo test -p onjeon-knowledge premium",
+        "cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked",
         "cargo test -p onjeon-collect price"
       ],
       "excluded": false,
@@ -2269,7 +2269,7 @@
         "bash infra/db/public/test.sh"
       ],
       "done_criteria": [
-        "조건 없는 가격 행 삽입이 거부된다(I7)",
+        "근거·금액·관측 시각이 있는 원시 가격은 조건·구성·기준일 공백을 missing_dimensions에 기록하고 comparison_eligible=false로 저장한다. 필수 근거·금액·시각 누락과 공백이 있는 행의 비교 자격 부여는 거부한다(I7)",
         "공개 스키마 텍스트 열에 contract: 접두어 삽입이 거부된다(K8)",
         "review_decision_id 없는 accepted 삽입이 거부된다",
         "origin=fixture인 accepted 삽입이 거부된다",
@@ -5280,13 +5280,13 @@
         "같은 기준 안 정렬·필터 함수"
       ],
       "tests": [
-        "cargo test -p onjeon-knowledge premium"
+        "cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked"
       ],
       "done_criteria": [
         "다른 조건 가격의 합산·정렬을 거부한다(I8)",
         "묶음 금액을 구성원에 나누지 않는다",
         "연납÷12는 월평균으로만",
-        "조건·구성·기준일 없는 관측은 저장되지 않는다"
+        "조건·구성·기준일 중 하나라도 빠진 원시 가격 관측은 missing_dimensions에 공백을 기록하고 comparison_eligible=false로 보존한다. 비교·정렬·합산·예산 필터는 같은 기준의 검수된 comparison_eligible=true 관측만 사용한다(I7)"
       ],
       "required_test_ids": [],
       "features": [

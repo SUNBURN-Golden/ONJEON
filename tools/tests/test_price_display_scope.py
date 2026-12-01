@@ -7,6 +7,7 @@ those gates. The audit found the two read as a conflict because the recorded
 decisions DEC-O04 and DEC-D-18 were not referenced from the ledger, and "D-18"
 collided with the former unprefixed ID of §1 BP-D-18 (R2 operations). These tests pin the reconciled wording.
 """
+import json
 import re
 import unittest
 from pathlib import Path
@@ -40,6 +41,22 @@ def cells(row):
 
 def dec_links(text):
     return set(re.findall(r"\[(DEC-[A-Z0-9-]+)\]\(", text))
+
+
+class PriceObservationContract(unittest.TestCase):
+    def test_i7_and_task_acceptance_preserve_raw_and_gate_comparison(self):
+        tasks = json.loads((PURPOSE.parent / "tasks.json").read_text())["tasks"]
+        criteria = {task["id"]: " ".join(task["done_criteria"]) for task in tasks}
+        i7 = one_row(BLUEPRINT.read_text(), "| I7 |")
+        for source in (i7, criteria["T-CT-05"], criteria["T-KN-09"]):
+            with self.subTest(source=source):
+                for term in ("조건", "구성", "기준일", "missing_dimensions", "comparison_eligible=false"):
+                    self.assertIn(term, source)
+                self.assertNotIn("저장되지 않는다", source)
+                self.assertNotIn("조건 없는 가격 행 삽입이 거부", source)
+        for source in (i7, criteria["T-KN-09"]):
+            for operation in ("비교", "정렬", "합산", "예산 필터"):
+                self.assertIn(operation, source)
 
 
 class PriceDisplayScope(unittest.TestCase):

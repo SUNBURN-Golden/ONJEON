@@ -1,8 +1,19 @@
-server: 17.11 (Debian 17.11-0+deb13u1) (temporary cluster, binaries: /usr/lib/postgresql/17/bin)
+server: 17.12 (Debian 17.12-0+deb13u1) (temporary cluster, binaries: /workspace/onjeon-run/wt/audit9-i7-store-vs-reject/target/pg/usr/lib/postgresql/17/bin)
 == 마이그레이션 적용 ==
 PASS  public + criteria migrations apply
 PASS  personal migrations apply
 PASS  re-applying the schema is refused (no silent drift)
+== 공개 DB 02 → 03 업그레이드 ==
+PASS  previous schema stores a frozen 0.1.0 manifest
+PASS  previous schema rejects the snapshot-qualified version
+PASS  upgraded schema stores the same snapshot-qualified manifest
+PASS  upgrade preserves the frozen manifest's engine version
+PASS  upgraded schema rejects an empty build suffix
+== 공개 DB 03 → 04 업그레이드 ==
+PASS  03 stores a partial observation with open condition dimensions
+PASS  03 rejects the all-gap raw observation
+PASS  04 preserves the entire historical observation
+PASS  04 stores the same all-gap raw observation
 == 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 ==
 PASS  chk_no_private_ids on every public/criteria table (19)
 PASS  all 15 public + 3 criteria + 9 personal tables exist
@@ -26,14 +37,24 @@ PASS  realizes with only a value (no object) is rejected
 PASS  personal/writer roles cannot shadow guard tables with TEMP tables
 PASS  guard functions pin search_path
 == I7: 가격 ==
-PASS  I7 price row without conditions (empty object) is rejected
-PASS  I7 price row without conditions (NULL) is rejected
+PASS  I7 eligible row without conditions is rejected
+PASS  I7 raw row with undeclared missing conditions is rejected
 PASS  I7 eligible row without package binding is rejected
 PASS  I7 eligible row without as-of date is rejected
 PASS  I7 eligible row that is still pending is rejected
-PASS  I7 raw row with blank conditions is rejected even when it admits the blank
+PASS  I7 raw row with empty conditions records the gap
 PASS  I7 missing_dimensions with a NULL element cannot hide a blank package binding
-PASS  price row without evidence is rejected
+PASS  I7 raw row with all three gaps is preserved
+PASS  I7 reads back amount, evidence, observation time, all gaps and false eligibility
+PASS  I7 shared raw fixture round-trips with all of its evidence and declared gaps
+PASS  I7 raw row requires evidence
+PASS  I7 raw row requires raw_amount
+PASS  I7 raw row requires observed_at
+PASS  I7 preserves a sourced observed zero with gaps
+PASS  I7 preserves a sourced derived zero with gaps
+PASS  I7 missing price cannot become a stored zero
+PASS  I7 negative raw price is rejected
+PASS  I7 raw row rejects empty evidence
 PASS  accepted price row without review_decision is rejected
 PASS  price row with conditions but blank package/as-of is preserved with honest missing_dimensions, not eligible
 PASS  complete accepted price row is eligible
@@ -98,7 +119,7 @@ PASS  production release with a test-environment decision is rejected (B10)
 PASS  release naming a row that is not stored is rejected (I3)
 PASS  release members must be sorted and unique
 PASS  test release may contain test-environment and fixture rows
-PASS  clean production release is stored
+PASS  clean production release is stored with the snapshot-qualified engine version
 PASS  frozen release content cannot be changed
 PASS  even the owner cannot change frozen release content
 PASS  withdrawal mark is allowed
@@ -184,5 +205,5 @@ PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=166 failed=0
+RESULT: passed=185 failed=0
 DB CONSTRAINTS: PASSED

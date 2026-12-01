@@ -43,11 +43,12 @@ class CiRustToolchain(unittest.TestCase):
     def test_ci_build_lint_and_test_commands_use_the_lockfile(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         commands = re.findall(r'(?m)^\s+run: (cargo (?:build|clippy|test)\b[^\n]*)', workflow)
-        # Two runner builds, runner test, workspace lint/test, and two standalone test manifests.
-        self.assertEqual(len(commands), 7)
+        # Two runner builds, runner test, workspace lint/test, and three standalone test manifests.
+        self.assertEqual(len(commands), 8)
         for manifest in (
             "packages/rules-engine/order-tests/Cargo.toml",
             "services/scenario-api/Cargo.toml",
+            "services/knowledge/premium/Cargo.toml",
         ):
             with self.subTest(manifest=manifest):
                 self.assertTrue(any(

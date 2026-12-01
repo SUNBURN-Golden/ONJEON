@@ -394,6 +394,19 @@ class Fixtures(unittest.TestCase):
         # a deprecated field name from before the vocabulary rename is an unknown field
         self.assertTrue(any("unknown field" in e for e in self.broken(n, lambda d: d["time"].update(valid_from="2026-01-01"))))
 
+    def test_raw_price_preserves_declared_gaps_and_requires_evidence_and_time(self):
+        name = "PremiumObservation.raw.fixture.json"
+        raw = self.docs[name]
+        self.assertFalse(raw["comparison_eligible"])
+        self.assertTrue({"conditions", "package_binding", "as_of"} <= set(raw["missing_dimensions"]))
+        self.assertEqual(self.v.validate(raw, "PremiumObservation"), [])
+        for field in ("evidence", "observed_at"):
+            with self.subTest(field=field):
+                self.assertEqual(self.broken(name, lambda doc: doc.pop(field)),
+                                 [f"$: missing required '{field}'"])
+        self.assertEqual(self.broken(name, lambda doc: doc.update(evidence=[])),
+                         ["$.evidence: fewer than minItems"])
+
     def test_retired_and_estimated_prices_are_rejected(self):
         n = "PremiumObservation.raw.fixture.json"
         for bad in ("estimated", "estimated_range"):

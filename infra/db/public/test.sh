@@ -51,7 +51,7 @@ if [ -n "${ONJEON_DB_ADMIN_URL:-}" ]; then
   psql_admin() { local d="$1"; shift; psql -X -q -v ON_ERROR_STOP=1 --dbname "$admin_base/$d" "$@"; }
 elif command -v initdb >/dev/null 2>&1 && command -v pg_ctl >/dev/null 2>&1 && command -v psql >/dev/null 2>&1; then
   PG_CTL="$(command -v pg_ctl)"
-  tmp_cluster="$(mktemp -d /tmp/onjeon-dbtest.XXXXXX)"
+  tmp_cluster="$(mktemp -d "${TMPDIR:-/tmp}/onjeon-dbtest.XXXXXX")"
   initdb -D "$tmp_cluster/data" -A trust -U postgres >/dev/null 2>&1 || { say "initdb failed"; exit 1; }
   "$PG_CTL" -D "$tmp_cluster/data" -o "-c listen_addresses='' -k $tmp_cluster -c fsync=off" -l "$tmp_cluster/log" -w start >/dev/null 2>&1 || { say "pg_ctl start failed"; exit 1; }
   export PGHOST="$tmp_cluster" PGUSER=postgres
@@ -122,9 +122,8 @@ psql_admin postgres -c "CREATE DATABASE \"$PUB\"" && psql_admin postgres -c "CRE
 apply() { # DB SCRIPT
   if [ -n "${ONJEON_DB_ADMIN_URL:-}" ]; then bash "$2" "$admin_base/$1"; else bash "$2" "$1"; fi
 }
-if apply "$PUB" "$db_dir/public/apply.sh" >/tmp/onjeon-dbtest-pub.$$ 2>&1; then ok "public + criteria migrations apply"; else bad "public migrations apply" "$(cat /tmp/onjeon-dbtest-pub.$$)"; exit 1; fi
-if apply "$PRV" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-prv.$$ 2>&1; then ok "personal migrations apply"; else bad "personal migrations apply" "$(cat /tmp/onjeon-dbtest-prv.$$)"; exit 1; fi
-rm -f /tmp/onjeon-dbtest-pub.$$ /tmp/onjeon-dbtest-prv.$$
+if out="$(apply "$PUB" "$db_dir/public/apply.sh" 2>&1)"; then ok "public + criteria migrations apply"; else bad "public migrations apply" "$out"; exit 1; fi
+if out="$(apply "$PRV" "$db_dir/personal/apply.sh" 2>&1)"; then ok "personal migrations apply"; else bad "personal migrations apply" "$out"; exit 1; fi
 if apply "$PUB" "$db_dir/public/apply.sh" >/dev/null 2>&1; then bad "re-applying must fail loudly (migrations are not idempotent)"; else ok "re-applying the schema is refused (no silent drift)"; fi
 
 say "== 공개 DB 02 → 03 업그레이드 =="
@@ -143,6 +142,18 @@ must_ok "upgraded schema stores the same snapshot-qualified manifest" "$MUT" kno
   && ok "upgrade preserves the frozen manifest's engine version" || bad "historical engine version changed during upgrade"
 must_fail "upgraded schema rejects an empty build suffix" "$MUT" knowledge_writer \
   "chk_release_engine_version" "$(R 3 test "$(members '[]')" '0.2.0+')"
+
+say "== 공개 DB 03 → 04 업그레이드 =="
+legacy_price="premium:$(uid 300)"
+must_ok "03 stores a partial observation with open condition dimensions" "$MUT" data_writer \
+  "$(P 300 false pending pipeline NULL "'{\"age\":\"40\"}'" NULL NULL "'{conditions,package_binding,as_of}'")"
+legacy_before="$(q "$MUT" "SELECT to_jsonb(p) FROM premium_observation p WHERE id='$legacy_price'")"
+raw_with_gaps="$(P 301 false pending pipeline NULL NULL NULL NULL "'{conditions,package_binding,as_of}'")"
+must_fail "03 rejects the all-gap raw observation" "$MUT" data_writer "chk_premium_conditions_required" "$raw_with_gaps"
+psql_admin "$MUT" --single-transaction -f "$here/04_premium_raw_conditions.sql" || exit 1
+[ -n "$legacy_before" ] && [ "$legacy_before" = "$(q "$MUT" "SELECT to_jsonb(p) FROM premium_observation p WHERE id='$legacy_price'")" ] \
+  && ok "04 preserves the entire historical observation" || bad "historical observation changed"
+must_ok "04 stores the same all-gap raw observation" "$MUT" data_writer "$raw_with_gaps"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -194,9 +205,9 @@ run_sql "$PUB" admin "SELECT count(*) FROM pg_proc p WHERE p.proname IN ('assert
 if [ "$(printf '%s' "$out" | tr -d '[:space:]')" = "3" ]; then ok "guard functions pin search_path"; else bad "guard functions pin search_path" "$out"; fi
 
 say "== I7: 가격 =="
-must_fail "I7 price row without conditions (empty object) is rejected" "$PUB" knowledge_writer "chk_premium_conditions_required" \
+must_fail "I7 eligible row without conditions is rejected" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(P 1 true accepted pipeline "'$RD_OK'" "'{}'::jsonb" "'none'" "'2026-01-01'" "'{conditions}'")"
-must_fail "I7 price row without conditions (NULL) is rejected" "$PUB" data_writer "chk_premium_conditions_required" \
+must_fail "I7 raw row with undeclared missing conditions is rejected" "$PUB" data_writer "chk_premium_missing_conditions" \
   "$(P 10 false pending pipeline NULL "NULL" "'none'" "'2026-01-01'" "'{}'")"
 must_fail "I7 eligible row without package binding is rejected" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(P 2 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{package_binding}'")"
@@ -204,12 +215,57 @@ must_fail "I7 eligible row without as-of date is rejected" "$PUB" knowledge_writ
   "$(P 3 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "NULL" "'{as_of}'")"
 must_fail "I7 eligible row that is still pending is rejected" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
   "$(P 4 true pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
-must_fail "I7 raw row with blank conditions is rejected even when it admits the blank" "$PUB" data_writer "chk_premium_conditions_required" \
+must_ok "I7 raw row with empty conditions records the gap" "$PUB" data_writer \
   "$(P 5 false pending pipeline NULL "'{}'::jsonb" "'none'" "'2026-01-01'" "'{conditions}'")"
 must_fail "I7 missing_dimensions with a NULL element cannot hide a blank package binding" "$PUB" data_writer "chk_premium_missing_no_null" \
   "$(P 12 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{NULL}'")"
-must_fail "price row without evidence is rejected" "$PUB" data_writer "evidence" \
-  "INSERT INTO premium_observation (id,raw_amount,price_basis,observed_at,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 6)',12000,'table_derived',now(),'{conditions,package_binding,as_of}',false,'observed','pending','pipeline');"
+must_ok "I7 raw row with all three gaps is preserved" "$PUB" data_writer "$raw_with_gaps"
+run_sql "$PUB" knowledge_writer "SELECT raw_amount, evidence = '$EV_OBS_RAW'::jsonb, observed_at IS NOT NULL,
+  conditions IS NULL, package_binding IS NULL, source_as_of IS NULL, missing_dimensions, comparison_eligible
+  FROM premium_observation WHERE id='premium:$(uid 301)';"
+[ "$rc" -eq 0 ] && [ "$out" = '12000|t|t|t|t|t|{conditions,package_binding,as_of}|f' ] \
+  && ok "I7 reads back amount, evidence, observation time, all gaps and false eligibility" || bad "raw readback" "$out"
+# 같은 공유 계약 관측을 DB와 서비스 시험이 읽는다. RETURNING으로 각 필드의 보존을 확인한다.
+fixture_path="$repo_root/packages/schemas/codegen/tests/fixtures/PremiumObservation.raw.fixture.json"
+if stored="$(psql_admin "$PUB" -At -v raw_fixture="$(cat "$fixture_path")" <<'SQL'
+SET ROLE data_writer;
+WITH source AS (
+    SELECT * FROM jsonb_populate_record(NULL::premium_observation, :'raw_fixture'::jsonb)
+), stored AS (
+    INSERT INTO premium_observation
+        (id, evidence, raw_amount, price_basis, observed_at, missing_dimensions, comparison_eligible,
+         value_state, review_status, origin)
+    SELECT id, evidence, raw_amount, price_basis, observed_at, missing_dimensions, comparison_eligible,
+           value_state, review_status, origin FROM source
+    RETURNING *
+)
+SELECT (to_jsonb(stored) - 'recorded_at') = (to_jsonb(source) - 'recorded_at') FROM source, stored;
+SQL
+)" && [ "$stored" = t ]; then
+  ok "I7 shared raw fixture round-trips with all of its evidence and declared gaps"
+else
+  bad "I7 shared raw fixture readback" "$stored"
+fi
+for field in evidence raw_amount observed_at; do
+  must_fail "I7 raw row requires $field" "$PUB" data_writer "null value in column \"$field\"" \
+    "INSERT INTO premium_observation SELECT (jsonb_populate_record(NULL::premium_observation,
+       to_jsonb(p) || jsonb_build_object('id','premium:$(uid 302)','$field',NULL))).*
+       FROM premium_observation p WHERE id='premium:$(uid 301)';"
+done
+# 원문에 있는 0원도 금액이다. 미확인을 0원으로 채우지 않는다(I1).
+price_amount() { # ID AMOUNT STATE — 같은 근거와 공백이 있는 행에서 금액·상태만 바꾼다
+  printf "INSERT INTO premium_observation SELECT (jsonb_populate_record(NULL::premium_observation,
+    to_jsonb(p) || jsonb_build_object('id','premium:%s','raw_amount',%s,'value_state','%s'))).*
+    FROM premium_observation p WHERE id='premium:%s';" "$(uid "$1")" "$2" "$3" "$(uid 301)"
+}
+must_ok "I7 preserves a sourced observed zero with gaps" "$PUB" data_writer "$(price_amount 303 0 observed)"
+must_ok "I7 preserves a sourced derived zero with gaps" "$PUB" data_writer "$(price_amount 304 0 derived)"
+must_fail "I7 missing price cannot become a stored zero" "$PUB" data_writer "chk_premium_raw_amount" "$(price_amount 305 0 not_found)"
+must_fail "I7 negative raw price is rejected" "$PUB" data_writer "chk_premium_raw_amount" "$(price_amount 306 -1 observed)"
+must_fail "I7 raw row rejects empty evidence" "$PUB" data_writer "premium_observation_evidence_check" \
+  "INSERT INTO premium_observation SELECT (jsonb_populate_record(NULL::premium_observation,
+    to_jsonb(p) || jsonb_build_object('id','premium:$(uid 302)','evidence','[]'::jsonb))).*
+    FROM premium_observation p WHERE id='premium:$(uid 301)';"
 must_fail "accepted price row without review_decision is rejected" "$PUB" knowledge_writer "chk_accepted_needs_decision" \
   "$(P 7 false accepted pipeline NULL "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
 must_ok "price row with conditions but blank package/as-of is preserved with honest missing_dimensions, not eligible" "$PUB" data_writer \

@@ -10,6 +10,9 @@
   "price_basis": "illustrative",
   "observed_at": "2026-10-01T09:00:00Z",
   "missing_dimensions": [
+    "conditions",
+    "package_binding",
+    "as_of",
     "channel",
     "risk_class"
   ],

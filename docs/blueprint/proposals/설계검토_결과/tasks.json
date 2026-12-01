@@ -4939,7 +4939,8 @@
       ],
       "inputs": [
         "GAP_REPORT G15",
-        "DATA_PIPELINE_CONTRACT §3"
+        "DATA_PIPELINE_CONTRACT §3",
+        "CRAWL-10 합성 원문 tools/tests/fixtures/crawler/sample_table.txt와 tools/crawler/tables가 쓰는 버전 CSV의 source_raw_sha256·source_page·extractor_version이 있는 표 행"
       ],
       "prereq_tasks": [
         "T-DT-02",
@@ -4984,20 +4985,26 @@
         "path:docs/release-readiness/evidence/T-DT-03/**"
       ],
       "consumes": [
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:tools/tests/fixtures/crawler/sample_table.txt",
+        "path:tools/crawler/tables/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
         "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파"
       ],
       "tests": [
-        "cd services/docproc && python3 -m pytest -q"
+        "cd services/docproc && python3 -m pytest -q",
+        "python3 -I tools/tests/test_crawler_tables.py WriterTest.test_versioned_rows_for_docproc",
+        "python3 -m pytest -q services/docproc/tests/test_table_restoration.py"
       ],
       "done_criteria": [
         "불확실한 값은 hold_reason=extraction_uncertain",
         "쪽별 추출기·판이 기록된다",
         "구획 경계가 확정되지 않은 구획은 realizes 후보에서 보류된다",
-        "원문 오기는 보존된다"
+        "원문 오기는 보존된다",
+        "CRAWL-10 인계 시험은 버전 CSV를 다시 읽어 행별 source_raw_sha256을 합성 원문 바이트의 SHA-256과, source_page를 원문의 해당 담보 쪽(3·4·5)과 대조한다. extractor_version과 CSV 파일 내용 해시도 일치해야 한다.",
+        "docproc 표 복원 시험(test_table_restoration.py)은 이 버전 CSV의 행을 시험 입력으로 사용한다. 쪽·담보·셀 값을 원문과 대조하고, 좌표를 확인할 수 있는 표에서는 셀 좌표를 검증한다. 좌표 근거가 없는 합성 행은 hold_reason=extraction_uncertain으로 보류한다."
       ],
       "required_test_ids": [],
       "features": [

@@ -34,23 +34,45 @@ T-DT-02의 텍스트 PDF 복원과 T-DT-06의 공개 가격 격자·조건별 �
 
 ## 감독자 계획 이관
 
-`program.json`에는 여전히 `T-OP-08.deps`에 `CRAWL-13-runbook`이 있다. `state/CRAWL-13-runbook.json`의 SKIPPED 사유는 `dependency parked/blocked`다. CRAWL-03이 PARKED라서 11 → 12 → 13이 건너뛰어졌다. 감독자의 `final` 노드는 SKIPPED도 종료 상태로 받아 감리를 진행할 수 있다. 따라서 이 간선은 런북 수락 증거를 제공하지 않는다.
+감독자의 정본 선행 경로는 **T-OP-08 → T-OP-07 → T-DT-05 및 T-OP-05**다(화살표는 선행 과제를 가리킨다). 2026-12-01 운영 계획에는 T-OP-08에서 SKIPPED 상태인 CRAWL-13으로 가는 간선도 있었다. 감독자는 최종 과제에서 SKIPPED를 종료 상태로 취급하므로 이 간선으로는 런북 수락을 확인할 수 없다. 같은 날 T-DT-05·T-OP-05·T-OP-07도 선행 차단으로 SKIPPED였다. 각 정본 선행이 충족되면 감독자가 해당 작업을 재개해 실행기·런북·리허설 증거를 받는다.
 
-정본과 감독자 그래프에 이미 **T-OP-08 → T-OP-07 → T-DT-05 및 T-OP-05** 선행 경로가 있다(화살표는 선행 과제를 가리킨다). 감독자는 T-DT-04·T-DT-05·T-OP-05의 명세·수락 기준·시험·경로를 이번 작업 계약에서 가져온다. T-DT-04에서 해결된 `DEC-D-04` 선행 간선을 삭제한다. O19는 실데이터 열거 시점의 관문으로 직렬화된 `spec.decision_gates.real_data`에 둔다. `deps`에는 T-DT-01과 감독자의 기존 선행 과제를 유지해 O19 전에도 픽스처 작업이 가능하다. T-DT-05의 예약 실수집 관문 O17은 `spec.decision_gates.release`에 둔다. T-OP-08에서는 `CRAWL-13-runbook` 간선을 삭제한다. 병합 이력과 기존 CRAWL 상태는 보존한다. `ensure_program()`은 기존 계획이 있으면 가져오기를 생략하므로 저장소 병합만으로 운영 그래프가 갱신되지는 않는다.
+기존 계획의 이관 후보는 다음과 같이 구성한다.
 
-저장소 루트에서 다음과 같이 현행 계획을 읽어 이관 후보를 검증한다. 첫 검사는 차이가 있으면 변경 대상 ID와 종료 코드 1을, 후보 검사는 일치하면 0을 반환한다. [감독자 계획 변환 도구](../../tools/project_collection_plan.py)
+- T-DT-03·T-DT-04·T-DT-05·T-OP-05에 정본 입력·수락 조건·시험을 반영한다. T-DT-04는 T-DT-01과 감독자의 기존 선행 작업을 기다린다. 해결된 D-04 간선을 제거하고 O19는 `spec.decision_gates.real_data`에 둔다. T-DT-05의 예약 실수집 관문 O17은 `spec.decision_gates.release`에 둔다.
+- T-OP-08의 `CRAWL-13-runbook` 간선을 제거한다. 미완료 CRAWL-03·11·12·13의 노드 정의 전체를 ID별 `retired_nodes`에 보존한다. 감독자의 `run_round()`가 순회하는 `nodes`에서 빠지므로 상태 파일이 NEW로 바뀌어도 발주할 수 없다. 병합된 9개 노드와 그 참조, 외부 `state/` 이력은 보존한다. 다른 실행 과제에 미이관 선행 간선이 있거나 같은 ID의 보존본이 다르면 도구가 해당 ID를 보고하고 후보 생성을 중단한다.
+
+저장소 루트에서 기존 계획의 후보를 생성·검사한다. `--emit` 없이 운영 계획을 직접 검사하면 이관할 ID를 출력하고 1을 반환한다. 후보의 재검사 결과는 0이어야 한다. [감독자 계획 변환 도구](../../tools/project_collection_plan.py)
 
 ```sh
-plan=/workspace/onjeon-run/program.json
 mkdir -p target
-python3 -I tools/project_collection_plan.py "$plan"
+plan=/workspace/onjeon-run/program.json
 python3 -I tools/project_collection_plan.py --emit "$plan" > target/collection-program.json
 python3 -I tools/project_collection_plan.py target/collection-program.json
 ```
 
-외부 `program.json` 적용은 감독자 인계 사항이다. 병합 후 감독자가 계획 쓰기를 조정한 상태에서 최신본으로 후보를 다시 만들고 차이를 확인한 후 원자적으로 교체한다. 새 계획에는 정본 과제를 가져오고, 예전 `add_crawler_nodes.py`로 독립 CRAWL-01~13과 최종 간선을 다시 추가하는 단계를 폐기한다. 2026-12-01 관측 시 T-DT-05·T-OP-05·T-OP-07도 선행 차단으로 SKIPPED였다. 감독자는 각 정본 선행이 충족된 뒤 해당 작업을 재개하고 실행기 시험·런북·리허설 증거를 인계한다. SKIPPED를 병합이나 제품 완료로 승격하지 않는다.
+**빈 계획에서 시작할 때는 첫 감독자 기동 전에 다음 후보를 만든다.** 설치된 감독자의 `import_tasks()`는 `decision_index`의 각 값을 과제 목록으로 순회하므로 현행 원장의 `decided_by: null` 등에서 실패한다. `--fresh`는 이 체크아웃의 작업 계약을 읽고 임시 입력의 결정 색인에 네 단계의 과제 목록만 담는다. 설치된 가져오기 함수가 과제·결정 노드를 생성한 뒤 기존 계획과 같은 변환을 적용한다. 그 결과 O19 결정 노드는 존재하며 T-DT-04에서 O19는 실데이터 단계에만 걸린다.
 
-2026-12-01 재검증에는 1차 이관 후보(1,644개 노드, T-OP-08의 CRAWL-13 간선은 이미 제거됨)를 사용했다. `64dc8e8`의 검사기는 D-04 선행과 O19 누락을 둔 채 0을 반환했다. 수정된 검사기는 같은 입력에 1을 반환했다. 새 후보에서 T-DT-04의 선행은 T-DT-01·T-OP-09이고 `real_data`는 `["O19"]`이다. 세 소유 과제 이외의 노드와 총수는 보존됐고 재검사 결과는 0이었다. 회귀 시험은 D-04 선행만 복원하거나 O19만 제거·이동한 후보도 각각 검출한다. [이관 회귀 시험](../../tools/tests/test_collection_plan_handoff.py)
+```sh
+mkdir -p target
+python3 -I tools/project_collection_plan.py --fresh /workspace/onjeon-run/onjeonloop.py > target/fresh-collection-program.json
+python3 -I tools/project_collection_plan.py target/fresh-collection-program.json
+```
+
+외부 `program.json` 설치는 감독자가 맡는다. 기존 계획은 발주와 계획 쓰기를 멈춘 상태에서 최신본으로 후보를 다시 생성·대조해 원자적으로 교체한다. 새 계획은 검증된 새 후보를 먼저 설치한 뒤 기동한다. 두 경로 모두 기존 파일을 읽는 `ensure_program()`으로 이어진다. 독립 CRAWL 시리즈를 주입하던 `add_crawler_nodes.py` 단계는 폐기한다.
+
+## 이관 검증
+
+2026-12-01 운영 계획 사본 1,644개에서 후보를 만들었다. 실행 목록 1,640개와 보존 목록 4개를 합치면 원래 ID가 모두 남고, 보존된 네 정의는 원본과 일치했다. 실행 목록에서 바뀐 정의는 네 정본 소유 과제와 T-OP-08이었다. 감독자 소스(SHA-256 `faa67cf853a375b091ed4471363dcd8fbc653269e73a1815ef170c870ac4a3e1`)로 생성한 새 후보는 91개(빌드 68·결정 23)였고, 두 후보 모두 재검사에서 0을 반환했다.
+
+아래 회귀 시험은 설치된 감독자 소스의 사본과 임시 설정·상태를 사용한다. CRAWL-02가 MERGED일 때 NEW로 되돌린 CRAWL-03이 기존 그래프에서는 실행 가능하고 이관 후에는 네 과제 모두 발주 목록에서 빠지는지 확인한다. 새 계획에서는 O19가 NEW여도 T-DT-01·T-OP-09가 MERGED이면 T-DT-04를 실행할 수 있는지 확인한다. [이관 회귀 시험](../../tools/tests/test_collection_plan_handoff.py)
+
+```sh
+ONJEON_SUPERVISOR=/workspace/onjeon-run/onjeonloop.py python3 -I -m unittest discover -s tools/tests -p test_collection_plan_handoff.py -v
+```
+
+설치된 감독자를 포함한 인계 회귀 12건이 통과했다. 전체 Python 도구 시험은 표준 임시 디렉터리에서 1,866건 중 생략 6건·실패 0건이었고, 실행기 검증 84건과 Rust 작업 공간·순서·시나리오 API·온톨로지 시험도 통과했다. 설계 명세 검사는 기계 검사 47/47·존재 검사 72/72였다.
+
+T-DT-03의 CRAWL-10 인계 시험은 합성 원문에서 버전 CSV를 생성하고 다시 읽는다. 담보별 원문 SHA-256, 쪽 3·4·5, 금액, 검토 상태와 추출기 버전·파일 해시를 대조했다. 잘못된 원문 해시·쪽·추출기 버전을 각각 주입하면 같은 시험이 실패했다. 후속 `services/docproc/tests/test_table_restoration.py`는 T-DT-03 구현 시 제출할 수락 시험이다. 이 행을 입력으로 셀 좌표와 불확실성 보류를 검증해야 한다. [합성 원문](../../tools/tests/fixtures/crawler/sample_table.txt) · [버전 CSV 시험](../../tools/tests/test_crawler_tables.py) · [T-DT-03 작업 계약](../blueprint/proposals/설계검토_결과/tasks.json)
 
 [예약 실행 음성 시험](../../services/collect/ops/test_scheduled_launcher.sh)은 임시 경로에 `state/ENABLE_EXECUTE`를 만들고 `network_enabled=true`와 `ONJEON_CRAWLER_ALLOW_NETWORK=1`을 설정한 뒤 실제 예약 실행 진입점을 호출한다. 모의 수집기가 받은 명령은 `run --loop --dry-run`과 픽스처 경로였고 네트워크 허용 값은 0이었다. 같은 시험에서 진입점 사본을 표식만으로 `--execute`를 넘기는 이전 규칙으로 바꾸자 종료 코드 1로 실패했다. 현재 병합된 원본 보관 CLI에는 아직 `run` 하위 명령이 없다. T-DT-05에서 수집 실행기와 시작·watchdog 스크립트를 연결한 뒤 두 시작 경로 모두에서 이 음성 조건과 복구를 검증한다. 실데이터 열거 증거는 O19 뒤 T-DT-04에서 제출한다.
 

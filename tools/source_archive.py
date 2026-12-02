@@ -22,6 +22,7 @@ Rules enforced by the archive tool (see infra/r2/ for storage controls):
   sha256, bytes, content_type or object_key, even with the same value.
 - local keys must be canonical relative paths; resolved paths (including symlinks) must stay
   inside the store root. Unsafe keys are rejected, never rewritten into a different key.
+- samples.csv must have exactly one sha256 column with 64 lowercase hexadecimal characters per row.
 - sample bytes must match samples.csv before any archive write or restored-file write.
 - there is no delete command.
 - personal policy, health, family history or DNA data never enter these stores
@@ -135,6 +136,31 @@ def put_once(st, key, body, content_type):
 
 class UnsafeStoreKey(ValueError):
     """An archive key is not canonical or would access a path outside the local store."""
+
+
+def checked_sample_rows(rows):
+    """Validate all original digests before any row supplies a key or filename."""
+    rows = list(rows)
+    for row in rows:
+        try:
+            sm.check_sha256(row.get("sha256"))
+        except ValueError as e:
+            raise UnsafeStoreKey(f"samples.csv: {row.get('sample_id')!r}: {e}") from e
+    return rows
+
+
+def read_sample_csv(path):
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        try:
+            sm.check_sample_sha256_header(reader.fieldnames)
+        except sm.SampleCsvHeaderError as e:
+            raise UnsafeStoreKey(str(e)) from e
+        return list(reader)
+
+
+def load_samples():
+    return checked_sample_rows(read_sample_csv(SAMPLES))
 
 
 class LocalStore:
@@ -395,10 +421,9 @@ def content_type_of(path, fmt):
 
 
 def cmd_archive_samples(a):
+    rows = load_samples()
     raw = store(a.raw, a.endpoint_url)
     derived = store(a.derived, a.endpoint_url) if a.derived else None
-    with SAMPLES.open(encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
     results = []
     for r in rows:
         try:
@@ -485,10 +510,9 @@ def cmd_add_observation(a):
 
 
 def cmd_fetch(a):
+    rows = load_samples()
     raw = store(a.raw, a.endpoint_url)
     out = Path(a.out)
-    with SAMPLES.open(encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
     for r in rows:
         dest = confined_path(out, r["cache_path"])  # before any fetch or write; a bad row aborts the restore
         key = object_key(r["sha256"])
@@ -506,9 +530,10 @@ def cmd_fetch(a):
 
 
 def cmd_verify(a):
+    rows = load_samples()
     raw = store(a.raw, a.endpoint_url)
     results = []
-    for r in csv.DictReader(SAMPLES.open(encoding="utf-8")):
+    for r in rows:
         key = object_key(r["sha256"])
         try:
             body = raw.get(key)

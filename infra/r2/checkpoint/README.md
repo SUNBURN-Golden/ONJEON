@@ -2,6 +2,8 @@
 
 R2 비용 제한 원장(`infra/r2/BUDGET.md`)이 대량 수집 전에 필요한 것들을 모았다. 결정: ADR-0017, 결정 원장 O14·O17(`docs/decisions/DEC-O14.md`, `DEC-O17.md`), D-04(`DEC-D-04.md`). 구현: `tools/r2_budget.py`. 시험: `tools/tests/test_r2_checkpoint.py`.
 
+O17 적용 전의 수동 운영에서도 `python3 -I tools/r2_budget.py checkpoint --job infra/r2/jobs/initial-119.json`으로 원장을 요약할 수 있다. 예약·정산 두 자리 검사와 기존 102건 원장의 CLI 복구 증거는 [Audit 8 원장 경계 검증](../../../docs/blueprint/audits/2026-12-03_ledger_cap_boundary.md)에 있다. O17의 대량 자동 수집 관문은 계속 적용한다.
+
 | 문서 | 내용 | 상태 |
 |---|---|---|
 | [DESIGN.md](DESIGN.md) | 원장 체크포인트 설계와 구현 | **구현·시험됨**(로컬 저장소·S3 스텁), 실제 R2의 시험 원장에서도 쓰기·읽기·audit 확인(VERIFICATION.md) |

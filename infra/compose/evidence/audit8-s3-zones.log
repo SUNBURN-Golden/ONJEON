@@ -1,0 +1,198 @@
+2026-11-29 11:09 UTC
+Docker Engine 29.9.1 (linux/amd64)
+Docker Compose version 2.26.1-4
+$ bash infra/compose/smoke.sh
+== 1) 정적 시험 ==
+test_all_services_attach_only_to_their_own_zone (test_compose_static.ComposeShape.test_all_services_attach_only_to_their_own_zone) ... ok
+test_clients_use_zone_endpoint_buckets_and_role_specific_credentials (test_compose_static.ComposeShape.test_clients_use_zone_endpoint_buckets_and_role_specific_credentials) ... ok
+test_compose_files_referenced_by_mounts_exist (test_compose_static.ComposeShape.test_compose_files_referenced_by_mounts_exist) ... ok
+test_databases_use_scram_and_health_check_over_tcp (test_compose_static.ComposeShape.test_databases_use_scram_and_health_check_over_tcp) ... ok
+test_every_variable_is_declared_in_env_example (test_compose_static.ComposeShape.test_every_variable_is_declared_in_env_example) ... ok
+test_expected_services (test_compose_static.ComposeShape.test_expected_services) ... ok
+test_host_ports_bind_loopback_only (test_compose_static.ComposeShape.test_host_ports_bind_loopback_only) ... ok
+test_images_are_pinned (test_compose_static.ComposeShape.test_images_are_pinned) ... ok
+test_private_database_does_not_log_statements (test_compose_static.ComposeShape.test_private_database_does_not_log_statements) ... ok
+test_public_and_private_databases_share_nothing (test_compose_static.ComposeShape.test_public_and_private_databases_share_nothing) ... ok
+test_storage_backends_mount_only_their_own_volume_and_identities (test_compose_static.ComposeShape.test_storage_backends_mount_only_their_own_volume_and_identities) ... ok
+test_ensure_env_adds_keys_new_in_example_without_touching_existing (test_compose_static.EnvGeneration.test_ensure_env_adds_keys_new_in_example_without_touching_existing) ... ok
+test_ensure_env_fills_unique_secrets_and_is_idempotent (test_compose_static.EnvGeneration.test_ensure_env_fills_unique_secrets_and_is_idempotent) ... ok
+test_ensure_env_keeps_a_value_the_user_set (test_compose_static.EnvGeneration.test_ensure_env_keeps_a_value_the_user_set) ... ok
+test_ensure_env_leaves_no_temp_files (test_compose_static.EnvGeneration.test_ensure_env_leaves_no_temp_files) ... ok
+test_compose_has_no_literal_credentials (test_compose_static.NoSecrets.test_compose_has_no_literal_credentials) ... ok
+test_env_example_secret_entries_are_empty (test_compose_static.NoSecrets.test_env_example_secret_entries_are_empty) ... ok
+test_generated_and_env_files_are_gitignored (test_compose_static.NoSecrets.test_generated_and_env_files_are_gitignored) ... ok
+test_no_model_identifiers_in_shipped_files (test_compose_static.NoSecrets.test_no_model_identifiers_in_shipped_files) ... ok
+test_no_secret_looking_strings_in_shipped_files (test_compose_static.NoSecrets.test_no_secret_looking_strings_in_shipped_files) ... ok
+test_zone_sql_takes_values_from_environment (test_compose_static.NoSecrets.test_zone_sql_takes_values_from_environment) ... ok
+test_each_zone_identity_reaches_only_its_buckets (test_compose_static.ObjectStoreIdentities.test_each_zone_identity_reaches_only_its_buckets) ... ok
+test_identity_files_are_private_on_host_and_readable_by_container_users (test_compose_static.ObjectStoreIdentities.test_identity_files_are_private_on_host_and_readable_by_container_users) ... ok
+test_render_refuses_unusable_values (test_compose_static.ObjectStoreIdentities.test_render_refuses_unusable_values) ... ok
+test_upgrade_preserves_public_port_and_retires_the_shared_admin (test_compose_static.ObjectStoreIdentities.test_upgrade_preserves_public_port_and_retires_the_shared_admin) ... ok
+test_denial_checks_accept_only_access_denied (test_compose_static.Scripts.test_denial_checks_accept_only_access_denied) ... ok
+test_down_refuses_unknown_option (test_compose_static.Scripts.test_down_refuses_unknown_option) ... ok
+test_entry_scripts_are_executable_and_strict (test_compose_static.Scripts.test_entry_scripts_are_executable_and_strict) ... ok
+test_object_scripts_bound_their_waiting (test_compose_static.Scripts.test_object_scripts_bound_their_waiting) ... ok
+test_private_log_check_requires_a_successful_search_with_no_matches (test_compose_static.Scripts.test_private_log_check_requires_a_successful_search_with_no_matches) ... ok
+test_shell_syntax (test_compose_static.Scripts.test_shell_syntax) ... ok
+test_shellcheck (test_compose_static.Scripts.test_shellcheck) ... ok
+test_smoke_helpers_reject_wrong_kinds_of_failure (test_compose_static.Scripts.test_smoke_helpers_reject_wrong_kinds_of_failure) ... ok
+test_smoke_negative_checks_do_not_pass_on_arbitrary_failure (test_compose_static.Scripts.test_smoke_negative_checks_do_not_pass_on_arbitrary_failure) ... ok
+test_smoke_without_docker_fails_unless_static_only_is_requested (test_compose_static.Scripts.test_smoke_without_docker_fails_unless_static_only_is_requested) ... ok
+test_zone_init_script_does_not_exec_psql (test_compose_static.Scripts.test_zone_init_script_does_not_exec_psql) ... ok
+test_each_blocked_peer_requires_a_live_control_on_the_same_port (test_storage_ports.StoragePortEvidence.test_each_blocked_peer_requires_a_live_control_on_the_same_port) ... ok
+test_live_peer_dead_control_and_unexpected_socket_failure_fail (test_storage_ports.StoragePortEvidence.test_live_peer_dead_control_and_unexpected_socket_failure_fail) ... ok
+test_requires_distinct_literal_ips (test_storage_ports.StoragePortEvidence.test_requires_distinct_literal_ips) ... ok
+
+----------------------------------------------------------------------
+Ran 39 tests in 1.285s
+
+OK
+== 2) 실제 기동 시험 ==
+-- 한 명령으로 기동 (두 번: 멱등)
+ Network onjeon-smoke-1856873_private-zone  Creating
+ Network onjeon-smoke-1856873_private-zone  Created
+ Network onjeon-smoke-1856873_public-zone  Creating
+ Network onjeon-smoke-1856873_public-zone  Created
+ Volume "onjeon-smoke-1856873_s3-private-data"  Creating
+ Volume "onjeon-smoke-1856873_s3-private-data"  Created
+ Volume "onjeon-smoke-1856873_public-db-data"  Creating
+ Volume "onjeon-smoke-1856873_public-db-data"  Created
+ Volume "onjeon-smoke-1856873_private-db-data"  Creating
+ Volume "onjeon-smoke-1856873_private-db-data"  Created
+ Volume "onjeon-smoke-1856873_s3-public-data"  Creating
+ Volume "onjeon-smoke-1856873_s3-public-data"  Created
+ Container onjeon-smoke-1856873-s3-private-1  Creating
+ Container onjeon-smoke-1856873-db-public-1  Creating
+ Container onjeon-smoke-1856873-db-private-1  Creating
+ Container onjeon-smoke-1856873-s3-public-1  Creating
+ Container onjeon-smoke-1856873-s3-public-1  Created
+ Container onjeon-smoke-1856873-s3-private-1  Created
+ Container onjeon-smoke-1856873-db-private-1  Created
+ Container onjeon-smoke-1856873-db-public-1  Created
+ Container onjeon-smoke-1856873-db-private-1  Starting
+ Container onjeon-smoke-1856873-s3-public-1  Starting
+ Container onjeon-smoke-1856873-s3-private-1  Starting
+ Container onjeon-smoke-1856873-db-public-1  Starting
+ Container onjeon-smoke-1856873-s3-public-1  Started
+ Container onjeon-smoke-1856873-db-public-1  Started
+ Container onjeon-smoke-1856873-s3-private-1  Started
+ Container onjeon-smoke-1856873-db-private-1  Started
+ Container onjeon-smoke-1856873-db-private-1  Waiting
+ Container onjeon-smoke-1856873-s3-public-1  Waiting
+ Container onjeon-smoke-1856873-s3-private-1  Waiting
+ Container onjeon-smoke-1856873-db-public-1  Waiting
+ Container onjeon-smoke-1856873-db-public-1  Healthy
+ Container onjeon-smoke-1856873-s3-private-1  Healthy
+ Container onjeon-smoke-1856873-s3-public-1  Healthy
+ Container onjeon-smoke-1856873-db-private-1  Healthy
+ Container onjeon-smoke-1856873-s3-public-1  Running
+s3-init: onjeon-raw-sources created
+s3-init: onjeon-derived-sources created
+ Container onjeon-smoke-1856873-s3-private-1  Running
+s3-init: onjeon-private-contracts created
+up: 로컬 스택이 떴다 (자격 증명: /workspace/onjeon-run/wt/audit8-s3-single-gateway-zones/target/audit8/tmp/onjeon-compose-smoke.d5T7O5/.env)
+  공개 DB   127.0.0.1:32777  db=onjeon_public  user=onjeon_pub_app
+  개인 DB   127.0.0.1:32779  db=onjeon_private  user=onjeon_prv_app
+  공개 객체 저장소 http://127.0.0.1:32776
+  개인 객체 저장소 http://127.0.0.1:32778
+내리기: bash infra/compose/down.sh   (데이터까지 지우기: down.sh --purge)
+ Container onjeon-smoke-1856873-s3-public-1  Running
+ Container onjeon-smoke-1856873-s3-private-1  Running
+ Container onjeon-smoke-1856873-db-public-1  Running
+ Container onjeon-smoke-1856873-db-private-1  Running
+ Container onjeon-smoke-1856873-s3-private-1  Waiting
+ Container onjeon-smoke-1856873-db-public-1  Waiting
+ Container onjeon-smoke-1856873-db-private-1  Waiting
+ Container onjeon-smoke-1856873-s3-public-1  Waiting
+ Container onjeon-smoke-1856873-db-public-1  Healthy
+ Container onjeon-smoke-1856873-db-private-1  Healthy
+ Container onjeon-smoke-1856873-s3-public-1  Healthy
+ Container onjeon-smoke-1856873-s3-private-1  Healthy
+ Container onjeon-smoke-1856873-s3-public-1  Running
+ Container onjeon-smoke-1856873-s3-private-1  Running
+ok   up.sh 두 번 실행
+-- 자격 증명 분리
+ok   비밀값이 모두 채워져 있고 서로 다르다
+ok   공개·개인 DB의 사용자와 비밀번호가 다르다
+-- 영역별 DB
+ok   공개 DB의 영역 표지
+ok   개인 DB의 영역 표지
+ok   공개 DB 큐에 앱 역할이 넣고 꺼낸다
+ok   개인 DB 큐에 앱 역할이 넣고 꺼낸다
+ok   앱 역할은 관리용 DB에 접속할 수 없다(공개)
+ok   앱 역할은 관리용 DB에 접속할 수 없다(개인)
+ok   공개 DB 앱 역할은 테이블을 만들 수 없다
+ok   개인 DB 앱 역할은 테이블을 만들 수 없다
+ok   앱 역할은 슈퍼유저가 아니다
+ok   공개 DB 자격으로 개인 DB에 들어갈 수 없다(관리)
+ok   공개 DB 자격으로 개인 DB에 들어갈 수 없다(앱)
+ok   개인 DB 자격으로 공개 DB에 들어갈 수 없다(관리)
+ok   개인 DB 자격으로 공개 DB에 들어갈 수 없다(앱)
+ok   두 DB 컨테이너의 주소가 다르다
+ok   공개 DB 컨테이너는 자기 영역 주소에 닿는다(대조)
+ok   개인 DB 컨테이너는 자기 영역 주소에 닿는다(대조)
+ok   공개 DB 컨테이너에서 개인 DB 서버 주소에 닿지 않는다
+ok   개인 DB 컨테이너에서 공개 DB 서버 주소에 닿지 않는다
+-- 영역별 객체 저장소 TCP 격리
+ok   public -> 172.19.0.2:8333 S3 connected
+ok   public -> 172.18.0.2:8333 S3 blocked (timeout)
+ok   public -> 172.19.0.2:9333 master connected
+ok   public -> 172.18.0.2:9333 master blocked (timeout)
+ok   public -> 172.19.0.2:8080 volume connected
+ok   public -> 172.18.0.2:8080 volume blocked (timeout)
+ok   public -> 172.19.0.2:8888 filer connected
+ok   public -> 172.18.0.2:8888 filer blocked (timeout)
+ok   public 신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다
+ok   private -> 172.18.0.2:8333 S3 connected
+ok   private -> 172.19.0.2:8333 S3 blocked (timeout)
+ok   private -> 172.18.0.2:9333 master connected
+ok   private -> 172.19.0.2:9333 master blocked (timeout)
+ok   private -> 172.18.0.2:8080 volume connected
+ok   private -> 172.19.0.2:8080 volume blocked (timeout)
+ok   private -> 172.18.0.2:8888 filer connected
+ok   private -> 172.19.0.2:8888 filer blocked (timeout)
+ok   private 신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다
+-- 개인 DB 서버 로그에 값이 남지 않는다(I11 서버 설정 부분)
+ok   (대조) 접속 실패(FATAL)는 로그에 남는다
+ok   개인 DB 로그에 payload·질의 값이 없다
+ok   개인 DB 로그에 ERROR·STATEMENT·DETAIL 줄이 없다
+-- 객체 저장소 영역 권한
+ok   onjeon-raw-sources put/get (bytes match)
+ok   onjeon-derived-sources put/get (bytes match)
+ok   http://s3-public:8333 lists only onjeon-raw-sources onjeon-derived-sources
+ok   http://s3-public:8333 denies bucket creation by the app identity
+ok   onjeon-private-contracts put/get (bytes match)
+ok   http://s3-private:8333 lists only onjeon-private-contracts
+ok   http://s3-private:8333 denies bucket creation by the app identity
+-- 내리기
+ Container onjeon-smoke-1856873-s3-private-1  Stopping
+ Container onjeon-smoke-1856873-db-public-1  Stopping
+ Container onjeon-smoke-1856873-db-private-1  Stopping
+ Container onjeon-smoke-1856873-s3-public-1  Stopping
+ Container onjeon-smoke-1856873-db-public-1  Stopped
+ Container onjeon-smoke-1856873-db-public-1  Removing
+ Container onjeon-smoke-1856873-db-public-1  Removed
+ Container onjeon-smoke-1856873-db-private-1  Stopped
+ Container onjeon-smoke-1856873-db-private-1  Removing
+ Container onjeon-smoke-1856873-db-private-1  Removed
+ Container onjeon-smoke-1856873-s3-public-1  Stopped
+ Container onjeon-smoke-1856873-s3-public-1  Removing
+ Container onjeon-smoke-1856873-s3-public-1  Removed
+ Container onjeon-smoke-1856873-s3-private-1  Stopped
+ Container onjeon-smoke-1856873-s3-private-1  Removing
+ Container onjeon-smoke-1856873-s3-private-1  Removed
+ Volume onjeon-smoke-1856873_private-db-data  Removing
+ Volume onjeon-smoke-1856873_s3-private-data  Removing
+ Volume onjeon-smoke-1856873_s3-public-data  Removing
+ Volume onjeon-smoke-1856873_public-db-data  Removing
+ Network onjeon-smoke-1856873_public-zone  Removing
+ Network onjeon-smoke-1856873_private-zone  Removing
+ Volume onjeon-smoke-1856873_public-db-data  Removed
+ Volume onjeon-smoke-1856873_private-db-data  Removed
+ Volume onjeon-smoke-1856873_s3-private-data  Removed
+ Volume onjeon-smoke-1856873_s3-public-data  Removed
+ Network onjeon-smoke-1856873_public-zone  Removed
+ Network onjeon-smoke-1856873_private-zone  Removed
+down: 컨테이너·네트워크·볼륨·생성 파일을 지웠다
+ok   내린 뒤 컨테이너·볼륨·네트워크가 남지 않았다
+LIVE: PASSED

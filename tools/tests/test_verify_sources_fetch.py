@@ -442,9 +442,16 @@ class HostDeferrals(unittest.TestCase):
 
 
 class DetectLocalHTTPS(unittest.TestCase):
+    # The robots and document header delays each fit within the deadline. Their sum
+    # exceeds it, with room before the second request for startup and both TLS connections.
+    SHARED_DEADLINE_SECONDS = 5
+    ROBOTS_DELAY_SECONDS = 2
+    FINAL_HEADERS_DELAY_SECONDS = 4
+
     def setUp(self):
         self.robots_status = 200
         self.robots_body = b"User-agent: *\nDisallow:\n"
+        self.robots_delay = 0
         self.robots_length = None
         self.robots_range = None
         self.robots_raw_response = None
@@ -473,6 +480,8 @@ class DetectLocalHTTPS(unittest.TestCase):
                 cls.requests.append(self.path)
                 cls.request_headers.append(self.headers)
                 if self.path == "/robots.txt":
+                    if self.server.test.robots_delay:
+                        time.sleep(self.server.test.robots_delay)
                     raw_response = self.server.test.robots_raw_response
                     if raw_response is not None:
                         self.wfile.write(raw_response)
@@ -503,7 +512,7 @@ class DetectLocalHTTPS(unittest.TestCase):
                     self.close_connection = True
                     return
                 if self.path == "/slow-pdf":
-                    time.sleep(2.0)
+                    time.sleep(cls.FINAL_HEADERS_DELAY_SECONDS)
                 targets = {"/start": "/must-not-fetch",
                            "/redirect-body": "/must-not-fetch",
                            "/relative-external": f"//localhost:{self.server.server_port}/must-not-fetch",
@@ -616,13 +625,15 @@ class DetectLocalHTTPS(unittest.TestCase):
             code = vs.cmd_detect(args)
         return code, json.loads(Path(args.report).read_text())["results"]
 
-    def test_deadline_covers_continuously_streamed_body(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5):
+    def test_deadline_covers_robots_then_continuously_streamed_body(self):
+        deadline = self.SHARED_DEADLINE_SECONDS
+        self.robots_delay = self.ROBOTS_DELAY_SECONDS
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
             root = Path(d)
             start = time.monotonic()
             before = len(self.requests)
             code, result = self.run_detect(root, "/drip")
-            self.assertLess(time.monotonic() - start, 3.5)
+            self.assertLess(time.monotonic() - start, deadline + 2)
             self.assertEqual(self.requests[before:], ["/robots.txt", "/drip"])
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
@@ -640,13 +651,20 @@ class DetectLocalHTTPS(unittest.TestCase):
             self.assertIsNone(result["final_url"])
             self.assertIsNone(result["http_status"])
 
-    def test_deadline_applies_while_waiting_for_document_headers(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5):
+    def test_robots_does_not_reset_deadline_for_document_headers(self):
+        deadline = self.SHARED_DEADLINE_SECONDS
+        self.robots_delay = self.ROBOTS_DELAY_SECONDS
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
+            root = Path(d)
             before = len(self.requests)
-            code, result = self.run_detect(Path(d), "/slow-pdf")
+            code, result = self.run_detect(root, "/slow-pdf")
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
             self.assertEqual(self.requests[before:], ["/robots.txt", "/slow-pdf"])
+            self.assertIsNone(result["final_url"])
+            self.assertIsNone(result["http_status"])
+            self.assertFalse((root / "downloads").exists())
+            self.assertFalse((root / "archive").exists())
 
     def test_live_robots_precedes_document_and_both_send_honest_ua_without_proxy(self):
         with tempfile.TemporaryDirectory() as d:

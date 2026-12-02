@@ -1,0 +1,43 @@
+# 기동·갱신·종료 시험 출력 발췌
+2026-11-29 15:01 UTC
+Docker Engine 29.9.1 (linux/amd64)
+Docker Compose version 2.26.1-4
+$ ONJEON_SMOKE_LEGACY_PORT=18334 bash infra/compose/smoke.sh
+test_upgrade_preserves_public_port_and_retires_the_shared_admin (test_compose_static.ObjectStoreIdentities.test_upgrade_preserves_public_port_and_retires_the_shared_admin) ... ok
+Ran 39 tests in 1.072s
+OK
+  공개 객체 저장소 http://127.0.0.1:18334
+  개인 객체 저장소 http://127.0.0.1:32774
+ok   갱신 뒤 공개 S3가 이전 호스트 포트를 유지한다
+ok   갱신 뒤 같은 프로젝트의 이전 s3-data가 남는다
+ok   public -> 172.18.0.2:8333 S3 connected
+ok   public -> 172.19.0.3:8333 S3 blocked (timeout)
+ok   public -> 172.18.0.2:9333 master connected
+ok   public -> 172.19.0.3:9333 master blocked (timeout)
+ok   public -> 172.18.0.2:8080 volume connected
+ok   public -> 172.19.0.3:8080 volume blocked (timeout)
+ok   public -> 172.18.0.2:8888 filer connected
+ok   public -> 172.19.0.3:8888 filer blocked (timeout)
+ok   private -> 172.19.0.3:8333 S3 connected
+ok   private -> 172.18.0.2:8333 S3 blocked (timeout)
+ok   private -> 172.19.0.3:9333 master connected
+ok   private -> 172.18.0.2:9333 master blocked (timeout)
+ok   private -> 172.19.0.3:8080 volume connected
+ok   private -> 172.18.0.2:8080 volume blocked (timeout)
+ok   private -> 172.19.0.3:8888 filer connected
+ok   private -> 172.18.0.2:8888 filer blocked (timeout)
+ok   onjeon-raw-sources put/get (bytes match)
+ok   onjeon-derived-sources put/get (bytes match)
+ok   onjeon-private-contracts put/get (bytes match)
+ok   일반 종료 뒤 이전 s3-data가 남는다
+ok   purge 뒤 다른 프로젝트의 s3-data가 남는다
+ok   내린 뒤 컨테이너·볼륨·네트워크가 남지 않았다
+LIVE: PASSED
+
+# 같은 실행 중 Linux Docker 데몬의 네트워크 네임스페이스에서 컨테이너 IP로 TCP 연결 (socket.create_connection)
+ok   Linux Engine host -> public 172.18.0.2:9333 (unpublished)
+ok   Linux Engine host -> public 172.18.0.2:8080 (unpublished)
+ok   Linux Engine host -> public 172.18.0.2:8888 (unpublished)
+ok   Linux Engine host -> private 172.19.0.3:9333 (unpublished)
+ok   Linux Engine host -> private 172.19.0.3:8080 (unpublished)
+ok   Linux Engine host -> private 172.19.0.3:8888 (unpublished)

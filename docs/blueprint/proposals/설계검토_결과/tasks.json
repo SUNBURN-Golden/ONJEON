@@ -9,7 +9,7 @@
     "id": "T-<구역2자>-<번호>. CT contracts, DT data, KN knowledge, TW twin, PS personal, AP app·api, MB mobile, WB web·console, OP infra·ops, UX",
     "stage": "S0~S5 내부 단계. 납품 단위가 아니다. ADR-0020·BLUEPRINT §9.6: S0→M0·M1, S1→M2, S2→M2·M4·M6, S3→M3·M4, S4→M3·M4·M5·M6, S5→M6. 다대다 작업 대응이며 단계 완료가 마일스톤 통과를 뜻하지 않는다",
     "twin_axis": "U-02 디지털 트윈 축(★)",
-    "final_gate": "최종 관문 과제. 정확히 하나. 다른 모든 과제가 전이적 선행이어야 한다",
+    "final_gate": "최종 관문 과제. 정확히 하나. 개발 도구 T-OP-00·T-OP-09를 제외한 다른 모든 과제가 전이적 선행이어야 한다",
     "replaces_wp": "구현계획 §14의 WP 중 이 과제가 대체·분할한 것",
     "inputs": "읽어야 하는 문서·산출물",
     "prereq_tasks": "먼저 끝나야 하는 과제. 충족 판정은 daemon_rules.post_merge_states(merged·audit_queued·done)로 한다",
@@ -20,6 +20,7 @@
     "forbidden_paths": "수정 금지. 정본·토의 자료·비밀값·고정 작업 파일. 허용 경로와 겹치지 않는다(T-CT-02는 어휘 정본이 허용에 있고 금지에 없다)",
     "produces": "이 과제가 만드는 산출물. crate:<이름> | path:<glob> | <종류>:<이름>. 모든 과제는 자기 증거 경로(제품 과제 docs/release-readiness/evidence/<과제 ID>/**, 개발 도구 과제 tools/evidence/<과제 ID>/**)를 산출물로 명시하고 allowed_paths·conflict_paths에 등록한다",
     "consumes": "이 과제의 입력·시험이 쓰는 산출물. 저장소에 이미 있거나 선행 과제가 만들어야 한다",
+    "axis5_record_sources": "최종 감리 축 5에서 확인할 저장소 경로. 있는 검증 기록을 인용하고 누락·미검증은 공백으로 기록한다. 필수 입력이나 선행 과제가 아니다",
     "outputs": "산출물 설명",
     "tests": "실행 명령과 필수 시험의 내용",
     "done_criteria": "고유 완료 기준. 공통 기준(03 §2)과 함께",
@@ -5091,7 +5092,7 @@
       ],
       "tests": [
         "cargo test -p onjeon-knowledge structures",
-        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 basis 근거가 있는 accepted 주장이 하나 이상 있고, 빠진 종류는 공백(KnowledgeGap)으로 기록된다. 종류 하나를 지우면 시험이 실패한다"
+        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 원문 조항 basis와 production ReviewDecision이 연결된 accepted 주장이 하나 이상 있어야 한다. 승인 기록의 주장 ID·종류·원문 조항을 시험 출력과 대조하고 같은 주장을 중복 집계하지 않는다. C0 basis는 구획을 확정(confirmed) 본문 판으로 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes 주장을 검수 감사와 본문 판 기록에서 확인해야 한다(K1·K14·K16). 가입 제약의 요약서는 cross_check로만 쓴다. fixture_assumption·origin=fixture·모의 검수는 집계에서 제외하고, 빠진 종류는 공백(KnowledgeGap)으로 기록한다. 종류 하나를 지우면 시험이 실패한다"
       ],
       "done_criteria": [
         "구조마다 관통하거나 '미지원'으로 기록된다",
@@ -8204,12 +8205,11 @@
         "WP54"
       ],
       "inputs": [
-        "구현계획 §2·§6"
+        "구현계획 §2·§6",
+        "09 §5와 이 과제의 axis5_record_sources 목록. 각 경로에서 확인한 보고서와 공백을 축 5에 적는다"
       ],
       "prereq_tasks": [
         "T-OP-07",
-        "T-OP-00",
-        "T-OP-09",
         "T-KN-14",
         "T-CT-07",
         "T-CT-09"
@@ -8256,12 +8256,14 @@
       ],
       "consumes": [
         "path:docs/rehearsal/**",
-        "path:tools/daemon/**",
-        "path:docs/vm_check/**",
-        "path:tools/evidence/T-OP-00/**",
-        "path:tools/evidence/T-OP-09/**",
         "path:data/criteria/applications/**",
         "path:docs/blueprint/progress/tasks_state.json"
+      ],
+      "axis5_record_sources": [
+        "tools/daemon/reports/dry_run.log",
+        "docs/vm_check/**",
+        "tools/evidence/T-OP-00/**",
+        "tools/evidence/T-OP-09/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
@@ -8273,15 +8275,14 @@
         "python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
         "시험 release-readiness-rejects-incomplete: 등록부 항목 하나의 evidence 또는 acceptance_tests 로그를 지우거나 과제 하나를 미완료로 바꾸면 판정기가 종료 코드 1을 내고 그 항목을 지목한다. 제외 항목은 scope_decision(승인된 범위 결정 ID)이 있을 때만 제외로 인정한다",
         "python3 -I tools/release_readiness/check.py --purpose docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
-        "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다"
+        "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다"
       ],
       "done_criteria": [
         "확인하지 못한 구간을 '완료'로 포장하지 않는다",
         "출시 판정은 사용자 결정으로 넘긴다",
-        "자동 개발 운영 기록(모의·실제 실행기 검증 보고서)이 축 5에 들어 있다",
+        "축 5 자동 개발 운영 기록에 모의·실제 실행기의 기존 검증 보고서를 인용하고, 보고서 누락과 미검증 항목을 명시한다",
         "release-readiness-rejects-incomplete 통과. 판정기가 등록부의 명시적 집합을 검사하며 사람의 발견에 기대지 않는다",
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
-        "데몬 과제(T-OP-00·T-OP-09)는 개발 도구이며 출시 완성품의 축이 아니다. 축 5 운영 기록에만 들어간다",
         "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다"
       ],
       "required_test_ids": [
@@ -8296,7 +8297,7 @@
       ],
       "immediate_audit": true,
       "blocked_by": "출시 판정(L1)은 사용자 결정",
-      "notes": "최종 관문(final_gate). 다른 모든 과제가 전이적 선행이다. 취소된 과제(D-14 부결 등)는 설계 변경 감리로 선행 목록에서 제거한다"
+      "notes": "최종 관문(final_gate). T-OP-00·T-OP-09는 축 5 운영 기록 대상이며, 두 과제의 병합이나 재실행을 기다리지 않는다. 취소된 과제(D-14 부결 등)는 설계 변경 감리로 선행 목록에서 제거한다"
     }
   ]
 }

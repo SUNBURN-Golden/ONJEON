@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single source of truth for ONJEON state vocabulary.
 
-- validates packages/schemas/vocabulary.json
+- validates packages/schemas/vocabulary.json and checks it against a pinned Git revision
 - generates docs/blueprint/VOCABULARY.md (--write; states the live axis count) or checks it is up to date
 - lints contract documents for deprecated or forbidden status names in backticks
   and for hand-written axis counts ("전체 31개 축") that no longer match vocabulary.json
@@ -12,7 +12,7 @@ Usage:
   python3 tools/vocab_check.py          # check (CI)
   python3 tools/vocab_check.py --write  # regenerate VOCABULARY.md
   python3 tools/vocab_check.py --additive-since <baseline vocabulary.json>
-      # canon-change gate: every axis and value of the baseline must still exist
+      # also compare against this baseline; every axis and value must still exist
       # with the same definition, screen text and aliases (no delete/rename/
       # rewording), and the version must have moved if anything was added.
 
@@ -21,15 +21,20 @@ linted: they are historical records. Contract documents are.
 A line may opt out with the marker  <!-- vocab:allow -->  when it quotes an
 old name on purpose (for example in a migration note).
 """
+import argparse
 import csv
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VOCAB = ROOT / "packages/schemas/vocabulary.json"
 DOC = ROOT / "docs/blueprint/VOCABULARY.md"
+# Vocabulary 1.9.0 as shipped at the start of this audit. Independent of the
+# working vocabulary, its generated copies, and the presence of release tags.
+BASELINE_COMMIT = "9220fa02e20c0209052840d58a707ae3a27a5d16"
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CONTRACT_DOCS = [
@@ -118,6 +123,12 @@ def _stale_axis_counts(v, f):
 
 def load():
     return json.loads(VOCAB.read_text(encoding="utf-8"))
+
+
+def load_baseline():
+    return json.loads(subprocess.check_output(
+        ["git", "show", f"{BASELINE_COMMIT}:packages/schemas/vocabulary.json"], cwd=ROOT,
+    ))
 
 
 AXIS_TEXT = ("name_ko", "applies_to", "layer", "concept_ko")
@@ -334,23 +345,37 @@ def lint(v):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Check the canonical ONJEON vocabulary.")
+    parser.add_argument("--write", action="store_true", help="regenerate VOCABULARY.md")
+    parser.add_argument("--additive-since", type=Path, help="also compare against this vocabulary JSON")
+    args = parser.parse_args()
     v = load()
     errors = validate(v)
     if errors:
         print("vocabulary.json invalid:\n  " + "\n  ".join(errors))
         return 1
-    if "--additive-since" in sys.argv:
-        base_path = Path(sys.argv[sys.argv.index("--additive-since") + 1])
-        base = json.loads(base_path.read_text(encoding="utf-8"))
+    try:
+        baselines = [(BASELINE_COMMIT, load_baseline())]
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        print(f"Cannot read vocabulary baseline {BASELINE_COMMIT}; use a Git checkout with full history.",
+              file=sys.stderr)
+        return 1
+    if args.additive_since is not None:
+        try:
+            baselines.append((str(args.additive_since), json.loads(args.additive_since.read_text(encoding="utf-8"))))
+        except (OSError, ValueError) as exc:
+            print(f"Cannot read vocabulary baseline {args.additive_since}: {exc}", file=sys.stderr)
+            return 1
+    for label, base in baselines:
         errors = additive_since(base, v)
         if errors:
-            print(f"vocabulary.json is not a pure extension of {base_path}:\n  " + "\n  ".join(errors))
+            print(f"vocabulary.json is not a pure extension of {label}:\n  " + "\n  ".join(errors))
             return 1
         added_axes = len(v["axes"]) - len(base["axes"])
         added_values = sum(len(a["values"]) for a in v["axes"]) - sum(len(a["values"]) for a in base["axes"])
-        print(f"additive since {base.get('version')}: +{added_axes} axes, +{added_values} values, nothing removed/renamed/reworded")
+        print(f"additive since {base.get('version')} ({label}): +{added_axes} axes, +{added_values} values")
     rendered = render(v)
-    if "--write" in sys.argv:
+    if args.write:
         DOC.write_text(rendered, encoding="utf-8")
         print(f"wrote {DOC.relative_to(ROOT)}")
     elif not DOC.exists():

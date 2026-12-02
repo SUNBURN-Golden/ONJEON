@@ -45,8 +45,9 @@ def final_prereqs():
 
 def imported_node(task_id):
     spec = {"inputs": [], "outputs": [], "produces": [], "consumes": [], "zone": "existing"}
-    return {"id": task_id, "spec": json.dumps(spec), "acceptance": ["supervisor check"],
-            "tests": [], "tests_all": [], "allowed_paths": [], "conflict_paths": [],
+    return {"id": task_id, "title": f"Task {task_id}", "spec": json.dumps(spec),
+            "acceptance": ["supervisor check"], "tests": [], "tests_all": [],
+            "allowed_paths": [], "conflict_paths": [],
             "deps": ["existing-prerequisite"], "forbidden_paths": ["existing restriction"]}
 
 
@@ -60,11 +61,13 @@ def supervisor_plan():
                "tests": PRE_HANDOFF_RUNBOOK_TESTS.copy(),
                "tests_all": PRE_HANDOFF_RUNBOOK_TESTS.copy()}
     final_deps = final_prereqs()
-    extra_final_nodes = [task_id for task_id in final_deps if task_id != "T-OP-07"]
+    extra_final_nodes = [task_id for task_id in final_deps if task_id not in ("T-OP-07", "T-CT-09")]
     return {"nodes": [
         restoration, adapter, runner, runbook,
         {"id": "T-DT-06", "deps": ["T-DT-04", "T-KN-09", "DEC-O02"]},
         {"id": "T-OP-07", "deps": REHEARSAL_DEPS.copy()},
+        {"id": "DEC-CANON-T-CT-09", "deps": []},
+        {"id": "T-CT-09", "deps": ["DEC-CANON-T-CT-09", "T-CT-01", "T-CT-02", "T-CT-03"]},
         {"id": "T-OP-08", "title": "Final release audit",
          "deps": [*final_deps, "CRAWL-13-runbook", "later-audit"], "final": True},
         {"id": "CRAWL-02-polite-fetch", "deps": []},
@@ -89,9 +92,9 @@ def supervisor_plan():
         {"id": "existing-prerequisite", "deps": []},
         {"id": "later-audit", "deps": []},
         *({"id": task_id, "deps": []} for task_id in (
-            "T-WB-02", "T-AP-06", "T-OP-03", "T-MB-02", "T-KN-06", "T-OP-01", "T-CT-04",
-            "T-TW-01", "T-TW-02", "T-CT-05", "T-KN-01", "T-KN-02",
-            "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11", "T-OP-04",
+            "T-WB-02", "T-AP-06", "T-OP-03", "T-MB-02", "T-KN-06", "T-OP-01", "T-CT-01",
+            "T-CT-02", "T-CT-03", "T-CT-04", "T-TW-01", "T-TW-02", "T-CT-05", "T-KN-01",
+            "T-KN-02", "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11", "T-OP-04",
             *extra_final_nodes)),
     ]}
 
@@ -572,7 +575,19 @@ def import_tasks():
             self.assertEqual(before, snapshot(state))
 
             # Both the parked scheduler and the new extractor can dispatch in the old plan.
+            # Also match the installed plan where T-CT-09/DEC-CANON-T-CT-09 are absent and two
+            # historical audit nodes remain in terminal NO_DIFF.
             old_plan = supervisor_plan()
+            old_plan["nodes"] = [n for n in old_plan["nodes"] if n["id"] not in ("T-CT-09", "DEC-CANON-T-CT-09")]
+            old_plan["nodes"].extend([
+                {"id": "T-OP-09", "deps": []},
+                {"id": "audit1-sources-yml-vars-via-env", "deps": []},
+                {"id": "audit8-gitignore-secret-patterns", "deps": []},
+            ])
+            old_final = next(n for n in old_plan["nodes"] if n["id"] == "T-OP-08")
+            old_final["deps"] = [d for d in old_final["deps"] if d != "T-CT-09"] + [
+                "audit1-sources-yml-vars-via-env", "audit8-gitignore-secret-patterns",
+            ]
             unprojected_runbook = next(n for n in old_plan["nodes"] if n["id"] == "T-OP-05")
             path.write_text(json.dumps(old_plan))
             for retired in UNFINISHED:
@@ -580,39 +595,109 @@ def import_tasks():
             for task_id in (UNFINISHED[0], UNFINISHED[4]):
                 self.assertTrue(supervisor["runnable"](task_id, supervisor["nodes"]()[task_id]))
             before = snapshot(state)
-            result = run_projection(path, "--emit")
+            # Without --supervisor, projecting a plan missing T-CT-09 must fail closed.
+            missing_t_ct_09 = run_projection(path, "--emit")
+            self.assertEqual(2, missing_t_ct_09.returncode)
+            self.assertIn("missing T-OP-08 prerequisite nodes: T-CT-09", missing_t_ct_09.stderr)
+            result = run_projection(path, "--emit", "--supervisor", str(loop))
             self.assertEqual(0, result.returncode, result.stderr)
             path.write_text(result.stdout)
+            self.assertEqual(0, run_projection(path).returncode)
             runnable = {tid for tid, n in supervisor["nodes"]().items() if supervisor["runnable"](tid, n)}
             self.assertTrue(runnable.isdisjoint(UNFINISHED))
             self.assertTrue(supervisor["nodes"]().keys().isdisjoint(UNFINISHED))
             self.assertEqual(before, snapshot(state))
 
             nodes = supervisor["nodes"]()
+            self.assertIn("T-CT-09", nodes)
+            self.assertIn("DEC-CANON-T-CT-09", nodes)
+            self.assertIn("T-CT-09", nodes["T-OP-08"]["deps"])
+            self.assertIn("DEC-CANON-T-CT-09", nodes["T-CT-09"]["deps"])
+
             skipped = (set(REQUEUE_TASKS) - {"T-DT-04"}) | {
                 "T-TW-03", "T-KN-07", "T-KN-09", "T-OP-02", "T-OP-10",
             }
-            for task_id in set(nodes) - skipped - {"T-DT-04", "T-KN-04", "T-OP-08"}:
+            no_diff_audits = {"audit1-sources-yml-vars-via-env", "audit8-gitignore-secret-patterns"}
+            for task_id in set(nodes) - skipped - no_diff_audits - {"T-DT-04", "T-KN-04", "T-CT-09", "T-OP-08"}:
                 write_state(state, task_id, "MERGED")
             for task_id in skipped:
                 write_state(state, task_id, "SKIPPED", hist=[], fix=0, note="dependency parked/blocked")
+            for task_id in no_diff_audits:
+                write_state(state, task_id, "NO_DIFF", hist=["built"], fix=0,
+                            note="build produced no diff vs base -> not re-run (02:15 rule)")
+            write_state(state, "T-CT-09", "NEW", hist=[], fix=0)
             write_state(state, "T-KN-07", "SKIPPED", hist=["previous review"], fix=2,
                         pr=17, head="b" * 40, note="dependency parked/blocked")
             write_state(state, "T-KN-04", "PARKED", hist=["its own failed review"])
-            write_state(state, "T-DT-04", "PARKED", hist=[], fix=6, fable_fix=2,
-                        pr=144, head="a" * 40, issue=143, retry_after=9999999999)
 
             # Intercept worktree, build, and fix entry points without remote operations.
             step = supervisor["_node_step0"]
             stubs = step.__globals__
-            wt_calls, build_calls, fixes = [], [], []
+            real_redo = stubs["redo"]
+            wt_calls, build_calls, chain_calls, fixes = [], [], [], []
             stubs["ensure_wt"] = lambda task_id, saved: (wt_calls.append(task_id),
                                                          ("existing-worktree", "existing-branch"))[1]
             stubs["ensure_issue"] = lambda task_id, node, saved: None
-            stubs["redo"] = lambda *args: fixes.append(args)
             stubs["chain"] = lambda kinds, prompt, logp, cwd, readonly, exclude=(): (
-                build_calls.append(Path(logp).name), (None, "", ""))[1]
+                chain_calls.append((list(kinds), prompt, Path(logp).name)),
+                build_calls.append(Path(logp).name),
+                (None, "", ""),
+            )[2]
             stubs["log"] = lambda msg: None
+
+            # Finding 3: if T-DT-04 already has a queued operator agy_requeue, --resume must keep it
+            # PARKED so supervisor.agy_promote() promotes it and dispatches agy_fix (not a generic fix).
+            # Case A: exact installed shape (no 'why' field) — promote -> REVIEW without generic force_fix.
+            write_state(state, "T-DT-04", "PARKED", hist=[], fix=5, fable_fix=2,
+                        pr=144, head="a" * 40, issue=143,
+                        agy_requeue={"order": 35, "to": "REVIEW", "pr": 144})
+            queued_t_dt_04 = (state / "T-DT-04.json").read_bytes()
+            queued_resume = run_projection(root, "--resume")
+            self.assertEqual(0, queued_resume.returncode, queued_resume.stderr)
+            self.assertEqual(queued_t_dt_04, (state / "T-DT-04.json").read_bytes())
+            self.assertIn("T-DT-04 blocked: PARKED (agy_requeue order=35, to=REVIEW; supervisor will promote)",
+                          queued_resume.stdout)
+            self.assertNotIn("T-DT-04 requeued as", queued_resume.stdout)
+            # Even while T-OP-08 is still NEW, --resume surfaces terminal NO_DIFF audit blockers.
+            for audit_id in no_diff_audits:
+                self.assertIn(f"{audit_id} blocked: NO_DIFF", queued_resume.stdout)
+                self.assertIn(f"--retire-final-dep {audit_id}", queued_resume.stdout)
+
+            supervisor["agy_promote"]()
+            promoted_no_why = supervisor["sload"]("T-DT-04")
+            self.assertEqual("REVIEW", promoted_no_why["phase"])
+            self.assertIs(True, promoted_no_why["agy_fix"])
+            self.assertEqual(0, promoted_no_why["agy_used"])
+            self.assertNotIn("agy_requeue", promoted_no_why)
+            self.assertNotIn("force_fix", promoted_no_why)
+
+            # Case B: operator agy_requeue with explicit 'why' — promote -> agy_fix with that exact reason.
+            write_state(state, "T-DT-04", "PARKED", hist=[], fix=5, fable_fix=2,
+                        pr=144, head="a" * 40, issue=143,
+                        agy_requeue={"order": 35, "to": "REVIEW", "pr": 144,
+                                     "why": "operator agy retry checklist"})
+            self.assertEqual(0, run_projection(root, "--resume").returncode)
+            self.assertEqual("PARKED", supervisor["sload"]("T-DT-04")["phase"])
+            supervisor["agy_promote"]()
+            promoted = supervisor["sload"]("T-DT-04")
+            self.assertEqual("REVIEW", promoted["phase"])
+            self.assertIs(True, promoted["agy_fix"])
+            self.assertEqual(0, promoted["agy_used"])
+            self.assertNotIn("agy_requeue", promoted)
+            self.assertEqual("operator agy retry checklist", promoted["force_fix"])
+            step("T-DT-04", nodes["T-DT-04"])
+            self.assertEqual(1, len(chain_calls))
+            self.assertEqual(["agy_fix"], chain_calls[0][0])
+            self.assertIn("operator agy retry checklist", chain_calls[0][1])
+            self.assertNotIn("current Audit 9 collection task contract", chain_calls[0][1])
+            wt_calls.clear()
+            build_calls.clear()
+            chain_calls.clear()
+
+            # Now test the unqueued pre-handoff PARKED T-DT-04 fallback as well.
+            stubs["redo"] = lambda *args: fixes.append(args)
+            write_state(state, "T-DT-04", "PARKED", hist=[], fix=6, fable_fix=2,
+                        pr=144, head="a" * 40, issue=143, retry_after=9999999999)
 
             # With T-OP-07, T-DT-05, and T-OP-05 SKIPPED, T-OP-08 must NOT reach its build entry.
             self.assertIs(False, nodes["T-OP-08"]["final"])
@@ -626,7 +711,11 @@ def import_tasks():
                              (skipped_final["phase"], skipped_final["note"]))
             self.assertFalse(supervisor["runnable"]("T-OP-08", nodes["T-OP-08"]))
 
-            # T-OP-08 must also wait (without dispatching or skipping) while T-OP-07 is in non-dead phases.
+            # T-OP-08 must wait (without dispatching or skipping) while T-OP-07 is in non-dead phases
+            # and no other dependency is dead.
+            for audit_id in no_diff_audits:
+                write_state(state, audit_id, "MERGED")
+            write_state(state, "T-CT-09", "MERGED")
             for rehearsal_phase in ("NEW", "REVIEW", "DECISION_REQUIRED"):
                 with self.subTest(rehearsal_phase=rehearsal_phase):
                     write_state(state, "T-OP-07", rehearsal_phase, hist=[], fix=0)
@@ -637,8 +726,24 @@ def import_tasks():
                     self.assertEqual([], build_calls)
                     self.assertEqual("NEW", supervisor["sload"]("T-OP-08")["phase"])
 
-            # Restore the skipped rehearsal and the skipped final audit produced by the supervisor above.
+            # Finding 1: even when every OTHER T-OP-08 dependency (including T-OP-07) is MERGED,
+            # T-OP-08 must NOT reach its build entry while T-CT-09 is still NEW.
+            write_state(state, "T-OP-07", "MERGED")
+            write_state(state, "T-CT-09", "NEW", hist=[], fix=0)
+            write_state(state, "T-OP-08", "NEW", hist=[], fix=0)
+            self.assertFalse(stubs["deps_ok"](nodes["T-OP-08"]))
+            self.assertFalse(supervisor["runnable"]("T-OP-08", nodes["T-OP-08"]))
+            step("T-OP-08", nodes["T-OP-08"])
+            self.assertEqual([], wt_calls)
+            self.assertEqual([], build_calls)
+            self.assertEqual("NEW", supervisor["sload"]("T-OP-08")["phase"])
+
+            # Restore the realistic pre-recovery states: T-OP-07/T-OP-08 skipped, NO_DIFF audits intact,
+            # and T-CT-09 still NEW.
             write_state(state, "T-OP-07", "SKIPPED", hist=[], fix=0, note="dependency parked/blocked")
+            for audit_id in no_diff_audits:
+                write_state(state, audit_id, "NO_DIFF", hist=["built"], fix=0,
+                            note="build produced no diff vs base -> not re-run (02:15 rule)")
             (state / "T-OP-08.json").write_text(json.dumps(skipped_final))
 
             def assert_wave(*expected):
@@ -647,9 +752,10 @@ def import_tasks():
                 self.assertEqual(set(expected),
                                  {line.split()[0] for line in resumed.stdout.splitlines() if " requeued as " in line},
                                  resumed.stdout)
+                current_nodes = supervisor["nodes"]()
                 for task_id in expected:
-                    self.assertTrue(supervisor["runnable"](task_id, nodes[task_id]))
-                    self.assertTrue(stubs["deps_ok"](nodes[task_id]))
+                    self.assertTrue(supervisor["runnable"](task_id, current_nodes[task_id]))
+                    self.assertTrue(stubs["deps_ok"](current_nodes[task_id]))
                     saved = supervisor["sload"](task_id)
                     previous = saved["pre_collection_handoff"]
                     self.assertEqual("PARKED" if task_id == "T-DT-04" else "SKIPPED", previous["phase"])
@@ -703,14 +809,50 @@ def import_tasks():
                     for task_id in wave:
                         write_state(state, task_id, "MERGED")
 
-            # Only once T-OP-07 is MERGED can --resume requeue T-OP-08 and dispatch its build.
+            # Finding 2: after T-OP-07 and T-CT-09 are MERGED, terminal NO_DIFF audit deps still
+            # keep T-OP-08 from silently bypassing unresolved findings; supervisor skips NEW -> SKIPPED
+            # and --resume surfaces each NO_DIFF blocker with explicit operator guidance.
+            write_state(state, "T-CT-09", "MERGED")
+            write_state(state, "T-OP-08", "NEW", hist=[], fix=0)
+            step("T-OP-08", nodes["T-OP-08"])
+            self.assertEqual("SKIPPED", supervisor["sload"]("T-OP-08")["phase"])
+            self.assertEqual([], build_calls)
+            blocked_out = assert_wave()
+            self.assertIn("audit1-sources-yml-vars-via-env blocked: NO_DIFF", blocked_out)
+            self.assertIn("audit8-gitignore-secret-patterns blocked: NO_DIFF", blocked_out)
+
+            # Canonical prerequisites can never be retired from T-OP-08.
+            for protected in ("T-CT-09", "T-OP-07"):
+                bad_retire = run_projection(path, "--emit", "--retire-final-dep", protected)
+                self.assertEqual(2, bad_retire.returncode)
+                self.assertIn(protected, bad_retire.stderr)
+
+            # Retiring an already-superseded non-canonical NO_DIFF edge preserves its node and state,
+            # while leaving the unresolved audit8-gitignore-secret-patterns blocking T-OP-08.
+            audit1_before = (state / "audit1-sources-yml-vars-via-env.json").read_bytes()
+            retired_plan = run_projection(path, "--emit", "--retire-final-dep",
+                                          "audit1-sources-yml-vars-via-env")
+            self.assertEqual(0, retired_plan.returncode, retired_plan.stderr)
+            path.write_text(retired_plan.stdout)
+            self.assertEqual(0, run_projection(path).returncode)
+            self.assertIn("audit1-sources-yml-vars-via-env", supervisor["nodes"]())
+            self.assertNotIn("audit1-sources-yml-vars-via-env", supervisor["nodes"]()["T-OP-08"]["deps"])
+            self.assertEqual(audit1_before, (state / "audit1-sources-yml-vars-via-env.json").read_bytes())
+            still_blocked = assert_wave()
+            self.assertIn("audit8-gitignore-secret-patterns blocked: NO_DIFF", still_blocked)
+            self.assertEqual("SKIPPED", supervisor["sload"]("T-OP-08")["phase"])
+
+            # Once audit8-gitignore-secret-patterns is resolved and MERGED, --resume recovers T-OP-08
+            # and the installed supervisor dispatches its build.
+            write_state(state, "audit8-gitignore-secret-patterns", "MERGED")
             assert_wave("T-OP-08")
             self.assertEqual("NEW", supervisor["sload"]("T-OP-08")["phase"])
-            step("T-OP-08", nodes["T-OP-08"])
+            step("T-OP-08", supervisor["nodes"]()["T-OP-08"])
             self.assertEqual(["T-DT-04", "T-OP-08"], wt_calls)
             self.assertEqual(["T-OP-08_build"], build_calls)
             assert_wave()
 
+            stubs["redo"] = real_redo
             self.assertEqual(1, len(fixes))
             task_id, node, saved, worktree, reason = fixes[0]
             self.assertEqual(("T-DT-04", "existing-worktree", 144, 0),
@@ -842,6 +984,177 @@ def import_tasks():
             self.assertIn("T-OP-10 blocked: missing from the installed plan", resumed.stdout)
             self.assertNotIn("requeued as", resumed.stdout)
             self.assertEqual(before, snapshot(state))
+
+    def test_recheck_requires_t_op_08_canonical_prerequisites_and_imports_missing_nodes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            state = root / "state"
+            state.mkdir()
+            plan = supervisor_plan()
+            path.write_text(json.dumps(plan))
+            projected = json.loads(run_projection(path, "--emit").stdout)
+
+            # Removing the T-CT-09 edge (while the node exists) fails recheck and --resume, and --emit restores it.
+            missing_edge = json.loads(json.dumps(projected))
+            final = next(n for n in missing_edge["nodes"] if n["id"] == "T-OP-08")
+            final["deps"].remove("T-CT-09")
+            path.write_text(json.dumps(missing_edge))
+            check = run_projection(path)
+            self.assertEqual(1, check.returncode, check.stderr)
+            self.assertEqual("Supervisor changes pending: T-OP-08", check.stdout.strip())
+            resumed = run_projection(root, "--resume")
+            self.assertEqual(2, resumed.returncode)
+            self.assertIn("install the projected plan before requeuing: T-OP-08", resumed.stderr)
+            repaired = run_projection(path, "--emit")
+            self.assertEqual(0, repaired.returncode, repaired.stderr)
+            self.assertIn("T-CT-09", next(n for n in json.loads(repaired.stdout)["nodes"]
+                                          if n["id"] == "T-OP-08")["deps"])
+
+            # Removing DEC-CANON-T-CT-09 edge or node also fails recheck.
+            missing_gate_edge = json.loads(json.dumps(projected))
+            next(n for n in missing_gate_edge["nodes"] if n["id"] == "T-CT-09")["deps"].remove("DEC-CANON-T-CT-09")
+            path.write_text(json.dumps(missing_gate_edge))
+            gate_check = run_projection(path)
+            self.assertEqual(1, gate_check.returncode, gate_check.stderr)
+            self.assertEqual("Supervisor changes pending: T-CT-09", gate_check.stdout.strip())
+
+            missing_gate_node = json.loads(json.dumps(projected))
+            missing_gate_node["nodes"] = [n for n in missing_gate_node["nodes"] if n["id"] != "DEC-CANON-T-CT-09"]
+            path.write_text(json.dumps(missing_gate_node))
+            gate_node_check = run_projection(path)
+            self.assertEqual(2, gate_node_check.returncode)
+            self.assertIn("missing T-CT-09 prerequisite nodes: DEC-CANON-T-CT-09", gate_node_check.stderr)
+
+            # Removing both T-CT-09 and DEC-CANON-T-CT-09 (as in the pre-migration installed plan) fails
+            # closed without --supervisor, and succeeds with --supervisor by importing both nodes.
+            missing_node = json.loads(json.dumps(projected))
+            missing_node["nodes"] = [n for n in missing_node["nodes"]
+                                     if n["id"] not in ("T-CT-09", "DEC-CANON-T-CT-09")]
+            next(n for n in missing_node["nodes"] if n["id"] == "T-OP-08")["deps"].remove("T-CT-09")
+            path.write_text(json.dumps(missing_node))
+            for flags in ((), ("--emit",)):
+                failed = run_projection(path, *flags)
+                self.assertEqual(2, failed.returncode)
+                self.assertIn("missing T-OP-08 prerequisite nodes: T-CT-09", failed.stderr)
+            self.assertEqual(2, run_projection(root, "--resume").returncode)
+
+            loop = root / "onjeonloop.py"
+            loop.write_text(
+                "import json\nfrom pathlib import Path\n"
+                "CFG = {'goal': 'fixture'}\n"
+                "def now(): return 'fixture'\n"
+                "def import_tasks(): return json.loads(Path(__file__).with_name('fresh_nodes.json').read_text())\n"
+            )
+            (root / "fresh_nodes.json").write_text(json.dumps([
+                {"id": "DEC-CANON-T-CT-09", "kind": "decision", "deps": []},
+                {"id": "T-CT-09", "kind": "build",
+                 "deps": ["DEC-CANON-T-CT-09", "T-CT-01", "T-CT-02", "T-CT-03"]},
+            ]))
+            pending = run_projection(path, "--supervisor", str(loop))
+            self.assertEqual(1, pending.returncode, pending.stderr)
+            self.assertEqual("Supervisor changes pending: DEC-CANON-T-CT-09, T-CT-09, T-OP-08",
+                             pending.stdout.strip())
+            imported = run_projection(path, "--emit", "--supervisor", str(loop))
+            self.assertEqual(0, imported.returncode, imported.stderr)
+            path.write_text(imported.stdout)
+            self.assertEqual(0, run_projection(path).returncode)
+            imported_nodes = {n["id"]: n for n in json.loads(imported.stdout)["nodes"]}
+            self.assertIn("DEC-CANON-T-CT-09", imported_nodes)
+            self.assertIn("T-CT-09", imported_nodes)
+            self.assertIn("T-CT-09", imported_nodes["T-OP-08"]["deps"])
+
+    def test_retire_final_dep_explicitly_retires_non_canonical_edges_and_protects_canonical_tasks(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            plan = supervisor_plan()
+            plan["nodes"].append({"id": "owner-2026-11-02-cf-workers-api", "deps": []})
+            next(n for n in plan["nodes"] if n["id"] == "T-OP-08")["deps"].append("owner-2026-11-02-cf-workers-api")
+            path.write_text(json.dumps(plan))
+            projected = json.loads(run_projection(path, "--emit").stdout)
+            path.write_text(json.dumps(projected))
+
+            for forbidden in ("T-OP-07", "T-CT-09", "T-KN-14", "T-CT-07", "DEC-D-04",
+                              "owner-2026-11-02-cf-workers-api", "CRAWL-13-runbook", "unknown-dep"):
+                with self.subTest(forbidden=forbidden):
+                    res = run_projection(path, "--emit", "--retire-final-dep", forbidden)
+                    self.assertEqual(2, res.returncode)
+                    self.assertIn(forbidden, res.stderr)
+
+            check = run_projection(path, "--retire-final-dep", "later-audit")
+            self.assertEqual(1, check.returncode, check.stderr)
+            self.assertEqual("Supervisor changes pending: T-OP-08", check.stdout.strip())
+            emitted = run_projection(path, "--emit", "--retire-final-dep", "later-audit")
+            self.assertEqual(0, emitted.returncode, emitted.stderr)
+            updated = json.loads(emitted.stdout)
+            self.assertEqual(["later-audit"], updated["retired_final_deps"])
+            updated_nodes = {n["id"]: n for n in updated["nodes"]}
+            self.assertIn("later-audit", updated_nodes)
+            self.assertNotIn("later-audit", updated_nodes["T-OP-08"]["deps"])
+            path.write_text(emitted.stdout)
+            self.assertEqual(0, run_projection(path).returncode)
+
+            # Re-introducing a retired edge or injecting a canonical task into retired_final_deps fails.
+            readded = json.loads(emitted.stdout)
+            next(n for n in readded["nodes"] if n["id"] == "T-OP-08")["deps"].append("later-audit")
+            path.write_text(json.dumps(readded))
+            self.assertEqual(1, run_projection(path).returncode)
+            self.assertNotIn("later-audit", next(n for n in json.loads(run_projection(path, "--emit").stdout)["nodes"]
+                                                 if n["id"] == "T-OP-08")["deps"])
+
+            corrupted = json.loads(emitted.stdout)
+            corrupted["retired_final_deps"].append("T-CT-09")
+            path.write_text(json.dumps(corrupted))
+            bad = run_projection(path)
+            self.assertEqual(2, bad.returncode)
+            self.assertIn("T-CT-09", bad.stderr)
+
+    def test_resume_preserves_pending_agy_requeue_and_surfaces_no_diff_blockers(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            state = root / "state"
+            state.mkdir()
+            plan = supervisor_plan()
+            plan["nodes"].extend([{"id": "T-KN-12", "deps": []}, {"id": "T-KN-13", "deps": []}])
+            next(n for n in plan["nodes"] if n["id"] == "T-KN-14")["deps"] = ["T-KN-12", "T-KN-13"]
+            path.write_text(json.dumps(plan))
+            projected = run_projection(path, "--emit")
+            self.assertEqual(0, projected.returncode, projected.stderr)
+            path.write_text(projected.stdout)
+
+            nodes = {n["id"]: n for n in json.loads(projected.stdout)["nodes"]}
+            for task_id in set(nodes) - {"T-DT-04", "T-KN-14", "later-audit", "T-OP-08"}:
+                write_state(state, task_id, "MERGED")
+            write_state(state, "T-DT-04", "PARKED", hist=["parked"], fix=5, pr=144, head="a" * 40,
+                        agy_requeue={"order": 35, "to": "REVIEW", "pr": 144})
+            write_state(state, "T-KN-14", "SKIPPED", hist=["skipped"], fix=0, note="dependency parked/blocked")
+            write_state(state, "later-audit", "NO_DIFF", hist=["built"], fix=0,
+                        note="build produced no diff vs base -> not re-run (02:15 rule)")
+            write_state(state, "T-OP-08", "NEW", hist=[], fix=0)
+
+            t_dt_04_before = (state / "T-DT-04.json").read_bytes()
+            t_op_08_before = (state / "T-OP-08.json").read_bytes()
+            resumed = run_projection(root, "--resume")
+            self.assertEqual(0, resumed.returncode, resumed.stderr)
+            self.assertEqual(t_dt_04_before, (state / "T-DT-04.json").read_bytes())
+            self.assertEqual(t_op_08_before, (state / "T-OP-08.json").read_bytes())
+            self.assertIn("T-DT-04 blocked: PARKED (agy_requeue order=35, to=REVIEW; supervisor will promote)",
+                          resumed.stdout)
+            self.assertIn("later-audit blocked: NO_DIFF", resumed.stdout)
+            self.assertIn("--retire-final-dep later-audit", resumed.stdout)
+            self.assertIn("T-KN-14 requeued as NEW", resumed.stdout)
+            self.assertEqual("NEW", json.loads((state / "T-KN-14.json").read_text())["phase"])
+
+            # After agy_fix exhausts its rounds (agy_used > 0, no agy_requeue), --resume must not auto-requeue.
+            write_state(state, "T-DT-04", "PARKED", hist=["parked"], fix=8, pr=144, head="a" * 40,
+                        agy_used=3, note="agy gemini-4-neon-xhigh 3 fix rounds exhausted")
+            exhausted_before = (state / "T-DT-04.json").read_bytes()
+            resumed2 = run_projection(root, "--resume")
+            self.assertEqual(0, resumed2.returncode, resumed2.stderr)
+            self.assertEqual(exhausted_before, (state / "T-DT-04.json").read_bytes())
+            self.assertIn("T-DT-04 blocked: PARKED", resumed2.stdout)
 
 
 if __name__ == "__main__":

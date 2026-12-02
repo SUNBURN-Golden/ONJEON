@@ -116,11 +116,31 @@ class Git(ABC):
     of the tree on top of the manifest's own excludes."""
 
     @abstractmethod
-    def preserve_commit(self, worktree, branch, message, excludes=()): ...
+    def preserve_commit(self, worktree, branch, message, excludes=(), *, expected_tree_oid=None):
+        """Raise CommitFailed before committing if the tree differs from the scanned tree OID."""
 
     @abstractmethod
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
+
+    def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
+        """Yield (relative path, complete text or blob bytes) from the specified tree or current manifest.
+
+        Raise CommitFailed if the scan input is incomplete. The in-memory adapter reads the live model.
+        """
+        return iter(self.included_files(worktree, excludes).items())
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        """Return the tree OID of `commit_sha`, or raise CommitFailed if the commit cannot be read."""
+        raise CommitFailed("preserve_scan_incomplete")
+
+    def iter_unpushed_commit_files(self, worktree, commit_ref, base_sha, *, skip_tree_oid=None):
+        """Yield (label, complete text or blob bytes) for every commit reachable from `commit_ref` excluding
+        `base_sha`: commit headers/messages and blobs introduced beyond `base_sha`'s tree.
+
+        Raise CommitFailed if the commit graph or any object cannot be read.
+        """
+        raise CommitFailed("preserve_scan_incomplete")
 
     @abstractmethod
     def push(self, branch, sha): ...

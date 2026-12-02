@@ -10,12 +10,13 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import threading
 import time
 from pathlib import Path
 
-from ..core import Rules
+from ..core import Rules, secret_scan
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
                           Store, Worktree)
@@ -276,12 +277,17 @@ def _walk_entries(root):
 
 def make_writable(path):
     """Undo set_readonly (cleanup of the verification run only)."""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, st.st_mode | 0o700)
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in dirnames + filenames + [""]:
             full = os.path.join(dirpath, name) if name else dirpath
             with contextlib.suppress(OSError):
-                if not os.path.islink(full):
-                    os.chmod(full, os.stat(full).st_mode | 0o200 | (0o100 if os.path.isdir(full) else 0))
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode | (0o700 if stat.S_ISDIR(st.st_mode) else 0o200))
 
 
 class FsWorktree(Worktree):
@@ -297,8 +303,10 @@ class FsWorktree(Worktree):
         if not os.path.isdir(path):
             return
         for full in list(_walk_entries(path)):
-            if not os.path.islink(full):
-                os.chmod(full, os.stat(full).st_mode & ~0o222)
+            with contextlib.suppress(OSError):
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode & ~0o222)
         os.chmod(path, os.stat(path).st_mode & ~0o222)
 
     def max_mtime(self, path):
@@ -352,17 +360,48 @@ class RealGit(Git):
         self.env.update(extra_env or {})
 
     # ---- plumbing
-    def _git(self, args, cwd=None, env=None, check=True, timeout=120):
+    def _git(self, args, cwd=None, env=None, check=True, timeout=120, text=True):
         full = dict(self.env)
         full.update(env or {})
-        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=True,
+        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
                              timeout=timeout)
         if check and res.returncode != 0:
             self._raise(res)
         return res
 
+    def _config_env(self, entries, env=None):
+        merged = dict(self.env)
+        merged.update(env or {})
+        try:
+            count = int(merged.get("GIT_CONFIG_COUNT", "0"))
+        except ValueError:
+            count = 0
+        out = dict(env or {})
+        for key, value in entries:
+            out[f"GIT_CONFIG_KEY_{count}"] = key
+            out[f"GIT_CONFIG_VALUE_{count}"] = value
+            count += 1
+        out["GIT_CONFIG_COUNT"] = str(count)
+        return out
+
+    def _preserve_git(self, args, worktree, *, env=None, text=True):
+        # Inspect the object named by the tree even if the clone has a replacement ref.
+        preserve_env = {**(env or {}), "GIT_NO_REPLACE_OBJECTS": "1"}
+        try:
+            res = self._git(args, cwd=worktree, env=preserve_env, text=False)
+            # Fail closed on warnings printed to stderr even when Git exits 0 (e.g. unreadable dirs).
+            if res.stderr:
+                raise CommitFailed("git_error")
+            return res.stdout.decode("ascii") if text else res.stdout
+        except (OSError, subprocess.TimeoutExpired, UnicodeError, CommitFailed):
+            raise CommitFailed("git_error") from None
+
     def _raise(self, res):
-        text = (res.stderr or "") + (res.stdout or "")
+        # Binary stdout can be a partially read blob. Never include it in a diagnostic.
+        if isinstance(res.stderr, bytes):
+            text = res.stderr.decode("utf-8", errors="replace")
+        else:
+            text = (res.stderr or "") + (res.stdout or "")
         if _FULL_RE.search(text):
             raise DiskFullError(text.strip())
         if _LOCK_RE.search(text):
@@ -389,55 +428,203 @@ class RealGit(Git):
     def _tmp_index(self):
         return str(self.layout.tmp / f"index.{os.getpid()}.{new_id('')[:8]}")
 
-    def _staged(self, worktree, excludes):
-        """(tree oid, {path: (mode, blob)}) of what the manifest puts into the tree, via a temporary index."""
+    # ---- the one tree identity function
+    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         idx = self._tmp_index()
-        env = {"GIT_INDEX_FILE": idx}
+        # Suppress only benign line-ending warnings so any stderr from `git add` fails closed.
+        add_env = self._config_env([("core.safecrlf", "false")], {"GIT_INDEX_FILE": idx})
+        tree_env = {"GIT_INDEX_FILE": idx}
         try:
-            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in excludes]
-            self._git(["add", "-A", "--", "."] + spec, cwd=worktree, env=env)
-            oid = self._git(["write-tree"], cwd=worktree, env=env).stdout.strip()
-            listing = self._git(["ls-files", "-s", "-z"], cwd=worktree, env=env).stdout
+            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in (excludes or ())]
+            self._preserve_git(["add", "-A", "--", "."] + spec, worktree, env=add_env)
+            return self._preserve_git(["write-tree"], worktree, env=tree_env).strip()
         finally:
             for suffix in ("", ".lock"):
                 with contextlib.suppress(OSError):
                     os.unlink(idx + suffix)
-        files = {}
-        for ent in filter(None, listing.split("\0")):
-            meta, path = ent.split("\t", 1)
-            mode, blob, _stage = meta.split()
-            files[path] = (mode, blob)
-        return oid, files
-
-    # ---- the one tree identity function
-    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
-        return self._staged(worktree, tuple(excludes or ()))[0]
 
     def included_files(self, worktree, excludes=()):
-        _oid, files = self._staged(worktree, tuple(excludes))
-        out = {}
-        for path, (mode, _blob) in files.items():
-            full = os.path.join(worktree, path)
+        return {path: secret_scan.decode_blob(blob) for path, blob in self.iter_included_files(worktree, excludes)}
+
+    def _optional_ref(self, ref, worktree):
+        preserve_env = {"GIT_NO_REPLACE_OBJECTS": "1"}
+        try:
+            res = self._git(["rev-parse", "--verify", "-q", ref], cwd=worktree, env=preserve_env, check=False, text=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise CommitFailed("git_error") from None
+        if res.returncode == 1 and not res.stderr:
+            return None
+        if res.returncode != 0:
             try:
-                if mode == "120000":
-                    out[path] = os.readlink(full)
-                else:
-                    with open(full, "rb") as f:
-                        out[path] = f.read(2_000_000).decode("utf-8", errors="replace")
-            except OSError:
-                out[path] = ""
-        return out
+                self._raise(res)
+            except CommitFailed:
+                raise CommitFailed("git_error") from None
+        if res.stderr:
+            raise CommitFailed("git_error")
+        try:
+            sha = res.stdout.decode("ascii").strip()
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if _SHA_RE.fullmatch(sha) is None:
+            raise CommitFailed("git_error")
+        return sha
+
+    def _commit_meta(self, worktree, commit_sha):
+        if not isinstance(commit_sha, str) or _SHA_RE.fullmatch(commit_sha) is None:
+            raise CommitFailed("git_error")
+        if self._preserve_git(["rev-parse", "--verify", f"{commit_sha}^{{commit}}"], worktree).strip() != commit_sha:
+            raise CommitFailed("git_error")
+        raw = self._preserve_git(["cat-file", "commit", commit_sha], worktree, text=False)
+        header_bytes, sep, body_bytes = raw.partition(b"\n\n")
+        if not sep:
+            raise CommitFailed("git_error")
+        tree_oid = None
+        parents = []
+        ident_lines = []
+        try:
+            for line in header_bytes.split(b"\n"):
+                if line.startswith(b"tree "):
+                    if tree_oid is not None:
+                        raise CommitFailed("git_error")
+                    tree_oid = line[5:].decode("ascii")
+                elif line.startswith(b"parent "):
+                    parents.append(line[7:].decode("ascii"))
+                elif line.startswith((b"author ", b"committer ")):
+                    ident_lines.append(line)
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if not tree_oid or _SHA_RE.fullmatch(tree_oid) is None:
+            raise CommitFailed("git_error")
+        return {"tree": tree_oid, "parents": parents, "body": body_bytes, "ident": b"\n".join(ident_lines)}
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        try:
+            return self._commit_meta(worktree, commit_sha)["tree"]
+        except CommitFailed:
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def _reconcile_preserve_commit(self, worktree, branch_ref, head, tree, message):
+        expected_body = (message if (not message or message.endswith("\n")) else message + "\n").encode("utf-8")
+
+        def matches(meta):
+            return meta["tree"] == tree and meta["body"] == expected_body
+
+        branch_sha = self._optional_ref(branch_ref, worktree)
+        if branch_sha is not None:
+            branch_meta = self._commit_meta(worktree, branch_sha)
+            if matches(branch_meta):
+                if branch_sha == head:
+                    return branch_sha
+                if branch_meta["parents"] == [head]:
+                    self._preserve_git(["update-ref", "--no-deref", "HEAD", branch_sha], worktree)
+                    return branch_sha
+        head_meta = self._commit_meta(worktree, head)
+        if matches(head_meta) and (branch_sha is None or head_meta["parents"] == [branch_sha]):
+            self._preserve_git(["update-ref", branch_ref, head], worktree)
+            return head
+        return None
+
+    def _ls_tree(self, worktree, tree_oid):
+        listing = self._preserve_git(["ls-tree", "-r", "-z", "--full-tree", tree_oid], worktree, text=False)
+        entries = []
+        for entry in filter(None, listing.split(b"\0")):
+            meta, path = entry.split(b"\t", 1)
+            _mode, kind, oid = meta.split()
+            oid_str = oid.decode("ascii")
+            if _SHA_RE.fullmatch(oid_str) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            entries.append((kind, oid_str, os.fsdecode(path)))
+        return entries
+
+    def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
+        try:
+            if tree_oid is None:
+                tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+            elif not isinstance(tree_oid, str) or _SHA_RE.fullmatch(tree_oid) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            for kind, oid, rel in self._ls_tree(worktree, tree_oid):
+                if kind != b"blob":
+                    raise CommitFailed("unsupported_preserve_entry")
+                blob = self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+                yield rel, blob
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def iter_unpushed_commit_files(self, worktree, commit_ref, base_sha, *, skip_tree_oid=None):
+        try:
+            if not isinstance(base_sha, str) or _SHA_RE.fullmatch(base_sha) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            base_meta = self._commit_meta(worktree, base_sha)
+            if commit_ref == "HEAD":
+                tip = self._preserve_git(["rev-parse", "--verify", "HEAD^{commit}"], worktree).strip()
+                if _SHA_RE.fullmatch(tip) is None:
+                    raise CommitFailed("preserve_scan_incomplete")
+            elif isinstance(commit_ref, str) and _SHA_RE.fullmatch(commit_ref) is not None:
+                if self._preserve_git(["rev-parse", "--verify", f"{commit_ref}^{{commit}}"], worktree).strip() != commit_ref:
+                    raise CommitFailed("preserve_scan_incomplete")
+                tip = commit_ref
+            else:
+                raise CommitFailed("preserve_scan_incomplete")
+            raw_commits = self._preserve_git(["rev-list", tip, "--not", base_sha], worktree)
+            commits = [line.strip() for line in raw_commits.splitlines() if line.strip()]
+            if any(_SHA_RE.fullmatch(sha) is None for sha in commits):
+                raise CommitFailed("preserve_scan_incomplete")
+            if not commits:
+                return
+            base_blobs = None
+            base_other = None
+            seen_trees = {base_meta["tree"]}
+            if skip_tree_oid is not None:
+                seen_trees.add(skip_tree_oid)
+            seen_blobs = set()
+            for sha in commits:
+                meta = self._commit_meta(worktree, sha)
+                if meta["ident"]:
+                    yield f"{sha[:12]}:<commit-header>", meta["ident"]
+                if meta["body"]:
+                    yield f"{sha[:12]}:<commit-message>", meta["body"]
+                tree_oid = meta["tree"]
+                if tree_oid in seen_trees:
+                    continue
+                seen_trees.add(tree_oid)
+                if base_blobs is None:
+                    base_blobs = set()
+                    base_other = set()
+                    for kind, oid, _rel in self._ls_tree(worktree, base_meta["tree"]):
+                        if kind == b"blob":
+                            base_blobs.add(oid)
+                        else:
+                            base_other.add(oid)
+                for kind, oid, rel in self._ls_tree(worktree, tree_oid):
+                    if kind != b"blob":
+                        if oid not in base_other:
+                            raise CommitFailed("unsupported_preserve_entry")
+                        continue
+                    if oid in base_blobs or oid in seen_blobs:
+                        continue
+                    seen_blobs.add(oid)
+                    blob = self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+                    yield f"{sha[:12]}:{rel}", blob
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
 
     # ---- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
+    def preserve_commit(self, worktree, branch, message, excludes=(), *, expected_tree_oid=None):
         tree = self.git_write_tree_oid(worktree, excludes=excludes)
-        head = self._git(["rev-parse", "HEAD"], cwd=worktree).stdout.strip()
+        if expected_tree_oid is not None and tree != expected_tree_oid:
+            raise CommitFailed("tree_oid_mismatch")
+        branch_ref = f"refs/heads/{branch}"
+        head = self._preserve_git(["rev-parse", "HEAD"], worktree).strip()
         # bring the worktree's own index in line with the preserved tree: this is the step that meets index.lock
-        self._git(["read-tree", tree], cwd=worktree)
-        commit = self._git(["commit-tree", tree, "-p", head, "-m", message], cwd=worktree).stdout.strip()
-        self._git(["update-ref", f"refs/heads/{branch}", commit], cwd=worktree)
-        self._git(["update-ref", "--no-deref", "HEAD", commit], cwd=worktree)
-        actual = self._git(["rev-parse", f"{commit}^{{tree}}"], cwd=worktree).stdout.strip()
+        self._preserve_git(["read-tree", tree], worktree)
+        commit = self._reconcile_preserve_commit(worktree, branch_ref, head, tree, message)
+        if commit is None:
+            commit = self._preserve_git(["commit-tree", tree, "-p", head, "-m", message], worktree).strip()
+            if _SHA_RE.fullmatch(commit) is None:
+                raise CommitFailed("git_error")
+            self._preserve_git(["update-ref", branch_ref, commit], worktree)
+            self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
+        actual = self._preserve_git(["rev-parse", f"{commit}^{{tree}}"], worktree).strip()
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
     def _branch_task(self, branch):
@@ -468,7 +655,8 @@ class RealGit(Git):
         if ref.returncode != 0:
             return None
         base = self.base_sha(None)
-        log = self._git(["rev-list", "--no-commit-header", "--format=%H %T", ref.stdout.strip(), f"^{base}"], check=False)
+        log = self._git(["rev-list", "--no-commit-header", "--format=%H %T", ref.stdout.strip(), f"^{base}"],
+                        env={"GIT_NO_REPLACE_OBJECTS": "1"}, check=False)
         if log.returncode != 0:
             raise QueryUnavailable(log.stderr.strip()[-200:])
         for line in log.stdout.splitlines():

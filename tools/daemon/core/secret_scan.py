@@ -8,9 +8,10 @@ label (`checksum`, `content_hash`, `tree_hash`, ...) is the assignment that imme
 value. A digest elsewhere on the line does not exempt an unrelated value: minified JSON such as
 {"checksum": "<digest>", "value": "<key>"} must still be detected.
 """
+import json
 import re
 
-from .ports import SpecGap
+from .ports import CommitFailed, SpecGap
 
 REDACTED = "<redacted>"
 
@@ -25,6 +26,16 @@ _DIGEST_ASSIGNMENT = re.compile(
     r"[ \t]*['\"]?[ \t]*[:=][ \t]*['\"]?[ \t]*\Z"
 )
 _HEX_KEY = re.compile(r"(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})")
+# An escaped quote cannot start a literal. Skip it even when the outer literal is unterminated.
+_JSON_STRING = re.compile(r'(?<!\\)"[^"\\\x00-\x1f]*(?:\\.[^"\\\x00-\x1f]*)*"')
+_UTF32_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_WIDE_ASCII_RUNS = (
+    ("utf-32-le", 4, re.compile(rb"(?:[ -~]\x00\x00\x00){4}")),
+    ("utf-32-be", 4, re.compile(rb"(?:\x00\x00\x00[ -~]){4}")),
+    ("utf-16-le", 2, re.compile(rb"(?:[ -~]\x00){4}")),
+    ("utf-16-be", 2, re.compile(rb"(?:\x00[ -~]){4}")),
+)
 
 
 def patterns(rules):
@@ -42,11 +53,55 @@ def count(pats, text):
     """Matches that are credentials: a bare hex value assigned to a digest label is excluded.
 
     The exemption is decided from the match context, so a digest on the same line does not hide a
-    different bare hex value (for example a minified JSON object holding both values).
+    different bare hex value. JSON string literals are unescaped before matching.
     """
     if not isinstance(text, str):
         return 0
+    if "\\" in text and text.lstrip("\ufeff \t\n\r").startswith(("{", "[", '"')):
+        # Keep the surrounding quotes and punctuation so key/value rules and digest exemptions
+        # still see the assignment after escapes are decoded, including inside JSON strings.
+        text = _JSON_STRING.sub(_unescape_json_literal, text)
     return sum(1 for p in pats for m in p.finditer(text) if not _is_digest_value(text, m))
+
+
+def _unescape_json_literal(match):
+    literal = match[0]
+    if "\\" in literal:
+        try:
+            return '"' + json.loads(literal) + '"'
+        except ValueError:
+            pass  # Keep malformed literals visible to the plaintext rules.
+    return literal
+
+
+def decode_blob(blob):
+    """The default text view of a Git blob. A wide BOM declares a strict encoding."""
+    try:
+        # UTF-32LE shares the UTF-16LE prefix.
+        if blob.startswith(_UTF32_BOMS):
+            return blob.decode("utf-32")
+        if blob.startswith(_UTF16_BOMS):
+            return blob.decode("utf-16")
+        return blob.decode("utf-8", errors="replace")
+    except UnicodeError:
+        raise CommitFailed("preserve_scan_incomplete") from None
+
+
+def count_file(pats, content):
+    """Scan complete file content and return the first matching text view's count."""
+    if not isinstance(content, bytes):
+        return count(pats, content)
+    matches = count(pats, decode_blob(content))
+    if matches or b"\x00" not in content or content.startswith(_UTF32_BOMS + _UTF16_BOMS):
+        return matches
+    # Scan for aligned ASCII anywhere in the blob. Non-ASCII text before a credential need not
+    # contain the same NUL pattern. Keep the default scan for binaries that contain plain text.
+    for encoding, width, signature in _WIDE_ASCII_RUNS:
+        if any(m.start() % width == 0 for m in signature.finditer(content)):
+            matches = count(pats, content.decode(encoding, errors="replace"))
+            if matches:
+                return matches
+    return 0
 
 
 def _is_digest_value(text, match):

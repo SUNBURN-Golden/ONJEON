@@ -320,7 +320,7 @@ def r21(rep, cx):
         w.queue_file({"msg_type": "result", "task_id": BASIC, "envelope": {
             "envelope_id": "R21-INVALID", "task_id": BASIC, "attempt": instr["attempt"], "lease_id": instr["lease_id"],
             "lease_generation": instr["lease_generation"], "fencing_token": instr["fencing_token"], "builder": instr["builder"],
-            "runner": instr["runner"], "status": "lease_invalid", "branch": instr["branch"], "head_sha": "h" * 40,
+            "runner": instr["runner"], "status": "lease_invalid", "branch": instr["branch"], "head_sha": "a" * 40,
             "touched_paths": [], "tests_run": [], "test_log_ref": "standin://invalid", "signals_seen": [], "cost_units": 0,
             "calls": 0, "wall_s": 0}})
         m = w.mark()

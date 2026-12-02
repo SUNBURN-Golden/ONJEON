@@ -36,19 +36,28 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
-GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+비밀값 검사는 JSON의 `"api_key"` 등 따옴표 자격 대입(점`.`이 포함된 Twilio SendGrid `SG.` 형식과 일반 점 포함 값 포함),
+AWS AKIA·ASIA와 40자리 비hex Base64 모양(혼합·단일 대소문자 및 숫자·기호 조합 포함)의 단독 AWS 키,
+GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인키·PGP 아머 헤더를 검사한다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
 32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
-40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
+40자리 Git OID, 확장자·경로 구분자(`.json`·`.rs` 등)에 붙은 경로, 인접 영숫자에 포함된 부분 문자열, 그리고 규칙에 명시된 문서화된 문맥 5건만 단독 AWS 키에서 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+T-OP-09 어댑터는 임시 인덱스로 만든 트리에서 파일의 Git blob을 하나씩 끝까지 읽는다.
+`git add -A`의 무해한 줄바꿈 경고(`core.safecrlf=false`)만 끄고, 종료 코드가 0이어도 stderr에 경고(읽을 수 없는 디렉터리 등)가 남으면 부분 트리를 수락하지 않고 닫힌 실패로 처리한다.
+정지 확인과 커밋 전·푸시 전에는 대상 트리뿐 아니라 임대의 `base_sha` 이후 미푸시 조상 커밋(병합 부모·고아 커밋·제외 파일 커밋·커밋 헤더/메시지 포함)의 모든 새 blob도 대체 객체 없이(`GIT_NO_REPLACE_OBJECTS=1`) 검사한다.
+새로 준비한 트리 OID가 같을 때만 커밋을 만들고, 재시작 복구나 복구 결정으로 기존 WIP 커밋을 재사용할 때도
+WIP 트리와 미푸시 조상 커밋에 새 비밀값 규칙 위반이 있으면 푸시 전에 `R-10`으로 차단한다.
+`preserve_commit`은 같은 트리·메시지의 WIP 커밋으로 이미 갱신된 브랜치·`HEAD` ref를 재시도 전에 맞춰 재사용하므로,
+ref 갱신 뒤 시간 초과가 나도 중복 WIP 커밋을 만들지 않는다.
+읽기·디코딩 오류나 Git 시간 초과는 발생 단계에 따라 정지 확인·보존 커밋·보존 푸시 재시도를 적용한다.
+[Audit 8 회귀 증거](../evidence/audit8-daemon-secret-scan-gaps/README.md).
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 

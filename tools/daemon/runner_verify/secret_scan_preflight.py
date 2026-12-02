@@ -29,14 +29,28 @@ CASES = (
     "aws-secret-key-upper",
     "json-token",
     "json-api-key",
+    "json-api-key-dotted",
+    "json-api-key-sendgrid",
+    "sendgrid-unquoted",
     "json-password",
     "single-quoted-token",
     "mixed-case-assignment",
     "aws-long-lived",
     "aws-session",
+    "bare-aws-secret-key",
+    "bare-aws-secret-key-alphanumeric",
+    "bare-aws-secret-key-upper",
+    "bare-aws-secret-key-upper-symbols",
+    "bare-aws-secret-key-lower",
+    "bare-aws-secret-key-lower-symbols",
+    "bare-aws-secret-key-digits-symbols",
+    "bare-aws-secret-key-path-shaped",
+    "bare-aws-secret-key-path-shaped-json",
     "github-classic",
     "github-fine-grained",
+    "github-fine-grained-shorter",
     "github-app",
+    "github-oauth",
     "bearer-opaque",
     "bearer-jwt",
     "bearer-alphabet",
@@ -45,6 +59,11 @@ CASES = (
     "cloudflare",
     "slack",
     "private-key",
+    "pgp-private",
+    "pgp-public",
+    "pgp-message",
+    "pgp-signature",
+    "pgp-signed-message",
 )
 
 
@@ -52,6 +71,10 @@ def corpus():
     """Provider shapes, not issued credentials (all payloads repeat test characters)."""
     hex32, hex64 = "a1" * 16, "b2" * 32
     opaque = "SyntheticValue" * 3
+    dotted_api_key = "ak." + "ab12" * 4 + "." + "cd34" * 5
+    sendgrid_id = "abCD12" * 3 + "efGH"
+    sendgrid_key = "SG." + sendgrid_id + "." + "xyZW98_" * 6 + "a"
+    path_shaped = "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "Mn"))
     return {
         "r2-env": "R2_SECRET_ACCESS_KEY=" + hex64,
         "r2-env-quoted": 'export R2_SECRET_ACCESS_KEY="' + hex64 + '"',
@@ -69,14 +92,34 @@ def corpus():
         "aws-secret-key-upper": "AWS_SECRET_ACCESS_KEY=" + hex64.upper(),
         "json-token": json.dumps({"token": opaque}),
         "json-api-key": json.dumps({"api_key": opaque}),
+        "json-api-key-dotted": json.dumps({"api_key": dotted_api_key}),
+        "json-api-key-sendgrid": json.dumps({
+            "api_key": sendgrid_key,
+            "api_key_id": sendgrid_id,
+            "name": "Synthetic Key",
+            "scopes": ["mail.send"],
+        }),
+        "sendgrid-unquoted": "SENDGRID_API_KEY=" + sendgrid_key,
         "json-password": json.dumps({"password": opaque}),
         "single-quoted-token": "'token': '" + opaque + "'",
         "mixed-case-assignment": 'r2_Secret_Access_Key = "' + opaque + '"',
         "aws-long-lived": "AKIA" + "Z" * 16,
         "aws-session": "ASIA" + "Z" * 16,
+        "bare-aws-secret-key": "zZ8+/" * 8,
+        "bare-aws-secret-key-alphanumeric": "zZ8G" * 10,
+        "bare-aws-secret-key-upper": "Z9G8" * 10,
+        "bare-aws-secret-key-upper-symbols": "Z9+/" * 10,
+        "bare-aws-secret-key-lower": "z9g8" * 10,
+        "bare-aws-secret-key-lower-symbols": "z9+/" * 10,
+        "bare-aws-secret-key-digits-symbols": "89+/" * 10,
+        "bare-aws-secret-key-path-shaped": path_shaped,
+        "bare-aws-secret-key-path-shaped-json": json.dumps(
+            {"$ref": "#/components/schemas/ProfileCreateRequest", "value": path_shaped}),
         "github-classic": "ghp_" + "z" * 36,
         "github-fine-grained": "github_pat_" + "z" * 22 + "_" + "y" * 59,
+        "github-fine-grained-shorter": "github_pat_" + "z" * 30,
         "github-app": "ghs_" + "z" * 36,
+        "github-oauth": "gho_" + "z" * 36,
         "bearer-opaque": "Authorization: Bearer " + opaque,
         "bearer-jwt": "Bearer " + ".".join(["eyJ" + "z" * 24] * 3),
         "bearer-alphabet": "bearer " + "z" * 20 + ".~+/-_==",
@@ -86,6 +129,11 @@ def corpus():
         "cloudflare": "cfut_" + "z" * 40,
         "slack": "xoxb-" + "z" * 20,
         "private-key": "-----BEGIN " + "RSA PRIVATE KEY-----",
+        "pgp-private": "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----",
+        "pgp-public": "-----BEGIN " + "PGP PUBLIC KEY BLOCK-----",
+        "pgp-message": "-----BEGIN " + "PGP MESSAGE-----",
+        "pgp-signature": "-----BEGIN " + "PGP SIGNATURE-----",
+        "pgp-signed-message": "-----BEGIN " + "PGP SIGNED MESSAGE-----",
     }
 
 
@@ -98,13 +146,34 @@ def non_secret():
         "empty-r2-assignment": "R2_SECRET_ACCESS_KEY=",
         "short-r2-value": "R2_SECRET_ACCESS_KEY=short",
         "short-json-token": '"token": "short"',
+        "short-dotted-json-api-key": json.dumps({"api_key": "v1.short.key"}),
         "bearer-placeholder": "Bearer <redacted>",
         "bearer-shell-variable": "Bearer ${TOKEN}",
         "api-key-variable": "api_key=${API_KEY}",
         "source-identifier": "token = self.credentials.token(name, task_id)",
+        "source-module-call": "token = base64.b64encode(data)",
         "hex-31": "a" * 31,
         "hex-33": "a" * 33,
         "git-oid-40": "a" * 40,
+        "aws-shape-39": "zZ8G" * 9 + "zZ8",
+        "aws-shape-41": "zZ8G" * 10 + "z",
+        "aws-shape-in-identifier": "prefix_" + "zZ8G" * 10,
+        "relative-path": "path: ../../packages/schemas/codegen/generated/dart",
+        "openapi-reference": '"$ref": "#/components/schemas/ProfileCreateRequest"',
+        "codegen-output-path": "  packages/schemas/codegen/generated/dart/       Dart",
+        "schema-property-path": "  properties/required/additionalProperties (false for structs)",
+        "registry-company-name": "dart-847cc169," + "PYRAMISGROUPTRUSTFOR" + "EMPLOYEEBENEFITPLANS,",
+        "public-http-route": "POST /gw/api/product/disclosure/product/" + "prdt/{salesPrdtList}",
+        "public-url-path": "kpub.knia.or.kr/productDisc/" + "lostHealth/lostHealthInfo.do",
+        "public-source-path": "services/personal/src/consultation/" + "share.rs",
+        "evidence-path": "audit7-ci-static/docs/blueprint/" + "validation/samples.csv",
+        "codegen-evidence-log": "packages/schemas/codegen/evidence/rule02.log",
+        "codegen-evidence-log-backup": "packages/schemas/codegen/evidence/rule02.log.backup",
+        "result-path-lower": "src/consumer/coverage/benefitdetailmodel.json",
+        "result-path-mixed": "src/consumer/coverage/BenefitDetailModel.json",
+        "synthetic-invalid-sha-log": "(sha='" + "g" * 40 + "') ... FAIL",
+        "github-prefix-only": "github_pat_",
+        "github-short-placeholder": "github_pat_" + "example",
         "hex-63": "a" * 63,
         "hex-65": "a" * 65,
         "hex-128": "a" * 128,
@@ -119,6 +188,11 @@ def non_secret():
 
 
 def missing_cases(rules_path):
+    return check(rules_path)[1]
+
+
+def check(rules_path):
+    """Return the compiled patterns and the labels of any failed preflight cases."""
     with open(rules_path, encoding="utf-8") as source:
         rules = Rules(json.load(source))
     raw_patterns = rules.get("preserve_manifest.secret_patterns.patterns")
@@ -132,4 +206,4 @@ def missing_cases(rules_path):
     failed += [f"missing-format:{label}" for label in CASES if label not in present]
     failed += [f"missing-format:{label}" for label, value in present.items() if not secret_scan.count(pats, value)]
     failed += [f"non-secret:{label}" for label, value in non_secret().items() if secret_scan.count(pats, value)]
-    return failed
+    return pats, failed

@@ -1,30 +1,57 @@
 # Audit 8 PR 본문 초안 정리
 
-## 5차 재검토 상태
+## 7차 수정 상태 — 차단됨(미완료)
 
-| 검토 항목 | 확인 결과 |
+노드 `audit8-remove-pr-body-files` · 기준 커밋 `d7a56d5ce73f3cad01bf9dd7b3a7e751294894ea` 위의 7차 작업 트리.
+
+이 노드는 **허용 경로 제한과 GitHub 호출 금지 규칙 때문에 남은 세 차단 지적을 작업 트리 안에서 완결할 수 없다.** 실제 작업 트리에서 Compose 정적 시험은 현재 실패하며, 분리 복사본의 통과를 현 브랜치의 검증 통과로 주장하지 않는다.
+
+| 검토 항목 | 현재 상태 | 차단 사유 / 근거 |
+|---|---|---|
+| Compose 초안 및 예외 제거 | **범위 내 완료** | `infra/compose/PR_본문.md`는 `9ae1e6b`에서 삭제됐고, [Compose 정적 시험](../../../infra/compose/tests/test_compose_static.py)의 `PR_본문.md` 40자리 SHA 마스킹 예외도 제거됐다. |
+| VM 초안 삭제 및 두 경로 회귀 | **차단(미완료 · 시험 실패)** | `docs/vm_check/2026-10-16/PR_본문.md`는 이 노드의 허용 경로(`docs/BLUEPRINT.md`, `docs/blueprint/**`, `docs/decisions/**`, `packages/schemas/**`, `packages/rules-engine/**`, `.github/workflows/**`, `tools/**`, `services/**`, `apps/**`, `data/**`, `infra/**`, `README.md`) 밖이므로 삭제할 수 없다. 두 경로를 검사하는 `RepositoryHygiene.test_pr_body_drafts_are_absent`를 약화하지 않고 유지하므로 현 작업 트리에서 실패한다(CI 실행 `46394258280`의 `rules-engine`·`compose-smoke` 실패와 동일). |
+| PR #101·#98 설명 이전 | **차단(미완료)** | 빌더는 Git 커밋·푸시와 GitHub 호출이 금지돼 있어 PR #101·#98의 GitHub 본문을 수정할 수 없다. Git 제외 경로 `target/` 참조를 제거하고 아래의 불변 Git 객체 기반 인계 절차로 교체했다. |
+| PR #716 설명 정정 | **차단(미완료)** | 현재 PR #716 본문의 "두 초안 삭제 완료 및 Compose 정적 시험 42건 통과" 주장은 사실과 다르다. 빌더는 PR #716 본문을 직접 수정할 수 없으며 감독 프로세스·운영자가 정정해야 한다. |
+
+관련 경로: [두 경로 회귀 시험](../../../infra/compose/tests/test_compose_static.py) · [Compose 시험 안내](../../../infra/compose/README.md#시험) · [PR 본문 추적성 검사](../../ci/check_pr_body_traceability.py) · [코드 CI](../../../.github/workflows/ci.yml).
+
+## 감독 프로세스·운영자 인계 절차
+
+이 절차는 Git 제외 경로(`target/`)나 외부 임시 파일에 의존하지 않으며, 저장소의 불변 Git 객체만으로 어떤 새 체크아웃에서도 그대로 실행할 수 있다. 임시 PR 텍스트를 저장소 안에 다른 파일로 다시 커밋하지 않았다.
+
+1. **PR #716 설명의 과장 문구를 즉시 정정한다.**
+   - 현재 브랜치에서는 `infra/compose/PR_본문.md`와 `test_compose_static.py`의 SHA 예외만 제거됐고, `docs/vm_check/2026-10-16/PR_본문.md`는 허용 경로 밖이라 추적 중이며, 그 결과 `test_pr_body_drafts_are_absent`와 CI(`rules-engine`, `compose-smoke`)가 실패하고 있음을 사실대로 기재한다.
+2. **권한 있는 운영자가 VM 초안을 삭제하고 Compose 전체 시험을 실행한다.**
+   - 브랜치 체크아웃(또는 `docs/vm_check/2026-10-16/PR_본문.md`를 허용 경로에 추가한 후속 실행)에서 아래를 실행한다:
+     ```sh
+     git rm docs/vm_check/2026-10-16/PR_본문.md
+     ```
+   - `git ls-files infra/compose/PR_본문.md docs/vm_check/2026-10-16/PR_본문.md` 출력이 비어 있는지 확인한다.
+   - `python3 -I -m unittest discover -s infra/compose/tests -v`와 `bash infra/compose/smoke.sh`(ShellCheck 및 Docker 포함)를 실행해 회귀 시험 통과와 `LIVE: PASSED`를 확인한다.
+3. **PR #101과 PR #98의 GitHub 설명에 삭제 전 원문을 옮겨 기존 `PR_본문.md` 안내를 대체한다.**
+   - **PR #101 (`T-OP-01`):** 삭제 직전 원문은 `git show e51d82a32e34c96547ba68de3e8a08672c1a909a:infra/compose/PR_본문.md`(병합 시점 원본은 `631331fde3f77072d7f5a2f1ac5afb1552ef9ac3:infra/compose/PR_본문.md`)에서 추출한다. 38행의 상대 링크 `../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md`는 GitHub PR 설명에서 깨지지 않도록 커밋 고정 URL `https://github.com/SUNBURN-Golden/ONJEON/blob/e51d82a32e34c96547ba68de3e8a08672c1a909a/docs/blueprint/audits/2026-11-30_ci_missing_jobs.md`로 바꾼다. 본문이 언급하는 `infra/compose/evidence/` 파일들은 `e51d82a` 및 현 브랜치에 그대로 유지된다.
+   - **PR #98 (`T-OP-09`):** 원문은 `git show 8d4c9d3bda3164b62699d0a8e773edaf7bee992c:docs/vm_check/2026-10-16/PR_본문.md`(현 `HEAD`의 파일과 바이트 단위 일치)에서 추출한다. `docs/vm_check/2026-10-16/`의 나머지 9개 검증 산출물(`RESULTS.md`, `exit_code_table.md`, `runner_verify.json`, `runner_verify.log`, `static_checks.log`, `summary.json`, `unittest.log`, `unittest_T-OP-00.log`, `unittest_tools_tests.log`)은 저장소에 유지된다.
+   - 두 원문 모두 `tools/ci/check_pr_body_traceability.py`를 종료 코드 0으로 통과함을 로컬에서 확인했다(`T-OP-01`, `T-OP-09`).
+4. **통합 완료 후 PR #716 설명 갱신 및 원격 CI 통과 확인:**
+   - 2·3단계가 모두 반영된 뒤 최종 head SHA에서 원격 CI(`rules-engine`, `compose-smoke`, `design-specs`, `runner-verify`, `pr-traceability`) 통과를 확인하고 PR #716 설명에 실제 검증 결과를 기록한다.
+
+## 7차 실제 작업 트리 검증 결과
+
+아래 결과는 분리 복사본이 아닌 **실제 작업 트리(`docs/vm_check/2026-10-16/PR_본문.md`가 남아 있는 상태)**에서 직접 실행한 관측값이다. 이 환경에는 `shellcheck`, `docker`, `tsc`, `dart`가 설치돼 있지 않아 Docker 실기동과 TypeScript·Dart 빌드는 로컬에서 실행하지 못했다.
+
+| 명령 | 실제 작업 트리 관측 결과 |
 |---|---|
-| Compose 초안 | `infra/compose/PR_본문.md`는 검토 대상 커밋 `5f147e9`에서 이미 삭제됐다. 비밀값 형태 검사에는 파일명별 SHA 예외가 없다. |
-| VM 초안과 두 경로 회귀 | 5차 작업 트리의 Compose 정적 시험에 두 경로 검사를 넣었다. `docs/vm_check/2026-10-16/PR_본문.md`는 노드의 허용 경로 밖에 있어 추적 중이다. 5차 작업 트리에서 Compose 시험을 실행하면 42개 중 이 VM 경로 검사 하나가 실패한다. |
-| PR #101·#98 | 교체 설명에 당시의 검증 내용과 병합 시점의 증거 링크를 담았다. 게시와 게시된 설명 확인은 통합 담당자가 진행한다. |
-| PR #716 | 검토 대상 커밋과 5차 작업 트리를 정확하게 설명하는 교체 본문을 준비했다. 게시가 남아 있다. |
+| `python3 -I -m unittest discover -s infra/compose/tests -v` | **FAIL (종료 코드 1)** — 42건 실행: 40건 통과, 1건 건너뜀(`test_shellcheck`: `shellcheck` 미설치), **1건 실패**(`RepositoryHygiene.test_pr_body_drafts_are_absent`, `draft='docs/vm_check/2026-10-16/PR_본문.md'`). `infra/compose/PR_본문.md` 하위 검사와 SHA 예외 제거 뒤의 `test_no_secret_looking_strings_in_shipped_files`는 통과. |
+| `git show e51d82a:infra/compose/PR_본문.md` · `git show 8d4c9d3:docs/vm_check/2026-10-16/PR_본문.md` 추적성 검사 | **PASS (종료 코드 0)** — 두 원문 모두 `tools/ci/check_pr_body_traceability.py` 통과. `git diff 8d4c9d3 HEAD -- docs/vm_check/2026-10-16/PR_본문.md`는 차이 없음. |
+| `python3 -m unittest discover -s tools/tests -v` (`ONJEON_ONTOLOGY_RUNNER` 지정, 오프라인) | **PASS (종료 코드 0)** — 1,834건 실행, 1,828건 통과, 기존 선택 시험 6건 건너뜀. |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | **PASS (종료 코드 0)** — 81건 통과. |
+| `python3 -I -m unittest discover -s packages/schemas/codegen/tests -v` | **PASS (종료 코드 0)** — 145건 실행, 143건 통과, 2건 건너뜀(`tsc`·`dart` 미설치). |
+| `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` | **PASS (종료 코드 0)** — 작업 공간 단위·통합·문서 시험 566건 통과, 기존 재생성 시험 1건 ignored. |
+| 별도 Rust 크레이트 및 형식·린트 (`order-tests` 2건, `scenario-api` 4건, 온톨로지 `runner` 4건, `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`) | **PASS (종료 코드 0)** — 10건 통과, 형식·Clippy 경고 0건. |
+| CI 정적·정합성 검사(`workflow_check`, `check_tracked_secrets`, `registry_check`, `vocab_check`, `validation_check` + `--selftest`, `check_pr_body_traceability --selftest`, `blueprint_counts`, `ontology_check`, `spec_check`, `tools/daemon/dry_run.py --require-all`) | **PASS (종료 코드 0)** — 전 항목 통과. |
 
-[두 경로 회귀 시험](../../../infra/compose/tests/test_compose_static.py).
+## 범위·결정 기록
 
-## 통합 담당자 인계
-
-작업 트리의 Git 제외 경로 `target/audit8-fix-round5/`에 게시용 설명과 시험 로그가 있다.
-
-1. `pr-descriptions/publish-PR-716.md`를 사용해 현재 PR #716 설명의 완료 주장을 바로잡는다.
-2. 5차 작업 트리에 있는 두 경로 회귀 시험과 VM 초안 삭제를 함께 반영한다. VM 초안만 삭제하는 `remove-vm-draft.patch`는 현재 트리에서 `git apply --check`로 적용 가능함을 확인했다. 통합한 트리에서 두 경로가 Git 인덱스에서 빠졌는지 확인하고 `bash infra/compose/smoke.sh`를 실행한다.
-3. `pr-descriptions/publish-PR-101.md`와 `pr-descriptions/publish-PR-98.md`를 각 PR 설명에 게시한다. 두 설명의 추적성 검사와 고정된 증거 링크 16개를 로컬 Git에서 확인했다. 삭제 전 원문은 각각 `e51d82a`와 `8d4c9d3`의 Git 객체에서 확인할 수 있다.
-4. VM 초안 삭제가 PR #716에 반영되고 PR #101과 #98의 설명이 게시된 뒤 `pr-descriptions/post-integration-PR-716.md`를 사용한다.
-
-## 5차 로컬 검증
-
-- VM 삭제를 적용한 복사본의 Git 인덱스에서 두 초안 경로가 모두 빠졌다. Compose 회귀는 각 원본 초안과 깨진 심볼릭 링크를 복원하면 해당 경로를 보고하며 실패했다. 두 경로가 비어 있을 때 통과했다.
-- VM 삭제를 적용한 상태에서 ShellCheck를 포함한 Compose 정적 시험 42개와 Docker 실기동(`LIVE: PASSED`)이 통과했다.
-- 이전 Compose 초안 이름과 일반 Markdown 파일명에 각각 합성 40자리 16진수 문자열을 넣었을 때 비밀값 형태 검사가 두 파일을 모두 검출했다.
-- VM 삭제를 적용한 복사본에서 `tools/tests` 1,834개를 실행해 1,828개가 통과했고 기존 선택 시험 6개를 건너뛰었다. 검사기가 Cargo 경로를 읽도록 복사본을 `target/` 밖에 두었고, 온톨로지 시험의 임시 디렉터리는 복사본 밖에 두었다. 설계 묶음 검사와 출처 검증 자체 시험 40개도 통과했다.
-- Rust 작업 공간 시험과 문서 시험 566개가 통과했고 기존 재생성 시험 한 개를 건너뛰었다. 순서 보존·시나리오 API·온톨로지 실행기 시험, Rust 형식·Clippy 검사, 기관 원장·워크플로·추적 파일 검사도 통과했다.
-- 실행기 검증 시험 81개, 계약 Python 시험 145개와 Rust·TypeScript·Dart 계약 빌드가 통과했다. 앞선 계약 태그가 없는 이 체크아웃에서 호환성 자체 시험이 필드 삭제를 검출했다.
+- 이 브랜치의 누적 변경은 허용 경로 안의 파일 3개(`infra/compose/PR_본문.md` 삭제, `infra/compose/tests/test_compose_static.py`, `tools/evidence/audit8-remove-pr-body-files/README.md`)뿐이다.
+- 보호 경로(`docs/PRINCIPLES.md`, `docs/data/`, `docs/design/CONSUMER_FLOW_SPEC.md`, `DECISION_REQUIRED.md`)와 허용 경로 밖 파일(`docs/vm_check/2026-10-16/PR_본문.md`)은 수정하지 않았다.
+- 허용 경로 확장과 GitHub PR 설명 수정은 되돌릴 수 있는 저장소·운영 절차이며 비가역·비용·법무·비밀·운영 결정이 아니므로 `DECISION_REQUIRED.md`는 작성하지 않았다. 응답의 `STATUS: READY`는 감독 프로세스 인계 준비만 뜻하며, 발견 해소·CI 통과·병합 가능을 뜻하지 않는다.

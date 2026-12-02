@@ -79,6 +79,8 @@ python3 -I tools/verify_sources.py --job "$J" reproduce --raw s3://onjeon-raw-so
 python3 -I tools/r2_budget.py status --job "$J"     # 남은 한도
 ```
 
+`checkpoint before running`으로 중단되면 지정 실행 환경에서 `python3 -I tools/r2_budget.py checkpoint --job "$J"`로 원장을 요약한 뒤 작업을 다시 실행한다. 체크포인트도 월별 입장과 비용 한도를 적용받는다. [체크포인트 절차와 O17 관문](checkpoint/README.md).
+
 `verify-copy`는 고정 목록에 없는 키가 버킷에 있으면(유출·잘못 올린 객체) 보고하고 종료 코드 1로 실패한다. 의도적으로 허용할 때만 `--allow-extra`를 붙인다(보고서에는 계속 남는다).
 
 종료 코드: 0 성공, 1 검사 실패, 3 쓰기 충돌(덮어쓰지 않음), 4 비용 한도 도달 또는 원장 검증 실패(요청 전 중단). 필요한 것: Python 3, `pip install "boto3>=1.35" pdfplumber==0.11.10`(boto3 1.35 미만은 조건부 쓰기를 보내지 못해 도구가 쓰기 전에 멈춘다), poppler-utils(`pdftotext`), OCR 재실행 시 tesseract(kor).

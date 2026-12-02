@@ -10,6 +10,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import threading
 import time
@@ -276,12 +277,17 @@ def _walk_entries(root):
 
 def make_writable(path):
     """Undo set_readonly (cleanup of the verification run only)."""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, st.st_mode | 0o700)
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in dirnames + filenames + [""]:
             full = os.path.join(dirpath, name) if name else dirpath
             with contextlib.suppress(OSError):
-                if not os.path.islink(full):
-                    os.chmod(full, os.stat(full).st_mode | 0o200 | (0o100 if os.path.isdir(full) else 0))
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode | (0o700 if stat.S_ISDIR(st.st_mode) else 0o200))
 
 
 class FsWorktree(Worktree):
@@ -297,8 +303,10 @@ class FsWorktree(Worktree):
         if not os.path.isdir(path):
             return
         for full in list(_walk_entries(path)):
-            if not os.path.islink(full):
-                os.chmod(full, os.stat(full).st_mode & ~0o222)
+            with contextlib.suppress(OSError):
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode & ~0o222)
         os.chmod(path, os.stat(path).st_mode & ~0o222)
 
     def max_mtime(self, path):
@@ -361,12 +369,30 @@ class RealGit(Git):
             self._raise(res)
         return res
 
+    def _config_env(self, entries, env=None):
+        merged = dict(self.env)
+        merged.update(env or {})
+        try:
+            count = int(merged.get("GIT_CONFIG_COUNT", "0"))
+        except ValueError:
+            count = 0
+        out = dict(env or {})
+        for key, value in entries:
+            out[f"GIT_CONFIG_KEY_{count}"] = key
+            out[f"GIT_CONFIG_VALUE_{count}"] = value
+            count += 1
+        out["GIT_CONFIG_COUNT"] = str(count)
+        return out
+
     def _preserve_git(self, args, worktree, *, env=None, text=True):
         # Inspect the object named by the tree even if the clone has a replacement ref.
         preserve_env = {**(env or {}), "GIT_NO_REPLACE_OBJECTS": "1"}
         try:
-            stdout = self._git(args, cwd=worktree, env=preserve_env, text=False).stdout
-            return stdout.decode("ascii") if text else stdout
+            res = self._git(args, cwd=worktree, env=preserve_env, text=False)
+            # Fail closed on warnings printed to stderr even when Git exits 0 (e.g. unreadable dirs).
+            if res.stderr:
+                raise CommitFailed("git_error")
+            return res.stdout.decode("ascii") if text else res.stdout
         except (OSError, subprocess.TimeoutExpired, UnicodeError, CommitFailed):
             raise CommitFailed("git_error") from None
 
@@ -405,11 +431,13 @@ class RealGit(Git):
     # ---- the one tree identity function
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         idx = self._tmp_index()
-        env = {"GIT_INDEX_FILE": idx}
+        # Suppress only benign line-ending warnings so any stderr from `git add` fails closed.
+        add_env = self._config_env([("core.safecrlf", "false")], {"GIT_INDEX_FILE": idx})
+        tree_env = {"GIT_INDEX_FILE": idx}
         try:
             spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in (excludes or ())]
-            self._preserve_git(["add", "-A", "--", "."] + spec, worktree, env=env)
-            return self._preserve_git(["write-tree"], worktree, env=env).strip()
+            self._preserve_git(["add", "-A", "--", "."] + spec, worktree, env=add_env)
+            return self._preserve_git(["write-tree"], worktree, env=tree_env).strip()
         finally:
             for suffix in ("", ".lock"):
                 with contextlib.suppress(OSError):
@@ -431,6 +459,8 @@ class RealGit(Git):
                 self._raise(res)
             except CommitFailed:
                 raise CommitFailed("git_error") from None
+        if res.stderr:
+            raise CommitFailed("git_error")
         try:
             sha = res.stdout.decode("ascii").strip()
         except UnicodeError:

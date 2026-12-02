@@ -52,7 +52,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 43)
+        self.assertEqual(len(corpus()), 48)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -165,28 +165,54 @@ class SecretCorpus(unittest.TestCase):
         key = corpus()["bare-aws-secret-key-path-shaped"]
         for label, public in (("registry", ordinary["registry-company-name"]),
                               ("route", ordinary["public-http-route"]),
+                              ("codegen-path", ordinary["codegen-output-path"]),
                               ("schema-properties", ordinary["schema-property-path"])):
             with self.subTest(label=label):
                 self.assertEqual(secret_scan.count(self.pats, public), 0)
                 self.assertEqual(secret_scan.count(self.pats, public + " " + key), 1)
-        # Single-case public strings no longer rely on context allowlists, while the mixed-case
-        # extensionless schema property path stays context-scoped.
-        schema_prop = ordinary["schema-property-path"].split()[0]
-        self.assertEqual(secret_scan.count(self.pats, schema_prop), 1)
-        self.assertEqual(secret_scan.count(self.pats, json.dumps({"value": schema_prop})), 1)
-        for label, value in (
-            ("registry-all-upper", ordinary["registry-company-name"].split(",")[1]),
-            ("route-all-lower", ordinary["public-http-route"].split()[1].split("{")[0]),
-            ("codegen-all-lower", ordinary["codegen-output-path"].split()[0]),
-        ):
+        # All four documented extensionless/single-case public strings remain strictly context-scoped:
+        # outside their exact surrounding syntax they are indistinguishable from bare AWS keys.
+        standalone = {
+            "registry": ordinary["registry-company-name"].split(",")[1],
+            "route": ordinary["public-http-route"].split()[1].split("{")[0],
+            "codegen-path": ordinary["codegen-output-path"].split()[0],
+            "schema-properties": ordinary["schema-property-path"].split()[0],
+        }
+        for label, value in standalone.items():
             with self.subTest(label=label):
-                self.assertEqual(secret_scan.count(self.pats, value), 0)
+                self.assertEqual(secret_scan.count(self.pats, value), 1)
+                self.assertEqual(secret_scan.count(self.pats, json.dumps({"value": value})), 1)
 
     def test_bare_aws_keys_still_match_in_plain_text_and_json(self):
-        for key in ("/zZ8G" * 8, "zZ8+/" * 8, "zZ8G" * 10, "AbCz" * 10,
-                    "AbCz" * 9 + "/EfG", "AbCz/" * 8):
+        bare_keys = (
+            "/zZ8G" * 8,
+            "zZ8+/" * 8,
+            "zZ8G" * 10,
+            "AbCz" * 10,
+            "AbCz" * 9 + "/EfG",
+            "AbCz/" * 8,
+            # Single-case uppercase, lowercase, and digits+symbols 40-char non-hex keys.
+            "Z9G8" * 10,
+            "Z9+/" * 10,
+            "/Z9G8" * 8,
+            "G" * 40,
+            "/".join(("ABCD" * 3, "EFGH" * 3, "IJKL" * 3 + "MN")),
+            "z9g8" * 10,
+            "z9+/" * 10,
+            "/z9g8" * 8,
+            "g" * 40,
+            "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "mn")),
+            "89+/" * 10,
+        )
+        for key in bare_keys:
+            self.assertEqual(len(key), 40)
             for text in (key, json.dumps({"$ref": "#/components/schemas/ProfileCreateRequest", "value": key})):
-                self.assertEqual(secret_scan.count(self.pats, text), 1)
+                with self.subTest(key=key, json=text != key):
+                    self.assertEqual(secret_scan.count(self.pats, text), 1)
+                    self.assertEqual(
+                        static_checks.secrets_absent(RULES, extra_texts=[("bare-aws", text)]),
+                        ["bare-aws: secret pattern match"],
+                    )
         named = json.dumps({"aws_secret_access_key": "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "Mn"))})
         self.assertGreater(secret_scan.count(self.pats, named), 0)
 
@@ -196,7 +222,6 @@ class SecretCorpus(unittest.TestCase):
             ("packages/schemas/codegen/evidence/rule02.log.backup", "packages/schemas/codegen/evidence/**"),
             ("src/consumer/coverage/benefitdetailmodel.json", "src/consumer/coverage/**"),
             ("src/consumer/coverage/BenefitDetailModel.json", "src/consumer/coverage/**"),
-            ("src/consumer/coverage/benefitdetailmodel", "src/consumer/coverage/**"),
             ("services/personal/src/consultation/share.rs", "services/personal/src/consultation/**"),
             ("services/consumer/coverage/models/README.md", "services/consumer/coverage/models/**"),
             ("apps/web/components/PolicyDetailCardItem.tsx", "apps/web/components/**"),
@@ -214,9 +239,12 @@ class SecretCorpus(unittest.TestCase):
                 self.assertTrue(out["accepted"], path)
                 self.assertEqual(env.state(sc.BASIC), "pr_open")
 
-        for key in (corpus()["bare-aws-secret-key-path-shaped"], corpus()["bare-aws-secret-key"]):
+        for label in ("bare-aws-secret-key-path-shaped", "bare-aws-secret-key",
+                      "bare-aws-secret-key-upper", "bare-aws-secret-key-lower",
+                      "bare-aws-secret-key-digits-symbols"):
+            key = corpus()[label]
             for location in ("details", "touched_paths"):
-                with self.subTest(location=location, key_len=len(key)):
+                with self.subTest(label=label, location=location):
                     env = MockEnv(str(RULES), str(TASKS))
                     env.ports.catalog.task(sc.BASIC)["allowed_paths"].append("src/consumer/coverage/**")
                     env.bring_to_building(sc.BASIC)
@@ -394,7 +422,7 @@ class RealPreserveScan(unittest.TestCase):
         def local_index_only(args, **kwargs):
             self.assertEqual(args[0], "git")
             self.assertIn(args[1], {"init", "config", "add", "write-tree", "ls-tree", "cat-file", "rev-parse",
-                                    "hash-object", "replace"})
+                                    "hash-object", "replace", "commit-tree", "update-ref"})
             return self.run_subprocess(args, **kwargs)
 
         self.enterContext(mock.patch("subprocess.run", side_effect=local_index_only))
@@ -577,6 +605,112 @@ class RealPreserveScan(unittest.TestCase):
             sc.switch(self.env)
         self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
         self.assertNotIn(key, json.dumps(self.env.journal()))
+
+    def test_git_add_stderr_warning_on_zero_exit_blocks_after_quiescence_retries(self):
+        # Even when Git exits 0, any stderr warning during staging (e.g. unreadable directory)
+        # must fail closed instead of accepting a partial tree, and stderr must not leak.
+        key = corpus()["github-oauth"]
+        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
+        run = self.run_subprocess
+
+        def warn_on_add(args, **kwargs):
+            res = run(args, **kwargs)
+            if args[1] == "add":
+                warn = f"warning: could not open directory '{key}/': Permission denied\n".encode()
+                return subprocess.CompletedProcess(res.args, 0, res.stdout, warn)
+            return res
+
+        self.env.clock.advance(1)
+        with mock.patch.object(self, "run_subprocess", side_effect=warn_on_add):
+            sc.switch(self.env)
+        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
+        self.assertNotIn(key, json.dumps(self.env.journal()))
+        self.assertEqual(list(self.layout.tmp.iterdir()), [])
+
+    def test_unreadable_worktree_directories_block_handoff_without_partial_tree(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses POSIX directory mode restrictions")
+        # Git exits 0 with a stderr warning for 000/111 dirs and for 444 dirs containing subdirs.
+        modes = (
+            ("unreadable-000", 0o000, False, False),
+            ("exec-only-111", 0o111, False, False),
+            ("nonsearch-444-nested-dir", 0o444, True, False),
+            ("tracked-unreadable-000", 0o000, False, True),
+        )
+        for label, mode, nested_dir, tracked in modes:
+            with self.subTest(mode=label):
+                with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                    layout = Layout(tmp).make()
+                    layout.clone.mkdir()
+                    env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                    git = RealGit(layout, "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+                    git._git(["init", "-q"], cwd=layout.clone)
+                    # Also verify core.autocrlf=true does not mask unreadable-dir warnings.
+                    git._git(["config", "core.autocrlf", "true"], cwd=layout.clone)
+                    (layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
+                    secret_dir_name = "private-" + corpus()["github-oauth"]
+                    blocked = layout.clone / secret_dir_name
+                    target_dir = blocked / "inner" if nested_dir else blocked
+                    target_dir.mkdir(parents=True)
+                    (target_dir / "work.txt").write_text("unpreserved work\n", encoding="utf-8")
+                    if tracked:
+                        git._git(["add", "-A"], cwd=layout.clone)
+                        base_tree = git._git(["write-tree"], cwd=layout.clone).stdout.strip()
+                        base_commit = git._git(["commit-tree", base_tree, "-m", "base"], cwd=layout.clone).stdout.strip()
+                        git._git(["update-ref", "--no-deref", "HEAD", base_commit], cwd=layout.clone)
+                    os.chmod(blocked, mode)
+                    try:
+                        with (mock.patch.object(env.ports.git, "git_write_tree_oid",
+                                                side_effect=lambda _p, **kw: git.git_write_tree_oid(layout.clone, **kw)),
+                              mock.patch.object(env.ports.git, "iter_included_files",
+                                                side_effect=lambda _p, *, tree_oid=None: git.iter_included_files(
+                                                    layout.clone, tree_oid=tree_oid))):
+                            env.clock.advance(1)
+                            sc.switch(env)
+                    finally:
+                        os.chmod(blocked, 0o700)
+                    self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+                    retries = env.core.rules.get("handoff_failure_policy.max_attempts.quiescence_failed")
+                    self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["attempts"]["quiescence_failed"], retries + 1)
+                    self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+                    journal = json.dumps(env.journal())
+                    self.assertIn("preserve_scan_or_tree_failed", journal)
+                    self.assertNotIn(secret_dir_name, journal)
+                    self.assertEqual(list(layout.tmp.iterdir()), [])
+
+    def test_directory_becoming_unreadable_before_commit_blocks_preserve_commit(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses POSIX directory mode restrictions")
+        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
+        private = self.layout.clone / "private"
+        private.mkdir()
+        (private / "work.txt").write_text("important work\n", encoding="utf-8")
+        self.addCleanup(lambda: os.chmod(private, 0o700))
+
+        def chmod_then_commit(_path, branch, message, *, expected_tree_oid):
+            os.chmod(private, 0o000)
+            return self.git.preserve_commit(self.layout.clone, branch, message, expected_tree_oid=expected_tree_oid)
+
+        self.env.clock.advance(1)
+        with mock.patch.object(self.env.ports.git, "preserve_commit", side_effect=chmod_then_commit) as commit:
+            sc.switch(self.env)
+        commit.assert_called_once()
+        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
+        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]["preserve_commit_failed"], 1)
+
+    def test_unreadable_excluded_directory_does_not_stop_clean_handoff(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses POSIX directory mode restrictions")
+        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
+        excluded_dir = self.layout.clone / "node_modules"
+        excluded_dir.mkdir()
+        (excluded_dir / "pkg.js").write_text("module.exports = 1;\n", encoding="utf-8")
+        os.chmod(excluded_dir, 0o000)
+        self.addCleanup(lambda: os.chmod(excluded_dir, 0o700))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
 
     def test_git_decode_error_blocks_after_quiescence_retries(self):
         run = self.run_subprocess
@@ -1276,6 +1410,30 @@ class RunnerPreflight(unittest.TestCase):
             failures = secret_scan_preflight.missing_cases(path)
         self.assertIn("missing-format:bare-aws-secret-key-path-shaped", failures)
         self.assertIn("missing-format:bare-aws-secret-key-path-shaped-json", failures)
+
+    def test_preflight_rejects_mixed_case_requirement_for_bare_aws_keys(self):
+        original = json.loads(RULES.read_text(encoding="utf-8"))
+        patterns = original["preserve_manifest"]["secret_patterns"]["patterns"]
+        index, = (i for i, pattern in enumerate(patterns) if "[A-Za-z0-9+/]{40}" in pattern)
+        # Round 8 required both uppercase and lowercase letters, missing single-case bare keys.
+        patterns[index] = (
+            r"(?<![A-Za-z0-9_+/])(?<![A-Za-z0-9][.-])(?!(?<=\.)/)(?!(?<=#)/)"
+            r"(?![A-Fa-f0-9]{40})(?=[A-Za-z0-9+/]{0,39}[A-Z])(?=[A-Za-z0-9+/]{0,39}[a-z])"
+            r"(?!properties/required/(?:additionalProperties)(?=[ \t]+\())"
+            r"[A-Za-z0-9+/]{40}(?![A-Za-z0-9_+/])(?![.-][A-Za-z0-9])"
+        )
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            path = Path(tmp) / "rules.json"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            failures = secret_scan_preflight.missing_cases(path)
+        for label in (
+            "bare-aws-secret-key-upper",
+            "bare-aws-secret-key-upper-symbols",
+            "bare-aws-secret-key-lower",
+            "bare-aws-secret-key-lower-symbols",
+            "bare-aws-secret-key-digits-symbols",
+        ):
+            self.assertIn(f"missing-format:{label}", failures)
 
     def test_empty_and_all_matching_patterns_are_rejected(self):
         original = json.loads(RULES.read_text(encoding="utf-8"))

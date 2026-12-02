@@ -786,6 +786,90 @@ class StaticChecks(unittest.TestCase):
         for path in ("src/consumer/coverage/benefitdetailmodel.json", "src/consumer/coverage/BenefitDetailModel.json"):
             self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("path", path)]), [])
 
+    def test_secret_scan_detects_single_case_bare_aws_keys_in_static_checks_and_real_handoff(self):
+        from daemon.runner_verify.harness import HANDOFF, rets, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        cases = secret_scan_preflight.corpus()
+        labels = (
+            "bare-aws-secret-key-upper",
+            "bare-aws-secret-key-upper-symbols",
+            "bare-aws-secret-key-lower",
+            "bare-aws-secret-key-lower-symbols",
+            "bare-aws-secret-key-digits-symbols",
+        )
+        for label in labels:
+            with self.subTest(case=label):
+                self.assertEqual(
+                    static_checks.secrets_absent(RULES, extra_texts=[(label, cases[label])]),
+                    [f"{label}: secret pattern match"],
+                )
+        for label in ("bare-aws-secret-key-upper", "bare-aws-secret-key-lower"):
+            with self.subTest(handoff=label):
+                raw_key = cases[label]
+                with world() as w:
+                    go = str(w.layout.root / "go")
+                    script = [
+                        {"op": "write", "path": "src/key.txt", "content": raw_key + "\n"},
+                        {"op": "wait_file", "path": go},
+                        {"op": "switch_signal"},
+                        {"op": "sleep", "s": 3600},
+                    ]
+                    _instr, a, _ = w.lease_to_building(HANDOFF, script)
+                    w.wait_log(a, "write", count=1)
+                    refs_before = w.remote_refs()
+                    m = w.mark()
+                    open(go, "w").close()
+                    w.wait_log(a, "switch_signal")
+                    w.drain().result
+                    js = w.journal()[m:]
+                    self.assertEqual((w.state(HANDOFF), rets(js)), ("returned", ["R-10"]))
+                    self.assertEqual(w.remote_refs(), refs_before)
+                    self.assertEqual(accepted_pushes(w), [])
+                    self.assertNotIn(raw_key, json.dumps(w.journal()))
+
+    def test_real_handoff_blocks_when_worktree_has_unreadable_directory(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses POSIX directory mode restrictions")
+        from daemon.runner_verify.harness import HANDOFF, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        for label, mode, rel in (
+            ("unreadable-000", 0o000, "private/work.txt"),
+            ("nonsearch-444-nested", 0o444, "private/inner/work.txt"),
+        ):
+            with self.subTest(mode=label):
+                with world() as w:
+                    go = str(w.layout.root / "go")
+                    script = [
+                        {"op": "write", "path": "src/ok.txt", "content": "ok\n"},
+                        {"op": "write", "path": rel, "content": "important work\n"},
+                        {"op": "wait_file", "path": go},
+                        {"op": "switch_signal"},
+                        {"op": "sleep", "s": 3600},
+                    ]
+                    instr, a, _ = w.lease_to_building(HANDOFF, script)
+                    w.wait_log(a, "write", count=2)
+                    private_dir = Path(instr["worktree"]) / "private"
+                    os.chmod(private_dir, mode)
+                    refs_before = w.remote_refs()
+                    m = w.mark()
+                    open(go, "w").close()
+                    w.wait_log(a, "switch_signal")
+                    res = w.drain()
+                    self.assertTrue(res.ok, res.stderr or res.payload)
+                    t = w.task(HANDOFF)
+                    hr = t["handoff_record"]
+                    self.assertEqual(w.state(HANDOFF), "handoff_blocked")
+                    self.assertEqual(hr["attempts"].get("quiescence_failed"), 4)
+                    self.assertEqual(scn_handoff.commits_on(w, instr), 0)
+                    self.assertEqual(w.remote_refs(), refs_before)
+                    self.assertEqual(accepted_pushes(w), [])
+                    self.assertTrue(hr["worktree_readonly"])
+                    self.assertEqual(
+                        sorted(hr["credentials_revoked"]),
+                        ["builder_token", "builder_write_credential", "preserve_credential"],
+                    )
+                    self.assertIn("preserve_scan_or_tree_failed", json.dumps(w.journal()[m:]))
+
     def test_real_handoff_blocks_secret_removed_in_later_local_commit(self):
         from daemon.runner_verify.harness import HANDOFF, rets, world
         from daemon.runner_verify.scn_fence import accepted_pushes

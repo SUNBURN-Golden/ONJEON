@@ -1,4 +1,4 @@
-# generated from parent commit e38d12d61de1ffe189cc831a308d31b418f92a16 + tree hash of tools/daemon sources sha256:59ab9d060993cf7bc2dfc27e656eb2f311f3d7b8bcfd242bcc6f2a624aabaeb7
+# generated from parent commit 510e5f348295fd62a4bcab01859b11d71fcd6d1a + tree hash of tools/daemon sources sha256:7cda5f0ada070058e3d3cf448711e95bc3ba39a3ba86d68889a1da56000fdd02
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -346,6 +346,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 73.091s
+Ran 320 tests in 97.149s
 
 OK

@@ -37,7 +37,7 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
 비밀값 검사는 JSON의 `"api_key"` 등 따옴표 자격 대입(점`.`이 포함된 Twilio SendGrid `SG.` 형식과 일반 점 포함 값 포함),
-AWS AKIA·ASIA와 대소문자가 섞인 40자리 비hex Base64 모양의 단독 AWS 키,
+AWS AKIA·ASIA와 40자리 비hex Base64 모양(혼합·단일 대소문자 및 숫자·기호 조합 포함)의 단독 AWS 키,
 GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인키·PGP 아머 헤더를 검사한다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
@@ -45,11 +45,12 @@ GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인�
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
-40자리 Git OID, 단일 대·소문자 문자열, 확장자·경로 구분자(`.json`·`.rs` 등)에 붙은 경로, 인접 영숫자에 포함된 부분 문자열은 단독 AWS 키에서 제외한다.
+40자리 Git OID, 확장자·경로 구분자(`.json`·`.rs` 등)에 붙은 경로, 인접 영숫자에 포함된 부분 문자열, 그리고 규칙에 명시된 문서화된 문맥 5건만 단독 AWS 키에서 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
 T-OP-09 어댑터는 임시 인덱스로 만든 트리에서 파일의 Git blob을 하나씩 끝까지 읽는다.
+`git add -A`의 무해한 줄바꿈 경고(`core.safecrlf=false`)만 끄고, 종료 코드가 0이어도 stderr에 경고(읽을 수 없는 디렉터리 등)가 남으면 부분 트리를 수락하지 않고 닫힌 실패로 처리한다.
 정지 확인과 커밋 전·푸시 전에는 대상 트리뿐 아니라 임대의 `base_sha` 이후 미푸시 조상 커밋(병합 부모·고아 커밋·제외 파일 커밋·커밋 헤더/메시지 포함)의 모든 새 blob도 대체 객체 없이(`GIT_NO_REPLACE_OBJECTS=1`) 검사한다.
 새로 준비한 트리 OID가 같을 때만 커밋을 만들고, 재시작 복구나 복구 결정으로 기존 WIP 커밋을 재사용할 때도
 WIP 트리와 미푸시 조상 커밋에 새 비밀값 규칙 위반이 있으면 푸시 전에 `R-10`으로 차단한다.

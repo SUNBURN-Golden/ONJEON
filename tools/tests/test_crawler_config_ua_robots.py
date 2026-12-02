@@ -451,14 +451,40 @@ class RobotsTest(unittest.TestCase):
     def test_404_and_other_4xx_allow_everything(self):
         for status in (404, 410, 400, 428):
             with self.subTest(status=status):
-                c, t, clock = make({ROBOTS: (status, {}, b"<html>not found</html>")})
+                consumed = []
+
+                def body():
+                    yield b"<html>not found</html>"
+                    consumed.append(status)
+
+                c, t, clock = make({ROBOTS: lambda url: Response(status, {"Content-Type": "text/html"}, body())})
                 d = c.check("https://a.example/anything")
                 self.assertTrue(d.allowed)
                 self.assertFalse(d.deferred or d.blocked)
                 self.assertEqual(d.reason, "robots_not_found")
                 self.assertIsNone(d.crawl_delay)
+                self.assertEqual(consumed, [status])
                 c.check("https://a.example/more")
                 self.assertEqual(len(t.requests), 1)  # cached for the TTL too
+
+    def test_incomplete_or_oversized_4xx_defers_host(self):
+        for status in (404, 410, 400, 428):
+            for exc in (t.BodyFramingError("response body does not match Content-Length"),
+                        TransportError("read failed"),
+                        BodyTooLargeError("declared Content-Length exceeds the cap")):
+                with self.subTest(status=status, exc=type(exc).__name__):
+                    def failing_body(error=exc):
+                        yield b"<html>partial"
+                        raise error
+
+                    c, tr, _ = make({ROBOTS: lambda url, fn=failing_body: Response(status, {}, fn())})
+                    decision = c.check("https://a.example/document")
+                    self.assertFalse(decision.allowed)
+                    self.assertTrue(decision.deferred)
+                    self.assertFalse(decision.blocked)
+                    self.assertEqual(decision.reason, "robots_unreachable")
+                    self.assertEqual(c.check("https://a.example:8443/later"), decision)
+                    self.assertEqual(tr.urls, [ROBOTS])
 
     def test_429_defers_the_host(self):
         c, t, _ = make({ROBOTS: (429, {}, b"")})
@@ -696,6 +722,68 @@ class OpenerTest(NoSocketCase):
                 self.assertEqual(response.status, 200)
                 self.assertEqual(b"".join(response.body_iter), b"ok")
             self.assertTrue(wire.closed)
+
+    def test_chunked_framing_requires_rfc_9112_delimiters_sizes_and_trailers(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        tr = t.UrllibTransport(cfg())
+        invalid = (
+            ("non-crlf after single chunk", b"5\r\nhelloXX0\r\n\r\n", 100),
+            ("bare lf after single chunk", b"5\r\nhello\n0\r\n\r\n", 100),
+            ("double lf after single chunk", b"5\r\nhello\n\n0\r\n\r\n", 100),
+            ("double cr after single chunk", b"5\r\nhello\r\r0\r\n\r\n", 100),
+            ("lfcr after single chunk", b"5\r\nhello\n\r0\r\n\r\n", 100),
+            ("truncated cr after single chunk", b"5\r\nhello\r", 100),
+            ("eof after single chunk data", b"5\r\nhello", 100),
+            ("non-crlf between chunks", b"2\r\nhiXX3\r\nbye\r\n0\r\n\r\n", 100),
+            ("non-crlf after second chunk", b"2\r\nhi\r\n3\r\nbyeXX0\r\n\r\n", 100),
+            ("non-crlf at exact cap", b"5\r\nhelloXX0\r\n\r\n", 5),
+            ("non-crlf at chunk buffer boundary",
+             f"{t.CHUNK_BYTES:x}\r\n".encode() + b"a" * t.CHUNK_BYTES + b"XX0\r\n\r\n", t.CHUNK_BYTES),
+            ("truncated chunk data", b"5\r\nhel", 100),
+            ("bare lf after chunk size", b"5\nhello\r\n0\r\n\r\n", 100),
+            ("extra cr before chunk size crlf", b"5\r\r\nhello\r\n0\r\n\r\n", 100),
+            ("bare lf after zero chunk", b"0\n\r\n", 100),
+            ("eof after zero chunk", b"0", 100),
+            ("signed plus chunk size", b"+5\r\nhello\r\n0\r\n\r\n", 100),
+            ("negative chunk size", b"-5\r\nhello\r\n0\r\n\r\n", 100),
+            ("hex prefix chunk size", b"0x5\r\nhello\r\n0\r\n\r\n", 100),
+            ("underscore chunk size", b"1_0\r\n0123456789abcdef\r\n0\r\n\r\n", 100),
+            ("leading space chunk size", b" 5\r\nhello\r\n0\r\n\r\n", 100),
+            ("trailing space chunk size", b"5 \r\nhello\r\n0\r\n\r\n", 100),
+            ("empty chunk extension", b"5;\r\nhello\r\n0\r\n\r\n", 100),
+            ("missing chunk extension value", b"5;ext=\r\nhello\r\n0\r\n\r\n", 100),
+            ("unterminated quoted chunk extension", b'5;ext="abc\r\nhello\r\n0\r\n\r\n', 100),
+            ("missing trailer crlf", b"5\r\nhello\r\n0\r\n", 100),
+            ("bare lf trailer terminator", b"5\r\nhello\r\n0\r\n\n", 100),
+            ("bare lf on trailer field", b"5\r\nhello\r\n0\r\nX-Test: a\n\r\n", 100),
+            ("non-field trailer line", b"5\r\nhello\r\n0\r\nnot-a-header\r\n\r\n", 100),
+            ("chunk after zero chunk", b"0\r\n5\r\nhello\r\n0\r\n\r\n", 100),
+        )
+        valid = (
+            ("empty chunked", b"0\r\n\r\n", 100, b""),
+            ("exact cap", b"5\r\nhello\r\n0\r\n\r\n", 5, b"hello"),
+            ("multi-chunk with extensions and trailer",
+             b'002 ; ext = "a;b\\"c" ; flag\r\nhi\r\n3;k=v\r\nbye\r\n000;end=1\r\nX-Test: example\r\n\r\n',
+             100, b"hibye"),
+        )
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            for name, body, cap in invalid:
+                with self.subTest(case=name):
+                    wire = io.BytesIO(head + body)
+                    with tr.request("http://127.0.0.1/doc", None, 5, cap) as response:
+                        with self.assertRaises(t.BodyFramingError):
+                            b"".join(response.body_iter)
+                    self.assertTrue(wire.closed)
+            for name, body, cap, expected in valid:
+                with self.subTest(case=name):
+                    wire = io.BytesIO(head + body)
+                    with tr.request("http://127.0.0.1/doc", None, 5, cap) as response:
+                        self.assertEqual(b"".join(response.body_iter), expected)
+                    self.assertTrue(wire.closed)
 
     def test_env_proxies_are_ignored(self):
         proxies = {"HTTP_PROXY": "http://proxy.invalid:3128", "HTTPS_PROXY": "http://proxy.invalid:3128",

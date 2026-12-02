@@ -659,6 +659,18 @@ class ReviewRegressionTest(unittest.TestCase):
                 self.assertEqual(out.reason, "connection_reset" if fail else "origin_denied")
                 self.assertEqual(t.urls, [ROBOTS])
 
+    def test_incomplete_404_robots_blocks_before_page(self):
+        for prefix_len in (100, BODY_PREFIX_BYTES + 16):
+            with self.subTest(prefix_len=prefix_len):
+                def body(size=prefix_len):
+                    yield b"<html>" + b"x" * size
+                    raise TransportError("response body does not match Content-Length")
+
+                f, t, _, _ = make_fetcher({ROBOTS: lambda url, fn=body: Response(404, {"Content-Type": "text/html"}, fn())})
+                out = f.fetch(self.page, "src")
+                self.assertEqual((out.kind, out.reason), ("blocked", "connection_reset"))
+                self.assertEqual(t.urls, [ROBOTS])
+
     def test_robots_refresh_keeps_known_delay_after_page_near_expiry(self):
         clock = FakeClock()
         start = clock()

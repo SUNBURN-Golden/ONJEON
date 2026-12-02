@@ -20,6 +20,7 @@ import http.client
 import ipaddress
 import math
 import os
+import re
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import timezone
@@ -139,6 +140,16 @@ class _HeaderReader:
         self.source.close()
 
 
+_TOKEN = rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_QUOTED_STRING = rb'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*"'
+_CHUNK_EXT = (
+    rb"(?:[ \t]*;[ \t]*" + _TOKEN
+    + rb"(?:[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED_STRING + rb"))?)*"
+)
+_CHUNK_SIZE_LINE_RE = re.compile(rb"([0-9A-Fa-f]+)" + _CHUNK_EXT)
+_TRAILER_LINE_RE = re.compile(_TOKEN + rb":[\t \x21-\x7e\x80-\xff]*")
+
+
 class _CompleteHTTPResponse(http.client.HTTPResponse):
     def begin(self) -> None:
         if self.headers is not None:
@@ -153,12 +164,57 @@ class _CompleteHTTPResponse(http.client.HTTPResponse):
             if self.fp is reader:
                 self.fp = source
 
+    def _get_chunk_left(self):
+        # http.client discards the two bytes after each data chunk without checking for CRLF.
+        chunk_left = self.chunk_left
+        if not chunk_left:
+            if chunk_left is not None:
+                try:
+                    crlf = self._safe_read(2)
+                except http.client.IncompleteRead:
+                    self._close_conn()
+                    raise BodyFramingError("incomplete chunk terminator") from None
+                if crlf != b"\r\n":
+                    self._close_conn()
+                    raise BodyFramingError("invalid chunk terminator")
+            chunk_left = self._read_next_chunk_size()
+            if chunk_left == 0:
+                self._read_and_discard_trailer()
+                self._close_conn()
+                chunk_left = None
+            self.chunk_left = chunk_left
+        return chunk_left
+
+    def _read_next_chunk_size(self) -> int:
+        # RFC 9112 §7.1: chunk-size [ chunk-ext ] CRLF with 1*HEXDIG (reject bare LF, signs, 0x, _).
+        line = self.fp.readline(http.client._MAXLINE + 1)
+        if len(line) > http.client._MAXLINE:
+            self._close_conn()
+            raise BodyFramingError("chunk size line too long")
+        if not line.endswith(b"\r\n"):
+            self._close_conn()
+            raise BodyFramingError("invalid chunk size line")
+        match = _CHUNK_SIZE_LINE_RE.fullmatch(line[:-2])
+        if match is None:
+            self._close_conn()
+            raise BodyFramingError("invalid chunk size")
+        digits = match.group(1).lstrip(b"0") or b"0"
+        return int(digits, 16) if len(digits) <= 15 else 1 << 62
+
     def _read_and_discard_trailer(self) -> None:
-        # http.client tolerates EOF after the zero chunk. RFC 9112 requires a final CRLF.
-        reader = _HeaderReader(self.fp)
-        http.client.parse_headers(reader)
-        if reader.last_line != b"\r\n":
-            raise BodyFramingError("incomplete chunked trailer section")
+        # RFC 9112 §7.1: *( field-line CRLF ) CRLF. http.client tolerates EOF and malformed trailers.
+        for _ in range(http.client._MAXHEADERS + 1):
+            line = self.fp.readline(http.client._MAXLINE + 1)
+            if len(line) > http.client._MAXLINE:
+                self._close_conn()
+                raise BodyFramingError("chunked trailer line too long")
+            if line == b"\r\n":
+                return
+            if not line.endswith(b"\r\n") or _TRAILER_LINE_RE.fullmatch(line[:-2]) is None:
+                self._close_conn()
+                raise BodyFramingError("invalid chunked trailer section")
+        self._close_conn()
+        raise BodyFramingError("too many chunked trailer lines")
 
 
 class _HTTPConnection(http.client.HTTPConnection):
@@ -273,6 +329,8 @@ def _stream(resp, headers: Mapping[str, str], max_bytes: int) -> Iterator[bytes]
         while True:
             try:
                 chunk = resp.read(min(CHUNK_BYTES, max_bytes - total + 1))
+            except http.client.IncompleteRead:
+                raise BodyFramingError("incomplete response body") from None
             except (OSError, http.client.HTTPException) as e:
                 raise TransportError(f"read failed: {type(e).__name__}") from None
             if not chunk:

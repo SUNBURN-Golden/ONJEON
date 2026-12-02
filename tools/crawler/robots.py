@@ -7,7 +7,8 @@ Outcomes per host (RFC 9309, plus the project rule "when in doubt, do not fetch"
   200            parse; Disallow/Allow honoured for our product token; Crawl-delay returned (else None)
   partial, non-plain-text, or encoded 2xx policies: defer as robots_unreachable
   remaining 2xx  treated as 200
-  4xx except 401/403/429   robots.txt not found => everything allowed
+  4xx except 401/403/429   complete response => robots.txt not found (everything allowed);
+                 incomplete or unreadable body => defer as robots_unreachable
   429            rate limited: host DEFERRED, reason robots_rate_limited
   2xx larger than the cap with nothing parseable (declared Content-Length too big, or no full line
                  within the cap): host DEFERRED, reason robots_too_large (never "allow everything")
@@ -160,10 +161,17 @@ class RobotsCache:
                         url = target
                         continue
                     success = 200 <= status < 300
-                    if success and (status == 206 or not _has_policy_headers(resp.headers)):
-                        self._defer(host, now, "robots_unreachable")
-                        return None
-                    body = _read_capped(resp) if success else b""
+                    if success:
+                        if status == 206 or not _has_policy_headers(resp.headers):
+                            self._defer(host, now, "robots_unreachable")
+                            return None
+                        body = _read_capped(resp)
+                    elif 400 <= status < 500 and status not in (401, 403):
+                        for _ in resp.body_iter:
+                            pass
+                        body = b""
+                    else:
+                        body = b""
                 break
             else:
                 self._defer(host, now, "robots_redirect_refused")

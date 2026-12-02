@@ -260,6 +260,8 @@ class Reads(LedgerFixture):
         self.assertEqual((led.base_seq, len(records)), (98, 98))
         rec, _, _ = b.reserve(led, self.policy, self.job, "last", MONTH, [])
         self.assertEqual(rec["seq"], 197)                # 99 after checkpoint
+        with self.assertRaisesRegex(b.BudgetError, "99.*two slots.*checkpoint before running"):
+            b.reserve(self.fresh(), self.policy, self.job, "overflow", MONTH, [])
         count, prev = led.tail()
         last, prev = led.append({"kind": "settlement", "job_id": "t", "run_id": "last",
                                  "reservation_seq": rec["seq"], "at": b.stamp(),
@@ -489,8 +491,11 @@ class Lockout(LedgerFixture):
     pass the cap; audits must leave the backlog small enough for checkpoint admission to succeed."""
 
     def session(self, purpose=None, tag="g"):
-        return b.Session(str(self.job_path), ledger_store=self.ledger_store,
-                         policy_path=self.policy_path, gate_dir=self.root / tag, purpose=purpose)
+        session = b.Session(str(self.job_path), ledger_store=self.ledger_store,
+                            policy_path=self.policy_path, gate_dir=self.root / tag, purpose=purpose)
+        self.addCleanup(session._restore_alarm)
+        self.addCleanup(session.gate.leave)
+        return session
 
     def test_normal_session_stays_refused_at_the_cap(self):
         self.runs(50)                                       # records 1..100: the cap
@@ -502,6 +507,63 @@ class Lockout(LedgerFixture):
         self.assertEqual(len(self.ledger_store.list(b.LEDGER_PREFIX)), 100)
         # the refused run is still recorded: its admission counts against the month's admissions
         self.assertEqual(len(self.ledger_store.list(b.ADMISSION_PREFIX)), 1)
+
+    def test_clock_rollback_stops_reservation_and_checkpoint_before_writing(self):
+        self.runs(1, at=b.stamp())
+        original, _ = self.fresh().read()
+        with mock.patch.object(b, "now_utc", return_value=base.NOW.replace(hour=11)):
+            for purpose in (None, "checkpoint"):
+                with self.subTest(purpose=purpose):
+                    s = self.session(purpose, tag=f"clock-{purpose}")
+                    with self.assertRaisesRegex(b.BudgetError, "clock.*earlier than the last ledger record"):
+                        s.open()
+                    self.assertIsNone(s.reservation)
+                    self.assertIsNone(s.gate._lock)
+            with self.assertRaisesRegex(b.BudgetError, "clock.*earlier than the last ledger record"):
+                self.checkpoint()
+        self.assertEqual(self.fresh().read()[0], original)
+        self.assertEqual(self.ledger_store.list(b.CHECKPOINT_PREFIX), [])
+        self.assertEqual(len(self.ledger_store.list(b.ADMISSION_PREFIX)), 2)
+
+    def test_clock_checks_the_record_covered_by_a_legacy_checkpoint(self):
+        self.runs(1, at=b.stamp())
+        ledger = self.fresh()
+        records, prev = ledger.read()
+        # Old writers could persist a checkpoint timestamp earlier than the record it covers.
+        cp = b.build_checkpoint(ledger, records, prev, [], f"{MONTH}-09T11:00:00Z")
+        self.ledger_store.put_new(f"{b.CHECKPOINT_PREFIX}0000000002.json", json.dumps(cp).encode(),
+                                  "application/json")
+        with mock.patch.object(b, "now_utc", return_value=base.NOW.replace(hour=11, minute=30)):
+            with self.assertRaisesRegex(b.BudgetError, "clock.*earlier than the last ledger record"):
+                self.session().open()
+        _, out = self.checkpoint()  # an exact timestamp match is allowed
+        self.assertEqual(out, {"status": "nothing_new", "seq": 2})
+
+    def test_clock_before_checkpoint_also_stops_the_run(self):
+        self.runs(1)  # both ledger records precede the rolled-back clock
+        self.checkpoint()
+        with mock.patch.object(b, "now_utc", return_value=base.NOW.replace(hour=11)):
+            with self.assertRaisesRegex(b.BudgetError, "clock.*earlier than the checkpoint"):
+                self.session().open()
+        self.assertEqual(len(self.ledger_store.list(b.LEDGER_PREFIX)), 2)
+
+    def test_unverifiable_last_timestamp_stops_reservation(self):
+        self.runs(1, at="invalid")
+        with self.assertRaisesRegex(b.BudgetError, "last ledger record has an invalid timestamp"):
+            self.session().open()
+        self.assertEqual(len(self.ledger_store.list(b.LEDGER_PREFIX)), 2)
+
+    def test_clock_rollback_at_settlement_leaves_full_reservation(self):
+        s = self.session()
+        s.open()
+        with mock.patch.object(b, "now_utc", return_value=base.NOW.replace(hour=11)):
+            self.assertEqual(s.settle("ok"), {"settlement_failed": "BudgetError"})
+        records, _ = self.fresh().read()
+        self.assertEqual(records, [s.reservation])
+        admissions = s.ledger.admissions()
+        _, used = b.Ledger.usage(records, "t", MONTH, admissions, base.ADMISSION)
+        self.assertEqual(used, {dim: base.PER_RUN[dim] + base.ADMISSION[dim] for dim in DIMS})
+        self.assertIsNone(s.gate._lock)
 
     def test_checkpoint_session_clears_a_full_ledger(self):
         self.runs(50)                                       # records 1..100, no checkpoint
@@ -825,12 +887,13 @@ class EndToEnd(base.Fixture):
         self.assertEqual(s.meter.snapshot()["put_bytes"] - before_put, out["bytes"])
         s.settle("ok")
 
-    def seed_full_ledger(self):
-        """100 valid records in the stub: what 50 settled runs would have left."""
+    def seed_full_ledger(self, runs=50):
+        """Seed a synthetic history, including backlogs written before the append guard."""
         policy, _ = self.load()
+        policy["per_request"]["max_ledger_records"] = 2 * runs
         led = b.Ledger(self.ledger_store, policy)
         prev = None
-        for i in range(50):
+        for i in range(runs):
             run, at = f"seed{i:03d}", f"{MONTH}-09T00:{i // 60:02d}:{i % 60:02d}Z"
             rec, prev = led.append({"kind": "reservation", "job_id": "t", "run_id": run, "at": at,
                                     "amounts": {d: 1 for d in b.DIMENSIONS}}, 2 * i, prev)
@@ -887,6 +950,25 @@ class EndToEnd(base.Fixture):
         # an ordinary run reads the two recovery records and its own reservation tail
         self.assertEqual(len(self.ledger_gets(before2)), 3)
 
+    def test_checkpoint_cli_recovers_legacy_102_record_backlog(self):
+        self.seed_full_ledger(runs=51)
+        job = json.loads(self.job_path.read_text())
+        job["run_profiles"]["status"] = dict(base.PER_RUN)
+        self.job_path.write_text(json.dumps(job))
+        argv = ["r2_budget.py", "--endpoint-url", self.stub.endpoint, "checkpoint", "--job", str(self.job_path)]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, {"ONJEON_GATE_DIR": str(self.gate_dir)}), \
+                mock.patch.object(b, "load_policy", return_value=b.load_policy(self.policy_path)), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(b.main(), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["seq"], 102)
+        self.assertEqual(json.loads(stderr.getvalue().removeprefix("budget "))["settlement"], 104)
+        policy = b.load_policy(self.policy_path)
+        ledger = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True), policy)
+        records, _ = ledger.read()
+        self.assertEqual((ledger.base_seq, [r["seq"] for r in records]), (102, [103, 104]))
+
     def test_ordinary_sessions_enforce_ledger_cap_before_http_writes(self):
         self.seed_full_ledger()
         seeded = dict(self.stub.objects)
@@ -900,8 +982,8 @@ class EndToEnd(base.Fixture):
                               gate_dir=self.root / f"cap-{count}")
                 self.addCleanup(s._restore_alarm)
                 self.addCleanup(s.gate.leave)
-                if count == 100:
-                    with self.assertRaisesRegex(b.BudgetError, "100.*>= 100"):
+                if count >= 99:
+                    with self.assertRaisesRegex(b.BudgetError, "checkpoint before running"):
                         s.open()
                     self.assertIsNone(s.reservation)
                     self.assertEqual(self.ledger_gets(before), [])
@@ -911,15 +993,14 @@ class EndToEnd(base.Fixture):
                         self.assertEqual(s.reservation["seq"], count + 1)
                     finally:
                         settled = s.settle("ok")
-                    self.assertEqual(settled["seq"] if count == 98 else settled,
-                                     100 if count == 98 else {"settlement_failed": "BudgetError"})
+                    self.assertEqual(settled["seq"], 100)
                 writes = [entry[2] for entry in self.stub.log[before:]
                           if entry[0] == "put" and entry[2].startswith(b.LEDGER_PREFIX)]
-                self.assertEqual(writes, [f"{b.LEDGER_PREFIX}{seq:010d}.json"
-                                          for seq in range(count + 1, 101)])
+                expected = [f"{b.LEDGER_PREFIX}{seq:010d}.json" for seq in (99, 100)] if count == 98 else []
+                self.assertEqual(writes, expected)
                 records = [json.loads(raw) for (bucket, key), raw in sorted(self.stub.objects.items())
                            if key.startswith(b.LEDGER_PREFIX)]
-                self.assertEqual(len(records), 100)
+                self.assertEqual(len(records), count + len(expected))
                 for key, raw in original.items():
                     self.assertEqual(self.stub.objects[key], raw)
                 admissions = s.ledger.admissions()
@@ -928,8 +1009,7 @@ class EndToEnd(base.Fixture):
                     baseline = [json.loads(raw) for raw in original.values()]
                     _, old = b.Ledger.usage(baseline, "t", MONTH)
                     _, used = b.Ledger.usage(records, "t", MONTH, admissions, base.ADMISSION)
-                    self.assertEqual(used, {d: old[d] + base.PER_RUN[d] + base.ADMISSION[d]
-                                            for d in b.DIMENSIONS})
+                    self.assertEqual(used, {d: old[d] + base.ADMISSION[d] for d in b.DIMENSIONS})
                 self.assertIsNone(s.gate._lock)
                 self.assertIsNone(b.ACTIVE)
                 s.gate.enter()

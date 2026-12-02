@@ -1,0 +1,15 @@
+# 갱신 시험에 필요한 이전 컨테이너 이름, 호스트 포트와 볼륨만 만든다.
+services:
+  s3:
+    image: chrislusf/seaweedfs:4.48
+    entrypoint: ["sleep", "86400"]
+    ports:
+      - "127.0.0.1:${ONJEON_SMOKE_LEGACY_PORT-}:8333"
+    volumes:
+      - s3-data:/data
+    networks: [public-zone]
+
+networks:
+  public-zone: {}
+volumes:
+  s3-data: {}

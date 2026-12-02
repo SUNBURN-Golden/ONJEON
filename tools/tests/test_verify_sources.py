@@ -399,14 +399,20 @@ class DetectExit(unittest.TestCase):
             fetch.assert_not_called()
             self.assertFalse((Path(t) / "escaped.html").exists())
 
-    def test_reproduce_ignores_cache_path_outside_cache(self):
+    def test_reproduce_materializes_only_cache_paths_inside_cache(self):
         with tempfile.TemporaryDirectory() as t:
             cache = Path(t) / "cache"
             cache.mkdir()
-            (Path(t) / "outside.pdf").write_bytes(b"x")
+            body = b"x"
+            inside = cache / "inside.pdf"
+            inside.write_bytes(body)
+            (Path(t) / "outside.pdf").write_bytes(body)
             args = __import__("argparse").Namespace(raw=None, cache=str(cache))
-            with vs.materialize(args, [{"sample_id": "s", "cache_path": "../outside.pdf"}]) as paths:
-                self.assertEqual(paths, {})
+            digest = sa.sha256_bytes(body)
+            rows = [dict(sample_id="inside", sha256=digest, cache_path="inside.pdf"),
+                    dict(sample_id="outside", sha256=digest, cache_path="../outside.pdf")]
+            with vs.materialize(args, rows) as paths:
+                self.assertEqual(paths, {"inside": inside})
 
     def test_oversized_body_is_fetch_failed_too_large(self):
         from unittest import mock

@@ -16,10 +16,10 @@
 | 실행 명령 | 로컬 결과 |
 |---|---|
 | `python3 -m unittest discover -s tools/tests -p 'test_verify_sources*.py' -v` | 79개 통과, 로컬 원본 보관본 필요 시험 3개 건너뜀 |
-| `python3 -m unittest discover -s tools/tests -v` | 1,825개 통과, 원본 보관본 필요 시험 5개와 구버전 botocore 대상 시험 1개 건너뜀 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,901개 통과, 원본 보관본 필요 시험 5개와 구버전 botocore 대상 시험 1개 건너뜀 |
 | `python3 -I -m unittest discover -s tools/ci/tests -v` | 21개 통과 |
-| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 81개 통과 |
-| `cargo test --all --locked --offline` | 566개 통과, 1개 제외 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 84개 통과 |
+| `cargo test --all --locked --offline` | 568개 통과, 1개 제외 |
 | 별도 Cargo 매니페스트의 `cargo test --locked --offline` | 엔진 해시 순서 2개, 시나리오 API 4개, 온톨로지 실행기 4개 통과 |
 
 문구 검사의 범위는 HTML 본문 앞 256 KiB의 알려진 패턴이다. 원장 해시 비교와 `application/xhtml+xml` 정형성 검사는 전체 본문 바이트에 적용된다. 실행에는 루프백 응답과 임시 로컬 보관소를 사용했다. P02·P03의 실제 공시 확보와 R2 관측 대조는 [제품 목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md)의 완료 증거를 따른다.

@@ -8,8 +8,7 @@ bash tools/daemon/runner_verify/run.sh --remote auto --report docs/vm_check/<날
 python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
 ```
 
-CI의 `runner-verify` 작업은 데몬 코드·테스트, 설계 묶음의 `daemon_rules.json`·`tasks.json`,
-보존된 실행기 보고서 또는 자체 워크플로가 바뀔 때 위 `unittest` 명령을 실행한다.
+CI의 `runner-verify` 작업은 모든 PR과 `main`·`claude/**` 푸시에서 위 `unittest` 명령을 실행한다.
 `StaticChecks.test_all_static_checks_pass`가 전체 소스·픽스처 정적 검사를 호출하며,
 시나리오 시험은 리눅스에서 별도 프로세스와 임시 로컬 Git 원격을 사용한다.
 [워크플로](../../../.github/workflows/runner-verify.yml).
@@ -33,10 +32,16 @@ CLI는 `--rules`의 비밀값 패턴으로 합성 자격증명 corpus 29개 형�
 | 빌더 프로세스: 자기 세션·프로세스 그룹, 실제 SIGTERM/SIGKILL, 실제 작업 트리 쓰기 | **스크립트 프로세스(`standin.py`)이지 벤더 CLI가 아니다.** claude CLI 하나만 시험 프록시에 붙여 R6·R7·R10·R9(변형)에서 실제로 돌렸다 |
 | git: 실제 worktree, 임시 인덱스의 `git add -A` + `git write-tree`(트리 해시는 이 한 곳), `commit-tree`, 실제 push | 원격이 로컬 bare 저장소다 |
 | 원격: 보호 브랜치(main·release/*), `task/T-MOCK-*`만 쓰기 가능, hook이 임대별 단기 자격(발급·회수·만료·범위)과 빌더의 현재 활성·미만료 리스를 푸시 시점에 검사하고 모든 결정을 `rv/push_log.jsonl`에 남긴다 | 실제 Git 호스트의 설정·토큰 발급 API·거부 응답 형식은 아니다 |
-| 전달 경로: 파일 큐(임시 파일 + rename), 로컬 HTTP. 드레인 중 실패한 메시지(어떤 예외든, 깨진 JSON 포함)는 `daemon_done/`에 `ok:False` 기록과 함께 격리하고 뒤의 전달은 계속한다 | 네트워크 지연·재정렬은 없다 |
+| 전달 경로: 파일 큐(임시 파일 + rename), 로컬 HTTP. 드레인은 깨진 JSON·잘못된 UTF-8·최상위 값이 객체가 아닌 JSON을 포함한 실패 메시지의 원본을 `daemon_done/`으로 옮기고 `ok: false`를 기록한 뒤 다음 전달을 계속한다 | 네트워크 지연·재정렬은 없다 |
 | 정지 확인: `/proc/<pid>/fd`·`fdinfo`로 쓰기 핸들 검사(이 호스트에 lsof 없음), mtime, tree OID 두 번 | |
 | 가득 찬 디스크: user namespace의 64 KiB tmpfs를 git 객체 디렉터리로 | 저장소 전체가 찬 경우의 다른 실패 지점은 보지 않았다 |
 | 시계: 실제 시각 + offset 파일. 리스 TTL·grace는 offset을 올려 지나가게 하고 `sleep`은 `--time-scale` 비율만 실제로 기다린다. hook의 리스 검사도 같은 offset을 읽고 자격 증명 자체의 TTL은 실제 시각으로 검사한다 | 이동한 총량은 보고서 `environment`에 적는다. `--time-scale 1`이면 모두 실제로 기다린다 |
+
+파일 큐와 HTTP는 최상위 JSON 객체를 요구한다. 드레인은 `daemon_done/`에 결과를
+`<이름>.json.out`으로 기록한다. 이 경로가 파일시스템 길이 한도를 넘으면 확장자를 바꾼
+`<이름>.log`에 같은 JSON 결과를 기록한다. 원본은 이름과 내용을 보존한다. 결과 파일과
+`RV_RESULT`는 유니코드를 JSON 이스케이프로 기록해 단독 서로게이트와 유니코드 줄 구분자가
+있어도 파일 기록과 한 줄 결과 파싱이 가능하다. [Audit 8 증거](../../evidence/audit8-daemon-inbox-poison/README.md).
 
 빌더 쓰기 자격의 원격 등록에는 데몬 상태·시계 파일의 절대 경로가 포함된다.
 hook은 원자적으로 저장된 현재 리스를 읽어 자격의 `lease_id`가 같고 `status=active`이며
@@ -49,10 +54,11 @@ hook은 원자적으로 저장된 현재 리스를 읽어 자격의 `lease_id`�
 기존 자격 만료·회수·과제 범위 검사를 유지한다.
 로컬 회귀와 수정 전 재현은 [Audit 6 증거](../../evidence/audit6-daemon-credential-ttl-vs-lease/README.md)에 있다.
 
-`PushRemote.execute`는 빌더 푸시의 SHA가 40자리 소문자 16진수인지 검사하고, 요청 브랜치와
-리스 ID를 데몬 저장소의 현재 리스 기록과 대조한다. 일치하는 빌더 쓰기 자격을 조회한 뒤
-저장소에서 읽은 브랜치로 refspec을 만들고 `--` 뒤에 전달한다. 같은 작업의 다른 시도 브랜치도
-자격 조회와 Git 실행 전에 거부한다. [Audit 7 증거](../../evidence/audit7-daemon-push-arg-validation/README.md).
+`push_requested`를 받은 코어는 리스에서 브랜치를 읽고 `via`를 `daemon`으로 설정한다.
+`PushRemote.execute`는 SHA가 40자리 소문자 16진수인지 검사하고, 코어가 설정한 브랜치와
+리스 ID를 저장소의 현재 리스 기록과 대조한다. 일치하는 빌더 쓰기 자격을 조회한 뒤
+저장소에서 읽은 브랜치로 refspec을 만들고 `--` 뒤에 전달한다. 내부 발송 값이 같은 작업의 다른 시도
+브랜치를 가리켜도 자격 조회와 Git 실행 전에 거부한다. [Audit 8 증거](../../evidence/audit8-daemon-fenced-write-binding/README.md).
 
 ## 구성
 

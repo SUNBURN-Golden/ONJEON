@@ -7,8 +7,9 @@ authorization to start M1 before V1 passed.
 
 This test pins both halves of the resolved policy:
 
-1. Only the final release audit T-OP-08 depends on daemon tasks; the remaining
-   daemon follow-ups do not gate product tasks.
+1. Under the Audit 9 decision, T-OP-08 records daemon reports and gaps. The
+   scheduler waits for every product prerequisite and can queue the audit
+   with both daemon tasks unmerged.
 2. The V1 milestone gate, not the daemon, blocks the remaining unmerged M1 and
    downstream product tasks (BLUEPRINT §9.2/§9.5/§10 rule 6, ADR-0013 §5 and
    audit4-v1-gate-closure).
@@ -16,12 +17,16 @@ This test pins both halves of the resolved policy:
 The first draft of the record failed the second half; these assertions fail if
 an edit ever re-authorizes an M1 start while V1 is still unpassed.
 """
-import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from ci.bootstrap_sample.prune import keep_set, load_tasks
+from daemon.mock_env import MockEnv
+
 BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
 RECORD = ROOT / "docs/decisions/audit5-product-freeze-vs-daemon-gate.md"
 BLUEPRINT = ROOT / "docs/BLUEPRINT.md"
@@ -31,6 +36,7 @@ HANDOFF = BUNDLE / "그록봇_인계/README.md"
 
 DAEMON = {"T-OP-00", "T-OP-09"}
 FINAL_AUDIT = "T-OP-08"
+DIRECT = {"T-OP-07", "T-KN-14", "T-CT-07", "T-CT-09"}
 MERGED_TASKS = (("T-CT-01", "#102"), ("T-CT-02", "#118"),
                 ("T-DT-01", "#139"), ("T-DT-02", "#172"))
 
@@ -40,34 +46,67 @@ def read(path):
 
 
 class DaemonDoesNotGateProductTasks(unittest.TestCase):
-    def setUp(self):
-        self.tasks = json.loads(read(BUNDLE / "tasks.json"))["tasks"]
-        self.handoff = read(HANDOFF)
+    @classmethod
+    def setUpClass(cls):
+        cls.tasks = load_tasks(BUNDLE / "tasks.json")
+        cls.handoff = read(HANDOFF)
 
-    def test_only_the_final_audit_depends_on_daemon_tasks(self):
-        dependants = {task["id"] for task in self.tasks
-                      if task["id"] not in DAEMON
-                      and DAEMON & set(task["prereq_tasks"])}
-        self.assertEqual({FINAL_AUDIT}, dependants)
+    def test_every_product_task_is_upstream_of_the_final_audit(self):
+        self.assertEqual(keep_set(self.tasks, FINAL_AUDIT), self.tasks.keys() - DAEMON)
+        self.assertCountEqual(DIRECT, self.tasks[FINAL_AUDIT]["prereq_tasks"])
+
+    def scheduler_with_unmerged_tasks(self, unmerged):
+        env = MockEnv(BUNDLE / "daemon_rules.json", ROOT / "tools/daemon/mock_tasks.json")
+        for tid, task in self.tasks.items():
+            env.ports.catalog.add(dict(task, task_id=tid))
+            if tid != FINAL_AUDIT:
+                env.core.register_task(tid, "merge_wait" if tid in unmerged else "done")
+        env.start_task(FINAL_AUDIT)
+        return env
+
+    def test_final_audit_queues_with_either_or_both_daemon_tasks_unmerged(self):
+        for unmerged in ({"T-OP-00"}, {"T-OP-09"}, DAEMON):
+            with self.subTest(unmerged=unmerged):
+                env = self.scheduler_with_unmerged_tasks(unmerged)
+                self.assertEqual(env.state(FINAL_AUDIT), "queued")
+
+    def test_each_direct_product_prerequisite_blocks_until_merged(self):
+        for tid in DIRECT:
+            with self.subTest(prerequisite=tid):
+                env = self.scheduler_with_unmerged_tasks(DAEMON | {tid})
+                self.assertEqual(env.state(FINAL_AUDIT), "blocked")
+                env.core.register_task(tid, "merged")
+                env.core.evaluate_prereqs(FINAL_AUDIT)
+                self.assertEqual(env.state(FINAL_AUDIT), "queued")
+
+    def test_documented_direct_prerequisites_match_the_task_contract(self):
+        purpose = read(BUNDLE / "09_제품목적_대응표.md").split("## 6. ", 1)[1].split("## 7. ", 1)[0]
+        prereqs = next(line for line in purpose.splitlines() if line.startswith("- T-OP-08의 직접 선행"))
+        task_ids = re.findall(r"T-[A-Z]{2}-\d{2}", prereqs)
+        self.assertCountEqual(self.tasks[FINAL_AUDIT]["prereq_tasks"], task_ids[1:])
+        work_spec = read(BUNDLE / "03_작업명세.md").split("## 6. ", 1)[1].split("## 7. ", 1)[0]
+        row = next(line for line in work_spec.splitlines() if line.startswith("| T-OP-08 |"))
+        self.assertCountEqual(task_ids[1:], row.strip("|").split("|")[6].strip().split(", "))
 
     def test_daemon_tasks_are_not_start_gates_for_any_product_task(self):
-        for task in self.tasks:
+        for task in self.tasks.values():
             start = task.get("decision_gates", {}).get("start", [])
             with self.subTest(task=task["id"]):
                 self.assertFalse(DAEMON & set(start))
 
-    def test_final_audit_dependency_is_release_reporting_only(self):
-        audit = next(task for task in self.tasks if task["id"] == FINAL_AUDIT)
+    def test_final_audit_records_available_reports_and_gaps(self):
+        audit = self.tasks[FINAL_AUDIT]
         self.assertIs(True, audit["final_gate"])
-        self.assertTrue(any("자동 개발 운영 기록" in item and "축 5" in item
-                            for item in audit["done_criteria"]))
+        criterion = next(item for item in audit["done_criteria"] if "축 5" in item)
+        for phrase in ("기존 검증 보고서", "보고서 누락", "미검증"):
+            self.assertIn(phrase, criterion)
 
     def test_handoff_stage_sentence_is_superseded_by_the_dated_note(self):
         stages = self.handoff.split("## 3. ", 1)[1].split("## 4. ", 1)[0]
         self.assertIn("제품 과제(T-CT-01 등)는 임대하지 않는다", stages)
         note = stages.split("[상태 기록 2026-10-26]", 1)[1]
         for phrase in ("직렬 제한 해제", "남은 데몬 후속 과제는 제품 과제를 막지 않는다",
-                       "병행한다", "T-OP-08"):
+                       "2026-12-01", "T-OP-08", "동결"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, note)
 

@@ -1,4 +1,4 @@
-"""Audit 6: current implementation inventory must stay separate from gate evidence."""
+"""The implementation inventory records components and the evidence still required."""
 import csv
 import importlib.util
 import re
@@ -47,21 +47,24 @@ class CurrentState(unittest.TestCase):
 
     def test_m1_reports_generated_contracts_and_review_schema_limits(self):
         current = self.rows["M1"][-1]
-        for source in ("packages/schemas/codegen/generated/", "infra/db/"):
+        for source in ("packages/schemas/codegen/generated/", "infra/db/", "infra/compose/"):
             self.assertTrue((ROOT / source).is_dir())
             self.assertIn(source, current)
-        for term in ("Rust·Dart·TS", "검토본", "I7", "I12", "미승격"):
+        for term in ("Rust·Dart·TS", "검토본", "I7", "I12", "전체 구현 판정은 미승격"):
             self.assertIn(term, current)
         db = table_rows(self.inventory)["DB·실행 환경"][0]
         for source in ("infra/db/", "infra/compose/"):
             self.assertTrue((ROOT / source).is_dir())
             self.assertIn(source, db)
         self.assertIn("검토본", db)
+        i12 = table_rows(section(self.text, "## 8.", "## 9."))["I12"][-1]
+        for term in ("부분 구현", "로컬 Compose", "운영 권한 연결은 미완료"):
+            self.assertIn(term, i12)
 
     def test_m2_reports_components_without_claiming_an_end_to_end_service(self):
         current = self.rows["M2"][-1]
         for source in ("services/collect/", "services/docproc/", "packages/ontology/",
-                       "packages/twin-runtime/"):
+                       "packages/twin-runtime/", "services/scenario-api/"):
             self.assertTrue((ROOT / source).is_dir())
             self.assertIn(source, current)
         for term in ("L1~L9", "I6", "hold", "그림자 비교", "미완료"):
@@ -81,7 +84,48 @@ class CurrentState(unittest.TestCase):
                 with self.subTest(milestone=mid, term=term):
                     self.assertIn(term, self.rows[mid][-1])
         self.assertIn("실제 제공자 어댑터 없음", self.inventory)
-        self.assertIn("서비스 API·공개 웹의 출시 구현은 없다", self.inventory)
+
+    def test_layer_and_inventory_distinguish_api_and_mobile_components_from_release(self):
+        layers = table_rows(section(self.text, "## 4.", "## 5."))
+        inventory = table_rows(self.inventory)
+        api_and_mobile = inventory["앱·웹·API"][0]
+        for layer, source, pending in (
+            ("L8", "services/scenario-api/", "HTTP"),
+            ("L9", "apps/mobile/", "공개 웹"),
+        ):
+            with self.subTest(layer=layer):
+                self.assertIn("부분 구현", layers[layer][-1])
+                for phrase in (source, pending, "미완료"):
+                    self.assertIn(phrase, layers[layer][-1])
+                    self.assertIn(phrase, api_and_mobile)
+        for phrase in ("인프로세스", "인증", "실데이터 연결", "사용자 이해 시험"):
+            self.assertIn(phrase, api_and_mobile)
+        self.assertIn("packages/schemas/codegen/", inventory["코드"][0])
+        self.assertIn("공개·개인 DB·객체 저장소", inventory["DB·실행 환경"][0])
+        self.assertIn("수집 골격", inventory["수집·검증 도구"][0])
+        ledger = table_rows((ROOT / "docs/blueprint/DECISIONS.md").read_text(encoding="utf-8"))
+        summary, gate = ledger["과거 마스터플랜의 구현 상태"]
+        self.assertIn("../BLUEPRINT.md#11-현재-위치", summary)
+        self.assertIn("09의 완료 증거와 T-OP-08", gate)
+
+    def test_vocabulary_points_to_codegen_and_the_live_axis_inventory(self):
+        vocabulary = section(self.text, "## 6.", "## 7.")
+        for term in ("vocabulary.json", "Rust·TypeScript·Dart 어휘 타입",
+                     "§11 자동 생성 표", "../packages/schemas/codegen/gen.sh"):
+            self.assertIn(term, vocabulary)
+
+    def test_local_rule_02_support_does_not_move_service_application_earlier(self):
+        m2 = section(self.text, "### 9.3 ", "### 9.4 ")
+        local = next((line for line in m2.splitlines() if line.startswith("현재 로컬 엔진")), "")
+        for operator in ("multiply_count", "subtract_floor0", "pro_rata", "divide_count",
+                         "anniversary_band", "max_over", "contract_effect"):
+            with self.subTest(operator=operator):
+                self.assertIn(f"`{operator}`", local)
+        for phrase in ("rule-0.2", "목록 입력", "fixture_only", "tests/rule_02.rs"):
+            self.assertIn(phrase, local)
+        service = next((line for line in m2.splitlines() if line.startswith("서비스 상품군 적용")), "")
+        for phrase in ("M5·M6", "실제 사례", "검수·릴리스 증거", "DEC-O12", "S6"):
+            self.assertIn(phrase, service)
 
     def test_data_row_registry_counts_match_the_committed_csvs(self):
         row = table_rows(self.inventory)["데이터"][0]

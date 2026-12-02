@@ -146,13 +146,13 @@ def ocr_page(pdf, page):
 
 
 def rows():
-    with (VAL / "samples.csv").open(encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+    return sa.read_sample_csv(VAL / "samples.csv")
 
 
 @contextmanager
 def materialize(args, sample_rows):
     """Keep local originals available for the duration of reproduction."""
+    sample_rows = sa.checked_sample_rows(sample_rows)
     paths = {}
     with ExitStack() as stack:
         if args.raw:
@@ -1665,10 +1665,11 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
 
 
 def cmd_detect(args):
+    sample_rows = rows()
     raw = sa.store(args.raw, args.endpoint_url) if args.raw else None
     out = Path(args.out)
     results = []
-    for r in rows():
+    for r in sample_rows:
         sid = r["sample_id"]
         res = {"sample_id": sid, "url": r["url"], "requested_url": r["url"],
                "baseline_sha256": r["sha256"], "observed_at": now()}

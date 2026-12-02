@@ -44,7 +44,8 @@ Both tools can run from a shallow checkout.
   `0/0` means the row has no registered references.
 - **Closed** uses the same evidence checks as the judge. Every linked task needs
   a qualifying ledger record, and the row needs release artifacts and successful
-  acceptance execution logs. T-OP-08 determines release readiness.
+  acceptance execution logs. P04, P06, P07, P08 and P10 also need the row
+  provenance below. T-OP-08 determines release readiness.
 
 ## Task evidence ownership
 
@@ -58,8 +59,10 @@ are relative to the evidence directory, e.g.
 `T-DT-04/denominator-report.md` and `T-DT-04/acceptance.log`. Evidence may be
 referenced by multiple purpose rows/features without copying it.
 
-Developer-tool tasks T-OP-00 and T-OP-09 write verification records under
-`tools/evidence/<task-id>/` for the operational part of the final audit.
+For axis 5, T-OP-08 consults the paths in `axis5_record_sources`, including
+`tools/evidence/<task-id>/` for T-OP-00 and T-OP-09. The auditor cites existing
+reports and records missing reports and unverified items. The audit can queue
+with either or both daemon tasks unmerged.
 Path grants do not waive data, privacy, publication or release decision gates.
 Python CI discovery runs `test_evidence_paths.py` against every registered task
 using the daemon's R-01 scope predicate.
@@ -124,13 +127,166 @@ only; these files and outcomes are not supplied by the scaffold):
 
 An item needs nonempty completion artifacts, nonempty acceptance execution logs,
 and integer exit code 0 for every registered execution. For features, every name
-in the contract's `acceptance_tests` must have a matching execution entry. Purpose
-rows require at least one named acceptance execution; semantic coverage of the
-row's full completion criteria remains a review responsibility. Duplicate test
-names, fixture/test environments, missing or empty files, directories, absolute
+in the contract's `acceptance_tests` must have a matching execution entry. Each
+purpose row requires a named acceptance execution. Five rows require specific
+executions and input provenance. Duplicate test names, fixture/test
+environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
 paths are relative to that directory. JSON keys must be unique; unknown IDs and
 record fields are errors. Logs are read as artifacts and never executed.
+
+### Row provenance
+
+For each row below, register a reviewed JSON trace as `origin` and include its
+path in the row's `evidence`. The trace identifies the `row`, input `kind`,
+passing test's `acceptance_log` and `acceptance_log_sha256`. Its `artifacts`
+object maps the roles in the table to registered JSON exports. Register
+decision exports, audits, clause basis records and screen captures in the same
+evidence list. Older incomplete registrations stay open.
+
+All five rows identify the observation run with a nonempty `run_id`. Use that
+ID on the row's execution results and in the named test's output. A report can
+cover multiple roles if it contains each role's observed fields. An export
+marked `is_service_evidence: false`, `fixture_only: true` or with a test
+environment, fixture origin or historical profile leaves the row open. All
+SHA-256 values are lowercase hex digests of the referenced file's exact bytes.
+
+| Row | Acceptance test | Input kind | Required artifact roles |
+| --- | --- | --- | --- |
+| P04 | `label-kinds-complete` | `public_disclosure` | `disclosure`, `d02`, `label_dictionary` |
+| P06 | `profile-historical-vs-service` | `public_disclosure` | `disclosure`, `d02`, `service_constraints`, `fixture_rejection`, `hold_trace` |
+| P07 | `partial-hold-independent-contract-kept` | `real_enrollment_pdf` or `redacted_enrollment_pdf` | `sample_approval`, `confirmed_snapshot`, `contract_detail`, `partial_hold` |
+| P08 | `integration_test what_if_boundary_days` | `released_product_twin` | `disclosure`, `d02`, `release`, `boundary_calculation`, `mobile_boundary` |
+| P10 | `integration_test home_states_4` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `four_state_api`, `four_state_screens` |
+
+For these five rows, `acceptance_log` points to the runner output from the
+registered execution. The checker reads the same bytes whose digest it verifies.
+
+- P04, P06 and P07 use Cargo's plain libtest output. The named case must have
+  one `ok` result in a completed, successful test binary. Rust function names
+  can use underscores for the registered hyphens and can have a module prefix.
+  Pass `--show-output` after Cargo's `--` so libtest retains the passing case's
+  captured stdout under its fully qualified name.
+- P08 and P10 use the JSON event stream from `flutter test --machine` on the
+  integration suite. Keep reporter stdout in the log. The suite path must
+  contain the `integration_test` directory. Use the case name in the table
+  with or without the `integration_test ` prefix. Its start and visible,
+  successful, unskipped completion must share a test ID, and the run must
+  finish successfully.
+
+For all five rows, the named test emits exactly one line starting with
+`ONJEON_ACCEPTANCE ` followed by a JSON object with `run_id`, `kind` and the
+fields below. Emit the values observed by the test as it runs. For Flutter,
+use `print` inside the test so the reporter attributes the message to its test
+ID between start and completion.
+
+| Row | Additional run binding fields |
+| --- | --- |
+| P04 | `disclosure_ids`, `review_decision_ids`, `assertion_ids` (the counted label assertions), `realizes_assertion_ids` and `terms_edition_ids` (empty lists when no C0 claims exist) |
+| P06 | `profile: "service_conformance"`, `review_decision_ids` and `disclosure_ids` from the constraints report, plus `review_decision_id` and `disclosure_id` from the hold path |
+| P07 and P10 | `sample_id` and `snapshot_id` from the approved enrollment run |
+| P08 | `release_id` and `publication_state: "released"` of the production twin used in the boundary calculation and display |
+
+#### Public disclosure and review
+
+For P04, P06 and P08 the `disclosure` export has `kind: "public_disclosure"`
+and a list of preserved `disclosure_ids` in `raw:sha256:<64 hex>` form.
+The `d02` export records `gate: "D-02"` and `fulfilled: true`.
+
+The trace maps each `review_decisions` ID (`rd:<ULID>`) to a production
+decision export. The checker compares the following fields across records.
+
+| Decision export | Audit export named by `audit_log` |
+| --- | --- |
+| `id` equals the registered decision ID | `review_decision_id` equals that ID |
+| `disclosure_id` belongs to the preserved sources | Same `disclosure_id` |
+| `environment: "production"` and `outcome` | Same `outcome` and `provider_kind: "live"` |
+| `provider_family_labels` | Same set of at least two distinct family labels |
+| `audit_log_sha256` | Digest of this audit file |
+
+P04 and P08 require accepted decisions. P06 also accepts hold or rejected
+decisions with corresponding audit outcomes.
+
+**P04.** The dictionary export has `approved: true` and a `label_kinds` list
+including all ten T-KN-08 kinds. The trace's `label_kinds` object maps every
+dictionary kind to a distinct `assertion_id`, `origin: "pipeline"`,
+`review_status: "accepted"`, `decision.by: "review_decision"`, the approving
+`review_decision_id`, `clause_ref` and registered `basis` path. In each decision,
+`approved_assertion_ids` enumerates the IDs keyed in its audit's
+`approved_assertions`. For each counted ID, the audit supplies the approved
+`label_kind`, `clause_ref`, `origin: "pipeline"` and `criticality`. The public
+disclosure basis export maps the clause in `clauses` to the reviewed original's
+raw ID. The embedded source hash prefix must match. A C0 clause must belong
+to a terms, rider terms or annex segment linked to a confirmed `TermsEdition`
+under K1, K14 and K16. In the basis export's `realizes` map, key the link by
+the clause's `SegmentRef` and record `assertion_id`, `origin: "pipeline"`,
+`review_status: "accepted"`, `decision.by: "review_decision"` (with any `ref`
+matching `review_decision_id`), `review_decision_id`, `terms_edition_id`
+(`ted:<ULID>`) and `current: true`. The named production decision must review
+the same disclosure. Its `approved_assertions` entry for the link ID records
+`predicate: "realizes"`, the exact segment as `subject`, `terms_edition_id` as
+`object`, `origin: "pipeline"` and `edition_status: "confirmed"`. The basis
+export's `terms_editions` map must resolve `terms_edition_id` to a non-fixture
+`TermsEdition` record with matching `id`, `edition_status: "confirmed"`,
+`accepted_realizes` containing the link's `assertion_id`, and no missing parts
+or unreviewed mismatches. A `realizes` assertion ID cannot also be counted as a
+label kind. For `가입 제약` (enrollment restrictions) at C1 or C2, a
+`business_method` clause is also eligible. A summary can serve only as a
+cross-check for an enrollment restriction. Several assertions may cite the same
+clause. [Implementation contract §6a](../../docs/blueprint/proposals/설계검토_결과/02_구현계약.md#6a-근거-정책-주장-종류별-허용-근거-f12-대응)
+
+**P06.** The trace records `profile: "service_conformance"`,
+`fixture_rejected: true` and integer `hold_engine_calls: 0`. Each of the three
+observations specifies that profile, `is_service_evidence: true`, the public
+disclosure kind and the matching run ID. The constraints report lists the
+reviewed `review_decision_ids`, their `disclosure_ids`, and integer
+`violations: 0`. The loader report records `fixture_rejected: true` for its
+negative probe. The hold trace records integer `hold_engine_calls: 0` and the
+`review_decision_id` and `disclosure_id` observed on that path. The decision's
+audit must name that exact source. An export can also supply singleton
+`review_decision_ids` and `disclosure_ids` for this pair. A combined report
+covering several decisions identifies the individual hold with the singular
+fields and lists the corresponding audited sources in its plural fields.
+
+**P08.** The trace's `release_id` matches the production release export's `id`
+and the shared `ReleaseId` schema (`rel:<yyyymmdd>-<n>`). The export has
+`release_kind: "production"`, `publication_state: "released"` and the same
+`review_decision_ids` as the trace. The trace, both boundary reports and the
+mobile test's run binding all record the same release, run, twin kind and
+`publication_state: "released"`. The calculation's `boundary_results` maps
+`reduction` and `exemption` to references identifying the normalized
+boundary-day results. The mobile export supplies the independently observed
+`displayed_results` and a capture for each result. The two result maps must
+agree.
+
+#### Approved enrollment samples and screens
+
+For P07 and P10 the approval and snapshot exports both identify the trace's
+opaque `sample_id` and real or redacted PDF `kind`. The approval records
+`gate: "D-17"` and `approved_for_use: true`. The snapshot has a nonempty
+`id` and `user_confirmed: true`. The rows can reuse these exports. Each
+execution result in either row records the same sample ID, kind, snapshot ID
+(`snapshot_id`) and the row's run ID. Keep the source PDF in the approved
+private environment. Use opaque references for sensitive field values.
+
+- **P07** compares the snapshot's `confirmed_fields` with the contract detail's
+  `displayed_fields`. Both maps identify the edition, coverages and amounts
+  under `edition`, `coverages` and `amounts`. Register a `contract_detail`
+  capture. The partial-hold export records `dependent_status` as `partial`
+  or `held` and `independent_kept: true`.
+- **P10** binds the confirmed state's result to the calculation's `result_ref`.
+  Report the four home observations as `states` in the API export and
+  `displayed_states` in the screen export. In this normalized projection,
+  `confirmed` carries `{"result_ref": "<observed result>"}`, `none_declared`
+  carries `{"basis": "user_declaration"}`, and `unknown` and `skipped` each
+  carry `{"holdings_amount": null}`. Register a capture for each state.
+
+A screen export's `captures` maps each required observation key to
+`{"path": "<registered capture>", "sha256": "<digest>"}`. T-OP-08 verifies
+the exports against their source systems, reviews the original clauses and
+sample approvals, and checks the recorded observations against the redacted
+captures. The checker validates the exported identities, outcomes and bytes.
+[ADR-0023](../../docs/decisions/ADR-0023-제품-완료-증거의-출처.md)
 
 ## Exclusions and limits
 

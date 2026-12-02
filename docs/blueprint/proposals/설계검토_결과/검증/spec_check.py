@@ -49,6 +49,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE = os.path.dirname(HERE)
+DAEMON_RECORD_TASKS = {"T-OP-00", "T-OP-09"}  # 09 §5, final audit axis 5
 
 
 def load(name):
@@ -431,7 +432,7 @@ def run(repo, T=None, D=None):
                     bad.append(f"{tid}: 허용 {a} ↔ 금지 {f}")
     check("perm", "G3 같은 과제의 허용·금지 경로가 겹치지 않음", not bad, bad[:10])
 
-    # G4 최종 관문이 모든 과제와 모든 기능 행을 덮는다(F05)
+    # G4 최종 관문이 모든 제품 과제와 모든 기능 행을 덮는다(F06)
     finals = [tid for tid, t in tasks.items() if t.get("final_gate")]
     if not finals:
         sinks = [tid for tid in tasks if not any(tid in t.get("prereq_tasks", []) for t in tasks.values())]
@@ -440,10 +441,11 @@ def run(repo, T=None, D=None):
     else:
         check("final", "G4a 최종 관문 과제가 하나로 지정됨(final_gate)", len(finals) == 1, finals)
         final = finals[0]
+    final_ancestors = ancestors(tasks, final, {}) if final else set()
     if final:
-        anc = ancestors(tasks, final, {})
-        uncovered = sorted(set(tasks) - anc - {final})
-        check("final", "G4b 최종 관문이 다른 모든 과제를 선행으로 가짐", not uncovered, f"{final} 의 선행 밖 {len(uncovered)}개: {uncovered[:15]}")
+        outside = set(tasks) - final_ancestors - {final}
+        check("final", "G4b 최종 관문의 선행 밖에는 축 5의 두 데몬 과제만 있음", outside == DAEMON_RECORD_TASKS,
+              {"선행에서 빠진 제품 과제": sorted(outside - DAEMON_RECORD_TASKS), "실제 선행 밖": sorted(outside)})
     rows = integration_rows(repo)
     reg = T.get("feature_registry", [])
     covered = {r for f in reg for r in f.get("covers", [])}
@@ -452,7 +454,7 @@ def run(repo, T=None, D=None):
     check("final", "G4c 통합안 §2 기능 행이 전부 feature_registry에 매핑됨(읽은 행·기능 1개 이상)", bool(rows) and bool(reg) and not miss,
           f"행 {len(rows)}개·기능 {len(reg)}개 중 미매핑 {len(miss)}: {miss[:12]}")
     if reg and final:
-        anc = ancestors(tasks, final, {}) | {final}
+        anc = final_ancestors | {final}
         bad = [f["id"] for f in reg if not f.get("tasks") or not set(f["tasks"]) <= anc or not set(f["tasks"]) <= set(tasks)]
         check("final", "G4d 각 기능의 과제가 최종 관문의 선행에 있음", not bad, bad[:12])
 
@@ -702,11 +704,14 @@ def run(repo, T=None, D=None):
     cols = ("제품 목적", "소비자 기능", "데이터", "트윈", "화면", "구현 작업", "완료 증거")
     ids09 = set(re.findall(r"T-[A-Z]{2}-\d{2}", t09))
     unknown = sorted(i for i in ids09 if i not in tasks)
-    fin = next((tid for tid, t in tasks.items() if t.get("final_gate")), None)
-    outside = sorted(i for i in ids09 if i in tasks and fin and i != fin and i not in ancestors(tasks, fin, {}))
+    # Daemon IDs may occur in reporting notes. Every task cited in a product row must still be upstream.
+    purpose_rows = re.findall(r"^\s*\|\s*P\d+\s*\|[^\n]*", t09, re.M)
+    row_tasks = set(re.findall(r"T-[A-Z]{2}-\d{2}", "\n".join(purpose_rows)))
+    product_refs = ((ids09 - DAEMON_RECORD_TASKS) | row_tasks) - {final}
+    outside = sorted(product_refs - final_ancestors)
     musts = ("미확보 사유", "종합점수", "결과를 바꾸는 조건")
-    ok = t09 and all(c in t09 for c in cols) and ids09 and not unknown and not outside and all(m in t09 for m in musts)
-    check("trace", "G47 09_제품목적_대응표: 칸 7개, 과제 ID가 실재하고 최종 관문 선행 안, 원칙(미확보 사유≠확보, 종합점수 없음, 결과를 바꾸는 조건 공개)", ok,
+    ok = t09 and all(c in t09 for c in cols) and row_tasks and not unknown and not outside and all(m in t09 for m in musts)
+    check("trace", "G47 09_제품목적_대응표: 칸 7개, 과제 ID가 실재하고 제품 과제는 최종 관문 선행 안, 원칙(미확보 사유≠확보, 종합점수 없음, 결과를 바꾸는 조건 공개)", ok,
           {"없는 칸": [c for c in cols if c not in t09], "과제 ID 수": len(ids09), "없는 과제": unknown, "최종 관문 밖": outside, "없는 원칙 문구": [m for m in musts if m not in t09]}, kind="존재 검사")
     # 다음 작업 2: 모의 검증과 실제 데몬이 같은 전이·검증 코어를 쓴다
     core = D.get("execution_core", {})

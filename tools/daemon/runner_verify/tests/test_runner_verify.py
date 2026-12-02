@@ -632,8 +632,7 @@ class DrainPoisonMessage(unittest.TestCase):
             w.queue_file({"msg_type": "heartbeat", "task_id": BASIC, "envelope": "x"}, name="1-poison-envelope.json")
             (w.layout.daemon_inbox / "2-poison-json.json").write_text("{not json", encoding="utf-8")
             w.queue_file({"msg_type": "push_requested", "task_id": BASIC,
-                          "payload": dict(base, envelope_id="POISON-PUSH", via="daemon",
-                                          branch=lease["branch"], sha="0" * 40)}, name="3-poison-push.json")
+                          "payload": dict(base, envelope_id="POISON-PUSH", sha="0" * 40)}, name="3-poison-push.json")
             w.queue_file({"msg_type": "first_heartbeat", "task_id": BASIC,
                           "envelope": dict(base, envelope_id="GOOD-HB", at=w.clock.now())}, name="4-good.json")
             res = w.drain()
@@ -650,6 +649,102 @@ class DrainPoisonMessage(unittest.TestCase):
                 out = json.loads((w.layout.daemon_done / (r["name"] + ".out")).read_text(encoding="utf-8"))
                 self.assertEqual((out["ok"], out["error"]), (False, r["error"]))
                 self.assertTrue((w.layout.daemon_done / r["name"]).exists(), "the original is preserved")
+
+    def test_real_drain_archives_bad_json_and_non_objects_only_once(self):
+        from daemon.runner_verify.harness import BASIC
+
+        invalid = [(b"{not json", "JSONDecodeError"), (b"\xff", "UnicodeDecodeError")]
+        invalid += [(json.dumps(value).encode("utf-8"), "TypeError")
+                    for value in (None, False, 1, 1.5, "heartbeat", [{"msg_type": "heartbeat"}])]
+        with Ctx().world() as w:
+            self.assertTrue(w.init_task(BASIC).ok)
+            self.assertTrue(w.grant(BASIC).ok)
+            lease = w.lease(BASIC)
+            files = {}
+            for i, (raw, error) in enumerate(invalid):
+                name = f"{i:02d}-invalid.json"
+                files[name] = raw, error
+                (w.layout.daemon_inbox / name).write_bytes(raw)
+            good = w.queue_file({"msg_type": "first_heartbeat", "task_id": BASIC, "envelope": {
+                "task_id": BASIC, "envelope_id": "AFTER-INVALID", "lease_id": lease["lease_id"],
+                "lease_generation": lease["lease_generation"], "fencing_token": lease["fencing_token"],
+                "at": w.clock.now(),
+            }}, name="99-good.json")
+
+            drained = w.drain()
+            self.assertTrue(drained.ok, drained.payload or drained.stderr)
+            self.assertEqual([r["name"] for r in drained.result], [*files, good])
+            for result in drained.result[:-1]:
+                name = result["name"]
+                raw, error = files[name]
+                with self.subTest(name=name, error=error):
+                    self.assertEqual((result["ok"], result["error"]), (False, error))
+                    self.assertEqual((w.layout.daemon_done / name).read_bytes(), raw)
+                    record = (w.layout.daemon_done / f"{name}.out").read_text(encoding="utf-8")
+                    self.assertEqual(json.loads(record), result)
+                    if error == "TypeError":
+                        self.assertEqual(result["msg"], "inbox message must be a JSON object")
+            self.assertTrue(drained.result[-1]["outcome"]["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+            self.assertEqual(list(w.layout.daemon_inbox.iterdir()), [])
+            self.assertEqual(w.drain().result, [])
+
+    def test_real_drain_quarantines_poison_at_the_filename_limit(self):
+        from daemon.runner_verify.harness import BASIC
+
+        with Ctx().world() as w:
+            self.assertTrue(w.init_task(BASIC).ok)
+            self.assertTrue(w.grant(BASIC).ok)
+            lease = w.lease(BASIC)
+            limit = os.pathconf(w.layout.daemon_inbox, "PC_NAME_MAX")
+            repeated, padding = divmod(limit - len("2-.json"), len(os.fsencode("한")))
+            files = {
+                "1-" + "x" * (limit - len("1-.json")) + ".json": (b"{not json", "JSONDecodeError"),
+                "2-" + "한" * repeated + "x" * padding + ".json": (b"[]", "TypeError"),
+            }
+            for name, (raw, _) in files.items():
+                self.assertEqual(len(os.fsencode(name)), limit)
+                (w.layout.daemon_inbox / name).write_bytes(raw)
+            good = w.queue_file({"msg_type": "first_heartbeat", "task_id": BASIC, "envelope": {
+                "task_id": BASIC, "envelope_id": "AFTER-LONG-NAMES", "lease_id": lease["lease_id"],
+                "lease_generation": lease["lease_generation"], "fencing_token": lease["fencing_token"],
+                "at": w.clock.now(),
+            }}, name="3-good.json")
+
+            drained = w.drain()
+            self.assertTrue(drained.ok, drained.payload or drained.stderr)
+            self.assertEqual([r["name"] for r in drained.result], [*files, good])
+            for result in drained.result[:-1]:
+                name = result["name"]
+                raw, error = files[name]
+                self.assertEqual((result["ok"], result["error"]), (False, error))
+                archived = w.layout.daemon_done / name
+                self.assertEqual(archived.read_bytes(), raw)
+                self.assertEqual(json.loads(archived.with_suffix(".log").read_text(encoding="utf-8")), result)
+            self.assertTrue(drained.result[-1]["outcome"]["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+            self.assertEqual(list(w.layout.daemon_inbox.iterdir()), [])
+            self.assertEqual(w.drain().result, [])
+
+    def test_an_inbox_error_can_be_recorded_and_printed_with_escaped_unicode(self):
+        from daemon.runner_verify.harness import BASIC
+
+        with Ctx().world() as w:
+            self.assertTrue(w.init_task(BASIC).ok)
+            kind = "invalid\ud800\u2028message"
+            name = w.queue_file({"msg_type": kind, "task_id": BASIC, "envelope": {}}, name="invalid-unicode.json")
+            raw = (w.layout.daemon_inbox / name).read_bytes()
+
+            drained = w.drain()
+            self.assertTrue(drained.ok, drained.payload or drained.stderr)
+            self.assertEqual(len(drained.stdout.splitlines()), 1)
+            result, = drained.result
+            self.assertEqual((result["ok"], result["error"]), (False, "SpecGap"))
+            self.assertIn(kind, result["msg"])
+            self.assertEqual((w.layout.daemon_done / name).read_bytes(), raw)
+            record = (w.layout.daemon_done / f"{name}.out").read_text(encoding="utf-8")
+            self.assertEqual(json.loads(record), result)
+            self.assertEqual(w.drain().result, [])
 
     def test_an_unexpected_operation_failure_still_answers_rv_result(self):
         """The top-level catch (the finding's second site): a failure outside the old catch list — here a missing
@@ -694,6 +789,8 @@ class DrainPoisonMessage(unittest.TestCase):
 
                 status, res = post("{not json")
                 self.assertEqual((status, res["ok"], res["error"]), (200, False, "JSONDecodeError"))
+                status, res = post("[]")
+                self.assertEqual((status, res["ok"], res["error"]), (200, False, "TypeError"))
                 status, res = post(json.dumps({"msg_type": "heartbeat", "task_id": BASIC, "envelope": "x"}))
                 self.assertEqual((status, res["ok"], res["error"]), (200, False, "AttributeError"))
                 good = {"msg_type": "first_heartbeat", "task_id": BASIC,
@@ -704,10 +801,10 @@ class DrainPoisonMessage(unittest.TestCase):
                 self.assertEqual((status, res["ok"]), (200, True))
                 self.assertTrue(res["outcome"]["accepted"])
                 log = read_jsonl(w.layout.root / "http_server.jsonl")
-                self.assertEqual([e["res"]["ok"] for e in log], [False, False, True])
+                self.assertEqual([e["res"]["ok"] for e in log], [False, False, False, True])
             finally:
                 (w.layout.root / "http_stop").write_text("1", encoding="utf-8")
-                proc.wait(timeout=15)
+                proc.communicate(timeout=15)
 
 
 class ReportLogic(unittest.TestCase):

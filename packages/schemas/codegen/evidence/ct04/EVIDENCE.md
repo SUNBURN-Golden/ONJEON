@@ -11,7 +11,7 @@
 | 부모 커밋(로그 생성 시 HEAD) | `3ee000b3f45844fef857ff251f505a00392f299d`(main 그대로, T-CT-06의 `tools/ci` 포함) + 이 과제의 변경(커밋·푸시는 감독자) |
 | `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `bb2ff999d7348cb71af9c2fa28f5fb736b82dae1e0aa10904f414fedf136280a` |
 | 계산 명령 | `bash packages/schemas/codegen/tree_hash.sh` (`tree_hash.log`) |
-| 대상 SHA(PR head) | **감독자가 채운다.** 그 커밋에서 `tree_hash.sh`가 위 값을 내면 이 로그는 그 커밋의 코드에서 나온 것이다. 다르면 낡은 로그이므로 §3 명령을 다시 돌린다 |
+| 검증 대상 커밋 | `d0620b8025e6f8c3d64f3e328ea3c343b96596fb`. 해당 스키마 트리의 SHA-256을 위 값과 대조했다 |
 | 실행 일시 | 2026-10-18 (VM 시계, UTC 00시대) |
 
 이 과제가 바꾼 경로(전부 allowed_paths 안): `packages/schemas/errors.json`, `packages/schemas/analytics-events.json`, `packages/schemas/events/**`(색인 1 + 스키마 21), `packages/schemas/evidence_ref.md`, `packages/schemas/src/{lib.rs, allowlist.rs, errors.rs, events.rs, evidence_ref.rs}`, `packages/schemas/codegen/check_allowlist.py`, `packages/schemas/codegen/tests/test_allowlist.py`, `packages/schemas/codegen/evidence/ct04/**`(이 디렉터리). 앞선 라운드가 막힌 이유는 `check_allowlist.py`·`test_allowlist.py`가 allowed_paths 밖이었기 때문이며, 이번 라운드에서 두 경로와 `evidence/ct04/**`가 허용 목록에 들어왔다. 작업 내용은 그대로 두고 검증만 다시 했다.

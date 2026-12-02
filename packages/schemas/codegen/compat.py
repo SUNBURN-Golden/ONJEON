@@ -22,11 +22,19 @@ import argparse
 import json
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import schema_model as sm  # noqa: E402
+
+
+PROBE_VERSION = "0.0.0"
+PROBE_DEPENDENCIES = {
+    "serde": '{ version = "1", features = ["derive"] }',
+    "serde_json": '"1"',
+}
 
 
 def model_of(schemas_dir: Path) -> sm.Model:
@@ -184,21 +192,66 @@ def probe_crate_name(out: Path) -> str:
     return "compat_probe_" + hashlib.sha256(str(out.resolve()).encode("utf-8")).hexdigest()[:12]
 
 
+def write_probe_lock(path: Path, workspace_lock: Path, crate_name: str) -> None:
+    """Keep the workspace's exact pins for the probe's dependency graph."""
+    lock = tomllib.loads(workspace_lock.read_text(encoding="utf-8"))
+    version = lock.get("version")
+    if not isinstance(version, int):
+        raise ValueError(f"{workspace_lock}: missing or invalid lockfile format version")
+    packages = lock.get("package", [])
+    selected = []
+
+    def resolve(reference: str) -> dict:
+        # Cargo qualifies a dependency with version and source when its name is ambiguous.
+        name, *qualifiers = reference.split(maxsplit=2)
+        matches = [
+            pkg for pkg in packages if pkg["name"] == name
+            and (not qualifiers or pkg["version"] == qualifiers[0])
+            and (len(qualifiers) < 2 or f"({pkg.get('source')})" == qualifiers[1])
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{workspace_lock}: expected one locked package for {reference!r}")
+        return matches[0]
+
+    def include(reference: str) -> None:
+        pkg = resolve(reference)
+        if pkg not in selected:
+            selected.append(pkg)
+            for dependency in pkg.get("dependencies", []):
+                include(dependency)
+
+    refs = [
+        ref for ref in resolve("onjeon-contracts").get("dependencies", [])
+        if ref.split()[0] in PROBE_DEPENDENCIES
+    ]
+    if {ref.split()[0] for ref in refs} != PROBE_DEPENDENCIES.keys():
+        raise ValueError(f"{workspace_lock}: missing probe dependencies in the onjeon-contracts entry")
+    for reference in refs:
+        include(reference)
+
+    root = {"name": crate_name, "version": PROBE_VERSION, "dependencies": refs}
+    lines = ["# Generated from the workspace Cargo.lock for this probe.", f"version = {version}"]
+    for pkg in [root, *selected]:
+        lines.extend(["", "[[package]]"])
+        lines.extend(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in pkg.items())
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = None,
                 *, all_clients: bool = False) -> list:
     prev = model_of(prev_dir)
     new = model_of(new_dir)
     (out / "src").mkdir(parents=True, exist_ok=True)
     (out / "docs").mkdir(parents=True, exist_ok=True)
+    crate_name = probe_crate_name(out)
+    dependencies = "".join(f"{name} = {spec}\n" for name, spec in PROBE_DEPENDENCIES.items())
     (out / "Cargo.toml").write_text(
-        f'[package]\nname = "{probe_crate_name(out)}"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
-        '[workspace]\n\n[dependencies]\nserde = { version = "1", features = ["derive"] }\nserde_json = "1"\n',
+        f'[package]\nname = "{crate_name}"\nversion = "{PROBE_VERSION}"\nedition = "2021"\npublish = false\n\n'
+        f'[workspace]\n\n[dependencies]\n{dependencies}',
         encoding="utf-8",
     )
     if lock is not None:
-        # pin serde/serde_json to the repository's locked versions: no fresh resolution, no drift,
-        # and no registry access when the crates are already in the local cargo cache
-        (out / "Cargo.lock").write_text(lock.read_text(encoding="utf-8"), encoding="utf-8")
+        write_probe_lock(out / "Cargo.lock", lock, crate_name)
     shutil.copytree(prev_dir / "src" / "generated", out / "src" / "generated")
     roots = [s for s in new.structs.values() if s.root]
     arms = []
@@ -302,7 +355,7 @@ def main(argv: list) -> int:
     ap.add_argument("--new", type=Path, default=sm.SCHEMAS_DIR)
     ap.add_argument("--probe", type=Path, help="write the probe crate here instead of diffing")
     ap.add_argument("--all-clients", action="store_true", help="also prepare tagged TypeScript and Dart probes")
-    ap.add_argument("--lock", type=Path, help="Cargo.lock to pin the probe's dependencies with (usually the repository's)")
+    ap.add_argument("--lock", type=Path, help="workspace Cargo.lock to use for the probe's dependency pins")
     ap.add_argument("--make-mutant", type=Path, metavar="OUT", help="copy --prev to OUT with one field deleted (self-test)")
     ap.add_argument("--drop", metavar="TYPE.FIELD", help="field to delete for --make-mutant")
     args = ap.parse_args(argv[1:])

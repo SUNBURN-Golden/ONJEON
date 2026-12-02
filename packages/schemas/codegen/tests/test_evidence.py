@@ -1,18 +1,27 @@
-"""The committed evidence (codegen/evidence/) is what reviewers read at the target SHA.
-
-Checks that every log is present, records a passing run, and leaks nothing (absolute paths of the
-machine the logs were made on, obvious secrets, cargo lock noise). Freshness, i.e. that the tree hash
-in EVIDENCE.md is the hash of the current tree, is NOT checked here: run
-`bash packages/schemas/codegen/tree_hash.sh` and compare by hand; a different value means the logs
-must be regenerated with the commands listed in EVIDENCE.md.
-"""
+"""Validate the current schema evidence and the format of historical evidence."""
+import hashlib
+import os
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-EVIDENCE = HERE.parent / "evidence"
-LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log"]
+CODEGEN = HERE.parent
+sys.path.insert(0, str(CODEGEN))
+
+from compat_evidence import SUMMARY_PREFIX, baseline_summary_row  # noqa: E402
+
+EVIDENCE = Path(os.environ.get("ONJ_SCHEMA_EVIDENCE_DIR", CODEGEN / "evidence"))
+LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log",
+        "generic_checks.log"]
+TOOLS_COMMAND = "target/test-venv/bin/python -m unittest discover -s tools/tests -v"
+TREE_HASH_ROW = re.compile(
+    r"^\| `packages/schemas` 트리 sha256 \(`codegen/evidence/` 제외\) \| `([0-9a-f]{64})` \|$",
+    re.M,
+)
+LOGS_HASH_ROW = re.compile(r"^\| 로그 묶음 sha256 \| `([0-9a-f]{64})` \|$", re.M)
 # absolute paths, credentials, and the message cargo prints when two builds collide
 LEAK = re.compile(
     r"/workspace|/home/|/Users/|[A-Z]:\\\\|AKIA[0-9A-Z]{12}|sk-[A-Za-z0-9]{16}|ghp_[A-Za-z0-9]{20}|"
@@ -31,7 +40,7 @@ def exit_codes(text):
 class EvidenceFiles(unittest.TestCase):
     def read(self, name):
         path = EVIDENCE / name
-        self.assertTrue(path.is_file(), f"missing {path.relative_to(HERE.parent.parent)}")
+        self.assertTrue(path.is_file(), f"missing {path}")
         return path.read_text(encoding="utf-8")
 
     def test_every_log_and_the_index_exist(self):
@@ -40,16 +49,18 @@ class EvidenceFiles(unittest.TestCase):
 
     def test_each_log_starts_with_its_command_and_records_exit_codes(self):
         for name in LOGS:
-            text = self.read(name)
-            self.assertTrue(text.startswith("$ "), f"{name}: first line must be the command")
-            self.assertTrue(exit_codes(text), f"{name}: no 'exit code:' line")
+            with self.subTest(log=name):
+                text = self.read(name)
+                self.assertTrue(text.startswith("$ "), "first line must be the command")
+                self.assertRegex(text.rstrip(), r"\nexit code: \d+$")
+                self.assertEqual(len(re.findall(r"^\$ ", text, re.M)), len(exit_codes(text)))
 
     def test_build_check_log_proves_all_three_languages(self):
         text = self.read("build_check.log")
         self.assertIn("ONJ_REQUIRE_TOOLCHAINS=1", text.splitlines()[0])
         self.assertIn("Rust: built", text)
         self.assertIn("TypeScript: built, fixtures type-check", text)
-        self.assertIn("Dart: analyzed and round-tripped", text)
+        self.assertIn("Dart: analyzed, round-tripped and checked vocabulary", text)
         self.assertIn("RESULT: all three languages build", text)
         self.assertNotIn("SKIPPED", text)
         self.assertEqual(exit_codes(text), [0])
@@ -62,28 +73,35 @@ class EvidenceFiles(unittest.TestCase):
             self.assertRegex(text, r"test result: ok\. \d+ passed; 0 failed", name)
             self.assertTrue(all(c == 0 for c in exit_codes(text)), name)
 
-    def test_rule02_log_is_not_vacuous(self):
+    def test_rule02_log_records_the_unconditional_round_trip(self):
         text = self.read("rule02.log")
-        self.assertIn("ONJ_REQUIRE_RULE_02=1", text.splitlines()[0])
-        self.assertIn("rule_02_contract_effects_round_trip_when_the_engine_supports_them ... ok", text)
-        self.assertIn("--nocapture", text, "the uncaptured run is what shows a VACUOUS line would have been visible")
+        self.assertIn("$ cargo test -p onjeon-contracts --locked --offline rule_02\n", text)
+        self.assertEqual(text.count("rule_02_contract_effects_round_trip ... ok"), 2)
+        self.assertIn("legacy_evaluation_result_without_contract_effect_round_trips ... ok", text)
+        self.assertEqual(exit_codes(text), [0, 0])
         self.assertNotIn("VACUOUS", text)
 
     def test_check_compat_log_runs_the_selftest_and_is_honest_about_the_baseline(self):
         text = self.read("check_compat.log")
-        self.assertIn("--selftest", text)
-        self.assertGreaterEqual(text.count("self-test ok"), 2)
-        self.assertIn("structural diff: deleted field detected", text)
-        self.assertIn("compile probe: previous client cannot read documents without the deleted field", text)
-        # either no tag exists (said so, self-test only) or a real tag was compared
-        self.assertTrue("BASELINE: no contracts-* tag exists yet" in text or "compatible with contracts-" in text)
-        for code, before in zip(exit_codes(text), text.split("\nexit code: ")):
-            if code != 0:  # the only non-zero run allowed is the ONJ_REQUIRE_BASELINE=1 refusal
-                self.assertEqual(code, 2)
-                self.assertIn("ONJ_REQUIRE_BASELINE=1 forbids the first-release pass", before)
+        listing, selftest, latest, required = re.split(r"^\$ ", text, flags=re.M)[1:]
+        listing_command, *tags, listing_status = listing.splitlines()
+        self.assertEqual(listing_command, r"git tag --list contracts-\*")
+        self.assertTrue(all(tag.startswith("contracts-") for tag in tags))
+        self.assertEqual(listing_status, "exit code: 0")
+        self.assertEqual(selftest.splitlines()[0], "bash packages/schemas/codegen/check_compat.sh --selftest")
+        self.assertIn("structural diff: deleted field detected", selftest)
+        self.assertIn("compile probe: previous client cannot read documents without the deleted field", selftest)
+        self.assertIn("self-test ok", selftest)
+        self.assertEqual(exit_codes(selftest), [0])
+        command = "ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest"
+        self.assertEqual(latest.splitlines()[0], f"env {command}")
+        self.assertEqual(required.splitlines()[0], f"env ONJ_REQUIRE_BASELINE=1 {command}")
+        rows = [line for line in self.read("EVIDENCE.md").splitlines() if line.startswith(SUMMARY_PREFIX)]
+        self.assertEqual(rows, [baseline_summary_row(text)], "compatibility summary differs from the captured result")
 
     def test_vocab_check_log_passes(self):
         text = self.read("vocab_check.log")
+        self.assertRegex(text, r"additive since 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
         self.assertRegex(text, r"vocabulary ok: \d+ axes, \d+ values")
         self.assertEqual(exit_codes(text), [0])
 
@@ -92,9 +110,41 @@ class EvidenceFiles(unittest.TestCase):
         for name in LOGS:
             self.assertIn(name, text)
         self.assertRegex(text, r"\b[0-9a-f]{40}\b", "parent commit SHA")
-        self.assertRegex(text, r"\b[0-9a-f]{64}\b", "sha256 of the packages/schemas tree")
         self.assertIn("tree_hash.sh", text)
         self.assertIn("T-CT-01", text)
+
+    def test_tree_hash_matches_current_schema_tree(self):
+        hashes = TREE_HASH_ROW.findall(self.read("EVIDENCE.md"))
+        self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one schema tree SHA-256")
+        actual = subprocess.check_output(["bash", str(CODEGEN / "tree_hash.sh")], text=True).strip()
+        self.assertEqual(hashes[0], actual, "schema evidence is stale; regenerate the logs using EVIDENCE.md")
+
+    def test_log_bytes_match_the_index(self):
+        hashes = LOGS_HASH_ROW.findall(self.read("EVIDENCE.md"))
+        self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one SHA-256 for the logs")
+        digest = hashlib.sha256()
+        for name in sorted(LOGS):
+            log_hash = hashlib.sha256((EVIDENCE / name).read_bytes()).hexdigest()
+            digest.update(f"{log_hash}  {name}\n".encode("ascii"))
+        self.assertEqual(hashes[0], digest.hexdigest(), "evidence logs differ from the published index")
+
+    def test_generic_checks_log_passes(self):
+        text = self.read("generic_checks.log")
+        self.assertEqual(exit_codes(text), [0] * 9)
+        self.assertIn("Running tests/vocabulary.rs", text)
+        self.assertRegex(text, r"Ran \d+ tests in ")
+
+    def test_generic_checks_ran_the_boto_backed_tests(self):
+        text = self.read("generic_checks.log")
+        header = f"$ {TOOLS_COMMAND}\n"
+        self.assertIn(header, text)
+        tools_output = text.split(header, 1)[1].split("\nexit code:", 1)[0]
+        for name in ("test_successful_last_admission_closes_before_reserving",
+                     "test_r2_without_a_job_sends_nothing", "test_real_botocore_classes_when_installed"):
+            with self.subTest(test=name):
+                self.assertRegex(tools_output, rf"(?m)^{name} \(test_\w+\.\w+\.{name}\) \.\.\. ok$")
+        missing_boto = r"(?im)^.*\.\.\. skipped '[^']*(?:boto.*(?:not installed|missing|needed)|requires botocore)"
+        self.assertNotRegex(tools_output, missing_boto)
 
     def test_ct03_logs_are_complete_and_indexed(self):
         ct03 = EVIDENCE / "ct03"
@@ -120,6 +170,20 @@ class EvidenceFiles(unittest.TestCase):
             self.assertIsNone(LEAK.search(text), f"{name}: {LEAK.search(text) and LEAK.search(text).group(0)!r}")
             bad = [m for m in VERSIONED_NAME.findall(text) if not ALLOWED_VERSIONED.match(m)]
             self.assertEqual(bad, [], f"{name}: versioned identifiers quoted verbatim")
+
+
+class EvidenceCapture(unittest.TestCase):
+    def test_capture_preserves_stdout_stderr_and_failure_status(self):
+        command = "printf 'first\\n\\n'; printf 'detail\\n' >&2; printf 'last\\n'; exit 2"
+        result = subprocess.run(
+            ["bash", str(CODEGEN / "capture_evidence.sh"), "bash", "-c", command],
+            capture_output=True, text=True,
+        )
+        header, output = result.stdout.split("\n", 1)
+        self.assertTrue(header.startswith("$ bash -c "))
+        self.assertEqual(output, "first\n\ndetail\nlast\nexit code: 2\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

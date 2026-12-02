@@ -350,6 +350,12 @@ class ResponseAdmission(unittest.TestCase):
 
 
 class DetectLocalHTTPS(unittest.TestCase):
+    # The redirect and final header delays each fit within the deadline. Their sum
+    # exceeds it, with room before the second request for startup and both TLS connections.
+    REDIRECT_DEADLINE_SECONDS = 5
+    REDIRECT_DELAY_SECONDS = 2
+    FINAL_HEADERS_DELAY_SECONDS = 4
+
     def setUp(self):
         # Loopback hosts are admitted only in this isolated test registry.
         policy_dir = tempfile.TemporaryDirectory()
@@ -374,9 +380,9 @@ class DetectLocalHTTPS(unittest.TestCase):
                     self.close_connection = True
                     return
                 if self.path in ("/slow-redirect", "/slow-redirect-then-pdf"):
-                    time.sleep(0.65)
+                    time.sleep(cls.REDIRECT_DELAY_SECONDS)
                 if self.path == "/slow-pdf":
-                    time.sleep(1.2)
+                    time.sleep(cls.FINAL_HEADERS_DELAY_SECONDS)
                 targets = {"/start": "/middle", "/middle": "/document?edition=2",
                            "/slow-redirect": "/drip",
                            "/slow-redirect-then-pdf": "/slow-pdf",
@@ -469,12 +475,13 @@ class DetectLocalHTTPS(unittest.TestCase):
         return code, json.loads(Path(args.report).read_text())["results"][0]
 
     def test_deadline_covers_redirect_then_continuously_streamed_body(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5):
+        deadline = self.REDIRECT_DEADLINE_SECONDS
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
             root = Path(d)
             start = time.monotonic()
             before = len(self.requests)
             code, result = self.run_detect(root, "/slow-redirect")
-            self.assertLess(time.monotonic() - start, 3.5)
+            self.assertLess(time.monotonic() - start, deadline + 2)
             self.assertEqual(self.requests[before:], ["/slow-redirect", "/drip"])
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
@@ -490,12 +497,16 @@ class DetectLocalHTTPS(unittest.TestCase):
             self.assertEqual(self.requests[before:], ["/disconnect"])
 
     def test_redirect_does_not_reset_deadline_for_final_response_headers(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", 1.5):
+        deadline = self.REDIRECT_DEADLINE_SECONDS
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
+            root = Path(d)
             before = len(self.requests)
-            code, result = self.run_detect(Path(d), "/slow-redirect-then-pdf")
+            code, result = self.run_detect(root, "/slow-redirect-then-pdf")
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
             self.assertEqual(self.requests[before:], ["/slow-redirect-then-pdf", "/slow-pdf"])
+            self.assertFalse((root / "downloads").exists())
+            self.assertFalse((root / "archive").exists())
 
     def test_redirect_chain_records_final_url_in_report_and_actual_archive(self):
         with tempfile.TemporaryDirectory() as d:

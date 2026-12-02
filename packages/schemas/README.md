@@ -30,21 +30,13 @@ ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest 
 bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣으면 실패하는지 자체 시험
 ```
 
-`build_check.sh`는 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
+`build_check.sh`는 `cargo build --locked`로 Rust 생성물을 빌드한다. 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
 
 ## 증거 (`codegen/evidence/`)
 
-TypeScript 런타임 시험과 세 언어 빌드 결과는 [Audit 8 검증 기록](../../docs/blueprint/audits/2026-11-28_ts_runtime_enum_reject.md)에 있다. 이전 세 언어 빌드와 태그 호환 검사 결과는 [Audit 7 기록](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 있다. 아래 로그는 T-CT-01·02 당시 트리의 기록이다. Audit 2 어휘 1.8.0 변경의 결과는 [별도 색인](../../tools/evidence/audit2-engine-string-literals/README.md)에 있다.
+[`codegen/evidence/EVIDENCE.md`](codegen/evidence/EVIDENCE.md)에 현재 공유 계약의 검증 명령, 종료 코드, 실행 환경과 `packages/schemas` 트리 SHA-256을 기록한다. 이 디렉터리의 최상위 로그는 명령의 표준 출력과 표준 오류 전체를 담는다. 과거 개별 과제의 기록은 [T-CT-03](codegen/evidence/ct03/EVIDENCE.md), [T-CT-04](codegen/evidence/ct04/EVIDENCE.md), [Audit 2](../../tools/evidence/audit2-engine-string-literals/README.md), [Audit 7](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에서 볼 수 있다.
 
-각 검증 명령의 실제 출력은 [`codegen/evidence/EVIDENCE.md`](codegen/evidence/EVIDENCE.md)에서 찾을 수 있다. 색인은 명령·종료 코드·도구 버전·로그를 만든 부모 커밋·`packages/schemas` 트리(증거 디렉터리 제외)의 sha256을 기록한다.
-
-- `build_check.log`: `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`가 `RESULT: all three languages build`로 끝났다.
-- `cargo_test.log`: `cargo test -p onjeon-contracts`(파이썬 시험 묶음, `gen.py --check`, `check_compat.sh --selftest` 포함).
-- `vocab_check.log`: `python3 tools/vocab_check.py`.
-- `check_compat.log`: `check_compat.sh --selftest`와 태그 없는 호출. `contracts-*` 태그가 없어 **실제 이전 태그와의 비교는 일어나지 않았다**(미검증). 자체 시험이 보이는 것은 필드 삭제가 실패한다는 것까지다.
-- `rule02.log`: `ONJ_REQUIRE_RULE_02=1 cargo test -p onjeon-contracts`. rule-0.2를 지원하는 `main`의 엔진과 합친 트리에서 돌려 round-trip 시험이 건너뛰지 않는다.
-
-로그는 실행 당시 트리 해시를 보존한다. `bash packages/schemas/codegen/tree_hash.sh`로 현재 해시를 대조할 수 있다. `codegen/tests/test_evidence.py`는 로그의 존재·통과 기록과 절대 경로·비밀값·버전 붙은 식별자의 부재를 검사한다. 로그에 절대 경로·모델 식별자·비밀값을 넣지 않는다(기록 전에 치환하고 grep으로 확인).
+`codegen/tests/test_evidence.py`는 로그의 형식·결과와 경로·비밀값 누출 여부를 검사하고, 색인의 해시를 `bash packages/schemas/codegen/tree_hash.sh`의 현재 출력과 대조한다. 스키마 트리가 바뀌면 [증거 색인의 재생성 절차](codegen/evidence/EVIDENCE.md#refresh)를 실행한다.
 
 ## 규칙
 
@@ -57,7 +49,7 @@ TypeScript 런타임 시험과 세 언어 빌드 결과는 [Audit 8 검증 기�
 - 가격 대상은 `product_ref`, `sales_config_ref`, `components`에 기록한다. 특정 담보 가격은 `coverage_ref`에 해당 담보를 지정하고, 상품·묶음 전체 가격은 구성으로 표현한다. `source_revision`은 원문 바이트의 `raw:sha256` 참조다. 원시 관측의 새 필드는 선택이며, 비교 자격에는 대상·가입금액·원문 판과 `source_as_of`를 포함하는 적용 기간이 필요하다. 적용 기간의 양 끝은 포함하며, 문서가 종료기한 없음을 명시하면 `effective_open_ended=true`를 쓴다.
 - 시각 필드는 어휘 정본의 이름만 쓴다: 02가 쓴 `valid_from`·`valid_to`는 폐기 별칭이라 `effective_from`·`effective_to`, 가격 기준일은 `source_as_of`. 모델 식별자 원문은 싣지 않고 `model_ref_hash`만 싣는다.
 - 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
-- 규칙 엔진 직렬화와 `EvaluationResult`가 같은 모양인지는 엔진을 실제로 돌려 확인한다(`rule_engine_output_deserializes_into_evaluation_result`; rule-0.2 규칙의 효과는 `rule_02_contract_effects_round_trip_when_the_engine_supports_them`). 후자는 엔진이 rule-0.2 규칙을 거부하면(이 브랜치가 갈라진 시점의 엔진, PR #105 이전) 거부 이유만 확인하고 `VACUOUS:`를 찍은 채 끝난다. 즉 그 엔진에서는 **아무것도 검증하지 않는다.** `main`(#105 병합 후)의 엔진과 합친 빌드(CI가 시험하는 것)에서만 세 모양(`applies`·`none`·`undetermined`)을 실제로 돌린다. `ONJ_REQUIRE_RULE_02=1 cargo test -p onjeon-contracts`는 그 건너뜀을 실패로 만든다. `contract_effect`(rule-0.2, G23)는 엔진이 rule-0.2를 지원한 뒤(PR #105)로 모든 결과에 실린다. 그 전 엔진 빌드의 결과에는 없으므로 계약에서는 **선택 필드**다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이고, 효과 없음은 `kind=none`이다. 필수로 올리는 것은 깨지는 변경(§5)이라 다음 계약 판의 몫이다.
+- `cargo test -p onjeon-contracts`는 현재 엔진으로 규칙을 평가하고 `EvaluationResult`를 왕복 검증한다. rule-0.1 픽스처는 모든 결과에 `contract_effect.kind=none`을 반환한다. `rule_02_contract_effects_round_trip`은 rule-0.2 규칙을 로드하여 자격이 참·거짓·모름일 때 각각 `applies`·`none`·`undetermined`와 효과 필드를 검사한다. 규칙을 로드하거나 평가하지 못하면 시험이 실패한다. 공유 계약의 `contract_effect`는 이전 응답을 읽기 위한 선택 필드다. 생략은 엔진이 효과를 보고하지 않았음을 뜻하고, `kind=none`은 엔진이 효과 없음을 보고했음을 뜻한다. `legacy_evaluation_result_without_contract_effect_round_trips`가 생략된 응답의 왕복을 확인한다.
 
 ## TypeScript 문서 읽기
 
@@ -84,13 +76,15 @@ const assertion = parseAssertion(document);
 
 ## 버전과 호환 검사 (02 §5)
 
+`python3 tools/vocab_check.py`는 Git 이력에 고정한 어휘 1.9.0 기준판과 대조한다. 기존 축·값의 삭제·개명·정의 변경을 거부하고 추가 변경에는 버전 상향을 요구한다. `--write`도 대조를 통과한 뒤 생성 문서를 쓴다. 기준 커밋이 없는 얕은 체크아웃에서는 전체 이력이 필요하다. CI는 PR 대상 커밋 또는 푸시 직전 커밋의 어휘를 `--additive-since`로 추가 대조한다. 새 브랜치의 첫 푸시는 `origin/main`과의 공통 조상을 대조한다.
+
 패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제(major, `0.x`에서는 minor를 올려야 한다). 선택 필드·타입·enum 값 추가는 버전을 올리면 된다. 스키마가 바뀌었는데 버전이 그대로면 실패한다.
 
 `check_compat.sh <prev_tag>`는 태그의 JSON Schema와 구조를 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 탐침은 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 사용한다. 이전 판에 없던 축은 새 어휘의 첫 값을 사용한다.
 
 CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD보다 앞선 조상에서 버전이 가장 높은 `contracts-*` 태그를 고른다. 이전 태그가 없는 첫 릴리스 이력에서는 비교 대상 부재를 출력하고 필드 삭제 자체 시험을 실행한다. CI의 합성 태그 시험은 이 경우에도 세 언어의 태그 탐침을 실행한다. `ONJ_REQUIRE_BASELINE=1`로 비교 대상 부재를 오류로 만들 수 있다.
 
-탐침 크레이트는 실행마다 다른 이름(`compat_probe_<해시>`)을 받는다. 탐침들이 `CARGO_TARGET_DIR`(`target/compat-probe`)을 공유하므로 같은 이름이면 동시에 도는 두 탐침(`cargo test` 안의 자체 시험과 파이썬 시험)이 서로의 실행 파일을 실행할 수 있기 때문이다. 저장소에 `Cargo.lock`이 있으면 그 잠금으로 serde를 고정해 새로 해석하지 않는다(캐시에 있으면 레지스트리 접근도 없다). 종료 코드: 0 호환, 1 비호환, 2 사용법·준비 오류. 탐침을 만들거나 빌드하지 못한 것은 2이지 비호환 판정이 아니다.
+탐침 크레이트는 공유 `CARGO_TARGET_DIR`(기본값 `target/compat-probe`)에서 동시 실행 파일이 충돌하지 않도록 실행마다 다른 이름(`compat_probe_<해시>`)을 사용한다. 태그 검사와 첫 릴리스 자체 시험은 작업 공간의 `Cargo.lock`에서 serde·serde_json과 전이 의존성의 버전·체크섬을 가져와 탐침 전용 잠금 파일을 만들고 `cargo run --locked`로 실행한다. 종료 코드는 0(호환 또는 자체 시험 통과), 1(비호환 또는 자체 시험 실패), 2(사용법·준비 오류)다. 잠금 파일이 없거나 탐침 잠금 파일을 갱신해야 할 때는 2를 반환한다.
 
 ## 한계와 열린 항목
 

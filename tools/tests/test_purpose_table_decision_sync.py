@@ -101,10 +101,49 @@ class PurposeTableDecisionSync(unittest.TestCase):
                     self.assertIn(phase, scope)
                     self.assertIn(gate, tasks[task]["decision_gates"][phase])
 
+    def test_evidence_adr_is_synchronized_with_blueprint_ledger_and_contracts(self):
+        adr = next((ROOT / "docs/decisions").glob("ADR-0023-*.md"))
+        ids = ("P04", "P06", "P07", "P08", "P10")
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        tasks = json.loads((PURPOSE.parent / "tasks.json").read_text(encoding="utf-8"))["tasks"]
+        gate = next(task for task in tasks if task["id"] == "T-OP-08")
+        for section in (
+            blueprint.split("## 7. ", 1)[1].split("## 8. ", 1)[0],
+            blueprint.split("### 9.5 ", 1)[1].split("### 9.6 ", 1)[0],
+            blueprint.split("## 13. ", 1)[1],
+            next(line for line in (ROOT / "docs/blueprint/DECISIONS.md").read_text().splitlines()
+                 if line.startswith("| BP-D-24 |")),
+            self.text.split("## 1. ", 1)[0],
+            " ".join(gate["tests"]),
+            (ROOT / "docs/blueprint/SYSTEM_CONTRACT.md").read_text().split("## 13. ", 1)[1],
+            (ROOT / "docs/blueprint/REQUIREMENTS.md").read_text().split("## 완료 보고 규칙", 1)[1],
+        ):
+            self.assertIn("ADR-0023", section)
+            for row in ids:
+                self.assertIn(row, section)
+        adr_text = adr.read_text(encoding="utf-8")
+        for row in ids:
+            self.assertIn(f"| {row} |", adr_text)
+        for term in ("D-02", "D-17", "production ReviewDecision", "비식별", "BP-D-24"):
+            self.assertIn(term, adr_text)
+
     def test_completion_evidence_still_requires_real_records_and_participant_tests(self):
+        standard = self.text.split("## 1. ", 1)[0]
+        self.assertIn("그 행에 지정된 시험이 실제로 실행되어 통과", standard)
+        self.assertIn("P04·P06·P07·P08·P10은 지정 시험이 출력한 실행 ID와 입력 식별자", standard)
         for row, required in {
             "P03": ("R2 관측", "변경 감지→영향 재처리 실행 기록"),
-            "P06": ("실제 이종 계열 2개의 ReviewDecision 기록", "hold 경로 실행 기록"),
+            "P04": ("label-kinds-complete", "원문 조항", "basis", "accepted", "production ReviewDecision", "fixture_assumption",
+                    "시험 출력과 대조", "가입 제약의 요약서는 교차 확인",
+                    "확정(`confirmed`) 본문 판에 잇는 현재 유효한 accepted `realizes`",
+                    "`origin=pipeline`·`review_decision` 승인"),
+            "P06": ("D-02 충족 후", "실제 공시", "2개 이상 이종 계열", "production ReviewDecision", "서비스 제약",
+                    "픽스처 거부", "hold 경로 실행 기록", "검수 결정 ID·해당 공시 원본", "엔진 호출 0회"),
+            "P07": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "판·담보·금액", "계약 상세 화면", "결론만 보류"),
+            "P08": ("실제 공시", "production ReviewDecision", "릴리스 상품 트윈", "공유 ReleaseId", "released", "감액·면책 경계일", "모바일",
+                    "시험 출력의 `released` 공개 상태"),
+            "P10": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "사용자 확인 스냅샷",
+                    "개인 계약 트윈 계산 결과", "네 가지별 API 응답", "0원·무보험"),
             "P11": ("진술 입력 → 조건부 계산 → 확인 주체 표시 기록",),
             "P14": ("화면 숫자 → 원문 좌표 기록", "I6 계약 시험"),
             "P17": ("no-composite-score", "네 결과", "실제 흐름"),
@@ -113,6 +152,8 @@ class PurposeTableDecisionSync(unittest.TestCase):
             for phrase in required:
                 with self.subTest(row=row, phrase=phrase):
                     self.assertIn(phrase, self.rows[row][7])
+        for row, regression in (("P06", "r26"), ("P07", "합성 PDF"), ("P08", "골든")):
+            self.assertNotIn(regression, self.rows[row][7])
         note = next(line for line in self.text.splitlines() if "2026-11-03_purpose_table_sync.md" in line)
         self.assertIn("문서 정합성 finding의 완료 증거", note)
         self.assertIn("출시 완료 증거를 대신하지 않는다", note)

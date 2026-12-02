@@ -644,7 +644,7 @@ def m17(rep, R, T):
     before = env.task(HANDOFF)
     m = mark(env)
     late_push = env.event("push_requested", HANDOFF, lease_id=a_instr["lease_id"], lease_generation=7, fencing_token=7,
-                          envelope_id="P-A", via="daemon", branch=a_instr["branch"], sha="a" * 40)
+                          envelope_id="P-A", sha="a" * 40)
     late_res = env.submit(HANDOFF, "result", a.result_envelope(a_instr, "pr_opened"))
     rep.eq("A의 늦은 푸시·결과는 쓰지도 수락하지도 않는다", (False, False), (late_push["accepted"], late_res["accepted"]))
     rep.eq("A의 늦은 푸시·결과: late_envelope_rejected(R-11), 상태·임대 B 불변, 원격 쓰기 0",
@@ -652,7 +652,7 @@ def m17(rep, R, T):
            (noops(jr(env, m)), tr(jr(env, m)), env.lease(HANDOFF), env.task(HANDOFF)["task_state"], env.ports.remote.writes))
     b_instr = env.instr(HANDOFF)
     ok = env.event("push_requested", HANDOFF, lease_id=b_instr["lease_id"], lease_generation=8, fencing_token=8,
-                   envelope_id="P-B", via="daemon", branch=b_instr["branch"], sha="b" * 40)
+                   envelope_id="P-B", sha="b" * 40)
     rep.eq("B의 쓰기만 수락(원격 쓰기는 세대 8 하나)", (True, [8]), (ok["written"], [w[2] for w in env.ports.remote.writes]))
     # audit2-daemon-handle-event-fencing: an envelope-born event without its envelope never reaches the table
     before = env.task(HANDOFF)

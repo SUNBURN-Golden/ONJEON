@@ -1,6 +1,6 @@
-# 공유 계약 검증 증거 · Audit 8
+# 공유 계약 검증 증거 · Audit 8·9
 
-노드 `audit8-schemas-readme-stale`. 현재 트리에서 T-CT-01·T-CT-02의 공유 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+`audit8-schemas-readme-stale`에서 도입한 T-CT-01·T-CT-02 검증을 `audit9-evidence-bar-fixture-vs-real` 5차 수정의 작업 트리에서 다시 실행했다. 코드 생성 시험이 Cargo의 실행 시 패키지 디렉터리에서 스키마와 증거를 읽는지 다른 패키지 디렉터리에서 같은 시험 바이너리를 실행해 검증한다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
@@ -8,10 +8,10 @@
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `a8f97847831c86c37dad2b8b50a6df70198706c2` |
+| 수집 시작 시 HEAD | `bcbb03e7354f3745e7c757263c5eb3d4d8f6c491` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `dca6c83cb2cd33708832020ba5eeff20e5cb1963efda0ad68a77debea4caf93d` |
-| 로그 묶음 sha256 | `5ff205e77923cf86ab16feb4a8df0eaf22d5dfe77c24749748156273aef83373` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `6a2172bbcadd81a89b5f14e7908c9fb7c18e8a8d03390a6d355429676da31586` |
+| 로그 묶음 sha256 | `45ece92a61626aa29b2f166004a205f766024203c6a43a1ac16b06e7e988683c` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-01 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

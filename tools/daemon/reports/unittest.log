@@ -1,4 +1,5 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit 19b1a24c4f9fea0e18877f41e7feec892aa099c5 + tree hash of tools/daemon sources sha256:e8fdb437e816278d4cd726b2c6b6e5b8dc02d09e9040f993f6ab8a5dcea22412
+# merge input main commit 2786776a020930b28851b841f773357760fac0ce
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -31,6 +32,7 @@ test_the_read_list_is_what_the_core_reads (tools.tests.test_daemon_dry_run.Behav
 test_transition_target_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_transition_target_is_read_from_data) ... ok
 test_usage_fields_to_record_are_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_fields_to_record_are_read_from_data) ... ok
 test_usage_is_recorded_whatever_the_amount (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_is_recorded_whatever_the_amount) ... ok
+test_absolute_path_rejection_uses_a_synthetic_path_in_reports (tools.tests.test_daemon_dry_run.Cli.test_absolute_path_rejection_uses_a_synthetic_path_in_reports) ... ok
 test_all_scenarios_exit_zero_and_print_expected_and_actual (tools.tests.test_daemon_dry_run.Cli.test_all_scenarios_exit_zero_and_print_expected_and_actual) ... ok
 test_evidence_logs_name_the_parent_commit_and_source_hash (tools.tests.test_daemon_dry_run.Cli.test_evidence_logs_name_the_parent_commit_and_source_hash)
 The logs are made before the commit that holds them, so they name the parent commit and a content hash of ... ok
@@ -346,6 +348,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 78.710s
+Ran 321 tests in 77.682s
 
 OK

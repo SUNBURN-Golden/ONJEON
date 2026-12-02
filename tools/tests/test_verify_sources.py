@@ -10,7 +10,6 @@ The unit tests need no originals or extractors. The archive tests run only when
 ONJEON_ARCHIVE_RAW and ONJEON_ARCHIVE_DERIVED point at local stores (the originals are not in
 the public repository) and pdftotext is installed.
 """
-import gc
 import io
 import json
 import os
@@ -19,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -56,20 +54,27 @@ class Decide(unittest.TestCase):
 
 
 class RowsFileHandling(unittest.TestCase):
-    """rows() built its DictReader on an unmanaged open(), so samples.csv stayed
-    open until garbage collection and the suite surfaced ResourceWarning noise."""
-
-    def test_rows_returns_the_samples_without_leaking_the_handle(self):
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ResourceWarning)
+    def test_rows_closes_samples_before_returning(self):
+        sample_path = vs.VAL / "samples.csv"
+        with sample_path.open(encoding="utf-8", newline="") as sample_file, \
+                mock.patch.object(Path, "open", return_value=sample_file):
             rows = vs.rows()
-            gc.collect()
+            self.assertTrue(sample_file.closed)
         self.assertTrue(rows)
         self.assertIn("sample_id", rows[0])
         self.assertIn("sha256", rows[0])
-        leaked = [w for w in caught
-                  if issubclass(w.category, ResourceWarning) and "samples.csv" in str(w.message)]
-        self.assertEqual(leaked, [], f"rows() left samples.csv open: {leaked}")
+
+    def test_rows_closes_samples_on_header_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            val_dir = Path(tmp)
+            bad_samples = val_dir / "samples.csv"
+            bad_samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            with bad_samples.open(encoding="utf-8", newline="") as sample_file, \
+                    mock.patch.object(vs, "VAL", val_dir), \
+                    mock.patch.object(Path, "open", return_value=sample_file):
+                with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                    vs.rows()
+                self.assertTrue(sample_file.closed)
 
 
 class VerifyDerived(unittest.TestCase):

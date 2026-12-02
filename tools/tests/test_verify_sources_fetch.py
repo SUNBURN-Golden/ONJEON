@@ -2,6 +2,7 @@
 
 Only loopback sockets and temporary local archives are used; no insurer or R2 access.
 """
+import base64
 import csv
 import functools
 import io
@@ -26,14 +27,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import verify_sources as vs
 
 
-def _build_valid_pdf(text=b"new disclosure bytes", version=b"1.7"):
+def _build_valid_pdf(text=b"new disclosure bytes", version=b"1.7", *,
+                     catalog_dict=b"<< /Type /Catalog /Pages 2 0 R >>",
+                     pages_dict=b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                     page_dict=None, root_key=b"/Root"):
     escaped = text.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
     stream = b"BT /F1 12 Tf 72 720 Td (" + escaped + b") Tj ET\n"
+    if page_dict is None:
+        page_dict = (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+        )
     objs = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+        b"1 0 obj\n" + catalog_dict + b"\nendobj\n",
+        b"2 0 obj\n" + pages_dict + b"\nendobj\n",
+        b"3 0 obj\n" + page_dict + b"\nendobj\n",
         b"4 0 obj\n<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"endstream\nendobj\n",
         b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
     ]
@@ -46,37 +54,67 @@ def _build_valid_pdf(text=b"new disclosure bytes", version=b"1.7"):
     out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode())
     for off in offsets:
         out.extend(f"{off:010d} 00000 n \n".encode())
-    out.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode())
+    out.extend(
+        b"trailer\n<< /Size " + str(len(objs) + 1).encode() + b" " + root_key + b" 1 0 R >>\n"
+        + f"startxref\n{xref_pos}\n%%EOF\n".encode()
+    )
     return bytes(out)
 
 
-def _build_valid_pdf15_xref_stream():
-    o1 = b"<< /Type /Catalog /Pages 2 0 R >>"
-    o2 = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
-    header = f"1 0 2 {len(o1) + 1} ".encode()
-    objstm_comp = zlib.compress(header + o1 + b"\n" + o2)
+def _build_valid_pdf15_xref_stream(*, catalog_bytes=b"<< /Type /Catalog /Pages 2 0 R >>",
+                                   pages_bytes=b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                                   header_override=None, filter_decl=b"/Filter /FlateDecode",
+                                   encode_objstm=None, corrupt_objstm_zlib=False,
+                                   truncate_objstm_zlib=0, objstm_type=b"/ObjStm",
+                                   xref_type=b"/XRef", include_page_in_objstm=False):
+    page_dict = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>"
+    )
+    if include_page_in_objstm:
+        off2 = len(catalog_bytes) + 1
+        off3 = off2 + len(pages_bytes) + 1
+        header = header_override if header_override is not None else f"1 0 2 {off2} 3 {off3} ".encode()
+        raw_objstm = header + catalog_bytes + b"\n" + pages_bytes + b"\n" + page_dict
+        n_objs = 3
+    else:
+        header = header_override if header_override is not None else f"1 0 2 {len(catalog_bytes) + 1} ".encode()
+        raw_objstm = header + catalog_bytes + b"\n" + pages_bytes
+        n_objs = 2
+    objstm_comp = encode_objstm(raw_objstm) if encode_objstm is not None else zlib.compress(raw_objstm)
+    if corrupt_objstm_zlib:
+        objstm_comp = objstm_comp[:5] + bytes([objstm_comp[5] ^ 0xFF]) + objstm_comp[6:]
+    if truncate_objstm_zlib:
+        objstm_comp = objstm_comp[:-truncate_objstm_zlib]
     page_stream = b"BT /F1 12 Tf 72 720 Td (pdf15 xref stream) Tj ET\n"
-    objs = {
-        3: b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-           b"/Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>\nendobj\n",
-        4: b"4 0 obj\n<< /Length " + str(len(page_stream)).encode() + b" >>\nstream\n" + page_stream + b"endstream\nendobj\n",
-        5: b"5 0 obj\n<< /Type /ObjStm /N 2 /First " + str(len(header)).encode()
-           + b" /Filter /FlateDecode /Length " + str(len(objstm_comp)).encode()
-           + b" >>\nstream\n" + objstm_comp + b"\nendstream\nendobj\n",
-        6: b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    }
+    objs = {}
+    if not include_page_in_objstm:
+        objs[3] = b"3 0 obj\n" + page_dict + b"\nendobj\n"
+    objs[4] = (
+        b"4 0 obj\n<< /Length " + str(len(page_stream)).encode() + b" >>\nstream\n"
+        + page_stream + b"endstream\nendobj\n"
+    )
+    flt_part = (b" " + filter_decl) if filter_decl else b""
+    objs[5] = (
+        b"5 0 obj\n<< /Type " + objstm_type + b" /N " + str(n_objs).encode()
+        + b" /First " + str(len(header)).encode() + flt_part
+        + b" /Length " + str(len(objstm_comp)).encode()
+        + b" >>\nstream\n" + objstm_comp + b"\nendstream\nendobj\n"
+    )
+    objs[6] = b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
     out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
-    for num in (3, 4, 5, 6):
+    for num in sorted(objs):
         offsets[num] = len(out)
         out.extend(objs[num])
     xref_pos = len(out)
     offsets[7] = xref_pos
+    row3 = bytes([2, 0, 5, 2]) if include_page_in_objstm else (bytes([1]) + offsets[3].to_bytes(2, "big") + b"\x00")
     rows = [
         bytes([0, 0, 0, 255]),
         bytes([2, 0, 5, 0]),
         bytes([2, 0, 5, 1]),
-        bytes([1]) + offsets[3].to_bytes(2, "big") + b"\x00",
+        row3,
         bytes([1]) + offsets[4].to_bytes(2, "big") + b"\x00",
         bytes([1]) + offsets[5].to_bytes(2, "big") + b"\x00",
         bytes([1]) + offsets[6].to_bytes(2, "big") + b"\x00",
@@ -91,8 +129,8 @@ def _build_valid_pdf15_xref_stream():
         prev = row
     xref_comp = zlib.compress(bytes(png_rows))
     out.extend(
-        f"7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /W [1 2 1] /Filter /FlateDecode "
-        f"/DecodeParms << /Predictor 12 /Columns 4 >> /Length {len(xref_comp)} >>\nstream\n".encode()
+        b"7 0 obj\n<< /Type " + xref_type + b" /Size 8 /Root 1 0 R /W [1 2 1] /Filter /FlateDecode "
+        + f"/DecodeParms << /Predictor 12 /Columns 4 >> /Length {len(xref_comp)} >>\nstream\n".encode()
         + xref_comp + b"\nendstream\nendobj\n"
         + f"startxref\n{xref_pos}\n%%EOF\n".encode()
     )
@@ -125,6 +163,11 @@ def _build_split_multibyte_geoblock(encoding, window_bytes, meta=False):
 
 
 PDF = _build_valid_pdf()
+PDF_ESCAPED_CATALOG = _build_valid_pdf(
+    b"escaped catalog disclosure", catalog_dict=b"<< /Type /Cata#6Cog /Pages 2 0 R >>",
+)
+PDF15_CORRUPT_CATALOG = _build_valid_pdf15_xref_stream(catalog_bytes=b"corrupt catalog bytes")
+PDF15_CORRUPT_ZLIB = _build_valid_pdf15_xref_stream(corrupt_objstm_zlib=True)
 HTML = b"<html><title>Disclosure</title><a href='/login'>Login</a><table><tr><td>123</td></tr></table></html>"
 XHTML = (
     b'<?xml version="1.0" encoding="utf-8"?>'
@@ -134,6 +177,15 @@ XHTML = (
 WAF = b"<html><title>Access Denied</title><p>Your IP has been blocked</p></html>"
 GEO_BLOCK = "<html><title>공지</title><p>해외&nbsp;<b>IP</b>에서의 접속이 제한됩니다.</p></html>".encode("euc-kr")
 GEO_BLOCK_PLAIN = "<html><title>안내</title><p>해외 IP에서는 접속이 제한됩니다</p></html>".encode("utf-8")
+GEO_BLOCK_BUTTON_HTML = (
+    "<html><head><title>안내</title></head>"
+    "<body><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>"
+).encode("utf-8")
+GEO_BLOCK_BUTTON_XHTML = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+    '<body><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>'
+).encode("utf-8")
 GEO_BLOCK_EUCKR_CUT = _build_split_multibyte_geoblock("euc-kr", vs.HTML_CHECK_BYTES)
 XML_ERROR_BODY = b'<body xmlns="urn:example:status"><error>temporarily unavailable</error></body>'
 DISCLOSURE_FOOTER_LINK = (
@@ -408,13 +460,101 @@ class ResponseAdmission(unittest.TestCase):
         fixtures = Path(__file__).resolve().parent / "fixtures/crawler"
         for name, pdf in (
             ("pdf17", PDF),
+            ("pdf17_escaped_catalog", PDF_ESCAPED_CATALOG),
+            ("pdf17_all_escaped_names", _build_valid_pdf(
+                b"all escaped",
+                catalog_dict=b"<< /#54ype /Cata#6c#6fg /P#61ges 2 0 R >>",
+                pages_dict=b"<< /#54ype /P#61ges /K#69ds [3 0 R] /C#6Funt 1 >>",
+                page_dict=(
+                    b"<< /#54ype /P#61ge /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+                ),
+                root_key=b"/#52oot",
+            )),
             ("pdf15_xref_stream_objstm", _build_valid_pdf15_xref_stream()),
+            ("pdf15_all_pages_in_objstm", _build_valid_pdf15_xref_stream(include_page_in_objstm=True)),
+            ("pdf15_uncompressed_objstm", _build_valid_pdf15_xref_stream(
+                filter_decl=b"", encode_objstm=lambda b: b,
+            )),
+            ("pdf15_a85_flate_chain", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter [/ASCII85Decode /FlateDecode]",
+                encode_objstm=lambda b: base64.a85encode(zlib.compress(b), adobe=False) + b"~>",
+            )),
+            ("pdf15_ascii_hex_objstm", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter /ASCIIHexDecode",
+                encode_objstm=lambda b: b.hex().encode() + b">",
+            )),
+            ("pdf15_escaped_names_in_objstm", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /#54ype /Cata#6Cog /P#61ges 2 0 R >>",
+                pages_bytes=b"<< /#54ype /P#61ges /K#69ds [3 0 R] /C#6Funt 1 >>",
+                filter_decl=b"/F#69lter /Flate#44ecode",
+                objstm_type=b"/Obj#53tm",
+                xref_type=b"/X#52ef",
+            )),
             ("incremental_update", _build_valid_incremental_pdf()),
             ("minimal_fixture", (fixtures / "minimal.pdf").read_bytes()),
             ("adapter_fixture", (fixtures / "adapter_document.pdf").read_bytes()),
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.fetch_with(Response(pdf, "application/pdf"), expected_format="pdf")[0], pdf)
+                if vs.shutil.which("pdftotext"):
+                    proc = subprocess.run(["pdftotext", "-", "-"], input=pdf, capture_output=True, timeout=10)
+                    self.assertEqual(proc.returncode, 0, (name, proc.stderr))
+
+    def test_corrupt_compressed_catalog_and_invalid_pdf_name_escapes_are_rejected(self):
+        cases = (
+            ("corrupt_objstm_zlib", PDF15_CORRUPT_ZLIB),
+            ("truncated_objstm_zlib", _build_valid_pdf15_xref_stream(truncate_objstm_zlib=2)),
+            ("unreadable_compressed_catalog", PDF15_CORRUPT_CATALOG),
+            ("compressed_catalog_wrong_type", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /NotCat /Pages 2 0 R >>",
+            )),
+            ("compressed_catalog_missing_pages", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /Catalog >>",
+            )),
+            ("compressed_catalog_dangling_pages", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /Catalog /Pages 99 0 R >>",
+            )),
+            ("compressed_pages_zero_count", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"<< /Type /Pages /Kids [3 0 R] /Count 0 >>",
+            )),
+            ("compressed_pages_empty_kids", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"<< /Type /Pages /Kids [] /Count 1 >>",
+            )),
+            ("compressed_pages_non_dict", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"not a pages dict",
+            )),
+            ("objstm_wrong_header_objnum", _build_valid_pdf15_xref_stream(
+                header_override=b"99 0 2 34 ",
+            )),
+            ("objstm_out_of_bounds_offset", _build_valid_pdf15_xref_stream(
+                header_override=b"1 9999 2 34 ",
+            )),
+            ("objstm_unknown_filter", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter /BogusDecode",
+            )),
+            ("uncompressed_empty_kids", _build_valid_pdf(
+                pages_dict=b"<< /Type /Pages /Kids [] /Count 1 >>",
+            )),
+            ("uncompressed_dangling_page", _build_valid_pdf(
+                pages_dict=b"<< /Type /Pages /Kids [99 0 R] /Count 1 >>",
+            )),
+            ("double_escaped_hash_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#236Cog /Pages 2 0 R >>",
+            )),
+            ("trailing_space_escaped_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Catalog#20 /Pages 2 0 R >>",
+            )),
+            ("null_escaped_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#00log /Pages 2 0 R >>",
+            )),
+            ("malformed_hex_escape_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#ZZog /Pages 2 0 R >>",
+            )),
+        )
+        for name, pdf in cases:
+            with self.subTest(name=name), self.assertRaisesRegex(vs.FetchRejected, "wrong_signature"):
+                self.fetch_with(Response(pdf, "application/pdf"), expected_format="pdf")
 
     def test_html_and_xhtml_mimes_require_valid_format(self):
         for body, mime in (
@@ -491,9 +631,38 @@ class ResponseAdmission(unittest.TestCase):
             '<html xmlns="http://www.w3.org/1999/xhtml">'
             '<p><![CDATA[해외 IP에서는 접속이 제한됩니다.]]></p></html>'
         ).encode("utf-8")
+        xhtml_title_link_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+            '<body><a href="/">해외 IP에서는 접속이 제한됩니다.</a></body></html>'
+        ).encode("utf-8")
+        xhtml_heading_button_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+            '<body><h1>알림</h1><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>'
+        ).encode("utf-8")
+        xhtml_title_nbsp_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+            '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>해외&nbsp;IP 차단 안내</title></head>'
+            '<body><p>고객센터</p></body></html>'
+        ).encode("utf-8")
         cases = (
             (GEO_BLOCK, "text/html"),
             (GEO_BLOCK_PLAIN, "text/html"),
+            (GEO_BLOCK_BUTTON_HTML, "text/html"),
+            (GEO_BLOCK_BUTTON_XHTML, "application/xhtml+xml"),
+            ("<html><head><title>안내</title></head><body><a href='/'>해외 IP에서는 접속이 제한됩니다.</a></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><footer>서비스 중단 안내</footer></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><nav>서비스 중단 안내</nav></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><select><option>해외 IP에서는 접속이 제한됩니다.</option></select></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><h1>알림</h1><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>".encode(),
+             "text/html"),
             ("<html><p>해외 IP에서는 접속이 제한됩니다.</p></html>".encode("euc-kr"), "text/html"),
             ("<html><p>해외에서는 접속이 제한됩니다.</p></html>".encode(), "text/html"),
             ("<html><p>해외 IP에서는 이용이 제한됩니다.</p></html>".encode(), "text/html"),
@@ -512,6 +681,9 @@ class ResponseAdmission(unittest.TestCase):
             (b"<html><p>This site is not available in your region.</p></html>", "text/html"),
             (b"<html><p>Access from outside Korea is blocked.</p></html>", "text/html"),
             (xhtml_cdata_geo, "application/xhtml+xml"),
+            (xhtml_title_link_geo, "application/xhtml+xml"),
+            (xhtml_heading_button_geo, "application/xhtml+xml"),
+            (xhtml_title_nbsp_geo, "application/xhtml+xml"),
         )
         for body, mime in cases:
             with self.subTest(body=body, mime=mime), self.assertRaisesRegex(vs.FetchRejected, "block_page"):
@@ -564,6 +736,7 @@ class ResponseAdmission(unittest.TestCase):
                 "<html><head><title>보험료 공시</title></head><body>"
                 "<nav><a href='/outage'><span>서비스 중단 안내</span></a></nav>"
                 "<table><tr><td>암보험</td><td>33,240원</td></tr></table>"
+                "<button type='button'>해외 IP 차단 안내</button>"
                 "<footer>정기 서비스 점검 예정</footer>"
                 "</body></html>"
             ).encode("utf-8"),
@@ -571,6 +744,18 @@ class ResponseAdmission(unittest.TestCase):
         for disclosure in disclosures:
             with self.subTest(disclosure=disclosure[:80]):
                 self.assertEqual(self.fetch_with(Response(disclosure, "text/html"), expected_format="html")[0], disclosure)
+        xhtml_disclosure_button = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>보험료 공시</title></head><body>'
+            '<table><tr><td>암보험</td><td>33,240원</td></tr></table>'
+            '<button type="button">해외 IP 차단 안내</button>'
+            '<footer><a href="/notice/outage">서비스 중단 안내</a></footer>'
+            '</body></html>'
+        ).encode("utf-8")
+        self.assertEqual(
+            self.fetch_with(Response(xhtml_disclosure_button, "application/xhtml+xml"), expected_format="html")[0],
+            xhtml_disclosure_button,
+        )
 
     def test_unexpected_success_status_and_final_origin_are_refused_unread(self):
         for status, url, reason in ((204, "https://www.kyobo.com/final", "unexpected_status"),
@@ -704,6 +889,8 @@ class DetectLocalHTTPS(unittest.TestCase):
                     "/waf": ("text/html", WAF),
                     "/geo-block": ("text/html", GEO_BLOCK),
                     "/geo-block-plain": ("text/html; charset=utf-8", GEO_BLOCK_PLAIN),
+                    "/geo-block-button-html": ("text/html; charset=utf-8", GEO_BLOCK_BUTTON_HTML),
+                    "/geo-block-button-xhtml": ("application/xhtml+xml; charset=utf-8", GEO_BLOCK_BUTTON_XHTML),
                     "/geo-block-euckr-cut": ("text/html", GEO_BLOCK_EUCKR_CUT),
                     "/notice": ("text/html", RECORDED_NOTICE),
                     "/public": ("text/html", HTML),
@@ -717,6 +904,9 @@ class DetectLocalHTTPS(unittest.TestCase):
                     "/fake-pdf": ("application/pdf", WAF),
                     "/header-only-pdf": ("application/pdf", b"%PDF-1.7\n"),
                     "/fake-eof-pdf": ("application/pdf", b"%PDF-1.7\nnew disclosure bytes\n%%EOF"),
+                    "/pdf15-corrupt-catalog": ("application/pdf", PDF15_CORRUPT_CATALOG),
+                    "/pdf15-corrupt-zlib": ("application/pdf", PDF15_CORRUPT_ZLIB),
+                    "/pdf-escaped-catalog": ("application/pdf", PDF_ESCAPED_CATALOG),
                 }.get(self.path, ("application/pdf", PDF))
                 if self.path == "/drip":
                     body = PDF + b" " * 100
@@ -906,6 +1096,8 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("/waf", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block-plain", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-button-html", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-button-xhtml", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block-euckr-cut", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/missing-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/duplicate-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
@@ -915,6 +1107,8 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("/fake-pdf", "scanned_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/header-only-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/fake-eof-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/pdf15-corrupt-catalog", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/pdf15-corrupt-zlib", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/declared-large", "text_pdf", 10, "too_large"),
             ("/streamed-large", "text_pdf", 10, "too_large"),
         ):
@@ -932,9 +1126,11 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertTrue(result["detail"].startswith(reason), result)
                 if reason in ("content_type_mismatch", "block_page", "wrong_signature", "too_large"):
                     self.assertEqual(result["final_url"], self.origin + path)
-                if path in ("/geo-block", "/geo-block-plain", "/geo-block-euckr-cut",
+                if path in ("/geo-block", "/geo-block-plain", "/geo-block-button-html",
+                            "/geo-block-button-xhtml", "/geo-block-euckr-cut",
                             "/missing-mime", "/duplicate-mime", "/comma-mime",
-                            "/fake-html", "/xml-error-xhtml", "/header-only-pdf", "/fake-eof-pdf"):
+                            "/fake-html", "/xml-error-xhtml", "/header-only-pdf",
+                            "/fake-eof-pdf", "/pdf15-corrupt-catalog", "/pdf15-corrupt-zlib"):
                     self.assertEqual(self.requests.count(path), 1)
                 for key in ("sha256_now", "archived_object", "observation"):
                     self.assertNotIn(key, result)
@@ -975,6 +1171,7 @@ class DetectLocalHTTPS(unittest.TestCase):
 
     def test_admitted_pdf_unchanged_and_public_html_still_archive(self):
         for path, fmt, body in (("/document", "text_pdf", PDF),
+                                ("/pdf-escaped-catalog", "text_pdf", PDF_ESCAPED_CATALOG),
                                 ("/public", "html", HTML),
                                 ("/public-xhtml", "html", XHTML),
                                 ("/disclosure-footer-link", "html", DISCLOSURE_FOOTER_LINK)):

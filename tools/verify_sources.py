@@ -20,9 +20,10 @@ Originals come from the raw archive (tools/source_archive.py layout; file:// or 
 cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: HTTPS-only,
 exact hosts in data/registry/source_fetch_hosts.json, same-origin
 redirects only, final URL recorded, single RFC 9110 Content-Type validation, PDF/XHTML/HTML
-structural format checks, and known HTML block-page checks before any write. HTML checks include
-recorded HTTP 200 notice hashes and main-content geographic denial/outage checks (excluding link,
-navigation, and footer chrome when primary content is present). Redirect response bodies are closed
+structural format checks (including PDF 1.2+ name escapes and PDF 1.5+ compressed object streams),
+and known HTML block-page checks before any write. HTML checks include recorded HTTP 200 notice
+hashes, `<title>` and body geographic denial/outage checks (excluding link, navigation, button,
+option, and footer chrome only for short notice labels when primary body content is present). Redirect response bodies are closed
 unread. Final bodies over MAX_FETCH_BYTES are refused (streaming stops at cap + 1 byte). TLS
 verification stays on; only network errors are retried. Each fetch has one wall-clock deadline
 across redirects, body reads and retries. Rejections are `fetch_failed`. Reproduction bounds
@@ -34,6 +35,7 @@ Usage:
   verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
 """
 import argparse
+import base64
 import codecs
 import csv
 import datetime as dt
@@ -508,6 +510,10 @@ BLOCK_PAGE_MARKERS = (
     "service unavailable", "internal server error",
 )
 _GEO_ADV = r"(?:\s*(?:현재|일시(?:적으로)?|임시(?:로)?|보안상|전면|모두|원천|잠시))?"
+_GEO_DENY_ASSERTION = (
+    r"\s*(?:(?:차단|제한)\s*(?:됩|되|합|하고|중|했|하였|입)"
+    r"|금지\s*(?:됩|되|합|하고)|허용되지\s*않|(?:이용)?(?:하실|할)\s*수\s*없|불가(?:능)?)"
+)
 _GEO_DENY = (
     r"\s*(?:(?:차단|제한)\s*(?:됩|되|합|하고|중|했|하였|입|안내|(?=$|[.!?:|]))"
     r"|금지\s*(?:됩|되|합|하고)|허용되지\s*않|(?:이용)?(?:하실|할)\s*수\s*없|불가(?:능)?)"
@@ -518,31 +524,38 @@ _GEO_PARTICLE = (
 )
 _GEO_SITE = r"(?:(?:본|당사)\s*)?(?:홈페이지|웹사이트|사이트|서비스)"
 _GEO_USAGE = rf"(?:\s*(?:{_GEO_SITE}(?:을|를)?\s*)?이용(?:이|을|은|는)?)?"
-GEO_BLOCK_NOTICE = re.compile(
-    r"(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?"
-    r"(?:\s*(?:ip(?:\s*(?:주소|대역))?|지역|네트워크|망|환경))?"
-    + _GEO_PARTICLE + _GEO_ADV
-    + rf"\s*(?:{_GEO_SITE}\s*)?(?:접속|접근)"
-    r"(?:\s*(?:이|가|을|를|은|는|도|시|하여|하신\s*경우|할\s*경우))?"
-    + _GEO_USAGE + _GEO_ADV + _GEO_DENY
-    + r"|(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?\s*ip(?:\s*(?:주소|대역))?"
-    r"(?:\s*(?:에서(?:의|는|도|만)?|의|으로(?:의|는|도)?|로(?:의|는|도)?"
-    r"|로부터(?:의|는|도)?|(?:을|를)\s*통한|은|는|이|가|을|를))?"
-    + _GEO_ADV + _GEO_USAGE + _GEO_ADV + _GEO_DENY
-    + r"|(?:해외|국외)(?:\s*(?:지역|네트워크|망))?\s*(?:에서(?:의|는|도)?|의|로부터(?:의|는)?)"
-    + _GEO_ADV
-    + r"\s*(?:(?:본|당사)\s*)?(?:홈페이지|웹사이트|사이트|본\s*서비스|당사\s*서비스)(?:을|를)?\s*"
-    r"(?:이용(?:이|을|은|는)?)?"
-    + _GEO_ADV + _GEO_DENY
-    + rf"|(?:국내|대한민국|한국)\s*(?:ip|내)?(?:에서)?만\s*(?:{_GEO_SITE}\s*)?"
-    r"(?:접속|접근)(?:이|을|은|는)?\s*(?:가능|허용|(?:하실|할)\s*수\s*있)"
-    r"|(?:not\s+available|unavailable|restricted|blocked|denied)\s+(?:in|from)\s+(?:your|this)\s+(?:country|region|location)"
-    r"|access\s+from\s+(?:your\s+(?:country|region|location)|outside\s+(?:south\s+)?korea|overseas|foreign\s+ip(?:\s+address(?:es)?)?)\s+"
-    r"(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
-    r"|(?:overseas|foreign\s+ip)\s+access\s+(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
-    r"|(?:overseas|foreign)\s+ip(?:\s+address(?:es)?)?\s+(?:is|are|has\s+been|have\s+been)\s+(?:denied|restricted|blocked|prohibited)"
-    r"|only\s+(?:available|accessible)\s+(?:in|from)\s+(?:south\s+)?korea"
-)
+
+
+def _compile_geo_block_notice(deny_pattern):
+    return re.compile(
+        r"(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?"
+        r"(?:\s*(?:ip(?:\s*(?:주소|대역))?|지역|네트워크|망|환경))?"
+        + _GEO_PARTICLE + _GEO_ADV
+        + rf"\s*(?:{_GEO_SITE}\s*)?(?:접속|접근)"
+        r"(?:\s*(?:이|가|을|를|은|는|도|시|하여|하신\s*경우|할\s*경우))?"
+        + _GEO_USAGE + _GEO_ADV + deny_pattern
+        + r"|(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?\s*ip(?:\s*(?:주소|대역))?"
+        r"(?:\s*(?:에서(?:의|는|도|만)?|의|으로(?:의|는|도)?|로(?:의|는|도)?"
+        r"|로부터(?:의|는|도)?|(?:을|를)\s*통한|은|는|이|가|을|를))?"
+        + _GEO_ADV + _GEO_USAGE + _GEO_ADV + deny_pattern
+        + r"|(?:해외|국외)(?:\s*(?:지역|네트워크|망))?\s*(?:에서(?:의|는|도)?|의|로부터(?:의|는)?)"
+        + _GEO_ADV
+        + r"\s*(?:(?:본|당사)\s*)?(?:홈페이지|웹사이트|사이트|본\s*서비스|당사\s*서비스)(?:을|를)?\s*"
+        r"(?:이용(?:이|을|은|는)?)?"
+        + _GEO_ADV + deny_pattern
+        + rf"|(?:국내|대한민국|한국)\s*(?:ip|내)?(?:에서)?만\s*(?:{_GEO_SITE}\s*)?"
+        r"(?:접속|접근)(?:이|을|은|는)?\s*(?:가능|허용|(?:하실|할)\s*수\s*있)"
+        r"|(?:not\s+available|unavailable|restricted|blocked|denied)\s+(?:in|from)\s+(?:your|this)\s+(?:country|region|location)"
+        r"|access\s+from\s+(?:your\s+(?:country|region|location)|outside\s+(?:south\s+)?korea|overseas|foreign\s+ip(?:\s+address(?:es)?)?)\s+"
+        r"(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+        r"|(?:overseas|foreign\s+ip)\s+access\s+(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+        r"|(?:overseas|foreign)\s+ip(?:\s+address(?:es)?)?\s+(?:is|are|has\s+been|have\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+        r"|only\s+(?:available|accessible)\s+(?:in|from)\s+(?:south\s+)?korea"
+    )
+
+
+GEO_BLOCK_NOTICE = _compile_geo_block_notice(_GEO_DENY)
+GEO_BLOCK_ASSERTION = _compile_geo_block_notice(_GEO_DENY_ASSERTION)
 
 PDF_HEADER = re.compile(rb"%PDF-(?:1\.[0-7]|2\.0)[ \t]*(?:\r\n|\r|\n)")
 PDF_EOF = re.compile(rb"(?:^|[\x00\t\n\f\r ])startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF[\x00\t\n\f\r ]*\Z")
@@ -553,9 +566,13 @@ PDF_XREF_ENTRY = re.compile(rb"(\d{10}) (\d{5}) ([nf])[ \t]*(?:\r\n|\r|\n)")
 PDF_WS = frozenset(b"\x00\t\n\f\r ")
 PDF_DELIM = frozenset(b"()<>[]{}/%")
 PDF_WS_OR_DELIM = PDF_WS | PDF_DELIM
+PDF_HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
 PDF_MAX_XREF_HOPS = 64
+PDF_MAX_PAGE_TREE_HOPS = 64
+PDF_MAX_DICT_BYTES = 1024 * 1024
 PDF_MAX_XREF_BYTES = 64 * 1024 * 1024
-PDF_KNOWN_XREF_FILTERS = frozenset({
+PDF_MAX_OBJSTM_BYTES = 64 * 1024 * 1024
+PDF_KNOWN_STREAM_FILTERS = frozenset({
     b"/FlateDecode", b"/ASCIIHexDecode", b"/ASCII85Decode", b"/LZWDecode", b"/RunLengthDecode",
 })
 
@@ -718,7 +735,7 @@ def _scan_pdf_string(data, pos, limit):
     return pos if depth == 0 else None
 
 
-def _scan_pdf_dict(data, pos, max_len=65536):
+def _scan_pdf_dict(data, pos, max_len=PDF_MAX_DICT_BYTES):
     if data[pos:pos + 2] != b"<<":
         return None
     limit = min(len(data), pos + max_len)
@@ -791,36 +808,56 @@ def _read_pdf_token(data, pos, limit):
     return data[start:pos], pos
 
 
+def _decode_pdf_name(raw_tok):
+    """Decode PDF 1.2+ #XX hexadecimal escapes in a name token (without leading '/')."""
+    if b"#" not in raw_tok:
+        return b"/" + raw_tok
+    out = bytearray(b"/")
+    i = 0
+    n = len(raw_tok)
+    while i < n:
+        b = raw_tok[i]
+        if (b == 0x23 and i + 2 < n
+                and raw_tok[i + 1] in PDF_HEX_DIGITS
+                and raw_tok[i + 2] in PDF_HEX_DIGITS):
+            val = int(raw_tok[i + 1:i + 3], 16)
+            if val != 0:
+                out.append(val)
+                i += 3
+                continue
+        out.append(b)
+        i += 1
+    return bytes(out)
+
+
 def _read_pdf_value(data, pos, limit):
     pos = _skip_pdf_ws_comments(data, pos, limit)
     if pos >= limit:
         return None, pos
     b = data[pos]
     if data[pos:pos + 2] == b"<<":
-        span = _scan_pdf_dict(data, pos, limit - pos)
+        span = _scan_pdf_dict(data, pos, min(limit - pos, PDF_MAX_DICT_BYTES))
         if span is None:
             return None, pos
         return (b"dict", data[span[0]:span[1]]), span[1]
     if b == 0x5B:  # '['
-        end = _scan_pdf_array(data, pos, limit)
+        end = _scan_pdf_array(data, pos, min(limit, pos + PDF_MAX_DICT_BYTES))
         if end is None:
             return None, pos
         return (b"array", data[pos:end]), end
     if b == 0x28:  # '('
-        end = _scan_pdf_string(data, pos, limit)
+        end = _scan_pdf_string(data, pos, min(limit, pos + PDF_MAX_DICT_BYTES))
         if end is None:
             return None, pos
         return (b"string", data[pos:end]), end
     if b == 0x3C:  # '<' hex string
-        end = data.find(b">", pos + 1, limit)
+        end = data.find(b">", pos + 1, min(limit, pos + PDF_MAX_DICT_BYTES))
         if end < 0:
             return None, pos
         return (b"hex", data[pos:end + 1]), end + 1
-    if b == 0x2F:  # '/' name
+    if b == 0x2F:  # '/' name (empty '/' is valid in PDF 1.2+)
         tok, end = _read_pdf_token(data, pos + 1, limit)
-        if not tok:
-            return None, pos
-        return (b"name", b"/" + tok), end
+        return (b"name", _decode_pdf_name(tok)), end
     tok, end = _read_pdf_token(data, pos, limit)
     if not tok:
         return None, pos
@@ -832,6 +869,8 @@ def _read_pdf_value(data, pos, limit):
             tok3, end3 = _read_pdf_token(data, p3, limit)
             if tok3 == b"R":
                 return (b"ref", (int(tok), int(tok2))), end3
+        return (b"int", int(tok)), end
+    if len(tok) > 1 and tok[0] in (0x2B, 0x2D) and tok[1:].isdigit():
         return (b"int", int(tok)), end
     return (b"token", tok), end
 
@@ -850,12 +889,10 @@ def _parse_pdf_dict(dict_bytes):
         if dict_bytes[pos] != 0x2F:
             return None
         key_tok, pos = _read_pdf_token(dict_bytes, pos + 1, inner_end)
-        if not key_tok:
-            return None
         val, pos = _read_pdf_value(dict_bytes, pos, inner_end)
         if val is None:
             return None
-        entries[b"/" + key_tok] = val
+        entries[_decode_pdf_name(key_tok)] = val
 
 
 def _parse_pdf_int_array(array_bytes):
@@ -872,6 +909,36 @@ def _parse_pdf_int_array(array_bytes):
         if not tok or not tok.isdigit():
             return None
         vals.append(int(tok))
+
+
+def _parse_pdf_ref_array(array_bytes):
+    if not array_bytes.startswith(b"[") or not array_bytes.endswith(b"]"):
+        return None
+    inner_end = len(array_bytes) - 1
+    pos = 1
+    refs = []
+    while True:
+        pos = _skip_pdf_ws_comments(array_bytes, pos, inner_end)
+        if pos >= inner_end:
+            return refs
+        val, pos = _read_pdf_value(array_bytes, pos, inner_end)
+        if val is None or val[0] != b"ref":
+            return None
+        refs.append(val[1])
+
+
+def _undo_tiff_predictor2(raw, columns, colors=1):
+    row_bytes = columns * colors
+    if row_bytes <= 0 or len(raw) % row_bytes != 0:
+        return None
+    out = bytearray()
+    for row_start in range(0, len(raw), row_bytes):
+        src = raw[row_start:row_start + row_bytes]
+        cur = bytearray(src)
+        for i in range(colors, row_bytes):
+            cur[i] = (cur[i] + cur[i - colors]) & 0xFF
+        out.extend(cur)
+    return bytes(out)
 
 
 def _undo_png_predictor(raw, columns, colors=1, bpc=8):
@@ -969,7 +1036,287 @@ def _has_pdf_keyword(body, pos, kw):
     return body[pos:end] == kw and (end >= len(body) or body[end] in PDF_WS_OR_DELIM)
 
 
-def _check_stream_and_endobj(body, dict_entries, after_dict):
+def _decode_pdf_ascii_hex(data, max_bytes):
+    end = data.find(b">")
+    if end >= 0:
+        data = data[:end]
+    cleaned = bytes(b for b in data if b not in PDF_WS)
+    if len(cleaned) % 2 == 1:
+        cleaned += b"0"
+    if len(cleaned) // 2 > max_bytes:
+        return None
+    try:
+        return bytes.fromhex(cleaned.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+def _decode_pdf_ascii85(data, max_bytes):
+    end = data.find(b"~>")
+    if end >= 0:
+        data = data[:end]
+    cleaned = bytes(b for b in data if b not in PDF_WS)
+    z_count = cleaned.count(0x7A)
+    other = len(cleaned) - z_count
+    est = z_count * 4 + (other // 5) * 4 + max(0, (other % 5) - 1)
+    if est > max_bytes:
+        return None
+    try:
+        out = base64.a85decode(cleaned, adobe=False)
+    except ValueError:
+        return None
+    return out if len(out) <= max_bytes else None
+
+
+def _decode_pdf_run_length(data, max_bytes):
+    out = bytearray()
+    i, n = 0, len(data)
+    while i < n:
+        length = data[i]
+        i += 1
+        if length == 128:
+            break
+        if length < 128:
+            count = length + 1
+            if i + count > n or len(out) + count > max_bytes:
+                return None
+            out.extend(data[i:i + count])
+            i += count
+        else:
+            count = 257 - length
+            if i >= n or len(out) + count > max_bytes:
+                return None
+            out.extend(bytes([data[i]]) * count)
+            i += 1
+    return bytes(out)
+
+
+def _decode_pdf_lzw(data, max_bytes, early_change=1):
+    if early_change not in (0, 1):
+        return None
+    bit_buf = 0
+    bit_count = 0
+    pos = 0
+    n = len(data)
+    code_size = 9
+    table = [bytes([i]) for i in range(256)] + [b"", b""]
+    out = bytearray()
+    prev = None
+    while True:
+        while bit_count < code_size:
+            if pos >= n:
+                return bytes(out)
+            bit_buf = (bit_buf << 8) | data[pos]
+            bit_count += 8
+            pos += 1
+        bit_count -= code_size
+        code = (bit_buf >> bit_count) & ((1 << code_size) - 1)
+        if code == 256:
+            table = [bytes([i]) for i in range(256)] + [b"", b""]
+            code_size = 9
+            prev = None
+            continue
+        if code == 257:
+            break
+        if code < len(table):
+            entry = table[code]
+        elif code == len(table) and prev is not None:
+            entry = prev + prev[:1]
+        else:
+            return None
+        if len(out) + len(entry) > max_bytes:
+            return None
+        out.extend(entry)
+        if prev is not None:
+            if len(table) < 4096:
+                table.append(prev + entry[:1])
+            next_len = len(table) + early_change
+            if next_len == 512 and code_size == 9:
+                code_size = 10
+            elif next_len == 1024 and code_size == 10:
+                code_size = 11
+            elif next_len == 2048 and code_size == 11:
+                code_size = 12
+        prev = entry
+    return bytes(out)
+
+
+def _extract_predictor_parms(parms_dict):
+    predictor, columns, colors, bpc, early_change = 1, 1, 1, 8, 1
+    if parms_dict:
+        for key, target in (
+            (b"/Predictor", "predictor"),
+            (b"/Columns", "columns"),
+            (b"/Colors", "colors"),
+            (b"/BitsPerComponent", "bpc"),
+            (b"/EarlyChange", "early_change"),
+        ):
+            val = parms_dict.get(key)
+            if val is None:
+                continue
+            if val[0] != b"int":
+                return None
+            if target == "predictor":
+                predictor = val[1]
+            elif target == "columns":
+                columns = val[1]
+            elif target == "colors":
+                colors = val[1]
+            elif target == "bpc":
+                bpc = val[1]
+            else:
+                early_change = val[1]
+    if columns < 1 or colors < 1 or bpc not in (1, 2, 4, 8, 16) or early_change not in (0, 1):
+        return None
+    if predictor not in (1, 2, 10, 11, 12, 13, 14, 15):
+        return None
+    if predictor == 2 and bpc != 8:
+        return None
+    return predictor, columns, colors, bpc, early_change
+
+
+def _apply_pdf_predictor(raw, predictor, columns, colors, bpc):
+    if predictor == 1:
+        return raw
+    if predictor == 2:
+        return _undo_tiff_predictor2(raw, columns, colors)
+    if predictor in range(10, 16):
+        return _undo_png_predictor(raw, columns, colors, bpc)
+    return None
+
+
+def _parse_pdf_filters_and_parms(entries, *, body=None, sections=None, objstm_cache=None, resolving=None):
+    filt_val = entries.get(b"/Filter")
+    if filt_val is None or filt_val == (b"token", b"null"):
+        return []
+    filters = []
+    if filt_val[0] == b"name":
+        filters = [filt_val[1]]
+    elif filt_val[0] == b"array":
+        inner = filt_val[1][1:-1]
+        p = 0
+        while True:
+            p = _skip_pdf_ws_comments(inner, p)
+            if p >= len(inner):
+                break
+            val, p = _read_pdf_value(inner, p, len(inner))
+            if val is None or val[0] != b"name":
+                return None
+            filters.append(val[1])
+    else:
+        return None
+    if any(f not in PDF_KNOWN_STREAM_FILTERS for f in filters):
+        return None
+    parms_list = [None] * len(filters)
+    parms_val = entries.get(b"/DecodeParms")
+    if parms_val is not None and parms_val != (b"token", b"null"):
+        if parms_val[0] == b"dict":
+            if len(filters) != 1:
+                return None
+            d = _parse_pdf_dict(parms_val[1])
+            if d is None:
+                return None
+            parms_list[0] = d
+        elif parms_val[0] == b"ref" and body is not None and sections is not None:
+            if len(filters) != 1:
+                return None
+            d = _resolve_pdf_dict_or_none(body, sections, parms_val[1][0], parms_val[1][1], objstm_cache, resolving)
+            if d is None:
+                return None
+            parms_list[0] = d
+        elif parms_val[0] == b"array":
+            inner = parms_val[1][1:-1]
+            p = 0
+            parsed_parms = []
+            while True:
+                p = _skip_pdf_ws_comments(inner, p)
+                if p >= len(inner):
+                    break
+                val, p = _read_pdf_value(inner, p, len(inner))
+                if val is None:
+                    return None
+                if val == (b"token", b"null"):
+                    parsed_parms.append(None)
+                elif val[0] == b"dict":
+                    d = _parse_pdf_dict(val[1])
+                    if d is None:
+                        return None
+                    parsed_parms.append(d)
+                elif val[0] == b"ref" and body is not None and sections is not None:
+                    d = _resolve_pdf_dict_or_none(body, sections, val[1][0], val[1][1], objstm_cache, resolving)
+                    if d is None:
+                        return None
+                    parsed_parms.append(d)
+                else:
+                    return None
+            if len(parsed_parms) != len(filters):
+                return None
+            parms_list = parsed_parms
+        else:
+            return None
+    return list(zip(filters, parms_list))
+
+
+def _decode_pdf_stream(entries, stream_data, max_bytes, *, body=None, sections=None, objstm_cache=None, resolving=None):
+    chain = _parse_pdf_filters_and_parms(
+        entries, body=body, sections=sections, objstm_cache=objstm_cache, resolving=resolving,
+    )
+    if chain is None:
+        return None
+    if not chain:
+        return stream_data if len(stream_data) <= max_bytes else None
+    data = stream_data
+    last_idx = len(chain) - 1
+    for idx, (flt, parms_dict) in enumerate(chain):
+        stage_cap = max_bytes if idx == last_idx else max(max_bytes, PDF_MAX_XREF_BYTES)
+        if flt in (b"/FlateDecode", b"/LZWDecode"):
+            pp = _extract_predictor_parms(parms_dict)
+            if pp is None:
+                return None
+            predictor, columns, colors, bpc, early_change = pp
+            if predictor in range(10, 16):
+                row_bytes = (columns * colors * bpc + 7) // 8
+                if row_bytes <= 0:
+                    return None
+                raw_cap = (stage_cap // row_bytes) * (row_bytes + 1)
+            else:
+                raw_cap = stage_cap
+            if flt == b"/FlateDecode":
+                try:
+                    decompressor = zlib.decompressobj()
+                    raw = decompressor.decompress(data, raw_cap + 1)
+                    if decompressor.unconsumed_tail:
+                        return None
+                    raw += decompressor.flush()
+                    if not decompressor.eof or len(raw) > raw_cap:
+                        return None
+                except zlib.error:
+                    return None
+            else:
+                raw = _decode_pdf_lzw(data, raw_cap, early_change)
+                if raw is None:
+                    return None
+            data = _apply_pdf_predictor(raw, predictor, columns, colors, bpc)
+            if data is None or len(data) > stage_cap:
+                return None
+        elif flt == b"/ASCIIHexDecode":
+            data = _decode_pdf_ascii_hex(data, stage_cap)
+            if data is None:
+                return None
+        elif flt == b"/ASCII85Decode":
+            data = _decode_pdf_ascii85(data, stage_cap)
+            if data is None:
+                return None
+        elif flt == b"/RunLengthDecode":
+            data = _decode_pdf_run_length(data, stage_cap)
+            if data is None:
+                return None
+        else:
+            return None
+    return data
+
+
+def _check_stream_and_endobj(body, dict_entries, after_dict, *, sections=None, objstm_cache=None, resolving=None):
     if not body[after_dict:after_dict + 6] == b"stream":
         return None
     stream_start = after_dict + 6
@@ -982,8 +1329,16 @@ def _check_stream_and_endobj(body, dict_entries, after_dict):
     length_val = dict_entries.get(b"/Length")
     if length_val is None:
         return None
+    length = None
     if length_val[0] == b"int":
         length = length_val[1]
+    elif length_val[0] == b"ref" and sections is not None:
+        length = _resolve_pdf_int_object(
+            body, sections, length_val[1][0], length_val[1][1], objstm_cache, resolving,
+        )
+        if length is None:
+            return None
+    if length is not None:
         if length < 0 or stream_start + length > len(body):
             return None
         stream_data = body[stream_start:stream_start + length]
@@ -1052,77 +1407,10 @@ def _parse_xref_stream_section(body, offset):
     stream_data = _check_stream_and_endobj(body, entries, after)
     if stream_data is None:
         return None
-    filt_val = entries.get(b"/Filter")
-    filters = []
-    if filt_val is not None:
-        if filt_val[0] == b"name":
-            filters = [filt_val[1]]
-        elif filt_val[0] == b"array":
-            inner = filt_val[1][1:-1]
-            p = 0
-            while True:
-                p = _skip_pdf_ws_comments(inner, p)
-                if p >= len(inner):
-                    break
-                val, p = _read_pdf_value(inner, p, len(inner))
-                if val is None or val[0] != b"name":
-                    return None
-                filters.append(val[1])
-        else:
-            return None
-    if any(f not in PDF_KNOWN_XREF_FILTERS for f in filters):
+    decoded = _decode_pdf_stream(entries, stream_data, expected_decoded)
+    if decoded is None or len(decoded) != expected_decoded:
         return None
-    if not filters or filters == [b"/FlateDecode"]:
-        predictor, columns, colors, bpc = 1, 1, 1, 8
-        parms_val = entries.get(b"/DecodeParms")
-        parms_dict = None
-        if parms_val is not None:
-            if parms_val[0] == b"dict":
-                parms_dict = _parse_pdf_dict(parms_val[1])
-            elif parms_val[0] == b"array":
-                inner = parms_val[1][1:-1]
-                first_p, _ = _read_pdf_value(inner, 0, len(inner))
-                if first_p and first_p[0] == b"dict":
-                    parms_dict = _parse_pdf_dict(first_p[1])
-        if parms_dict:
-            if (p_v := parms_dict.get(b"/Predictor")) and p_v[0] == b"int":
-                predictor = p_v[1]
-            if (c_v := parms_dict.get(b"/Columns")) and c_v[0] == b"int":
-                columns = c_v[1]
-            if (cl_v := parms_dict.get(b"/Colors")) and cl_v[0] == b"int":
-                colors = cl_v[1]
-            if (b_v := parms_dict.get(b"/BitsPerComponent")) and b_v[0] == b"int":
-                bpc = b_v[1]
-        if predictor in range(10, 16):
-            row_bytes = (columns * colors * bpc + 7) // 8
-            if row_bytes <= 0 or expected_decoded % row_bytes != 0:
-                return None
-            expected_raw = (expected_decoded // row_bytes) * (row_bytes + 1)
-        elif predictor == 1:
-            expected_raw = expected_decoded
-        else:
-            return entries, None
-        if filters == [b"/FlateDecode"]:
-            try:
-                decompressor = zlib.decompressobj()
-                raw = decompressor.decompress(stream_data, expected_raw + 1)
-                if decompressor.unconsumed_tail:
-                    return None
-                raw += decompressor.flush()
-            except zlib.error:
-                return None
-        else:
-            raw = stream_data
-        if len(raw) != expected_raw:
-            return None
-        if predictor in range(10, 16):
-            decoded = _undo_png_predictor(raw, columns, colors, bpc)
-            if decoded is None or len(decoded) != expected_decoded:
-                return None
-        else:
-            decoded = raw
-        return entries, ("stream", index_pairs, tuple(widths), decoded)
-    return entries, None
+    return entries, ("stream", index_pairs, tuple(widths), decoded)
 
 
 def _parse_xref_table_section(body, offset):
@@ -1176,24 +1464,160 @@ def _parse_xref_table_section(body, offset):
     return trailer, subsections
 
 
-def _validate_pdf_objstm(body, sections, ostm_num, index_in_stm):
-    loc = _lookup_xref_sections(sections, ostm_num)
-    if not loc or loc[0] != 1 or loc[2] != 0:
-        return False
-    res = _read_indirect_object(body, loc[1], ostm_num, 0)
-    if res is None:
-        return False
-    entries, after = res
-    if entries.get(b"/Type") != (b"name", b"/ObjStm"):
-        return False
-    n_val = entries.get(b"/N")
-    first_val = entries.get(b"/First")
-    if not n_val or n_val[0] != b"int" or n_val[1] <= index_in_stm:
-        return False
-    if not first_val or first_val[0] != b"int" or first_val[1] < 0:
-        return False
-    stream_data = _check_stream_and_endobj(body, entries, after)
-    return bool(stream_data)
+def _decode_pdf_objstm(body, sections, ostm_num, objstm_cache, resolving):
+    """Decode and parse a PDF 1.5+ /ObjStm into (decoded_bytes, first_offset, [(obj_num, rel_offset), ...])."""
+    if ostm_num in objstm_cache:
+        return objstm_cache[ostm_num]
+    if ostm_num in resolving:
+        return None
+    resolving.add(ostm_num)
+    try:
+        loc = _lookup_xref_sections(sections, ostm_num)
+        if not loc or loc[0] != 1 or loc[2] != 0:
+            objstm_cache[ostm_num] = None
+            return None
+        res = _read_indirect_object(body, loc[1], ostm_num, 0)
+        if res is None:
+            objstm_cache[ostm_num] = None
+            return None
+        entries, after = res
+        if entries.get(b"/Type") != (b"name", b"/ObjStm"):
+            objstm_cache[ostm_num] = None
+            return None
+        n_val = entries.get(b"/N")
+        if n_val and n_val[0] == b"int":
+            n = n_val[1]
+        elif n_val and n_val[0] == b"ref":
+            n = _resolve_pdf_int_object(body, sections, n_val[1][0], n_val[1][1], objstm_cache, resolving)
+        else:
+            n = None
+        first_val = entries.get(b"/First")
+        if first_val and first_val[0] == b"int":
+            first = first_val[1]
+        elif first_val and first_val[0] == b"ref":
+            first = _resolve_pdf_int_object(body, sections, first_val[1][0], first_val[1][1], objstm_cache, resolving)
+        else:
+            first = None
+        if n is None or n < 1 or first is None or first < 0 or n > first:
+            objstm_cache[ostm_num] = None
+            return None
+        stream_data = _check_stream_and_endobj(
+            body, entries, after, sections=sections, objstm_cache=objstm_cache, resolving=resolving,
+        )
+        if not stream_data:
+            objstm_cache[ostm_num] = None
+            return None
+        decoded = _decode_pdf_stream(
+            entries, stream_data, PDF_MAX_OBJSTM_BYTES,
+            body=body, sections=sections, objstm_cache=objstm_cache, resolving=resolving,
+        )
+        if decoded is None or first > len(decoded):
+            objstm_cache[ostm_num] = None
+            return None
+        pos = 0
+        pairs = []
+        prev_off = -1
+        for _ in range(n):
+            pos = _skip_pdf_ws_comments(decoded, pos, first)
+            tok1, pos = _read_pdf_token(decoded, pos, first)
+            if not tok1 or not tok1.isdigit():
+                objstm_cache[ostm_num] = None
+                return None
+            pos = _skip_pdf_ws_comments(decoded, pos, first)
+            tok2, pos = _read_pdf_token(decoded, pos, first)
+            if not tok2 or not tok2.isdigit():
+                objstm_cache[ostm_num] = None
+                return None
+            obj_num, rel_off = int(tok1), int(tok2)
+            if obj_num < 1 or rel_off <= prev_off or first + rel_off >= len(decoded):
+                objstm_cache[ostm_num] = None
+                return None
+            pairs.append((obj_num, rel_off))
+            prev_off = rel_off
+        if _skip_pdf_ws_comments(decoded, pos, first) != first:
+            objstm_cache[ostm_num] = None
+            return None
+        parsed = (decoded, first, pairs)
+        objstm_cache[ostm_num] = parsed
+        return parsed
+    finally:
+        resolving.discard(ostm_num)
+
+
+def _resolve_pdf_object(body, sections, obj_num, obj_gen, objstm_cache, resolving):
+    """Resolve an indirect PDF object (uncompressed type 1 or compressed type 2 in /ObjStm)."""
+    loc = _lookup_xref_sections(sections, obj_num)
+    if loc is None:
+        return None
+    if loc[0] == 2:
+        if obj_gen != 0:
+            return None
+        ostm = _decode_pdf_objstm(body, sections, loc[1], objstm_cache, resolving)
+        if ostm is None:
+            return None
+        decoded, first, pairs = ostm
+        idx = loc[2]
+        if not (0 <= idx < len(pairs)):
+            return None
+        pair_num, rel_off = pairs[idx]
+        if pair_num != obj_num:
+            return None
+        obj_start = first + rel_off
+        obj_limit = first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
+        if not (obj_start < obj_limit <= len(decoded)):
+            return None
+        val, end = _read_pdf_value(decoded, obj_start, obj_limit)
+        if val is None or _skip_pdf_ws_comments(decoded, end, obj_limit) != obj_limit:
+            return None
+        return val
+    if loc[0] == 1:
+        if loc[2] != obj_gen:
+            return None
+        offset = loc[1]
+        if not (9 <= offset < len(body)):
+            return None
+        pos = _skip_pdf_ws_comments(body, offset, min(len(body), offset + 32))
+        m = PDF_OBJ_HEADER.match(body, pos, min(len(body), pos + 64))
+        if not m or int(m.group(1)) != obj_num or int(m.group(2)) != obj_gen:
+            return None
+        val, end = _read_pdf_value(body, m.end(), len(body))
+        if val is None:
+            return None
+        after = _skip_pdf_ws_comments(body, end)
+        if not _has_pdf_keyword(body, after, b"endobj"):
+            return None
+        return val
+    return None
+
+
+def _resolve_pdf_dict_or_none(body, sections, obj_num, obj_gen, objstm_cache, resolving):
+    val = _resolve_pdf_object(body, sections, obj_num, obj_gen, objstm_cache, resolving)
+    if val is None or val[0] != b"dict":
+        return None
+    return _parse_pdf_dict(val[1])
+
+
+def _resolve_pdf_int_object(body, sections, obj_num, obj_gen, objstm_cache, resolving):
+    val = _resolve_pdf_object(body, sections, obj_num, obj_gen, objstm_cache, resolving)
+    if val is None or val[0] != b"int":
+        return None
+    return val[1]
+
+
+def _resolve_pdf_kids(body, sections, node_dict, objstm_cache, resolving):
+    kids_val = node_dict.get(b"/Kids")
+    if kids_val is None:
+        return None
+    if kids_val[0] == b"array":
+        kids_bytes = kids_val[1]
+    elif kids_val[0] == b"ref":
+        resolved = _resolve_pdf_object(body, sections, kids_val[1][0], kids_val[1][1], objstm_cache, resolving)
+        if resolved is None or resolved[0] != b"array":
+            return None
+        kids_bytes = resolved[1]
+    else:
+        return None
+    return _parse_pdf_ref_array(kids_bytes)
 
 
 def _validate_pdf(body):
@@ -1209,7 +1633,6 @@ def _validate_pdf(body):
     if not (9 <= offset < startxref_pos):
         raise FetchRejected("wrong_signature: invalid PDF startxref offset")
     sections = []
-    has_undecoded_xref = False
     root_ref = None
     visited = set()
     queue = [offset]
@@ -1231,10 +1654,7 @@ def _validate_pdf(body):
             if parsed_stream is None:
                 raise FetchRejected("wrong_signature: invalid PDF cross-reference section")
             trailer, stream_section = parsed_stream
-            if stream_section is not None:
-                sections.append(stream_section)
-            else:
-                has_undecoded_xref = True
+            sections.append(stream_section)
         if root_ref is None and (rv := trailer.get(b"/Root")) and rv[0] == b"ref":
             root_ref = rv[1]
         if (xstm := trailer.get(b"/XRefStm")) is not None:
@@ -1247,54 +1667,70 @@ def _validate_pdf(body):
             queue.append(prev[1])
     if root_ref is None:
         raise FetchRejected("wrong_signature: PDF trailer missing /Root")
+    objstm_cache = {}
+    resolving = set()
     root_num, root_gen = root_ref
-    root_loc = _lookup_xref_sections(sections, root_num)
-    if root_loc is None:
-        if has_undecoded_xref:
-            return
-        raise FetchRejected("wrong_signature: PDF /Root object missing from cross-reference")
-    if root_loc[0] == 2:
-        if root_gen != 0 or not _validate_pdf_objstm(body, sections, root_loc[1], root_loc[2]):
-            raise FetchRejected("wrong_signature: invalid PDF /Root object stream")
-        return
-    if root_loc[0] != 1 or root_loc[2] != root_gen:
-        raise FetchRejected("wrong_signature: invalid PDF /Root cross-reference entry")
-    root_obj = _read_indirect_object(body, root_loc[1], root_num, root_gen)
-    if root_obj is None:
+    root_dict = _resolve_pdf_dict_or_none(body, sections, root_num, root_gen, objstm_cache, resolving)
+    if root_dict is None:
         raise FetchRejected("wrong_signature: invalid PDF /Root catalog object")
-    root_dict, root_after = root_obj
-    if not _has_pdf_keyword(body, root_after, b"endobj"):
-        raise FetchRejected("wrong_signature: unterminated PDF /Root catalog object")
     if (rtype := root_dict.get(b"/Type")) is not None and rtype != (b"name", b"/Catalog"):
         raise FetchRejected("wrong_signature: PDF /Root is not a Catalog")
     pages_val = root_dict.get(b"/Pages")
     if not pages_val or pages_val[0] != b"ref":
         raise FetchRejected("wrong_signature: PDF Catalog missing /Pages")
     pages_num, pages_gen = pages_val[1]
-    pages_loc = _lookup_xref_sections(sections, pages_num)
-    if pages_loc is None:
-        if has_undecoded_xref:
-            return
-        raise FetchRejected("wrong_signature: PDF /Pages object missing from cross-reference")
-    if pages_loc[0] == 2:
-        if pages_gen != 0 or not _validate_pdf_objstm(body, sections, pages_loc[1], pages_loc[2]):
-            raise FetchRejected("wrong_signature: invalid PDF /Pages object stream")
-        return
-    if pages_loc[0] != 1 or pages_loc[2] != pages_gen:
-        raise FetchRejected("wrong_signature: invalid PDF /Pages cross-reference entry")
-    pages_obj = _read_indirect_object(body, pages_loc[1], pages_num, pages_gen)
-    if pages_obj is None:
+    pages_dict = _resolve_pdf_dict_or_none(body, sections, pages_num, pages_gen, objstm_cache, resolving)
+    if pages_dict is None:
         raise FetchRejected("wrong_signature: invalid PDF /Pages object")
-    pages_dict, pages_after = pages_obj
-    if not _has_pdf_keyword(body, pages_after, b"endobj"):
-        raise FetchRejected("wrong_signature: unterminated PDF /Pages object")
     if (ptype := pages_dict.get(b"/Type")) is not None and ptype != (b"name", b"/Pages"):
         raise FetchRejected("wrong_signature: PDF /Pages object has invalid /Type")
     if b"/Kids" not in pages_dict or b"/Count" not in pages_dict:
         raise FetchRejected("wrong_signature: PDF /Pages missing /Kids or /Count")
     count_val = pages_dict[b"/Count"]
-    if count_val[0] == b"int" and count_val[1] < 1:
+    if count_val[0] == b"int":
+        page_count = count_val[1]
+    elif count_val[0] == b"ref":
+        page_count = _resolve_pdf_int_object(
+            body, sections, count_val[1][0], count_val[1][1], objstm_cache, resolving,
+        )
+        if page_count is None:
+            raise FetchRejected("wrong_signature: invalid PDF /Pages /Count")
+    else:
+        raise FetchRejected("wrong_signature: invalid PDF /Pages /Count")
+    if page_count < 1:
         raise FetchRejected("wrong_signature: PDF has no pages")
+    root_kids = _resolve_pdf_kids(body, sections, pages_dict, objstm_cache, resolving)
+    if not root_kids:
+        raise FetchRejected("wrong_signature: PDF /Pages has invalid or empty /Kids")
+    seen_nodes = {(pages_num, pages_gen)}
+    stack = list(reversed(root_kids))
+    found_page = False
+    steps = 0
+    while stack and steps < PDF_MAX_PAGE_TREE_HOPS:
+        kid_ref = stack.pop()
+        if kid_ref in seen_nodes:
+            raise FetchRejected("wrong_signature: PDF page tree cycle")
+        seen_nodes.add(kid_ref)
+        steps += 1
+        kid_dict = _resolve_pdf_dict_or_none(body, sections, kid_ref[0], kid_ref[1], objstm_cache, resolving)
+        if kid_dict is None:
+            raise FetchRejected("wrong_signature: invalid PDF page tree node")
+        ktype = kid_dict.get(b"/Type")
+        if ktype == (b"name", b"/Page"):
+            found_page = True
+            break
+        if ktype == (b"name", b"/Pages") or (ktype is None and b"/Kids" in kid_dict):
+            sub_kids = _resolve_pdf_kids(body, sections, kid_dict, objstm_cache, resolving)
+            if sub_kids is None:
+                raise FetchRejected("wrong_signature: invalid intermediate PDF /Pages node")
+            stack.extend(reversed(sub_kids))
+        elif ktype is None and (b"/Parent" in kid_dict or b"/MediaBox" in kid_dict):
+            found_page = True
+            break
+        else:
+            raise FetchRejected("wrong_signature: invalid PDF page tree node /Type")
+    if not found_page:
+        raise FetchRejected("wrong_signature: PDF page tree has no reachable /Page")
 
 
 class _InvalidXHTML(Exception):
@@ -1321,6 +1757,9 @@ def _inspect_xhtml_document(body, encoding):
 
     def _space():
         if collected_chars < HTML_CHECK_BYTES:
+            if in_title:
+                title_parts.append(" ")
+                return
             all_parts.append(" ")
             if not chrome_depth:
                 primary_parts.append(" ")
@@ -1346,6 +1785,9 @@ def _inspect_xhtml_document(body, encoding):
             has_password = True
         if local == "title":
             in_title += 1
+            if collected_chars < HTML_CHECK_BYTES:
+                title_parts.append(" ")
+            return
         if local in HTML_CHROME_TAGS:
             _space()
             chrome_depth += 1
@@ -1362,6 +1804,9 @@ def _inspect_xhtml_document(body, encoding):
             return
         if local == "title" and in_title:
             in_title -= 1
+            if collected_chars < HTML_CHECK_BYTES:
+                title_parts.append(" ")
+            return
         if local in HTML_CHROME_TAGS and chrome_depth:
             chrome_depth -= 1
             _space()
@@ -1375,11 +1820,12 @@ def _inspect_xhtml_document(body, encoding):
             return
         piece = data[:HTML_CHECK_BYTES - collected_chars]
         collected_chars += len(piece)
+        if in_title:
+            title_parts.append(piece)
+            return
         all_parts.append(piece)
         if not chrome_depth:
             primary_parts.append(piece)
-        if in_title:
-            title_parts.append(piece)
 
     def on_skipped_entity(entity_name, _is_parameter_entity):
         if entity_name in {"nbsp", "ensp", "emsp", "thinsp"}:
@@ -1429,6 +1875,9 @@ class _HtmlInspector(HTMLParser):
         self.all_parts = []
 
     def _space(self):
+        if self.in_title:
+            self.title_parts.append(" ")
+            return
         self.all_parts.append(" ")
         if not self.chrome_count:
             self.primary_parts.append(" ")
@@ -1483,8 +1932,12 @@ class _HtmlInspector(HTMLParser):
         if tag in {"script", "style"}:
             self.hidden_tag = tag
             return
+        if tag in {"body", "html"}:
+            self.in_title = False
         if tag == "title":
             self.in_title = True
+            self.title_parts.append(" ")
+            return
         if tag in HTML_CHROME_TAGS:
             self._space()
             self._push_tag(tag)
@@ -1499,6 +1952,10 @@ class _HtmlInspector(HTMLParser):
                 self.hidden_tag = None
             return
         if tag == "title":
+            self.in_title = False
+            self.title_parts.append(" ")
+            return
+        if tag in {"head", "body", "html"}:
             self.in_title = False
         if tag in {"body", "html"}:
             self.tag_stack.clear()
@@ -1515,11 +1972,12 @@ class _HtmlInspector(HTMLParser):
             return
         if self.hidden_tag:
             return
+        if self.in_title:
+            self.title_parts.append(data)
+            return
         self.all_parts.append(data)
         if not self.chrome_count:
             self.primary_parts.append(data)
-        if self.in_title:
-            self.title_parts.append(data)
 
     def handle_comment(self, data):
         if self.seen_start and not self.hidden_tag:
@@ -1571,10 +2029,13 @@ def check_source_body(body, kind, *, content_type=None, charset=None):
     )) or bool(re.fullmatch(r"just a moment[.!…\s]*|attention required!\s*\|\s*cloudflare", title_text))
     primary_text = re.sub(r"\s+", " ", "".join(primary_parts)).strip().lower()
     all_text = re.sub(r"\s+", " ", "".join(all_parts)).strip().lower()
-    scan_text = primary_text or all_text
+    body_text = primary_text or all_text
+    scan_texts = [t for t in (title_text, body_text) if t]
     if (challenge or has_password
-            or GEO_BLOCK_NOTICE.search(scan_text)
-            or any(marker in scan_text for marker in BLOCK_PAGE_MARKERS)):
+            or (all_text and GEO_BLOCK_ASSERTION.search(all_text))
+            or any(GEO_BLOCK_NOTICE.search(t)
+                   or any(marker in t for marker in BLOCK_PAGE_MARKERS)
+                   for t in scan_texts)):
         raise FetchRejected("block_page: challenge, login, denial or outage HTML")
 
 

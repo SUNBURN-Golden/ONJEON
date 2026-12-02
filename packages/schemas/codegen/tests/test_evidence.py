@@ -73,11 +73,12 @@ class EvidenceFiles(unittest.TestCase):
             self.assertRegex(text, r"test result: ok\. \d+ passed; 0 failed", name)
             self.assertTrue(all(c == 0 for c in exit_codes(text)), name)
 
-    def test_rule02_log_is_not_vacuous(self):
+    def test_rule02_log_records_the_unconditional_round_trip(self):
         text = self.read("rule02.log")
-        self.assertIn("ONJ_REQUIRE_RULE_02=1", text.splitlines()[0])
-        self.assertIn("rule_02_contract_effects_round_trip_when_the_engine_supports_them ... ok", text)
-        self.assertIn("--nocapture", text, "the uncaptured run is what shows a VACUOUS line would have been visible")
+        self.assertIn("$ cargo test -p onjeon-contracts --locked --offline rule_02\n", text)
+        self.assertEqual(text.count("rule_02_contract_effects_round_trip ... ok"), 2)
+        self.assertIn("legacy_evaluation_result_without_contract_effect_round_trips ... ok", text)
+        self.assertEqual(exit_codes(text), [0, 0])
         self.assertNotIn("VACUOUS", text)
 
     def test_check_compat_log_runs_the_selftest_and_is_honest_about_the_baseline(self):
@@ -100,6 +101,7 @@ class EvidenceFiles(unittest.TestCase):
 
     def test_vocab_check_log_passes(self):
         text = self.read("vocab_check.log")
+        self.assertRegex(text, r"additive since 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
         self.assertRegex(text, r"vocabulary ok: \d+ axes, \d+ values")
         self.assertEqual(exit_codes(text), [0])
 

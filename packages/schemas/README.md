@@ -49,7 +49,7 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - 가격 대상은 `product_ref`, `sales_config_ref`, `components`에 기록한다. 특정 담보 가격은 `coverage_ref`에 해당 담보를 지정하고, 상품·묶음 전체 가격은 구성으로 표현한다. `source_revision`은 원문 바이트의 `raw:sha256` 참조다. 원시 관측의 새 필드는 선택이며, 비교 자격에는 대상·가입금액·원문 판과 `source_as_of`를 포함하는 적용 기간이 필요하다. 적용 기간의 양 끝은 포함하며, 문서가 종료기한 없음을 명시하면 `effective_open_ended=true`를 쓴다.
 - 시각 필드는 어휘 정본의 이름만 쓴다: 02가 쓴 `valid_from`·`valid_to`는 폐기 별칭이라 `effective_from`·`effective_to`, 가격 기준일은 `source_as_of`. 모델 식별자 원문은 싣지 않고 `model_ref_hash`만 싣는다.
 - 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
-- 규칙 엔진 직렬화와 `EvaluationResult`가 같은 모양인지는 엔진을 실제로 돌려 확인한다(`rule_engine_output_deserializes_into_evaluation_result`; rule-0.2 규칙의 효과는 `rule_02_contract_effects_round_trip_when_the_engine_supports_them`). 후자는 엔진이 rule-0.2 규칙을 거부하면(이 브랜치가 갈라진 시점의 엔진, PR #105 이전) 거부 이유만 확인하고 `VACUOUS:`를 찍은 채 끝난다. 즉 그 엔진에서는 **아무것도 검증하지 않는다.** `main`(#105 병합 후)의 엔진과 합친 빌드(CI가 시험하는 것)에서만 세 모양(`applies`·`none`·`undetermined`)을 실제로 돌린다. `ONJ_REQUIRE_RULE_02=1 cargo test -p onjeon-contracts`는 그 건너뜀을 실패로 만든다. `contract_effect`(rule-0.2, G23)는 엔진이 rule-0.2를 지원한 뒤(PR #105)로 모든 결과에 실린다. 그 전 엔진 빌드의 결과에는 없으므로 계약에서는 **선택 필드**다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이고, 효과 없음은 `kind=none`이다. 필수로 올리는 것은 깨지는 변경(§5)이라 다음 계약 판의 몫이다.
+- `cargo test -p onjeon-contracts`는 현재 엔진으로 규칙을 평가하고 `EvaluationResult`를 왕복 검증한다. rule-0.1 픽스처는 모든 결과에 `contract_effect.kind=none`을 반환한다. `rule_02_contract_effects_round_trip`은 rule-0.2 규칙을 로드하여 자격이 참·거짓·모름일 때 각각 `applies`·`none`·`undetermined`와 효과 필드를 검사한다. 규칙을 로드하거나 평가하지 못하면 시험이 실패한다. 공유 계약의 `contract_effect`는 이전 응답을 읽기 위한 선택 필드다. 생략은 엔진이 효과를 보고하지 않았음을 뜻하고, `kind=none`은 엔진이 효과 없음을 보고했음을 뜻한다. `legacy_evaluation_result_without_contract_effect_round_trips`가 생략된 응답의 왕복을 확인한다.
 
 ## TypeScript 문서 읽기
 
@@ -75,6 +75,8 @@ const assertion = parseAssertion(document);
 화면 문구가 `None` 또는 `null`이면 해당 값을 직접 표시하지 않는다. 과거 표기는 조회용이며 각 언어의 디코더는 정본 코드만 받는다. `DiffType`의 그룹 문구는 Rust와 Dart에서는 해당 `DiffGroup` 값에서, TypeScript에서는 `DiffGroupMetadata`에서 조회한다. 원문을 `archived`로 기록하려면 실제 보관 증거가 필요하다. [Audit 8 검사 증거](../../docs/blueprint/audits/2026-11-28_codegen_vocabulary_metadata.md).
 
 ## 버전과 호환 검사 (02 §5)
+
+`python3 tools/vocab_check.py`는 Git 이력에 고정한 어휘 1.9.0 기준판과 대조한다. 기존 축·값의 삭제·개명·정의 변경을 거부하고 추가 변경에는 버전 상향을 요구한다. `--write`도 대조를 통과한 뒤 생성 문서를 쓴다. 기준 커밋이 없는 얕은 체크아웃에서는 전체 이력이 필요하다. CI는 PR 대상 커밋 또는 푸시 직전 커밋의 어휘를 `--additive-since`로 추가 대조한다. 새 브랜치의 첫 푸시는 `origin/main`과의 공통 조상을 대조한다.
 
 패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제(major, `0.x`에서는 minor를 올려야 한다). 선택 필드·타입·enum 값 추가는 버전을 올리면 된다. 스키마가 바뀌었는데 버전이 그대로면 실패한다.
 

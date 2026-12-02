@@ -1,6 +1,6 @@
 # 온전 설계도 (Blueprint) v1.0
 
-2026-10-09 최초 작성·채택(ADR-0011) | 2026-11-30 현황 갱신(Audit 8, §4~§9·§11·§12) | 이 문서가 구현의 단일 기준이다.
+2026-10-09 최초 작성·채택(ADR-0011) | 2026-12-02 현황 갱신(Audit 9, §7·§9·§11·§13) | 이 문서가 구현의 단일 기준이다.
 
 ## 0. 이 문서의 역할
 
@@ -195,6 +195,8 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 상태값의 정본은 [`packages/schemas/vocabulary.json`](../packages/schemas/vocabulary.json)이다. 사람이 읽는 표와 Rust·TypeScript·Dart 어휘 타입은 같은 정본에서 생성한다. M1 관문은 §9.2, 현재 축 수는 §11 자동 생성 표를 따른다. 새 값은 정본에 먼저 추가한다. `tools/vocab_check.py`가 CI에서 정본의 무결성, 생성 문서의 최신성, 계약 문서의 폐기된 이름과 `data/registry/*.csv` 상태 열의 축별 코드·필수 열·CSV 구조를 검사한다. CSV의 원문 접근 결과·상세·메모는 보존한다. [생성 어휘표](blueprint/VOCABULARY.md) · [계약 생성기](../packages/schemas/codegen/gen.sh) · [Audit 2 검사 증거](blueprint/audits/2026-10-27_registry_excluded_not_normalized.md).
 
+어휘 검사는 고정 기준판과 대조해 기존 축·값의 삭제·개명·정의 변경을 거부한다. CI는 PR 대상 커밋 또는 푸시 직전 커밋의 어휘와도 대조한다. [Audit 8 공유 계약 검증 증거](../packages/schemas/codegen/evidence/EVIDENCE.md#어휘-회귀-검증).
+
 기관 원장 정규화기는 빈 파일·헤더만 있는 CSV를 보존하고, 비어 있지 않은 CSV는 파일별로 임시 파일 동기화 후 원자적으로 교체한다. 누락된 `disclosure_access`를 접근 성공으로 해석하지 않으며, 임시 CSV 기반 회귀 시험을 CI에서 실행한다([Audit 4 검증](blueprint/audits/2026-11-03_registry_normalize_tests.md)).
 
 공시 접근 확인 8곳은 `disclosure_access=reachable`과 보관 전 사유를 유지하고 `disclosure_status=unqueried`로 기록한다. 접근 확인만으로 `archived`를 생성하지 않는다. 실제 원장 복사본의 과거 오표기 8건과 빈 접근 로그를 함께 처리하는 CLI·멱등성·변이 검출 증거는 [Audit 5 검증](blueprint/audits/2026-11-10_registry_archived_mislabel.md)에 기록한다. P01·P02의 원장 도구 검증이며 실제 원문 보관·첫 출시 완료 증거는 별도다.
@@ -259,6 +261,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | 제품 완료·작업 계약 | 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준으로 한정 채택. 상위 계약 우선, 공통 PR 기준·묶음의 나머지 채택 제외 | ADR-0019 |
 | 작업 단계·선행 구현 | S0~S5는 §9.6의 다대다 M0~M6 대응. T-OP-02는 V1을 대체하지 않는다. T-TW-02 조기 rule-0.2는 로컬 엔진·픽스처 검증만 허용 | ADR-0020 |
 | 제품 완료 범위 | 09 제품 목적 행은 P01~P20. P20은 동의·삭제·복원·누출 시험과 안전한 롤백의 실제 출시 증거를 담당하며, 승인된 범위 근거 없는 행 전체 제외는 없다 | [ADR-0022](decisions/ADR-0022-제품-완료-범위-P20-확장.md) |
+| 행별 실증 자료 | P04·P06·P08은 실제 공시의 production ReviewDecision과 검수 감사를 대조한다. P07·P10은 D-17 사용 승인된 실제 가입내역 또는 비식별 사본에서 확인한 스냅샷과 화면을 대조한다 | [ADR-0023](decisions/ADR-0023-제품-완료-증거의-출처.md) |
 
 **최소 접근성 기준(ADR-0021).** 모바일 시스템 글자 크기와 웹 브라우저 확대를 각각 200%까지 적용해도 핵심 문구가 잘리지 않고 모든 조작에 도달할 수 있어야 한다. 일반 텍스트는 4.5:1 이상, 큰 텍스트와 조작·상태 식별에 필요한 비텍스트 표시는 3:1 이상으로 한다. 스크린 리더에서 제목, 조작 요소의 이름·역할·상태, 읽기 순서와 활성화 동작을 확인한다. 증거는 §9.5와 09 P19를 따른다.
 
@@ -393,6 +396,8 @@ ADR-0021의 09 P19 완료 증거는 실제 앱·공개 웹 화면의 200% 확대
 
 09 P20은 기존 개인정보·복구 요구를 동의·선택 가족력·삭제, 누출 차단, 백업 복원과 안전한 롤백의 실제 출시 증거에 연결한다. DNA 기능은 §7.1의 동결 범위를 따르고 개인자료 처리에는 §12의 D-17 조건을 적용한다. [ADR-0022](decisions/ADR-0022-제품-완료-범위-P20-확장.md)가 완료 범위를 P01~P20으로 확장하고 P20의 담당 과제·요구 연결을 기록했다.
 
+P04의 라벨 종류마다 승인된 주장·원문 조항과 검수 결정이 일치해야 한다. C0 basis 조항의 구획은 `origin=pipeline`·`review_decision` 승인을 가진 현재 유효한 accepted `realizes` 주장으로 확정(`confirmed`) 본문 판에 이어져야 한다(K1·K14·K16). P04·P06·P07·P08·P10은 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 `released` 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P06은 서비스 제약·픽스처 거부·보류 실행을, P08은 동일 `released` 릴리스의 경계일 계산·모바일 표시를 확인한다. P07·P10은 승인된 표본과 같은 스냅샷의 계약 상세·부분 보류 또는 개인 계산·네 상태 화면을 확인한다. [ADR-0023](decisions/ADR-0023-제품-완료-증거의-출처.md)
+
 CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#product-purpose-progress)는 P01~P20별 병합 집계와 과제별·등록부 증거 파일 현황, 행의 닫힘 여부를 표시한다. T-OP-08의 최종 검토 전에도 각 과제의 증거 수집 진척을 확인할 수 있다. 최초 기준과 검증 결과는 [Audit 7 기록](blueprint/audits/2026-11-19_purpose_progress_ledger.md)에 남겼다.
 
 ### 9.6 작업 단계와 마일스톤 대응 (ADR-0020)
@@ -421,7 +426,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 
 <a id="11-현재-위치"></a>
 
-## 11. 현재 위치 (2026-11-30)
+## 11. 현재 위치 (2026-12-02)
 
 저장소 코드·결정 기록을 대조한 현황이다. 원본 보존과 시험 수의 과거 관측일은 각 항목에 따로 표시한다. 아래 도구·픽스처 구현과 결정 기록의 존재는 실제 데이터 접근·데몬 가동 승인이나 첫 출시 완료를 뜻하지 않는다. 첫 출시 완료는 [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 P01~P20 완료 증거와 T-OP-08 관문으로 판정한다.
 
@@ -437,7 +442,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 | 데이터 | 전체 수집 대상 목록 V0: 보험사 53, 공제 등 16(공제는 범위 제외, 우체국보험 포함, ADR-0018), 제외·과거 49, 근거 75(2026-10-09 1차 조사 66건 + 2026-11-10 감독당국 재조회 9건, `data/registry/sources.csv`). ‘두 곳 이상 출처’ 43/43곳을 포함한 보험사 53/53곳의 FISIS·파인 기관 ID를 조회 출처에 연결했다 ([Audit 7 교차검증](blueprint/audits/2026-11-19_registry_supervisory_crosscheck.md)). ADR-0018 기관 분모는 보험사 53곳과 우체국보험 1곳이다. **상품·특약은 54곳 모두 미열거**라 전 상품 목록은 아직 없다. 보험사 공시 진입점은 8곳을 확보했고 45곳은 미확보다. 우체국보험 공시 진입점도 미확보이며, 실데이터 열거는 국내 IP 수집 실행 환경(O19, 미준비) 뒤다(T-DT-04 `real_data`: O19, D-04는 해결). 설계 검증 표본 14개 파일(교보생명·KB손해보험·생명보험협회·법제처)의 인코딩. 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치한 것은 **2026-10-09 관측 기록**이며 이번 갱신에서 R2에 접근하지 않았다. 서비스용 전 상품 데이터는 아직 없다 |
 | 결정 기록·운영 관문 | 2026-11-03 검토: DEC 전체 18개를 원장 §3.1·결정 디렉터리 색인·그록봇 인계에 연결했다. O01·O04·O12의 결정 질문은 해결됐으며 D-02 구성·소유자도 결정된 위임 개발 기준이다. 사용자 확정 상태는 승격하지 않고 접근 확인·게이트 등록·연산별 S6와 별도 실행 승인은 유지한다([검증 증거](../tools/evidence/audit4-decisions-ledger-sync/README.md)). 2026-10-29 검토: 원장 확정 방향의 BP-D-01~BP-D-19 개명과 참조 갱신 완료([대응표](blueprint/DECISIONS.md#11-이전-id-대응표), [검증 증거](../tools/evidence/audit3-dec-id-collision/fix-round1/README.md)). 실행 게이트 D-xx·Oxx와 결정 내용·승인 상태는 유지한다. 병합으로 추가된 ADR-0019의 한정 채택은 BP-D-20으로 기록한다([병합 검증](../tools/evidence/audit3-dec-id-collision/fix-round2/README.md)). 아래는 ADR·DEC 전체 파일 색인이다. DEC는 §0.1의 결정 게이트 기록이며 ADR을 대신하지 않는다. DEC-D-02의 모델 구성·정책 소유자는 위임 결정·사용자 확정 대기이며 접근 확인·게이트 등록이 별도다. DEC-D-02와 [DEC-O12](decisions/DEC-O12.md)는 위임 결정·가역·사용자 확정 아님인 잠정 개발 기준이다. O12는 T-TW-04·T-TW-05의 release 게이트이며 등록과 연산별 S6 검증은 별도다. S6 미충족 연산은 병합해도 capability-blocked를 유지한다(§12·원장 §3). DEC-D-04는 2026-11-10 소유자 위험 수용 재확인으로 해결: 기존 R2 토큰을 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그를 금지한다. O14 잠금 적용 승인·미정값, O17 대량 자동 수집 차단과 다른 관문은 유지한다. DEC-CANON-T-CT-02는 추가 전용·조건부 위임 기록이며 병합 미승인이다. DEC-BUNDLE-STATUS의 실행 기준 채택(사용자 결정 2026-10-13)을 유지하며, ADR-0019로 09·tasks.json의 제품 완료·작업 계약을 BLUEPRINT 하위 정본에 한정 채택했다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 그 밖의 정본 반영은 D-21 경로를 따른다. 다른 DEC의 위임·범위·조건도 각 원문을 따른다. 색인은 `decisions_recorded` 등록이나 관문 통과 증거가 아니다 |
 | 앱·웹·API | `apps/mobile/`에 Flutter 탭·진입점·공통 상태 프레임이 있다. `services/scenario-api/`의 인프로세스 계산 어댑터는 생성 API 요청을 받아 트윈을 실행하고 `ScenarioResult`를 반환한다. HTTP 라우팅·인증·실제 릴리스 및 데이터 조회 연결은 미완료다. 실제 기능 화면·실데이터 연결·공개 웹 `/coverage`·관제 콘솔·전 화면 상태 캡처·사용자 이해 시험도 미완료다. [모바일 골격](../apps/mobile/README.md) · [시나리오 계산 어댑터](../services/scenario-api/README.md) |
-| 출시 증거 | `tools/release_readiness/check.py`는 09 P행과 `tasks.json.feature_registry`에 연결된 과제의 상태·병합 SHA·증거 경로를 [과제 상태 원장](blueprint/progress/tasks_state.json)에서 읽고, `docs/release-readiness/evidence/readiness.json`에서 행·기능별 완료 증거와 수락 실행 로그를 읽는다. 원장에는 확인된 병합 SHA 20건이 있고, 승인 상태·과제 증거와 행·기능별 완료 증거는 미등록이다. 로컬 판정은 P행 open=20·closed=0·excluded=0, 기능 open=64·closed=0·excluded=0으로 종료 코드 1(미완료)이다. T-OP-08 전체 감리와 출시 승인은 별도다. [판정기 안내](../tools/release_readiness/README.md) |
+| 출시 증거 | `tools/release_readiness/check.py`는 09 P행과 `tasks.json.feature_registry`에 연결된 과제의 상태·병합 SHA·증거 경로를 [과제 상태 원장](blueprint/progress/tasks_state.json)에서 읽고, `docs/release-readiness/evidence/readiness.json`에서 행·기능별 완료 증거와 수락 실행 로그를 읽는다. P04·P06·P07·P08·P10은 ADR-0023의 행별 실증 자료를 대조한다. 원장에는 확인된 병합 SHA 20건이 있고, 승인 상태·과제 증거와 행·기능별 완료 증거는 미등록이다. 로컬 판정은 P행 open=20·closed=0·excluded=0, 기능 open=64·closed=0·excluded=0으로 종료 코드 1(미완료)이다. T-OP-08 전체 감리와 출시 승인은 별도다. [판정기 안내](../tools/release_readiness/README.md) |
 | 불변식 | §8의 기존 표기는 18개 중 6개 구현(엔진 범위)이다. 이번 현황 갱신으로 다른 불변식을 구현 완료로 승격하지 않는다 |
 | 마일스톤 | M0 완료(엔진 범위), V0 완료(기관 분모만, 상품·특약·판매본 미열거). V1은 설계 탐색·2026-10-09 원본 R2 보존·대조 기록이 있으나 완전 재현 8/14로 관문 미통과다. 남은 파생 6건 재생성 검증·실제 이종 계열 검수·S1·S6 해결이 필요하다. M1~M6는 부분 코드·계약·도구와 관문 증거를 §9.2에서 구분하며 모두 관문 미통과다. 첫 출시 완료는 09·T-OP-08의 실제 데이터·화면·출시 증거로 별도 판정한다 |
 
@@ -477,11 +482,11 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 
 <!-- blueprint-decisions:start -->
-결정 기록 대조일: 2026-11-30 | SHA-256(파일명·내용): `784f183592720b3293cb9b924b12d4577f700af1c947f67b69897fa76e68bacf`
+결정 기록 대조일: 2026-12-02 | SHA-256(파일명·내용): `3008385dc0e039a63243d5e23b768c30ea3583bffed0eb6eed1dcda976bf7241`
 
 | 기록 | 전체 파일 색인(상태·조건은 각 원문 참조) |
 |---|---|
-| ADR (22) | [ADR-0001-기술-스택](decisions/ADR-0001-기술-스택.md), [ADR-0002-합성-픽스처-우선](decisions/ADR-0002-합성-픽스처-우선.md), [ADR-0003-규칙-엔진-단일-구현](decisions/ADR-0003-규칙-엔진-단일-구현.md), [ADR-0004-대상-범위-전-보험사-전-상품](decisions/ADR-0004-대상-범위-전-보험사-전-상품.md), [ADR-0005-계약-가져오기-PDF-단일-경로](decisions/ADR-0005-계약-가져오기-PDF-단일-경로.md), [ADR-0006-AI-검수와-AI-분모-조사](decisions/ADR-0006-AI-검수와-AI-분모-조사.md), [ADR-0007-단일-완성-출시](decisions/ADR-0007-단일-완성-출시.md), [ADR-0008-첫-출시-범위-담보-파악-집중](decisions/ADR-0008-첫-출시-범위-담보-파악-집중.md), [ADR-0009-원구상-복원과-화면-데이터-계약](decisions/ADR-0009-원구상-복원과-화면-데이터-계약.md), [ADR-0010-선택화면과-공개가격-비교](decisions/ADR-0010-선택화면과-공개가격-비교.md), [ADR-0011-설계도-채택과-문서-위계](decisions/ADR-0011-설계도-채택과-문서-위계.md), [ADR-0012-설계도-실행계약과-구현-추적](decisions/ADR-0012-설계도-실행계약과-구현-추적.md), [ADR-0013-전체-대상-목록-우선과-설계-확정](decisions/ADR-0013-전체-대상-목록-우선과-설계-확정.md), [ADR-0014-V1-검증-결과의-설계-반영](decisions/ADR-0014-V1-검증-결과의-설계-반영.md), [ADR-0015-원본-보관소-S3](decisions/ADR-0015-원본-보관소-S3.md), [ADR-0016-원본-보관소-R2](decisions/ADR-0016-원본-보관소-R2.md), [ADR-0017-R2-비용-제한](decisions/ADR-0017-R2-비용-제한.md), [ADR-0018-보험-데이터-지식-기반의-정체성과-범위](decisions/ADR-0018-보험-데이터-지식-기반의-정체성과-범위.md), [ADR-0019-제품-완료와-작업-계약-한정-채택](decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md), [ADR-0020-작업-단계와-V1-관문-정합화](decisions/ADR-0020-작업-단계와-V1-관문-정합화.md), [ADR-0021-첫-출시-최소-접근성](decisions/ADR-0021-첫-출시-최소-접근성.md), [ADR-0022-제품-완료-범위-P20-확장](decisions/ADR-0022-제품-완료-범위-P20-확장.md) |
+| ADR (23) | [ADR-0001-기술-스택](decisions/ADR-0001-기술-스택.md), [ADR-0002-합성-픽스처-우선](decisions/ADR-0002-합성-픽스처-우선.md), [ADR-0003-규칙-엔진-단일-구현](decisions/ADR-0003-규칙-엔진-단일-구현.md), [ADR-0004-대상-범위-전-보험사-전-상품](decisions/ADR-0004-대상-범위-전-보험사-전-상품.md), [ADR-0005-계약-가져오기-PDF-단일-경로](decisions/ADR-0005-계약-가져오기-PDF-단일-경로.md), [ADR-0006-AI-검수와-AI-분모-조사](decisions/ADR-0006-AI-검수와-AI-분모-조사.md), [ADR-0007-단일-완성-출시](decisions/ADR-0007-단일-완성-출시.md), [ADR-0008-첫-출시-범위-담보-파악-집중](decisions/ADR-0008-첫-출시-범위-담보-파악-집중.md), [ADR-0009-원구상-복원과-화면-데이터-계약](decisions/ADR-0009-원구상-복원과-화면-데이터-계약.md), [ADR-0010-선택화면과-공개가격-비교](decisions/ADR-0010-선택화면과-공개가격-비교.md), [ADR-0011-설계도-채택과-문서-위계](decisions/ADR-0011-설계도-채택과-문서-위계.md), [ADR-0012-설계도-실행계약과-구현-추적](decisions/ADR-0012-설계도-실행계약과-구현-추적.md), [ADR-0013-전체-대상-목록-우선과-설계-확정](decisions/ADR-0013-전체-대상-목록-우선과-설계-확정.md), [ADR-0014-V1-검증-결과의-설계-반영](decisions/ADR-0014-V1-검증-결과의-설계-반영.md), [ADR-0015-원본-보관소-S3](decisions/ADR-0015-원본-보관소-S3.md), [ADR-0016-원본-보관소-R2](decisions/ADR-0016-원본-보관소-R2.md), [ADR-0017-R2-비용-제한](decisions/ADR-0017-R2-비용-제한.md), [ADR-0018-보험-데이터-지식-기반의-정체성과-범위](decisions/ADR-0018-보험-데이터-지식-기반의-정체성과-범위.md), [ADR-0019-제품-완료와-작업-계약-한정-채택](decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md), [ADR-0020-작업-단계와-V1-관문-정합화](decisions/ADR-0020-작업-단계와-V1-관문-정합화.md), [ADR-0021-첫-출시-최소-접근성](decisions/ADR-0021-첫-출시-최소-접근성.md), [ADR-0022-제품-완료-범위-P20-확장](decisions/ADR-0022-제품-완료-범위-P20-확장.md), [ADR-0023-제품-완료-증거의-출처](decisions/ADR-0023-제품-완료-증거의-출처.md) |
 | DEC (22) | [DEC-BUNDLE-STATUS](decisions/DEC-BUNDLE-STATUS.md), [DEC-CANON-T-CT-02](decisions/DEC-CANON-T-CT-02.md), [DEC-D-02](decisions/DEC-D-02.md), [DEC-D-03](decisions/DEC-D-03.md), [DEC-D-04](decisions/DEC-D-04.md), [DEC-D-06](decisions/DEC-D-06.md), [DEC-D-07](decisions/DEC-D-07.md), [DEC-D-08](decisions/DEC-D-08.md), [DEC-D-09](decisions/DEC-D-09.md), [DEC-D-10](decisions/DEC-D-10.md), [DEC-D-12](decisions/DEC-D-12.md), [DEC-D-14](decisions/DEC-D-14.md), [DEC-D-15](decisions/DEC-D-15.md), [DEC-D-16](decisions/DEC-D-16.md), [DEC-D-17](decisions/DEC-D-17.md), [DEC-D-18](decisions/DEC-D-18.md), [DEC-O02](decisions/DEC-O02.md), [DEC-O03](decisions/DEC-O03.md), [DEC-O04](decisions/DEC-O04.md), [DEC-O12](decisions/DEC-O12.md), [DEC-O14](decisions/DEC-O14.md), [DEC-O17](decisions/DEC-O17.md) |
 <!-- blueprint-decisions:end -->
 
@@ -563,3 +568,5 @@ A·Q·L·I·M을 대체하지 않는다. PR에는 관련 체계와 R 요구 ID, 
 [ADR-0021](decisions/ADR-0021-첫-출시-최소-접근성.md)의 접근성 기준은 §7.2, 실제 화면 증거는 §9.5와 09 P19, 검증 담당은 tasks.json의 T-MB-03·T-WB-01·T-UX-01을 따른다.
 
 [ADR-0022](decisions/ADR-0022-제품-완료-범위-P20-확장.md)는 09의 완료 범위를 P01~P20으로 확장하고 P20의 개인정보·복구 요구(R19·R20·R22·R23)와 담당 과제를 연결한다. ADR-0019·ADR-0020과 결정 원장 BP-D-23의 완료 행 수 문구를 같은 범위로 맞추며, 행 전체 제외는 승인된 범위 근거 없이는 허용하지 않는다.
+
+[ADR-0023](decisions/ADR-0023-제품-완료-증거의-출처.md)은 P04·P06·P07·P08·P10을 닫는 데 필요한 행별 원문·검수·표본·관찰 기록을 정한다. 결정 원장 BP-D-24, 09의 완료 증거 열과 작업 계약 T-KN-08·T-OP-08에 반영한다.

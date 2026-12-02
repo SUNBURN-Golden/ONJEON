@@ -29,6 +29,9 @@ CASES = (
     "aws-secret-key-upper",
     "json-token",
     "json-api-key",
+    "json-api-key-dotted",
+    "json-api-key-sendgrid",
+    "sendgrid-unquoted",
     "json-password",
     "single-quoted-token",
     "mixed-case-assignment",
@@ -63,6 +66,9 @@ def corpus():
     """Provider shapes, not issued credentials (all payloads repeat test characters)."""
     hex32, hex64 = "a1" * 16, "b2" * 32
     opaque = "SyntheticValue" * 3
+    dotted_api_key = "ak." + "ab12" * 4 + "." + "cd34" * 5
+    sendgrid_id = "abCD12" * 3 + "efGH"
+    sendgrid_key = "SG." + sendgrid_id + "." + "xyZW98_" * 6 + "a"
     path_shaped = "/".join(("abcd" * 3, "efgh" * 3, "ijkl" * 3 + "Mn"))
     return {
         "r2-env": "R2_SECRET_ACCESS_KEY=" + hex64,
@@ -81,6 +87,14 @@ def corpus():
         "aws-secret-key-upper": "AWS_SECRET_ACCESS_KEY=" + hex64.upper(),
         "json-token": json.dumps({"token": opaque}),
         "json-api-key": json.dumps({"api_key": opaque}),
+        "json-api-key-dotted": json.dumps({"api_key": dotted_api_key}),
+        "json-api-key-sendgrid": json.dumps({
+            "api_key": sendgrid_key,
+            "api_key_id": sendgrid_id,
+            "name": "Synthetic Key",
+            "scopes": ["mail.send"],
+        }),
+        "sendgrid-unquoted": "SENDGRID_API_KEY=" + sendgrid_key,
         "json-password": json.dumps({"password": opaque}),
         "single-quoted-token": "'token': '" + opaque + "'",
         "mixed-case-assignment": 'r2_Secret_Access_Key = "' + opaque + '"',
@@ -122,10 +136,12 @@ def non_secret():
         "empty-r2-assignment": "R2_SECRET_ACCESS_KEY=",
         "short-r2-value": "R2_SECRET_ACCESS_KEY=short",
         "short-json-token": '"token": "short"',
+        "short-dotted-json-api-key": json.dumps({"api_key": "v1.short.key"}),
         "bearer-placeholder": "Bearer <redacted>",
         "bearer-shell-variable": "Bearer ${TOKEN}",
         "api-key-variable": "api_key=${API_KEY}",
         "source-identifier": "token = self.credentials.token(name, task_id)",
+        "source-module-call": "token = base64.b64encode(data)",
         "hex-31": "a" * 31,
         "hex-33": "a" * 33,
         "git-oid-40": "a" * 40,
@@ -142,6 +158,11 @@ def non_secret():
         "public-source-path": "services/personal/src/consultation/" + "share.rs",
         "evidence-path": "audit7-ci-static/docs/blueprint/" + "validation/samples.csv",
         "codegen-evidence-log": "packages/schemas/codegen/evidence/rule02.log",
+        "codegen-evidence-log-backup": "packages/schemas/codegen/evidence/rule02.log.backup",
+        "result-path-lower": "src/consumer/coverage/benefitdetailmodel.json",
+        "result-path-mixed": "src/consumer/coverage/BenefitDetailModel.json",
+        "result-path-extensionless-lower": "src/consumer/coverage/benefitdetailmodel",
+        "r2-object-path": "objects/sha256/a0/13/a013442b6696292ad9c",
         "synthetic-invalid-sha-log": "(sha='" + "g" * 40 + "') ... FAIL",
         "github-prefix-only": "github_pat_",
         "github-short-placeholder": "github_pat_" + "example",

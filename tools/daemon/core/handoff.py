@@ -29,17 +29,29 @@ def _effect(core, d, task_id, sid, **args):
 
 
 # ---------------------------------------------------------------- secret patterns and the tree identity function
-def secret_files(core, path, oid=None):
-    """secret_patterns.scan[preserve_files]: (files that match, match count). Matching files are excluded from
-    the tree (on_match.exclude_from_preserve) and the handoff stops with secret_detected."""
+def _scan_entries(core, entries):
     pats = secret_scan.patterns(core.rules)
     flagged, n = [], 0
-    for rel, content in core.ports.git.iter_included_files(path, tree_oid=oid):
+    for rel, content in entries:
         k = secret_scan.count_file(pats, content)
         if k:
             flagged.append(rel)
             n += k
     return sorted(flagged), n
+
+
+def secret_files(core, path, oid=None):
+    """secret_patterns.scan[preserve_files]: (files that match, match count). Matching files are excluded from
+    the tree (on_match.exclude_from_preserve) and the handoff stops with secret_detected."""
+    return _scan_entries(core, core.ports.git.iter_included_files(path, tree_oid=oid))
+
+
+def secret_unpushed_commits(core, path, commit_ref, base_sha, *, skip_tree_oid=None):
+    """Scan unpushed commit headers, messages and ancestor blobs reachable from `commit_ref` beyond `base_sha`."""
+    return _scan_entries(
+        core,
+        core.ports.git.iter_unpushed_commit_files(path, commit_ref, base_sha, skip_tree_oid=skip_tree_oid),
+    )
 
 
 def tree_oid(core, path, flagged):
@@ -115,6 +127,8 @@ def step_confirm_quiescent(core, task_id):
             reasons.append("mtime_changed")
         if o1 != o2:
             reasons.append("tree_oid_changed")
+        if not reasons and not flagged:
+            flagged, matches = secret_unpushed_commits(core, path, "HEAD", (lease or {}).get("base_sha"))
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:
@@ -146,6 +160,8 @@ def _commit_part(core, task_id):
         return ("preserve_commit_failed", {"reason": "tree_oid_mismatch"})
     try:
         flagged, matches = secret_files(core, path, expected)
+        if not flagged:
+            flagged, matches = secret_unpushed_commits(core, path, "HEAD", (lease or {}).get("base_sha"))
         if flagged:
             return _secret_detected(core, task_id, "preserve_commit", flagged, matches)
         res = core.ports.git.preserve_commit(path, lease["branch"], msg, expected_tree_oid=expected)
@@ -176,6 +192,10 @@ def _push_part(core, task_id):
     try:
         tree = core.ports.git.commit_tree_oid(path, wip_sha)
         flagged, matches = secret_files(core, path, tree)
+        if not flagged:
+            flagged, matches = secret_unpushed_commits(
+                core, path, wip_sha, (lease or {}).get("base_sha"), skip_tree_oid=tree
+            )
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:

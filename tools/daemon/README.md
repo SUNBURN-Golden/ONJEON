@@ -36,7 +36,8 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 JSON의 `"api_key"` 등 자격 대입, AWS AKIA·ASIA와 40자리 비hex Base64 모양의 단독 AWS 키,
+비밀값 검사는 JSON의 `"api_key"` 등 따옴표 자격 대입(점`.`이 포함된 Twilio SendGrid `SG.` 형식과 일반 점 포함 값 포함),
+AWS AKIA·ASIA와 대소문자가 섞인 40자리 비hex Base64 모양의 단독 AWS 키,
 GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인키·PGP 아머 헤더를 검사한다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
@@ -44,14 +45,14 @@ GitHub `ghp_`·`ghs_`·`gho_`·`github_pat_`, Bearer, Cloudflare·Slack, 개인�
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
-40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
+40자리 Git OID, 단일 대·소문자 문자열, 확장자·경로 구분자(`.json`·`.rs` 등)에 붙은 경로, 인접 영숫자에 포함된 부분 문자열은 단독 AWS 키에서 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
 T-OP-09 어댑터는 임시 인덱스로 만든 트리에서 파일의 Git blob을 하나씩 끝까지 읽는다.
-정지 확인에서 검사한 트리를 커밋 전에 다시 검사하고, 새로 준비한 트리 OID가 같을 때만 커밋을 만든다.
-푸시 전에도 실제 WIP 커밋의 트리를 다시 검사해, 재시작 복구나 복구 결정으로 기존 WIP 커밋을 재사용할 때
-새 비밀값 규칙을 위반한 커밋이 푸시되지 않게 차단한다.
+정지 확인과 커밋 전·푸시 전에는 대상 트리뿐 아니라 임대의 `base_sha` 이후 미푸시 조상 커밋(병합 부모·고아 커밋·제외 파일 커밋·커밋 헤더/메시지 포함)의 모든 새 blob도 대체 객체 없이(`GIT_NO_REPLACE_OBJECTS=1`) 검사한다.
+새로 준비한 트리 OID가 같을 때만 커밋을 만들고, 재시작 복구나 복구 결정으로 기존 WIP 커밋을 재사용할 때도
+WIP 트리와 미푸시 조상 커밋에 새 비밀값 규칙 위반이 있으면 푸시 전에 `R-10`으로 차단한다.
 `preserve_commit`은 같은 트리·메시지의 WIP 커밋으로 이미 갱신된 브랜치·`HEAD` ref를 재시도 전에 맞춰 재사용하므로,
 ref 갱신 뒤 시간 초과가 나도 중복 WIP 커밋을 만들지 않는다.
 읽기·디코딩 오류나 Git 시간 초과는 발생 단계에 따라 정지 확인·보존 커밋·보존 푸시 재시도를 적용한다.

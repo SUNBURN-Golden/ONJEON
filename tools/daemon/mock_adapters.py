@@ -210,6 +210,7 @@ class MockGit(Git):
         self.ignored_exclude_entries = [e for e in excludes if not pat.match(e)]
         self.commits = {}
         self.trees = {}
+        self.heads = {}
         self.remote = {}
         self.pr_diffs = {}  # (task_id, base_sha, head_sha) -> the commit's real changed paths (bench ground truth)
         self.injected = {}
@@ -290,6 +291,53 @@ class MockGit(Git):
             raise CommitFailed("preserve_scan_incomplete")
         return commit["tree"]
 
+    def commit_local(self, worktree, message="local commit", parents=None):
+        """Record a local builder commit over all worktree files (ignoring preserve excludes)."""
+        tree = self.wt.ensure(worktree)
+        leaves = {rel: e["content"] for rel, e in tree["files"].items() if e["kind"] != "dir"}
+        tree_oid = hashlib.sha1(f"local-tree {len(self.trees) + 1} {sorted(leaves.items())!r}".encode()).hexdigest()
+        self.trees[tree_oid] = leaves
+        parent_list = list(parents) if parents is not None else [self.heads.get(worktree, self.base_sha(None))]
+        sha = hashlib.sha1(f"local-commit {len(self.commits) + 1} {tree_oid} {message}".encode()).hexdigest()
+        self.commits[sha] = {"tree": tree_oid, "branch": None, "message": message,
+                             "parents": parent_list, "paths": sorted(leaves)}
+        self.heads[worktree] = sha
+        return sha
+
+    def iter_unpushed_commit_files(self, worktree, commit_ref, base_sha, *, skip_tree_oid=None):
+        self._maybe_fail("iter_unpushed_commit_files")
+        if not isinstance(base_sha, str) or not base_sha:
+            raise CommitFailed("preserve_scan_incomplete")
+        tip = self.heads.get(worktree, base_sha) if commit_ref == "HEAD" else commit_ref
+        if not isinstance(tip, str) or not tip:
+            raise CommitFailed("preserve_scan_incomplete")
+        stack = [tip]
+        visited = set()
+        seen_trees = set()
+        if skip_tree_oid is not None:
+            seen_trees.add(skip_tree_oid)
+        while stack:
+            sha = stack.pop()
+            if sha == base_sha or sha in visited:
+                continue
+            visited.add(sha)
+            commit = self.commits.get(sha)
+            if commit is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            msg = commit.get("message") or ""
+            if msg:
+                yield f"{sha[:12]}:<commit-message>", msg
+            tree_oid = commit["tree"]
+            if tree_oid not in seen_trees:
+                seen_trees.add(tree_oid)
+                if tree_oid not in self.trees:
+                    raise CommitFailed("preserve_scan_incomplete")
+                for rel, content in self.trees[tree_oid].items():
+                    yield f"{sha[:12]}:{rel}", content
+            for parent in commit.get("parents") or ():
+                if parent != base_sha and parent not in visited:
+                    stack.append(parent)
+
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         self.oid_calls += 1
         self._maybe_fail("git_write_tree_oid")
@@ -341,9 +389,11 @@ class MockGit(Git):
             raise CommitFailed("tree_oid_mismatch")
         self.commit_count += 1
         self.trace.append(("commit", self.trace_len()))
+        parent = self.heads.get(worktree, self.base_sha(None))
         sha = hashlib.sha1(f"commit {self.commit_count} {tree_oid} {message}".encode()).hexdigest()
-        self.commits[sha] = {"tree": tree_oid, "branch": branch, "message": message,
+        self.commits[sha] = {"tree": tree_oid, "branch": branch, "message": message, "parents": [parent],
                              "paths": sorted(self._included(worktree, tuple(excludes)))}
+        self.heads[worktree] = sha
         return {"commit_tree_oid": tree_oid, "wip_commit_sha": sha}
 
     def push(self, branch, sha):

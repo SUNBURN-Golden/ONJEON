@@ -134,6 +134,14 @@ class Git(ABC):
         """Return the tree OID of `commit_sha`, or raise CommitFailed if the commit cannot be read."""
         raise CommitFailed("preserve_scan_incomplete")
 
+    def iter_unpushed_commit_files(self, worktree, commit_ref, base_sha, *, skip_tree_oid=None):
+        """Yield (label, complete text or blob bytes) for every commit reachable from `commit_ref` excluding
+        `base_sha`: commit headers/messages and blobs introduced beyond `base_sha`'s tree.
+
+        Raise CommitFailed if the commit graph or any object cannot be read.
+        """
+        raise CommitFailed("preserve_scan_incomplete")
+
     @abstractmethod
     def push(self, branch, sha): ...
 

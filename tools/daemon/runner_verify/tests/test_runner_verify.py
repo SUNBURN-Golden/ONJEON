@@ -777,6 +777,44 @@ class StaticChecks(unittest.TestCase):
         self.assertNotEqual(static_checks.secrets_absent(
             RULES, extra_texts=[("mixed", json.dumps({"sha256": digest, "value": key}))]), [])
 
+    def test_secret_scan_detects_dotted_sendgrid_json_and_accepts_40_char_result_paths(self):
+        sg_json = secret_scan_preflight.corpus()["json-api-key-sendgrid"]
+        self.assertEqual(
+            static_checks.secrets_absent(RULES, extra_texts=[("sendgrid", sg_json)]),
+            ["sendgrid: secret pattern match"],
+        )
+        for path in ("src/consumer/coverage/benefitdetailmodel.json", "src/consumer/coverage/BenefitDetailModel.json"):
+            self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("path", path)]), [])
+
+    def test_real_handoff_blocks_secret_removed_in_later_local_commit(self):
+        from daemon.runner_verify.harness import HANDOFF, rets, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        sg_json = secret_scan_preflight.corpus()["json-api-key-sendgrid"]
+        raw_key = json.loads(sg_json)["api_key"]
+        with world() as w:
+            go = str(w.layout.root / "go")
+            script = [
+                {"op": "write", "path": "src/config.json", "content": sg_json + "\n"},
+                {"op": "git_commit", "message": "commit credential"},
+                {"op": "delete", "path": "src/config.json"},
+                {"op": "git_commit", "message": "remove credential"},
+                {"op": "wait_file", "path": go},
+                {"op": "switch_signal"},
+                {"op": "sleep", "s": 3600},
+            ]
+            instr, a, _ = w.lease_to_building(HANDOFF, script)
+            w.wait_log(a, "git_commit", count=2)
+            refs_before = w.remote_refs()
+            m = w.mark()
+            open(go, "w").close()
+            w.wait_log(a, "switch_signal")
+            w.drain().result
+            js = w.journal()[m:]
+            self.assertEqual((w.state(HANDOFF), rets(js)), ("returned", ["R-10"]))
+            self.assertEqual(w.remote_refs(), refs_before)
+            self.assertEqual(accepted_pushes(w), [])
+            self.assertNotIn(raw_key, json.dumps(w.journal()))
+
     def test_secret_scan_checks_every_corpus_format_in_sources_fixtures_and_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, fixture = Path(tmp) / "example.py", Path(tmp) / "example.json"

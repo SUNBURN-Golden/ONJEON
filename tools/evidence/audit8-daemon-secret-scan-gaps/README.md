@@ -139,3 +139,19 @@ python3 -m unittest -v tools.daemon.runner_verify.tests.test_runner_verify.Stati
 | 데몬·명세·원장 | 단위 시험 320개, 모의 검사 695개와 필수 ID 33/33, 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47과 존재 검사 72/72, 기관 원장 검사 통과. |
 
 이 라운드에서는 Rust·스키마·Compose 코드를 변경하지 않았으므로 해당 스위트는 별도 재실행하지 않았다(`tools/tests`의 온톨로지 실행기 시험은 포함 실행).
+
+## Fix round 8
+
+- **미푸시 조상 커밋 비밀값 검사**: `Git.iter_unpushed_commit_files(worktree, commit_ref, base_sha, *, skip_tree_oid=None)` 포트를 추가하고 `handoff.py`의 `confirm_quiescent`·`_commit_part`·`_push_part` 모두에서 대상 트리뿐 아니라 저장소의 `lease_record.base_sha` 이후 미푸시 커밋 그래프(`git rev-list <tip> --not <base_sha>`)의 모든 새 blob·커밋 헤더(`author`/`committer`)·커밋 메시지를 대체 객체 없이(`GIT_NO_REPLACE_OBJECTS=1`) 검사하도록 보강했다. 빌더가 비밀값을 커밋한 뒤 후속 로컬 커밋에서 제거하거나, `.env` 등 보존 제외 파일을 커밋하거나, 병합 부모·고아 커밋·커밋 메시지/작성자 헤더에 비밀값을 넣어도 커밋·푸시 전에 `R-10`으로 차단한다. 재시작 복구(`after_local_commit_unrecorded`·`after_local_commit_recorded`) 및 `recovery_decision(action=retry)`에서도 `git replace`와 로컬 `refs/remotes/origin/main` 변조를 무시하고 미푸시 조상을 검사해 푸시 0건으로 차단한다. `base_sha` 누락·오류나 Git 시간 초과는 `preserve_scan_incomplete`로 닫힌 실패 처리한다.
+- **따옴표 자격 대입의 점(`.`) 포함 키 탐지**: `daemon_rules.json`의 자격 대입 패턴이 따옴표(`"`·`'`)로 감싼 값에서 점(`.`)을 허용하도록 수정하고, SendGrid `SG.<16+>.<16+>` 접두어 패턴을 추가했다. Twilio SendGrid 문서의 69자리 JSON 응답 형식(`{"api_key": "SG.<22>.<43>", ...}`), 일반 점 포함 JSON `"api_key"`, 중첩 이스케이프 JSON 문자열, 따옴표 없는 `SENDGRID_API_KEY=SG....` 모두 정적 검사·모의 인계·실제 인계·결과 봉투·저널 마스킹에서 탐지된다. 따옴표 없는 코드 속성 접근(`token = self.credentials.token(...)`, `token = base64.b64encode(...)`)과 짧은 점 포함 값은 음성으로 유지했다.
+- **단독 AWS 패턴의 정상 결과 경로 오탐 해소**: 기존 하드코딩 예외 목록 대신 대소문자 혼합 필수(`(?=[A-Za-z0-9+/]{0,39}[A-Z])(?=[A-Za-z0-9+/]{0,39}[a-z])`), 상대 경로(`./`·`../`)·OpenAPI 참조(`#/`) 경계, 파일 확장자/하이픈/점 구분자 경계(`(?<![A-Za-z0-9][.-])`·`(?![.-][A-Za-z0-9])`)를 적용하고 확장자 없는 `properties/required/additionalProperties`만 괄호 문맥 예외로 남겼다. `src/consumer/coverage/benefitdetailmodel.json`, `src/consumer/coverage/BenefitDetailModel.json`, `packages/schemas/codegen/evidence/rule02.log` 등이 모의 결과 봉투에서 `pr_open`에 도달하며, 전체 추적 경로 3,596개에서 일치 0건, 전체 추적 파일(보존 제외 적용)의 일치 파일 집합(238건)이 Audit 8 기준 `c4a8c3d`와 정확히 일치하고 최근 커밋 200건의 작성자·메시지 오탐 0건을 확인했다.
+- `daemon_rules.json`의 구조 비교로 `e38d12d` 및 `c4a8c3d` 대비 `preserve_manifest.secret_patterns.patterns`만 변경됐음을 확인하고 O13 체크섬과 [데몬 단위 시험](../../daemon/reports/unittest.log)·[모의 실행](../../daemon/reports/dry_run.log)을 갱신했다.
+
+| 검사 | 결과 |
+| --- | --- |
+| [보존·미푸시 조상·패턴 회귀](../../tests/test_daemon_secret_scan.py) 및 실행기 정적·실제 인계 회귀(`StaticChecks`) | 66개 통과(신규 회귀: 미푸시 조상 삭제/제외파일/병합/고아/헤더·메시지, 재시작·재시도+`git replace`+ref 변조, SendGrid 69자리·일반 점 포함 JSON `"api_key"`, 40자리 경로 스템 8종, 실제 프로세스·원격 인계 차단). |
+| 프로젝트 Python (`unittest discover -s tools/tests`) | 1,875개 실행, 1,869개 통과, 기존 skip 6개, 실패 0개. |
+| 실행기 전체 시험 (`unittest discover -s tools/daemon/runner_verify/tests`) | 91개 통과(단위 시험·정적 검사·실제 미푸시 조상 인계 차단·R1~R22 전체 시나리오 포함). `run.sh --scenario R4,R11,R14,R15,R16 --no-cli` 종료 코드 0(검사 167건 중 실패 0, 미확인 1, GAP 0, 정적·로그 검사 통과). |
+| 데몬·명세·원장 | 단위 시험 320개, 모의 검사 695개와 필수 ID 33/33, 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47과 존재 검사 72/72, 기관 원장 검사 통과. |
+
+이 라운드에서도 Rust·스키마·Compose 코드를 변경하지 않았으므로 해당 스위트는 별도 재실행하지 않았다(`tools/tests`의 온톨로지 실행기 시험은 포함 실행).

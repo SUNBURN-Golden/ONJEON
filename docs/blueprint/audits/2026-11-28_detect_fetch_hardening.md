@@ -14,9 +14,9 @@ robots 조회에서 호스트를 보류하면 작업 프로세스가 보류 사�
 
 경로와 쿼리를 비교할 때 비예약 ASCII의 퍼센트 인코딩은 해제하고, `%2F` 같은 예약 문자 이스케이프는 보존한다. URL의 리터럴 `*`와 `$`는 각각 `%2A`와 `%24` 규칙에 일치한다. 규칙에 직접 쓰인 `*`와 끝의 `$`는 와일드카드와 끝 표시로 해석한다. `Crawl-delay` 등 확장 레코드 사이에 놓인 `User-agent` 행들도 규칙이 시작되기 전까지 같은 그룹에 속한다. [RFC 9309 §2.2.2](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.2.2) · [§2.2.3](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.2.3) · [§2.2.4](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.2.4).
 
-공용 전송 계층은 응답 헤더 끝의 빈 줄과 청크 본문의 청크 크기 줄(`1*HEXDIG`·선택적 확장·`CRLF`), 각 데이터 청크 뒤 `CRLF` 구분자, 마지막 청크 뒤 트레일러·종료 `CRLF`를 확인한다. `Content-Length`가 반복되면 같은 숫자 값만 허용하고, 선언 길이와 읽은 본문의 길이가 다르면 실패 처리한다. 2xx뿐 아니라 문서 요청을 허용하는 404 등 나머지 4xx robots 응답도 본문을 끝까지 소비해 완료 여부를 검증하며, 헤더 종료 줄·청크 구분자·청크 종료 줄·선언된 본문 바이트가 빠지거나 잘못된 robots 응답은 `robots_unreachable`로 호스트를 보류한다. 본문 길이가 일치하지 않거나 청크 프레이밍이 잘못된 문서는 `length_mismatch`로 거부한다. [RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3) · [§7.1](https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1).
+공용 전송 계층은 응답 상태 줄과 모든 헤더 필드 행의 문법, 앞뒤 선택 공백(OWS) 제거, 헤더 끝의 빈 줄, 청크 본문의 청크 크기 줄(`1*HEXDIG`·선택적 확장·`CRLF`), 각 데이터 청크 뒤 `CRLF` 구분자, 마지막 청크 뒤 트레일러·종료 `CRLF`를 확인한다. `Transfer-Encoding`의 앞뒤 OWS는 청크 복호화와 프레이밍 검증 전에 정규화해 적법한 공백이 붙은 `chunked` 응답을 통과시킨다. `1xx`와 `204` 응답의 `Content-Length`·`Transfer-Encoding`은 거부하고, `Content-Length`가 반복되면 같은 숫자 값만 허용하며 선언 길이와 읽은 본문의 길이가 다르면 실패 처리한다. 2xx뿐 아니라 문서 요청을 허용하는 404 등 나머지 4xx robots 응답도 본문을 끝까지 소비해 완료 여부를 검증하며, 잘못된 헤더 행·헤더 종료 줄·금지된 `204` 프레이밍 헤더·청크 구분자·청크 종료 줄·선언된 본문 바이트 누락이 있는 robots 응답은 `robots_unreachable`로 호스트를 보류한다. 본문 길이가 일치하지 않거나 청크 프레이밍이 잘못된 문서는 `length_mismatch`로 거부한다. [RFC 9110 §8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6) · [RFC 9112 §5.1](https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1) · [§6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3) · [§7.1](https://www.rfc-editor.org/rfc/rfc9112.html#section-7.1).
 
-robots의 206 또는 `Content-Range`가 있는 다른 2xx, `text/plain` 외의 `Content-Type`이나 `identity` 외의 `Content-Encoding`을 선언한 2xx는 본문을 읽기 전에 `robots_unreachable`로 호스트를 보류한다. 헤더에서 평문으로 표시하거나 유형을 생략한 경우에도 본문에서 HTML 마크업을 확인하면 같은 사유로 보류한다. [RFC 9110 §15.3.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7) · [RFC 9309 §2.3](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3) · [출처 조사](../../research/2026-10-10_source_survey/F_history.md#23-회사-사이트).
+robots의 206 또는 `Content-Range`가 있는 다른 2xx, `text/plain` 외의 `Content-Type`, UTF-8·US-ASCII 외의 `charset`이나 잘못된 매개변수를 선언한 2xx, `identity` 외의 `Content-Encoding`을 선언한 2xx는 본문을 읽기 전에 `robots_unreachable`로 호스트를 보류한다. `charset`을 생략하거나 UTF-8로 표시한 경우에도 NUL 바이트나 유효하지 않은 UTF-8 바이트(UTF-16·EUC-KR 등), HTML 마크업이 본문에 있으면 같은 사유로 보류한다. [RFC 9110 §15.3.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7) · [RFC 9309 §2.3](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3) · [출처 조사](../../research/2026-10-10_source_survey/F_history.md#23-회사-사이트).
 
 문서 응답이 429이거나 `Retry-After`가 있는 503이면 해당 호스트의 이후 robots·문서 요청을 같은 실행에서 보류한다. `Retry-After`의 초 또는 HTTP 날짜로 만료 시각을 정하며, 사용할 수 있는 미래 시각이 없으면 다음 UTC 자정을 사용한다. 첫 보고 행은 받은 `final_url`과 `http_status`를 기록하고, 보류로 요청을 건너뛴 행은 두 필드를 `null`로 기록한다. 작업 프로세스가 헤더를 기록한 뒤 시간 초과로 종료돼도 부모는 그 호스트의 보류를 적용한다. [RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
@@ -116,5 +116,21 @@ Rust 형식·린트, 워크플로 정책, 검증 자료·원장·제품 목적·
 | `cargo test --all --locked --offline` | 566개 통과, 기존 1개 무시. 삽입 순서·시나리오 API·온톨로지 실행기의 추가 시험은 2·4·4개 통과 |
 
 워크플로 정책·출처 시험 7개, 추적 비밀 검사, 공시 원장·어휘 검사, 검증 자료 검사와 변조 자체 시험 40건, 설계도 수량 대조, 설계 묶음·데몬 모의 실행·온톨로지 검사 및 Rust 형식·린트도 통과했다.
+
+## 6차 검토 수정 검증
+
+- 검토 기준 `a42b13b3`에서 `Disallow: /start`를 담은 UTF-16 `robots.txt`(선언 `charset=utf-16` 및 무헤더 UTF-16LE), 잘못된 헤더 행 뒤에 `Content-Length`가 놓인 잘린 404 `robots.txt`, 0이 아닌 `Content-Length`가 붙은 204 `robots.txt`가 모두 문서 요청을 허용했고, `Transfer-Encoding: chunked `처럼 적법한 뒤쪽 공백이 붙은 정상 청크 정책은 `robots_unreachable`로 거부됐다.
+- 수정 후 `RobotsCache`는 `Content-Type` 매개변수 문법과 `charset`(UTF-8·US-ASCII 외 거부)을 본문 읽기 전에 검사하고, 본문에서도 NUL 바이트·`us-ascii`의 비ASCII·유효하지 않은 UTF-8 바이트(BOM 유무와 무관한 UTF-16·UTF-32·EUC-KR 등)를 `robots_unreachable`로 보류한다. 루프백 HTTPS 시험에서 해당 사례 모두 `/robots.txt` 요청 1건만 보내고 `/start` 요청·쓰기 0건으로 호스트를 보류함을 확인했다.
+- 공용 전송 계층은 RFC 9112 §4·§5.1에 따라 상태 줄과 모든 헤더 필드 행(`100 Continue` 포함)을 검증하고 앞뒤 선택 공백(OWS)을 제거하며, `Transfer-Encoding` 정규화를 청크 복호화와 프레이밍 검증 모두에 적용한다. RFC 9110 §8.6·RFC 9112 §6.1에 따라 `1xx`·`204`의 `Content-Length`·`Transfer-Encoding`은 본문을 읽지 않고 `BodyFramingError`로 거부한다. 루프백 HTTPS 및 단위 시험에서 잘못된 헤더 행이 섞인 잘린 404와 프레이밍 헤더가 붙은 204 모두 문서 요청 0건·`robots_unreachable`로 보류했고, 뒤쪽 OWS가 붙은 정상 청크 200·404 정책과 청크 문서, 프레이밍 헤더가 없는 정상 204는 의도대로 통과했다. [회귀 시험](../../../tools/tests/test_verify_sources_fetch.py) · [robots·전송 시험](../../../tools/tests/test_crawler_config_ua_robots.py) · [수집기 시험](../../../tools/tests/test_crawler_polite_fetch.py).
+
+| 명령 | 결과 |
+|---|---|
+| `python3 -B -m unittest discover -s tools/tests -p 'test_verify_sources*.py' -v` | 82개 통과, 보관본이 필요한 3개 건너뜀 |
+| `python3 -B -m unittest discover -s tools/tests -p 'test_crawler*.py' -v` | 321개 통과 |
+| `python3 -B -m unittest discover -s tools/tests` | 1,927개 통과, 보관본이 필요한 5개와 구버전 botocore 전용 1개 건너뜀 |
+| `python3 -B -m unittest discover -s tools/daemon/runner_verify/tests` | 84개 통과 |
+| `cargo test --all --locked --offline` | 568개 통과, 기존 1개 무시. 삽입 순서·시나리오 API·온톨로지 실행기의 추가 시험은 2·4·4개 통과 |
+
+워크플로 정책·출처 시험 7개, 추적 비밀 검사, 공시 원장·어휘 검사, 검증 자료 검사와 변조 자체 시험 40건, Compose 단위 시험 40개(1개 건너뜀), 설계도 수량 대조, 설계 묶음·데몬 모의 실행·온톨로지 검사 및 Rust 형식·린트도 통과했다.
 
 로컬 시험은 출처 변경 감지의 전송 경계와 보고서 기록을 검증했다. 실제 공시 확보율, R2 관측 대조와 변경 후 재처리는 각 행에서 증거를 요구한다. [09 제품 목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md).

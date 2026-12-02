@@ -537,11 +537,12 @@ class DetectLocalHTTPS(unittest.TestCase):
                     length = str(len(body) + (self.path == "/truncated-repeated-length"))
                     self.send_header("Content-Length", length)
                     self.send_header("Content-Length", length)
-                elif self.path in ("/chunked", "/multi-chunk", "/truncated-chunked",
+                elif self.path in ("/chunked", "/chunked-ows", "/multi-chunk", "/truncated-chunked",
                                    "/bad-chunk-delimiter", "/bad-multi-chunk-delimiter", "/bad-chunk-size"):
-                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Transfer-Encoding",
+                                     "chunked \t" if self.path == "/chunked-ows" else "chunked")
                     head, tail = body[:10], body[10:]
-                    if self.path == "/chunked":
+                    if self.path in ("/chunked", "/chunked-ows"):
                         body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
                     elif self.path == "/multi-chunk":
                         body = (f"{len(head):x};ext=1\r\n".encode() + head + b"\r\n"
@@ -718,6 +719,11 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("complete chunked 404",
              b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
              b"9\r\nNot Found\r\n0\r\n\r\n"),
+            ("complete chunked 404 with trailing ows",
+             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked \t\r\n\r\n"
+             b"9\r\nNot Found\r\n0\r\n\r\n"),
+            ("clean 204 without framing headers",
+             b"HTTP/1.1 204 No Content\r\n\r\n"),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
                 self.robots_raw_response = raw
@@ -736,6 +742,14 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("malformed chunk delimiter",
              b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
              b"9\r\nNot FoundXX0\r\n\r\n"),
+            ("malformed header drops subsequent content-length",
+             b"HTTP/1.1 404 Not Found\r\nBadHeaderLine\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("space before colon drops subsequent content-length",
+             b"HTTP/1.1 404 Not Found\r\nX-Space : 1\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("obs-fold header in truncated 404",
+             b"HTTP/1.1 404 Not Found\r\nX-Ok: 1\r\n obs-fold\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("bare cr in header drops subsequent content-length",
+             b"HTTP/1.1 404 Not Found\r\nX-Ok: a\rb\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
         ):
             with self.subTest(name=name):
                 self.assert_robots_response_defers_host(raw)
@@ -821,10 +835,10 @@ class DetectLocalHTTPS(unittest.TestCase):
             self.assertFalse((root / "downloads").exists())
             self.assertFalse((root / "archive").exists())
 
-    def assert_robots_response_defers_host(self, raw_response):
+    def assert_robots_response_defers_host(self, raw_response, paths=("/document-0", "/document-1")):
         self.robots_raw_response = raw_response
-        rows = [{"sample_id": f"source_{i}", "url": f"{self.origin}/document-{i}", "format": "text_pdf",
-                 "cache_path": f"source/document-{i}", "sha256": "0" * 64} for i in range(2)]
+        rows = [{"sample_id": f"source_{i}", "url": f"{self.origin}{path}", "format": "text_pdf",
+                 "cache_path": f"source/document-{i}", "sha256": "0" * 64} for i, path in enumerate(paths)]
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             before = len(self.requests)
@@ -842,16 +856,44 @@ class DetectLocalHTTPS(unittest.TestCase):
     def test_unusable_robots_response_never_authorizes_document_request(self):
         compressed_policy = gzip.compress(b"User-agent: *\nDisallow: /document\n", mtime=0)
         disguised_html = b"\xef\xbb\xbf  \n<!DOCTYPE html><html><h1>Verify you are human</h1></html>"
+        disallow_start = "User-agent: *\nDisallow: /start\n"
+        utf16_bom = disallow_start.encode("utf-16")
+        utf16_le = disallow_start.encode("utf-16-le")
+        utf16_be = disallow_start.encode("utf-16-be")
+        euc_kr = "User-agent: *\n# 금지\nDisallow: /start\n".encode("euc-kr")
         for name, headers, body in (
             ("HTML challenge", b"Content-Type: text/html; charset=utf-8\r\n", WAF),
             ("HTML declared plain text", b"Content-Type: text/plain\r\n", disguised_html),
             ("HTML without content type", b"", disguised_html),
             ("gzip policy", b"Content-Type: text/plain\r\nContent-Encoding: gzip\r\n", compressed_policy),
+            ("UTF-16 policy with declared charset", b"Content-Type: text/plain; charset=utf-16\r\n", utf16_bom),
+            ("UTF-16LE policy with quoted charset", b'Content-Type: text/plain; charset="UTF-16LE"\r\n', utf16_le),
+            ("UTF-16 policy without charset", b"Content-Type: text/plain\r\n", utf16_bom),
+            ("UTF-16LE policy without BOM or charset", b"Content-Type: text/plain\r\n", utf16_le),
+            ("UTF-16BE policy without BOM or charset", b"Content-Type: text/plain\r\n", utf16_be),
+            ("UTF-16 policy mislabeled UTF-8", b"Content-Type: text/plain; charset=utf-8\r\n", utf16_bom),
+            ("EUC-KR policy with declared charset", b"Content-Type: text/plain; charset=euc-kr\r\n", euc_kr),
+            ("EUC-KR policy without charset", b"Content-Type: text/plain\r\n", euc_kr),
         ):
             with self.subTest(name=name):
                 self.assert_robots_response_defers_host(
-                    b"HTTP/1.1 200 OK\r\n" + headers + f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+                    b"HTTP/1.1 200 OK\r\n" + headers + f"Content-Length: {len(body)}\r\n\r\n".encode() + body,
+                    paths=("/start", "/document-1"),
                 )
+
+    def test_malformed_204_robots_response_never_authorizes_document_request(self):
+        disallow_start = b"User-agent: *\nDisallow: /start\n"
+        for name, raw in (
+            ("204 with nonzero content-length",
+             b"HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\n"
+             + f"Content-Length: {len(disallow_start)}\r\n\r\n".encode() + disallow_start),
+            ("204 with zero content-length",
+             b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"),
+            ("204 with transfer-encoding",
+             b"HTTP/1.1 204 No Content\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+        ):
+            with self.subTest(name=name):
+                self.assert_robots_response_defers_host(raw, paths=("/start", "/document-1"))
 
     def test_interrupted_robots_headers_never_authorize_document_request(self):
         for headers in (b"", b"Content-Type: text/plain\r\n", b"Content-Length: 0\r\n\r"):
@@ -880,17 +922,30 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assert_robots_response_defers_host(raw)
 
     def test_complete_chunked_robots_policy_is_honored(self):
-        policy = b"\xef\xbb\xbf# comment\nUser-agent: *\nDisallow: /document\n"
-        self.robots_raw_response = (
-            b"HTTP/1.1 200 OK\r\nContent-Type: Text/Plain; charset=utf-8\r\n"
-            b"Content-Encoding: identity\r\nTransfer-Encoding: chunked\r\n\r\n"
-            + f"{len(policy):x}\r\n".encode() + policy + b"\r\n0\r\nX-Test: example\r\n\r\n"
-        )
-        with tempfile.TemporaryDirectory() as d:
-            before = len(self.requests)
-            code, result = self.run_detect(Path(d), "/document")
-            self.assertEqual(self.requests[before:], ["/robots.txt"])
-            self.assertEqual((code, result["status"], result["detail"]), (1, "fetch_failed", "robots_disallow"))
+        disallow = b"\xef\xbb\xbf# comment\nUser-agent: *\nDisallow: /document\n"
+        allow = b"User-agent: *\nAllow: /\n"
+        for name, te_header, policy, expected_requests, expected_code, expected_status, expected_detail in (
+            ("standard chunked disallow", b"Transfer-Encoding: chunked\r\n", disallow,
+             ["/robots.txt"], 1, "fetch_failed", "robots_disallow"),
+            ("trailing ows chunked disallow", b"Transfer-Encoding: chunked \t\r\n", disallow,
+             ["/robots.txt"], 1, "fetch_failed", "robots_disallow"),
+            ("trailing ows chunked allow", b"Transfer-Encoding: \t CHUNKED \t\r\n", allow,
+             ["/robots.txt", "/document"], 0, "changed", None),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                self.robots_raw_response = (
+                    b"HTTP/1.1 200 OK\r\nContent-Type: Text/Plain; charset=utf-8\r\n"
+                    b"Content-Encoding: identity\r\n" + te_header + b"\r\n"
+                    + f"{len(policy):x}\r\n".encode() + policy + b"\r\n0\r\nX-Test: example\r\n\r\n"
+                )
+                before = len(self.requests)
+                code, result = self.run_detect(Path(d), "/document")
+                self.assertEqual(self.requests[before:], expected_requests)
+                self.assertEqual((code, result["status"]), (expected_code, expected_status))
+                if expected_detail is not None:
+                    self.assertEqual(result["detail"], expected_detail)
+                else:
+                    self.assertEqual(result["http_status"], 200)
 
     def test_robots_rules_disallow_document_request(self):
         for path, body in (
@@ -993,7 +1048,7 @@ class DetectLocalHTTPS(unittest.TestCase):
     def test_admitted_pdf_unchanged_and_public_html_still_archive(self):
         for path, fmt, body in (("/document", "text_pdf", PDF), ("/public", "html", HTML),
                                 ("/repeated-length", "text_pdf", PDF), ("/chunked", "text_pdf", PDF),
-                                ("/multi-chunk", "text_pdf", PDF)):
+                                ("/chunked-ows", "text_pdf", PDF), ("/multi-chunk", "text_pdf", PDF)):
             with self.subTest(path=path, fmt=fmt), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 code, result = self.run_detect(root, path, fmt, baseline=vs.sa.sha256_bytes(body))

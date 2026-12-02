@@ -11,8 +11,10 @@ UrllibTransport (stdlib) rules:
   Non-2xx statuses are returned as responses, not raised.
 - environment proxies are ignored (an explicit empty proxy handler); there is no proxy support.
 - the body is streamed in bounded chunks and never exceeds max_bytes (BodyTooLargeError).
-- a response header section must end with a blank line before any status is returned.
-- invalid body framing and a length mismatch fail the stream (BodyFramingError).
+- a response header section must have valid RFC 9112 status and header field lines and end with a
+  blank line before any status is returned; leading and trailing OWS are trimmed from field values.
+- invalid body framing (including Content-Length or Transfer-Encoding on 1xx/204 responses) and
+  length mismatches fail the stream (BodyFramingError).
 """
 import abc
 import email.utils
@@ -125,21 +127,6 @@ def _split(url: str):
     return parts, host
 
 
-class _HeaderReader:
-    """Keep the last raw line that the stdlib's bounded header parser consumed."""
-
-    def __init__(self, source):
-        self.source = source
-        self.last_line = b""
-
-    def readline(self, limit: int) -> bytes:
-        self.last_line = self.source.readline(limit)
-        return self.last_line
-
-    def close(self) -> None:
-        self.source.close()
-
-
 _TOKEN = rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
 _QUOTED_STRING = rb'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*"'
 _CHUNK_EXT = (
@@ -147,22 +134,108 @@ _CHUNK_EXT = (
     + rb"(?:[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED_STRING + rb"))?)*"
 )
 _CHUNK_SIZE_LINE_RE = re.compile(rb"([0-9A-Fa-f]+)" + _CHUNK_EXT)
-_TRAILER_LINE_RE = re.compile(_TOKEN + rb":[\t \x21-\x7e\x80-\xff]*")
+_FIELD_LINE_RE = re.compile(_TOKEN + rb":[\t \x21-\x7e\x80-\xff]*")
+_STATUS_LINE_RE = re.compile(rb"(HTTP/[0-9]\.[0-9]) ([1-9][0-9]{2})(?: ([\t \x21-\x7e\x80-\xff]*))?")
+_MAX_INTERIM_RESPONSES = 16
 
 
 class _CompleteHTTPResponse(http.client.HTTPResponse):
+    def _read_status(self):
+        line = self.fp.readline(http.client._MAXLINE + 1)
+        if len(line) > http.client._MAXLINE:
+            self._close_conn()
+            raise http.client.LineTooLong("status line")
+        if not line:
+            self._close_conn()
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        if not line.endswith(b"\n"):
+            self._close_conn()
+            raise http.client.BadStatusLine(line.decode("iso-8859-1"))
+        raw = line[:-2] if line.endswith(b"\r\n") else line[:-1]
+        match = _STATUS_LINE_RE.fullmatch(raw)
+        if match is None:
+            self._close_conn()
+            raise http.client.BadStatusLine(line.decode("iso-8859-1"))
+        version = match.group(1).decode("ascii")
+        status = int(match.group(2))
+        reason = (match.group(3) or b"").decode("iso-8859-1").strip(" \t")
+        return version, status, reason
+
+    def _read_headers_strict(self) -> http.client.HTTPMessage:
+        # RFC 9112 §5.1: validate every field-line and trim leading/trailing OWS from values so
+        # malformed lines can never hide later headers and legal OWS never breaks framing checks.
+        headers = http.client.HTTPMessage()
+        for _ in range(http.client._MAXHEADERS + 1):
+            line = self.fp.readline(http.client._MAXLINE + 1)
+            if len(line) > http.client._MAXLINE:
+                self._close_conn()
+                raise http.client.LineTooLong("header line")
+            if line in (b"\r\n", b"\n"):
+                return headers
+            if not line.endswith(b"\n"):
+                self._close_conn()
+                raise http.client.HTTPException("incomplete response headers")
+            raw = line[:-2] if line.endswith(b"\r\n") else line[:-1]
+            if _FIELD_LINE_RE.fullmatch(raw) is None:
+                self._close_conn()
+                raise http.client.HTTPException("malformed response header")
+            name, value = raw.split(b":", 1)
+            headers[name.decode("ascii")] = value.decode("iso-8859-1").strip(" \t")
+        self._close_conn()
+        raise http.client.HTTPException(f"got more than {http.client._MAXHEADERS} headers")
+
     def begin(self) -> None:
         if self.headers is not None:
             return
-        source = self.fp
-        reader = self.fp = _HeaderReader(source)
-        try:
-            super().begin()
-            if reader.last_line not in (b"\r\n", b"\n"):
-                raise http.client.HTTPException("incomplete response headers")
-        finally:
-            if self.fp is reader:
-                self.fp = source
+
+        for _ in range(_MAX_INTERIM_RESPONSES):
+            version, status, reason = self._read_status()
+            if status != http.client.CONTINUE:
+                break
+            skipped = self._read_headers_strict()
+            if skipped.get("content-length") is not None or skipped.get("transfer-encoding") is not None:
+                self._close_conn()
+                raise http.client.HTTPException("invalid framing header in 100 Continue response")
+        else:
+            self._close_conn()
+            raise http.client.HTTPException("too many 100 Continue responses")
+
+        self.code = self.status = status
+        self.reason = reason
+        if version in ("HTTP/1.0", "HTTP/0.9"):
+            self.version = 10
+        elif version.startswith("HTTP/1."):
+            self.version = 11
+        else:
+            self._close_conn()
+            raise http.client.UnknownProtocol(version)
+
+        self.headers = self.msg = self._read_headers_strict()
+
+        te_values = self.headers.get_all("transfer-encoding")
+        if te_values and len(te_values) == 1 and te_values[0].lower() == "chunked":
+            self.chunked = True
+            self.chunk_left = None
+        else:
+            self.chunked = False
+
+        self.will_close = self._check_close()
+
+        self.length = None
+        cl_values = self.headers.get_all("content-length")
+        if cl_values and not self.chunked:
+            try:
+                self.length = _declared_length(", ".join(cl_values))
+            except BodyFramingError:
+                self.length = None
+
+        if (status == http.client.NO_CONTENT or status == http.client.NOT_MODIFIED or
+                100 <= status < 200 or self._method == "HEAD"):
+            self.chunked = False
+            self.length = 0
+
+        if not self.will_close and not self.chunked and self.length is None:
+            self.will_close = True
 
     def _get_chunk_left(self):
         # http.client discards the two bytes after each data chunk without checking for CRLF.
@@ -210,7 +283,7 @@ class _CompleteHTTPResponse(http.client.HTTPResponse):
                 raise BodyFramingError("chunked trailer line too long")
             if line == b"\r\n":
                 return
-            if not line.endswith(b"\r\n") or _TRAILER_LINE_RE.fullmatch(line[:-2]) is None:
+            if not line.endswith(b"\r\n") or _FIELD_LINE_RE.fullmatch(line[:-2]) is None:
                 self._close_conn()
                 raise BodyFramingError("invalid chunked trailer section")
         self._close_conn()
@@ -292,6 +365,7 @@ class UrllibTransport(Transport):
         hdrs = {}
         for k, v in resp.headers.items():
             k = k.lower()
+            v = v.strip(" \t")
             hdrs[k] = f"{hdrs[k]}, {v}" if k in hdrs else v
         return Response(resp.status, hdrs, _stream(resp, hdrs, max_bytes), resp.close)
 
@@ -313,16 +387,22 @@ def _declared_length(value: Optional[str]) -> Optional[int]:
 
 def _stream(resp, headers: Mapping[str, str], max_bytes: int) -> Iterator[bytes]:
     try:
-        if 100 <= resp.status < 200 or resp.status in (204, 304):
-            return  # These responses cannot carry a body, regardless of Content-Length.
         content_length = headers.get("content-length")
         transfer_encoding = headers.get("transfer-encoding")
+        if 100 <= resp.status < 200 or resp.status == 204:
+            if content_length is not None:
+                raise BodyFramingError("Content-Length is not allowed on 1xx or 204 responses")
+            if transfer_encoding is not None:
+                raise BodyFramingError("Transfer-Encoding is not allowed on 1xx or 204 responses")
+            return
         if transfer_encoding is not None:
             if content_length is not None:
                 raise BodyFramingError("both Transfer-Encoding and Content-Length are present")
-            if transfer_encoding.lower() != "chunked":
+            if transfer_encoding.strip(" \t").lower() != "chunked":
                 raise BodyFramingError("unsupported Transfer-Encoding")
         declared = _declared_length(content_length)
+        if resp.status == 304:
+            return  # 304 carries no body, though a valid Content-Length may describe the representation.
         if declared is not None and declared > max_bytes:
             raise BodyTooLargeError("declared Content-Length exceeds the cap")
         total = 0

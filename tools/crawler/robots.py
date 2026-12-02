@@ -5,7 +5,7 @@ are combined, the longest matching rule wins, Allow wins a tie, and `*` and a tr
 
 Outcomes per host (RFC 9309, plus the project rule "when in doubt, do not fetch"):
   200            parse; Disallow/Allow honoured for our product token; Crawl-delay returned (else None)
-  partial, non-plain-text, or encoded 2xx policies: defer as robots_unreachable
+  partial, non-plain-text, unsupported-charset/non-UTF-8, or encoded 2xx policies: defer as robots_unreachable
   remaining 2xx  treated as 200
   4xx except 401/403/429   complete response => robots.txt not found (everything allowed);
                  incomplete or unreadable body => defer as robots_unreachable
@@ -24,7 +24,6 @@ Not a limiter, not thread-safe by itself (an RLock serialises check()).
 import re
 import threading
 import time
-from codecs import BOM_UTF8
 from dataclasses import dataclass
 from string import ascii_letters, digits
 from typing import Callable, Dict, Mapping, Optional, Tuple
@@ -40,6 +39,13 @@ ROBOTS_ACCEPT = {"Accept": "text/plain"}
 UNRESERVED = frozenset(ascii_letters + digits + "-._~")
 URI_SAFE = ":/?#[]@!&'()+,;=%"  # Preserve delimiters and escapes, excluding robots operators.
 ESCAPED_OCTET = re.compile(r"%([0-9a-fA-F]{2})")
+_HEADER_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_QUOTED_STRING = r'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*"'
+_MEDIA_TYPE_RE = re.compile(rf"[ \t]*(?P<type>{_HEADER_TOKEN})/(?P<subtype>{_HEADER_TOKEN})")
+_MEDIA_PARAM_RE = re.compile(
+    rf"[ \t]*;[ \t]*(?:(?P<name>{_HEADER_TOKEN})=(?P<value>{_HEADER_TOKEN}|{_QUOTED_STRING}))?"
+)
+SUPPORTED_CHARSETS = frozenset({"utf-8", "utf8", "us-ascii", "ascii"})
 Rule = Tuple[str, bool]  # normalized path pattern, allowance
 
 
@@ -139,6 +145,7 @@ class RobotsCache:
         url = f"{scheme}://{authority}{'' if port == default_port else f':{port}'}/robots.txt"
         req_headers = dict(headers or {})
         req_headers.update(ROBOTS_ACCEPT)
+        charset = None
         try:
             for _ in range(MAX_REDIRECTS + 1):
                 with (request or self._transport.request)(url, req_headers, self._timeout, ROBOTS_MAX_BYTES) as resp:
@@ -162,7 +169,8 @@ class RobotsCache:
                         continue
                     success = 200 <= status < 300
                     if success:
-                        if status == 206 or not _has_policy_headers(resp.headers):
+                        usable, charset = _policy_charset(resp.headers)
+                        if status == 206 or not usable:
                             self._defer(host, now, "robots_unreachable")
                             return None
                         body = _read_capped(resp)
@@ -190,11 +198,15 @@ class RobotsCache:
             if body is None:  # over the cap and nothing usable: we cannot know the rules, so do not fetch
                 self._defer(host, now, "robots_too_large")
                 return None
-            # A challenge can be served as text/plain or without a Content-Type header.
-            if any(line.lstrip(b" \t").startswith(b"<") for line in body.removeprefix(BOM_UTF8).splitlines()):
+            text = _decode_policy(body, charset)
+            if text is None:
                 self._defer(host, now, "robots_unreachable")
                 return None
-            entry = _parse(now, body)
+            # A challenge can be served as text/plain or without a Content-Type header.
+            if any(line.lstrip(" \t").startswith("<") for line in re.split(r"\r\n?|\n", text)):
+                self._defer(host, now, "robots_unreachable")
+                return None
+            entry = _parse(now, text)
         else:  # 5xx, 1xx, anything unexpected
             self._defer(host, now, "robots_server_error")
             return None
@@ -202,10 +214,50 @@ class RobotsCache:
         return entry
 
 
-def _has_policy_headers(headers: Mapping[str, str]) -> bool:
-    media_type = headers.get("content-type", "text/plain").partition(";")[0].strip().lower()
-    encoding = headers.get("content-encoding", "identity").strip().lower()
-    return media_type == "text/plain" and encoding == "identity" and "content-range" not in headers
+def _policy_charset(headers: Mapping[str, str]) -> Tuple[bool, Optional[str]]:
+    """Validate 2xx robots policy headers per RFC 9309 §2.3 and return (usable, declared_charset)."""
+    if "content-range" in headers:
+        return False, None
+    encoding = headers.get("content-encoding", "identity").strip(" \t").lower()
+    if encoding != "identity":
+        return False, None
+    if "content-type" not in headers:
+        return True, None
+    content_type = headers["content-type"]
+    match = _MEDIA_TYPE_RE.match(content_type)
+    if match is None or (match.group("type").lower(), match.group("subtype").lower()) != ("text", "plain"):
+        return False, None
+    pos = match.end()
+    charset = None
+    while pos < len(content_type):
+        param = _MEDIA_PARAM_RE.match(content_type, pos)
+        if param is None:
+            if content_type[pos:].strip(" \t") == "":
+                break
+            return False, None
+        pos = param.end()
+        name = param.group("name")
+        if name is None or name.lower() != "charset":
+            continue
+        raw = param.group("value")
+        value = re.sub(r"\\(.)", r"\1", raw[1:-1]) if raw.startswith('"') else raw
+        value = value.lower()
+        if value not in SUPPORTED_CHARSETS or (charset is not None and charset != value):
+            return False, None
+        charset = value
+    return True, charset
+
+
+def _decode_policy(body: bytes, charset: Optional[str]) -> Optional[str]:
+    """Decode a UTF-8/ASCII robots policy strictly; return None for unsupported or unreadable bytes."""
+    if b"\x00" in body:
+        return None
+    if charset in ("ascii", "us-ascii") and not body.isascii():
+        return None
+    try:
+        return body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
 
 
 def _read_capped(resp) -> Optional[bytes]:
@@ -238,10 +290,10 @@ def _normalize_path(value: str, *, rule: bool = False) -> str:
     return normalized + "$" if anchor else normalized
 
 
-def _parse(now: float, body: bytes) -> _Entry:
+def _parse(now: float, text: str) -> _Entry:
     groups = []
     agents, rules, delay = set(), [], None
-    for line in re.split(r"\r\n?|\n", body.decode("utf-8-sig", errors="replace")):
+    for line in re.split(r"\r\n?|\n", text):
         name, colon, value = line.partition("#")[0].partition(":")
         if not colon:
             continue

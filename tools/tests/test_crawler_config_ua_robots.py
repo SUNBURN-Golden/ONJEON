@@ -15,6 +15,7 @@ import unittest
 import urllib.error
 import urllib.request
 from email.message import Message
+from email.utils import formatdate
 from pathlib import Path
 from unittest import mock
 
@@ -242,6 +243,29 @@ class RobotsTest(unittest.TestCase):
         self.assertTrue(c.check("https://a.example/tmp123/other").allowed)
         self.assertFalse(c.check("https://a.example/q?a=1&secret=2").allowed)
 
+    def test_reserved_escapes_are_distinct_from_uri_delimiters(self):
+        body = (b"User-agent: *\nDisallow: /parts%2Fmanual$\nAllow: /parts/manual$\n"
+                b"Disallow: /search?field=a%26other=b$\nAllow: /search?field=a&other=b$\n")
+        c, _, _ = make({ROBOTS: (200, {}, body)})
+        for path in ("/parts%2fmanual", "/search?field=a%26other=b"):
+            with self.subTest(path=path):
+                self.assertFalse(c.check("https://a.example" + path).allowed)
+        for path in ("/parts/manual", "/search?field=a&other=b"):
+            with self.subTest(path=path):
+                self.assertTrue(c.check("https://a.example" + path).allowed)
+
+    def test_utf8_and_unreserved_escapes_are_normalized_without_creating_operators(self):
+        body = ("User-agent: *\nDisallow: /교재/~intro$\nDisallow: /escaped%2A/end%24$\n"
+                "Disallow: /empty?$\n").encode()
+        c, _, _ = make({ROBOTS: (200, {}, body)})
+        for path in ("/교재/~intro", "/%ea%b5%90%EC%9E%AC/%7Eintro", "/escaped%2a/end%24",
+                     "/escaped*/end$", "/empty?"):
+            with self.subTest(path=path):
+                self.assertFalse(c.check("https://a.example" + path).allowed)
+        for path in ("/escaped-other/end", "/escaped*/end$more", "/empty"):
+            with self.subTest(path=path):
+                self.assertTrue(c.check("https://a.example" + path).allowed)
+
     def test_matches_helper_edges(self):
         m = r._matches
         self.assertTrue(m("/", "/anything"))
@@ -268,6 +292,37 @@ class RobotsTest(unittest.TestCase):
     def test_other_bots_rules_do_not_apply(self):
         c, _, _ = make({ROBOTS: (200, {}, fixture("robots_other_bot_only.txt"))})
         self.assertTrue(c.check("https://a.example/anything").allowed)
+
+    def test_specific_groups_merge_rules_and_use_the_longest_crawl_delay(self):
+        body = (b"User-agent: *\nDisallow: /unrelated\n"
+                b"User-agent: ONJEON-SourceArchiver\n\nAllow: /public\nDisallow: /folder\nCrawl-delay: 4\n"
+                b"User-agent: onjeon-sourcearchiver\nDisallow: /public/restricted\n"
+                b"Allow: /folder\nCrawl-delay: 7\n")
+        c, _, _ = make({ROBOTS: (200, {}, body)})
+        self.assertFalse(c.check("https://a.example/public/restricted").allowed)
+        self.assertTrue(c.check("https://a.example/folder").allowed)
+        self.assertTrue(c.check("https://a.example/unrelated").allowed)
+        self.assertEqual(c.crawl_delay("https://a.example/public"), 7)
+
+    def test_extension_records_do_not_split_consecutive_user_agents(self):
+        body = (b"Allow: /no-agent\nUser-agent: ONJEON-SourceArchiver\r\nCrawl-delay: 4\n"
+                b"Sitemap: https://a.example/sitemap.xml\nRequest-rate: 1/4\n\n# comment\n"
+                b"User-agent: OtherBot\nDisallow: /restricted\nCrawl-delay: 2\n"
+                b"User-agent: OtherBot2/1.0\nAllow: /restricted\n"
+                b"User-agent: *\nDisallow: /fallback\nCrawl-delay: 9\n")
+        c, _, _ = make({ROBOTS: (200, {}, body)})
+        self.assertFalse(c.check("https://a.example/restricted").allowed)
+        self.assertTrue(c.check("https://a.example/fallback").allowed)
+        self.assertEqual(c.crawl_delay("https://a.example/public"), 4)
+
+    def test_wildcard_groups_merge_and_only_a_full_product_token_matches(self):
+        body = (b"User-agent: SourceArchiver\nAllow: /\n"
+                b"User-agent: *\nDisallow: /a\n"
+                b"User-agent: *\nDisallow: /b\n")
+        c, _, _ = make({ROBOTS: (200, {}, body)})
+        self.assertFalse(c.check("https://a.example/a").allowed)
+        self.assertFalse(c.check("https://a.example/b").allowed)
+        self.assertTrue(c.check("https://a.example/c").allowed)
 
     def test_disallow_all_for_us(self):
         c, _, _ = make({ROBOTS: (200, {}, fixture("robots_disallow_all_us.txt"))})
@@ -364,6 +419,89 @@ class RobotsTest(unittest.TestCase):
         c, _, _ = make({ROBOTS: lambda url: Response(200, {}, boom())})
         self.assertTrue(c.check("https://a.example/x").deferred)
 
+    def test_unusable_success_headers_defer_host_without_reading_body(self):
+        def unreadable_body():
+            self.fail("robots policy body was read")
+            yield b""
+
+        for status, headers in ((206, {}), (206, {"Content-Range": "bytes 0-19/40"}),
+                                (200, {"Content-Range": "bytes 0-19/40"}),
+                                (200, {"Content-Type": "text/html"}),
+                                (200, {"Content-Type": ""}),
+                                (200, {"Content-Type": "text/plain; charset=utf-16"}),
+                                (200, {"Content-Type": 'text/plain; charset="UTF-16LE"'}),
+                                (200, {"Content-Type": "text/plain; charset=utf-16be"}),
+                                (200, {"Content-Type": "text/plain; charset=euc-kr"}),
+                                (200, {"Content-Type": "text/plain; charset=iso-8859-1"}),
+                                (200, {"Content-Type": "text/plain; format=flowed; charset=utf-16"}),
+                                (200, {"Content-Type": 'text/plain; note="a;b"; charset=utf-16'}),
+                                (200, {"Content-Type": "text/plain; charset=utf-8; charset=utf-16"}),
+                                (200, {"Content-Type": "text/plain; charset=utf-8; charset=us-ascii"}),
+                                (200, {"Content-Type": 'text/plain; charset=""'}),
+                                (200, {"Content-Type": "text/plain; charset="}),
+                                (200, {"Content-Type": 'text/plain; charset="utf-8'}),
+                                (200, {"Content-Type": "text/plain; charset=utf-8, text/html"}),
+                                (200, {"Content-Type": "text/plain, text/plain"}),
+                                (200, {"Content-Encoding": "gzip"}),
+                                (200, {"Content-Encoding": ""}),
+                                (200, {"Content-Encoding": "identity, gzip"})):
+            with self.subTest(status=status, headers=headers):
+                response = Response(status, headers, unreadable_body())
+                c, t, _ = make({ROBOTS: lambda url: response})
+                decision = c.check("https://a.example/document")
+                self.assertFalse(decision.allowed)
+                self.assertTrue(decision.deferred)
+                self.assertEqual(decision.reason, "robots_unreachable")
+                self.assertEqual(c.check("https://a.example:8443/later"), decision)
+                self.assertEqual(t.urls, [ROBOTS])
+
+    def test_unreadable_policy_bytes_defer_host(self):
+        rule = "User-agent: *\nDisallow: /start\n"
+        cases = (
+            ("utf-16 with bom", {}, rule.encode("utf-16")),
+            ("utf-16be with bom", {"Content-Type": "text/plain"}, b"\xfe\xff" + rule.encode("utf-16-be")),
+            ("utf-16le without bom", {"Content-Type": "text/plain"}, rule.encode("utf-16-le")),
+            ("utf-16be without bom", {"Content-Type": "text/plain"}, rule.encode("utf-16-be")),
+            ("utf-32 with bom", {"Content-Type": "text/plain"}, rule.encode("utf-32")),
+            ("utf-16 mislabeled utf-8", {"Content-Type": "text/plain; charset=utf-8"}, rule.encode("utf-16")),
+            ("euc-kr without charset", {"Content-Type": "text/plain"}, "User-agent: *\nDisallow: /교재\n".encode("euc-kr")),
+            ("non-ascii under us-ascii", {"Content-Type": "text/plain; charset=us-ascii"},
+             "User-agent: *\nDisallow: /교재\n".encode("utf-8")),
+        )
+        for name, headers, body in cases:
+            with self.subTest(name=name):
+                c, tr, _ = make({ROBOTS: (200, headers, body)})
+                decision = c.check("https://a.example/start")
+                self.assertFalse(decision.allowed)
+                self.assertTrue(decision.deferred)
+                self.assertEqual(decision.reason, "robots_unreachable")
+                self.assertEqual(c.check("https://a.example:8443/other"), decision)
+                self.assertEqual(tr.urls, [ROBOTS])
+
+    def test_supported_policy_charsets_and_parameters_are_honored(self):
+        policy = b"User-agent: *\nDisallow: /start\n"
+        for content_type in (
+            "text/plain",
+            "text/plain;",
+            "Text/Plain; charset=utf-8",
+            'text/plain; charset="UTF-8"',
+            r'text/plain; charset="utf\-8"',
+            "text/plain; format=flowed; charset=utf-8",
+            'text/plain; note="a;charset=utf-16"; charset=utf-8',
+            "text/plain; charset=utf8",
+            "text/plain; charset=us-ascii",
+            "text/plain; charset=ascii",
+        ):
+            with self.subTest(content_type=content_type):
+                c, _, _ = make({ROBOTS: (200, {"Content-Type": content_type, "Content-Encoding": "identity \t"}, policy)})
+                self.assertEqual((c.check("https://a.example/start").allowed, c.check("https://a.example/start").reason),
+                                 (False, "robots_disallow"))
+                self.assertTrue(c.check("https://a.example/open").allowed)
+        c_bom, _, _ = make({ROBOTS: (200, {"Content-Type": "text/plain; charset=utf-8"}, b"\xef\xbb\xbf" + policy)})
+        self.assertEqual((c_bom.check("https://a.example/start").allowed, c_bom.check("https://a.example/start").reason),
+                         (False, "robots_disallow"))
+        self.assertTrue(c_bom.check("https://a.example/open").allowed)
+
     def test_403_and_401_are_blocked_and_deferred_with_reason(self):
         for status in (401, 403):
             with self.subTest(status=status):
@@ -377,14 +515,40 @@ class RobotsTest(unittest.TestCase):
     def test_404_and_other_4xx_allow_everything(self):
         for status in (404, 410, 400, 428):
             with self.subTest(status=status):
-                c, t, clock = make({ROBOTS: (status, {}, b"<html>not found</html>")})
+                consumed = []
+
+                def body():
+                    yield b"<html>not found</html>"
+                    consumed.append(status)
+
+                c, t, clock = make({ROBOTS: lambda url: Response(status, {"Content-Type": "text/html"}, body())})
                 d = c.check("https://a.example/anything")
                 self.assertTrue(d.allowed)
                 self.assertFalse(d.deferred or d.blocked)
                 self.assertEqual(d.reason, "robots_not_found")
                 self.assertIsNone(d.crawl_delay)
+                self.assertEqual(consumed, [status])
                 c.check("https://a.example/more")
                 self.assertEqual(len(t.requests), 1)  # cached for the TTL too
+
+    def test_incomplete_or_oversized_4xx_defers_host(self):
+        for status in (404, 410, 400, 428):
+            for exc in (t.BodyFramingError("response body does not match Content-Length"),
+                        TransportError("read failed"),
+                        BodyTooLargeError("declared Content-Length exceeds the cap")):
+                with self.subTest(status=status, exc=type(exc).__name__):
+                    def failing_body(error=exc):
+                        yield b"<html>partial"
+                        raise error
+
+                    c, tr, _ = make({ROBOTS: lambda url, fn=failing_body: Response(status, {}, fn())})
+                    decision = c.check("https://a.example/document")
+                    self.assertFalse(decision.allowed)
+                    self.assertTrue(decision.deferred)
+                    self.assertFalse(decision.blocked)
+                    self.assertEqual(decision.reason, "robots_unreachable")
+                    self.assertEqual(c.check("https://a.example:8443/later"), decision)
+                    self.assertEqual(tr.urls, [ROBOTS])
 
     def test_429_defers_the_host(self):
         c, t, _ = make({ROBOTS: (429, {}, b"")})
@@ -393,6 +557,38 @@ class RobotsTest(unittest.TestCase):
         self.assertEqual(d.reason, "robots_rate_limited")
         c.check("https://a.example/y")
         self.assertEqual(len(t.requests), 1)
+
+    def test_retry_after_extends_robots_hold_from_response_time_across_utc_midnight(self):
+        for status, header, reason in (
+            (429, "600", "robots_rate_limited"),
+            (503, formatdate(86_900, usegmt=True), "robots_server_error"),
+        ):
+            with self.subTest(status=status):
+                def respond(url):
+                    clock.advance(50)
+                    return status, {"Retry-After": header}, b""
+
+                c, t, clock = make({ROBOTS: respond})
+                clock.now = 86_250
+                decision = c.check("https://a.example/x")
+                self.assertEqual((decision.reason, decision.deferred_until), (reason, 86_900))
+
+                clock.now = 86_401
+                self.assertEqual(c.check("https://a.example:8443/y"), decision)
+                self.assertEqual(t.urls, [ROBOTS])
+
+                clock.now = 86_900
+                t.routes[ROBOTS] = (200, {}, b"")
+                self.assertTrue(c.check("https://a.example/x").allowed)
+                self.assertEqual(t.urls, [ROBOTS, ROBOTS])
+
+    def test_missing_invalid_or_short_retry_after_preserves_the_day_end_hold(self):
+        for header in (None, "invalid", "0", "30", formatdate(86_299, usegmt=True)):
+            with self.subTest(header=header):
+                headers = {} if header is None else {"Retry-After": header}
+                c, _, clock = make({ROBOTS: (503, headers, b"")})
+                clock.now = 86_300
+                self.assertEqual(c.check("https://a.example/x").deferred_until, 86_400)
 
     def test_same_host_redirect_followed_cross_host_refused(self):
         c, t, _ = make({ROBOTS: (301, {"Location": "https://a.example/new-robots.txt"}, b""),
@@ -573,6 +769,203 @@ class GateTest(NoSocketCase):
 
 
 class OpenerTest(NoSocketCase):
+    def test_http_requires_complete_headers_before_returning_status(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        tr = t.UrllibTransport(cfg())
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            wire = io.BytesIO(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n")
+            with self.assertRaises(TransportError):
+                tr.request("http://127.0.0.1/robots.txt", None, 5, 10)
+            self.assertTrue(wire.closed)
+
+            wire = io.BytesIO(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\nContent-Length: 2\n\nok")
+            with tr.request("http://127.0.0.1/robots.txt", None, 5, 10) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(b"".join(response.body_iter), b"ok")
+            self.assertTrue(wire.closed)
+
+    def test_malformed_response_headers_and_status_lines_are_rejected(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        tr = t.UrllibTransport(cfg())
+        malformed = (
+            ("missing colon hides content-length",
+             b"HTTP/1.1 404 Not Found\r\nBadHeader\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("space in header name",
+             b"HTTP/1.1 404 Not Found\r\nBad Header: 1\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("space before colon",
+             b"HTTP/1.1 404 Not Found\r\nX-Space : 1\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("tab before colon",
+             b"HTTP/1.1 404 Not Found\r\nX-Tab\t: 1\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("empty header name",
+             b"HTTP/1.1 404 Not Found\r\n: value\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("obs-fold continuation",
+             b"HTTP/1.1 404 Not Found\r\nX-Ok: 1\r\n obs-fold\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("bare cr in header value",
+             b"HTTP/1.1 404 Not Found\r\nX-Ok: a\rb\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("extra cr before header crlf",
+             b"HTTP/1.1 404 Not Found\r\nX-Ok: 1\r\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
+            ("nul in header value",
+             b"HTTP/1.1 200 OK\r\nX-Ok: a\x00b\r\nContent-Length: 0\r\n\r\n"),
+            ("vertical tab in header value",
+             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\x0b\r\n\r\n0\r\n\r\n"),
+            ("malformed 100 continue header",
+             b"HTTP/1.1 100 Continue\r\nBadLine\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"),
+            ("100 continue with content-length",
+             b"HTTP/1.1 100 Continue\r\nContent-Length: 5\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"),
+            ("100 continue with transfer-encoding",
+             b"HTTP/1.1 100 Continue\r\nTransfer-Encoding: chunked\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"),
+            ("signed status code",
+             b"HTTP/1.1 +200 OK\r\nContent-Length: 0\r\n\r\n"),
+            ("sub-100 status code",
+             b"HTTP/1.1 099 Weird\r\nContent-Length: 0\r\n\r\n"),
+            ("extra cr in status line",
+             b"HTTP/1.1 200 OK\r\r\nContent-Length: 0\r\n\r\n"),
+        )
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            for name, raw in malformed:
+                with self.subTest(case=name):
+                    wire = io.BytesIO(raw)
+                    with self.assertRaises(TransportError):
+                        tr.request("http://127.0.0.1/robots.txt", None, 5, 100)
+                    self.assertTrue(wire.closed)
+
+    def test_transfer_encoding_chunked_allows_rfc_9112_ows(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        tr = t.UrllibTransport(cfg())
+        body = b"2\r\nhi\r\n3\r\nbye\r\n0\r\n\r\n"
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            for header in (
+                b"Transfer-Encoding: chunked \r\n",
+                b"Transfer-Encoding: chunked\t\r\n",
+                b"Transfer-Encoding: \t CHUNKED \t \r\n",
+                b"Transfer-Encoding:chunked\r\n",
+            ):
+                with self.subTest(header=header):
+                    wire = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + header + b"\r\n" + body)
+                    with tr.request("http://127.0.0.1/doc", None, 5, 100) as response:
+                        self.assertEqual(response.headers["transfer-encoding"].lower(), "chunked")
+                        self.assertEqual(b"".join(response.body_iter), b"hibye")
+                    self.assertTrue(wire.closed)
+                    wire = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + header + b"\r\n5\r\nhelloXX0\r\n\r\n")
+                    with tr.request("http://127.0.0.1/doc", None, 5, 100) as response:
+                        with self.assertRaises(t.BodyFramingError):
+                            b"".join(response.body_iter)
+                    self.assertTrue(wire.closed)
+            for name, raw in (
+                ("duplicate chunked header",
+                 b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+                ("chunked with trailing ows and content-length",
+                 b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked \r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"),
+            ):
+                with self.subTest(case=name):
+                    wire = io.BytesIO(raw)
+                    with tr.request("http://127.0.0.1/doc", None, 5, 100) as response:
+                        with self.assertRaises(t.BodyFramingError):
+                            next(response.body_iter)
+                    self.assertTrue(wire.closed)
+
+    def test_malformed_204_and_1xx_framing_headers_are_rejected_unread(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        tr = t.UrllibTransport(cfg())
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            for name, raw in (
+                ("204 with nonzero content-length",
+                 b"HTTP/1.1 204 No Content\r\nContent-Length: 31\r\n\r\nUser-agent: *\nDisallow: /start\n"),
+                ("204 with zero content-length",
+                 b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"),
+                ("204 with transfer-encoding",
+                 b"HTTP/1.1 204 No Content\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+                ("103 with content-length",
+                 b"HTTP/1.1 103 Early Hints\r\nContent-Length: 5\r\n\r\n"),
+                ("103 with transfer-encoding",
+                 b"HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\n\r\n"),
+            ):
+                with self.subTest(case=name):
+                    wire = io.BytesIO(raw)
+                    with tr.request("http://127.0.0.1/robots.txt", None, 5, 100) as response:
+                        with self.assertRaises(t.BodyFramingError):
+                            b"".join(response.body_iter)
+                    self.assertTrue(wire.closed)
+            wire = io.BytesIO(b"HTTP/1.1 204 No Content\r\n\r\n")
+            with tr.request("http://127.0.0.1/robots.txt", None, 5, 100) as response:
+                self.assertEqual(response.status, 204)
+                self.assertEqual(b"".join(response.body_iter), b"")
+            self.assertTrue(wire.closed)
+
+    def test_chunked_framing_requires_rfc_9112_delimiters_sizes_and_trailers(self):
+        def connect(conn):
+            conn.sock = mock.Mock()
+            conn.sock.makefile.return_value = wire
+
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        tr = t.UrllibTransport(cfg())
+        invalid = (
+            ("non-crlf after single chunk", b"5\r\nhelloXX0\r\n\r\n", 100),
+            ("bare lf after single chunk", b"5\r\nhello\n0\r\n\r\n", 100),
+            ("double lf after single chunk", b"5\r\nhello\n\n0\r\n\r\n", 100),
+            ("double cr after single chunk", b"5\r\nhello\r\r0\r\n\r\n", 100),
+            ("lfcr after single chunk", b"5\r\nhello\n\r0\r\n\r\n", 100),
+            ("truncated cr after single chunk", b"5\r\nhello\r", 100),
+            ("eof after single chunk data", b"5\r\nhello", 100),
+            ("non-crlf between chunks", b"2\r\nhiXX3\r\nbye\r\n0\r\n\r\n", 100),
+            ("non-crlf after second chunk", b"2\r\nhi\r\n3\r\nbyeXX0\r\n\r\n", 100),
+            ("non-crlf at exact cap", b"5\r\nhelloXX0\r\n\r\n", 5),
+            ("non-crlf at chunk buffer boundary",
+             f"{t.CHUNK_BYTES:x}\r\n".encode() + b"a" * t.CHUNK_BYTES + b"XX0\r\n\r\n", t.CHUNK_BYTES),
+            ("truncated chunk data", b"5\r\nhel", 100),
+            ("bare lf after chunk size", b"5\nhello\r\n0\r\n\r\n", 100),
+            ("extra cr before chunk size crlf", b"5\r\r\nhello\r\n0\r\n\r\n", 100),
+            ("bare lf after zero chunk", b"0\n\r\n", 100),
+            ("eof after zero chunk", b"0", 100),
+            ("signed plus chunk size", b"+5\r\nhello\r\n0\r\n\r\n", 100),
+            ("negative chunk size", b"-5\r\nhello\r\n0\r\n\r\n", 100),
+            ("hex prefix chunk size", b"0x5\r\nhello\r\n0\r\n\r\n", 100),
+            ("underscore chunk size", b"1_0\r\n0123456789abcdef\r\n0\r\n\r\n", 100),
+            ("leading space chunk size", b" 5\r\nhello\r\n0\r\n\r\n", 100),
+            ("trailing space chunk size", b"5 \r\nhello\r\n0\r\n\r\n", 100),
+            ("empty chunk extension", b"5;\r\nhello\r\n0\r\n\r\n", 100),
+            ("missing chunk extension value", b"5;ext=\r\nhello\r\n0\r\n\r\n", 100),
+            ("unterminated quoted chunk extension", b'5;ext="abc\r\nhello\r\n0\r\n\r\n', 100),
+            ("missing trailer crlf", b"5\r\nhello\r\n0\r\n", 100),
+            ("bare lf trailer terminator", b"5\r\nhello\r\n0\r\n\n", 100),
+            ("bare lf on trailer field", b"5\r\nhello\r\n0\r\nX-Test: a\n\r\n", 100),
+            ("non-field trailer line", b"5\r\nhello\r\n0\r\nnot-a-header\r\n\r\n", 100),
+            ("chunk after zero chunk", b"0\r\n5\r\nhello\r\n0\r\n\r\n", 100),
+        )
+        valid = (
+            ("empty chunked", b"0\r\n\r\n", 100, b""),
+            ("exact cap", b"5\r\nhello\r\n0\r\n\r\n", 5, b"hello"),
+            ("multi-chunk with extensions and trailer",
+             b'002 ; ext = "a;b\\"c" ; flag\r\nhi\r\n3;k=v\r\nbye\r\n000;end=1\r\nX-Test: example\r\n\r\n',
+             100, b"hibye"),
+        )
+        with mock.patch("http.client.HTTPConnection.connect", connect):
+            for name, body, cap in invalid:
+                with self.subTest(case=name):
+                    wire = io.BytesIO(head + body)
+                    with tr.request("http://127.0.0.1/doc", None, 5, cap) as response:
+                        with self.assertRaises(t.BodyFramingError):
+                            b"".join(response.body_iter)
+                    self.assertTrue(wire.closed)
+            for name, body, cap, expected in valid:
+                with self.subTest(case=name):
+                    wire = io.BytesIO(head + body)
+                    with tr.request("http://127.0.0.1/doc", None, 5, cap) as response:
+                        self.assertEqual(b"".join(response.body_iter), expected)
+                    self.assertTrue(wire.closed)
+
     def test_env_proxies_are_ignored(self):
         proxies = {"HTTP_PROXY": "http://proxy.invalid:3128", "HTTPS_PROXY": "http://proxy.invalid:3128",
                    "http_proxy": "http://proxy.invalid:3128", "https_proxy": "http://proxy.invalid:3128",
@@ -600,8 +993,9 @@ class OpenerTest(NoSocketCase):
 
     def test_opener_has_no_redirect_error_or_default_header_handlers(self):
         op = t.UrllibTransport(cfg())._opener
-        kinds = {type(h) for h in op.handlers}
-        self.assertEqual(kinds, {urllib.request.HTTPHandler, urllib.request.HTTPSHandler})
+        self.assertEqual(len(op.handlers), 2)
+        self.assertEqual(sum(isinstance(h, urllib.request.HTTPHandler) for h in op.handlers), 1)
+        self.assertEqual(sum(isinstance(h, urllib.request.HTTPSHandler) for h in op.handlers), 1)
         self.assertFalse(any(isinstance(h, urllib.request.HTTPRedirectHandler) for h in op.handlers))
         self.assertFalse(any(isinstance(h, urllib.request.HTTPErrorProcessor) for h in op.handlers))
         self.assertEqual(op.addheaders, [])  # no Python-urllib default User-agent
@@ -693,16 +1087,65 @@ class HeadersAndLimitsTest(NoSocketCase):
         self.assertEqual(resp.read_sizes, [])
         self.assertTrue(resp.closed)
 
-    def test_hostile_content_length_never_raises_valueerror(self):
-        for value, oversize in (("\u00b2", False), ("9" * 5000, True), ("abc", False), ("-5", False)):
+    def test_invalid_content_length_is_rejected_unread(self):
+        for value in ("", "\u00b2", "abc", "-5", "2,", "2, 3", "9" * 5000 + ", " + "8" * 5000):
             resp = FakeHttpResponse(200, {"Content-Length": value}, b"ok")
-            with mock.patch.object(self.tr._opener, "open", return_value=resp):
+            with self.subTest(value=value[:20]), mock.patch.object(self.tr._opener, "open", return_value=resp):
                 r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
-                if oversize:
-                    with self.assertRaises(t.BodyTooLargeError):
-                        next(r.body_iter)
+                with self.assertRaises(t.BodyFramingError):
+                    next(r.body_iter)
+                self.assertEqual(resp.read_sizes, [])
+                self.assertTrue(resp.closed)
+
+    def test_equal_comma_joined_content_lengths_use_one_decimal_value(self):
+        for body, value, error in ((b"ok", "2, 02", None), (b"ok", "3, 3", t.BodyFramingError),
+                                   (b"ok", "2" + "0" * 5000, t.BodyTooLargeError)):
+            resp = FakeHttpResponse(200, {"Content-Length": value}, body)
+            with self.subTest(value=value[:20]), mock.patch.object(self.tr._opener, "open", return_value=resp):
+                r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+                if error is None:
+                    self.assertEqual(b"".join(r.body_iter), body)
                 else:
-                    self.assertEqual(b"".join(r.body_iter), b"ok")
+                    with self.assertRaises(error):
+                        b"".join(r.body_iter)
+                self.assertTrue(resp.closed)
+
+    def test_ambiguous_or_unsupported_transfer_encoding_is_rejected_unread(self):
+        for headers in ({"Transfer-Encoding": "chunked", "Content-Length": "2"},
+                        {"Transfer-Encoding": "chunked \t", "Content-Length": "2"},
+                        {"Transfer-Encoding": "gzip, chunked"},
+                        {"Transfer-Encoding": "chunked, chunked"},
+                        {"Transfer-Encoding": "chunked\x0b"}):
+            resp = FakeHttpResponse(200, headers, b"ok")
+            with self.subTest(headers=headers), mock.patch.object(self.tr._opener, "open", return_value=resp):
+                r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+                with self.assertRaises(t.BodyFramingError):
+                    next(r.body_iter)
+                self.assertEqual(resp.read_sizes, [])
+                self.assertTrue(resp.closed)
+
+    def test_bodyless_response_can_advertise_the_selected_representations_length(self):
+        resp = FakeHttpResponse(304, {"Content-Length": "5000"})
+        with mock.patch.object(self.tr._opener, "open", return_value=resp):
+            r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+            self.assertEqual(list(r.body_iter), [])
+        self.assertEqual(resp.read_sizes, [])
+        self.assertTrue(resp.closed)
+        for status, headers in (
+            (204, {"Content-Length": "31"}),
+            (204, {"Content-Length": "0"}),
+            (204, {"Transfer-Encoding": "chunked"}),
+            (103, {"Content-Length": "5"}),
+            (304, {"Content-Length": "abc"}),
+            (304, {"Content-Length": "5", "Transfer-Encoding": "chunked"}),
+        ):
+            bad = FakeHttpResponse(status, headers, b"body")
+            with self.subTest(status=status, headers=headers), mock.patch.object(self.tr._opener, "open", return_value=bad):
+                r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+                with self.assertRaises(t.BodyFramingError):
+                    next(r.body_iter)
+                self.assertEqual(bad.read_sizes, [])
+                self.assertTrue(bad.closed)
 
     def test_close_without_iterating_closes_the_connection(self):
         resp = FakeHttpResponse(200, {}, b"abc")

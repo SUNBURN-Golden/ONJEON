@@ -130,6 +130,10 @@ class Git(ABC):
         """
         return iter(self.included_files(worktree, excludes).items())
 
+    def commit_tree_oid(self, worktree, commit_sha):
+        """Return the tree OID of `commit_sha`, or raise CommitFailed if the commit cannot be read."""
+        raise CommitFailed("preserve_scan_incomplete")
+
     @abstractmethod
     def push(self, branch, sha): ...
 

@@ -124,3 +124,18 @@ python3 -m unittest -v tools.daemon.runner_verify.tests.test_runner_verify.Stati
 | Compose 및 원장 | Compose 정적 시험 40개 통과, 환경에 따른 skip 1개. 기관 원장 검사 통과. |
 
 커밋·푸시를 요구하는 실행기 통합 시험과 태그 호환 픽스처는 실행 범위에서 제외했다. Rust 워크스페이스에서는 태그 호환 픽스처가 포함된 Python 래퍼를 건너뛰고 나머지 코드 생성 시험을 별도로 실행했다.
+
+## Fix round 7
+
+- 푸시 전(`handoff._push_part`)에도 `Git.commit_tree_oid(worktree, wip_commit_sha)`로 실제 WIP 커밋의 트리를 조회해 다시 비밀값 검사를 수행한다. `MockGit`은 `git_write_tree_oid`로 계산한 트리 스냅샷과 커밋별 트리 OID를 보관하고, `RealGit`은 `GIT_NO_REPLACE_OBJECTS=1`로 커밋 객체를 확인해 실제 트리를 읽는다. 재시작 복구의 두 지점(`after_local_commit_unrecorded`·`after_local_commit_recorded`)과 `handoff_blocked`의 `recovery_decision(action=retry)`에서 이전 규칙이 놓친 합성 `gho_` 토큰이 든 기존 WIP 커밋을 재사용할 때 작업 트리가 바뀌거나 `git replace`가 있어도 푸시 전에 `R-10`으로 차단하고 푸시 호출을 0건으로 유지한다. 커밋·트리 조회 실패나 시간 초과는 `preserve_push_failed` 재시도 뒤 한도를 넘으면 푸시 없이 `handoff_blocked`로 멈춘다.
+- `RealGit.preserve_commit`은 `commit-tree`와 ref 갱신 전에 현재 브랜치·`HEAD` ref를 대조해 같은 트리·메시지의 WIP 커밋이 이미 기록돼 있으면 ref만 정합화해 재사용한다. 최종 `rev-parse <commit>^{tree}` 시간 초과, `update-ref --no-deref HEAD` 전후 시간 초과, 브랜치 ref 갱신 직후 시간 초과에서 재시도가 중복 WIP 커밋을 만들지 않고 첫 커밋 1건만 푸시함을 회귀 시험으로 확인했다. 같은 트리라도 새 임대 메시지에서는 새 WIP 커밋을 구분해 생성하며 비ASCII 작성자 커밋도 정상 정합화한다.
+- [보존·재시작·ref 정합성 회귀](../../tests/test_daemon_secret_scan.py), [데몬 단위 시험](../../daemon/reports/unittest.log), [모의 실행](../../daemon/reports/dry_run.log)을 갱신했다.
+
+| 검사 | 결과 |
+| --- | --- |
+| [보존·재시작·ref 정합성 회귀](../../tests/test_daemon_secret_scan.py) | 49개 통과. 임시 디렉터리 로컬 Git plumbing과 모의 푸시로 두 재시작 지점, `recovery_decision` 재시도, `git replace` 우회 차단, 푸시 전 검사 시간 초과, ref 갱신 후 시간 초과 4종을 검증했다. |
+| 프로젝트 Python (`unittest discover -s tools/tests`) | 1,868개 실행, 1,862개 통과, 기존 skip 6개, 실패 0개. |
+| 실행기 전체 시험 (`unittest discover -s tools/daemon/runner_verify/tests`) | 89개 통과(단위 시험·정적 검사·R1~R22 전체 시나리오 포함). `run.sh --scenario R4,R11,R14,R15,R16 --no-cli`도 종료 코드 0(검사 167건 중 실패 0, 미확인 1, GAP 0, 정적·로그 검사 통과). |
+| 데몬·명세·원장 | 단위 시험 320개, 모의 검사 695개와 필수 ID 33/33, 코어 정적 검사 13/13, 설계 묶음 기계 검사 47/47과 존재 검사 72/72, 기관 원장 검사 통과. |
+
+이 라운드에서는 Rust·스키마·Compose 코드를 변경하지 않았으므로 해당 스위트는 별도 재실행하지 않았다(`tools/tests`의 온톨로지 실행기 시험은 포함 실행).

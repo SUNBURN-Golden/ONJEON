@@ -36,9 +36,11 @@ CLI는 요약과 정적 검사 기록을 포함한 산출물 내용을 쓰기 �
 UTF-16·UTF-32 BOM이 있는 blob은 해당 인코딩으로 엄격하게 해석한다. BOM이 없는 blob은 UTF-8로 검사한 뒤
 바이트 정렬에 맞는 ASCII 구간이 있으면 UTF-16·UTF-32의 해당 바이트 순서로도 검사한다. BOM이 없는 blob의 잘못된 바이트는 대체 문자로 표시한다.
 Git 경로는 바이트로 읽고, 읽기·디코딩 오류나 시간 초과는 인계 단계의 재시도로 처리한다. 커밋은 검사한 트리 OID와 일치할 때만 만든다.
+푸시 전에도 실제 WIP 커밋 객체의 트리를 대체 객체 없이(`GIT_NO_REPLACE_OBJECTS=1`) 다시 읽어 검사한다.
+`preserve_commit`은 브랜치·`HEAD`가 이미 같은 트리·메시지의 WIP 커밋을 가리키면 ref를 맞춰 재사용해 ref 갱신 뒤 시간 초과 재시도에서 중복 커밋을 만들지 않는다.
 보존 검사는 위치와 건수를 남기고, CLI는 비밀값이 탐지된 산출물의 이름을 남긴다.
-corpus·세 스캔 지점·파일 제외 회귀는
-`python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 커밋·푸시 없이 검증한다.
+corpus·세 스캔 지점·파일 제외·재시작 복구·ref 정합성 회귀는
+`python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 임시 디렉터리 로컬 Git plumbing과 모의 푸시만으로 검증한다(원격 푸시·제품 저장소 변경 없음).
 
 ## 무엇이 실제이고 무엇이 아닌가
 

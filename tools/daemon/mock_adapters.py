@@ -209,6 +209,7 @@ class MockGit(Git):
         self.excludes = [e for e in excludes if pat.match(e)]
         self.ignored_exclude_entries = [e for e in excludes if not pat.match(e)]
         self.commits = {}
+        self.trees = {}
         self.remote = {}
         self.pr_diffs = {}  # (task_id, base_sha, head_sha) -> the commit's real changed paths (bench ground truth)
         self.injected = {}
@@ -275,10 +276,27 @@ class MockGit(Git):
     def included_files(self, worktree, excludes=()):
         return {rel: e["content"] for rel, e in self._included(worktree, tuple(excludes)).items()}
 
+    def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
+        if tree_oid is not None:
+            if tree_oid not in self.trees:
+                raise CommitFailed("preserve_scan_incomplete")
+            return iter(list(self.trees[tree_oid].items()))
+        return iter(self.included_files(worktree, excludes).items())
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        self._maybe_fail("commit_tree_oid")
+        commit = self.commits.get(commit_sha)
+        if commit is None:
+            raise CommitFailed("preserve_scan_incomplete")
+        return commit["tree"]
+
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         self.oid_calls += 1
         self._maybe_fail("git_write_tree_oid")
-        return self._hash(self._included(worktree, tuple(excludes or ())))
+        included = self._included(worktree, tuple(excludes or ()))
+        oid = self._hash(included)
+        self.trees[oid] = {rel: e["content"] for rel, e in included.items()}
+        return oid
 
     @staticmethod
     def _hash(leaves):

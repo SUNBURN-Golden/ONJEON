@@ -170,10 +170,22 @@ def _push_part(core, task_id):
     if hr["preservation_state"] != "local_committed":
         return None
     core.ports.faults.check("handoff:preserve:after_local_commit_recorded")
+    wip_sha = hr["wip_commit_sha"]
     with core.ports.store.transaction() as d:
-        core.rec.intent(d, task_id, "preserve_push", wip_commit_sha=hr["wip_commit_sha"])
+        core.rec.intent(d, task_id, "preserve_push", wip_commit_sha=wip_sha)
     try:
-        ref = core.ports.git.push(lease["branch"], hr["wip_commit_sha"])
+        tree = core.ports.git.commit_tree_oid(path, wip_sha)
+        flagged, matches = secret_files(core, path, tree)
+    except IndexLockError as e:
+        return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
+    except DiskFullError:
+        return ("disk_full", {})
+    except CommitFailed as e:
+        return ("preserve_push_failed", {"reason": e.reason})
+    if flagged:
+        return _secret_detected(core, task_id, "preserve_push", flagged, matches)
+    try:
+        ref = core.ports.git.push(lease["branch"], wip_sha)
     except PushFailed as e:
         return ("preserve_push_failed", {"reason": e.reason})
     core.ports.faults.check("handoff:preserve:after_push_unrecorded")

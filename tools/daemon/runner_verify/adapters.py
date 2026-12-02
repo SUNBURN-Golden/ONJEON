@@ -418,10 +418,85 @@ class RealGit(Git):
     def included_files(self, worktree, excludes=()):
         return {path: secret_scan.decode_blob(blob) for path, blob in self.iter_included_files(worktree, excludes)}
 
+    def _optional_ref(self, ref, worktree):
+        preserve_env = {"GIT_NO_REPLACE_OBJECTS": "1"}
+        try:
+            res = self._git(["rev-parse", "--verify", "-q", ref], cwd=worktree, env=preserve_env, check=False, text=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise CommitFailed("git_error") from None
+        if res.returncode == 1 and not res.stderr:
+            return None
+        if res.returncode != 0:
+            try:
+                self._raise(res)
+            except CommitFailed:
+                raise CommitFailed("git_error") from None
+        try:
+            sha = res.stdout.decode("ascii").strip()
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if _SHA_RE.fullmatch(sha) is None:
+            raise CommitFailed("git_error")
+        return sha
+
+    def _commit_meta(self, worktree, commit_sha):
+        if not isinstance(commit_sha, str) or _SHA_RE.fullmatch(commit_sha) is None:
+            raise CommitFailed("git_error")
+        if self._preserve_git(["rev-parse", "--verify", f"{commit_sha}^{{commit}}"], worktree).strip() != commit_sha:
+            raise CommitFailed("git_error")
+        raw = self._preserve_git(["cat-file", "commit", commit_sha], worktree, text=False)
+        header_bytes, sep, body_bytes = raw.partition(b"\n\n")
+        if not sep:
+            raise CommitFailed("git_error")
+        tree_oid = None
+        parents = []
+        try:
+            for line in header_bytes.split(b"\n"):
+                if line.startswith(b"tree "):
+                    if tree_oid is not None:
+                        raise CommitFailed("git_error")
+                    tree_oid = line[5:].decode("ascii")
+                elif line.startswith(b"parent "):
+                    parents.append(line[7:].decode("ascii"))
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if not tree_oid or _SHA_RE.fullmatch(tree_oid) is None:
+            raise CommitFailed("git_error")
+        return {"tree": tree_oid, "parents": parents, "body": body_bytes}
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        try:
+            return self._commit_meta(worktree, commit_sha)["tree"]
+        except CommitFailed:
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def _reconcile_preserve_commit(self, worktree, branch_ref, head, tree, message):
+        expected_body = (message if (not message or message.endswith("\n")) else message + "\n").encode("utf-8")
+
+        def matches(meta):
+            return meta["tree"] == tree and meta["body"] == expected_body
+
+        branch_sha = self._optional_ref(branch_ref, worktree)
+        if branch_sha is not None:
+            branch_meta = self._commit_meta(worktree, branch_sha)
+            if matches(branch_meta):
+                if branch_sha == head:
+                    return branch_sha
+                if branch_meta["parents"] == [head]:
+                    self._preserve_git(["update-ref", "--no-deref", "HEAD", branch_sha], worktree)
+                    return branch_sha
+        head_meta = self._commit_meta(worktree, head)
+        if matches(head_meta) and (branch_sha is None or head_meta["parents"] == [branch_sha]):
+            self._preserve_git(["update-ref", branch_ref, head], worktree)
+            return head
+        return None
+
     def iter_included_files(self, worktree, excludes=(), *, tree_oid=None):
         try:
             if tree_oid is None:
                 tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+            elif not isinstance(tree_oid, str) or _SHA_RE.fullmatch(tree_oid) is None:
+                raise CommitFailed("preserve_scan_incomplete")
             listing = self._preserve_git(["ls-tree", "-r", "-z", "--full-tree", tree_oid], worktree, text=False)
             for entry in filter(None, listing.split(b"\0")):
                 meta, path = entry.split(b"\t", 1)
@@ -438,12 +513,17 @@ class RealGit(Git):
         tree = self.git_write_tree_oid(worktree, excludes=excludes)
         if expected_tree_oid is not None and tree != expected_tree_oid:
             raise CommitFailed("tree_oid_mismatch")
+        branch_ref = f"refs/heads/{branch}"
         head = self._preserve_git(["rev-parse", "HEAD"], worktree).strip()
         # bring the worktree's own index in line with the preserved tree: this is the step that meets index.lock
         self._preserve_git(["read-tree", tree], worktree)
-        commit = self._preserve_git(["commit-tree", tree, "-p", head, "-m", message], worktree).strip()
-        self._preserve_git(["update-ref", f"refs/heads/{branch}", commit], worktree)
-        self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
+        commit = self._reconcile_preserve_commit(worktree, branch_ref, head, tree, message)
+        if commit is None:
+            commit = self._preserve_git(["commit-tree", tree, "-p", head, "-m", message], worktree).strip()
+            if _SHA_RE.fullmatch(commit) is None:
+                raise CommitFailed("git_error")
+            self._preserve_git(["update-ref", branch_ref, commit], worktree)
+            self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
         actual = self._preserve_git(["rev-parse", f"{commit}^{{tree}}"], worktree).strip()
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
@@ -475,7 +555,8 @@ class RealGit(Git):
         if ref.returncode != 0:
             return None
         base = self.base_sha(None)
-        log = self._git(["rev-list", "--no-commit-header", "--format=%H %T", ref.stdout.strip(), f"^{base}"], check=False)
+        log = self._git(["rev-list", "--no-commit-header", "--format=%H %T", ref.stdout.strip(), f"^{base}"],
+                        env={"GIT_NO_REPLACE_OBJECTS": "1"}, check=False)
         if log.returncode != 0:
             raise QueryUnavailable(log.stderr.strip()[-200:])
         for line in log.stdout.splitlines():

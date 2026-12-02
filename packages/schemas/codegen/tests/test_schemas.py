@@ -398,8 +398,15 @@ class Fixtures(unittest.TestCase):
         name = "PremiumObservation.raw.fixture.json"
         raw = self.docs[name]
         self.assertFalse(raw["comparison_eligible"])
-        self.assertTrue({"conditions", "package_binding", "as_of"} <= set(raw["missing_dimensions"]))
+        self.assertEqual(raw["value_state"], "observed")
+        self.assertEqual(raw["raw_amount"], 51290)
+        self.assertEqual(raw["conditions"], {"age": "not_disclosed", "sex": "male"})
+        self.assertTrue({"age", "conditions", "package_binding", "as_of"} <= set(raw["missing_dimensions"]))
         self.assertEqual(self.v.validate(raw, "PremiumObservation"), [])
+        self.assertEqual(
+            self.broken(name, lambda doc: doc["conditions"].update(age=None)),
+            ["$.conditions.age: null not allowed"],
+        )
         for field in ("evidence", "observed_at"):
             with self.subTest(field=field):
                 self.assertEqual(self.broken(name, lambda doc: doc.pop(field)),

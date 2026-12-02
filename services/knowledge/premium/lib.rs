@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use onjeon_contracts::{
-    checks::{check_assertion, check_premium_observation},
+    checks::{check_assertion, check_premium_observation_for_basis, PremiumComparisonBasis},
     evidence_ref::{is_rfc3339, kind_of, validate, RefKind},
     Assertion, EvidenceRole, PremiumObservation, PriceBasis, ReviewStatus, ValueState,
 };
@@ -17,10 +17,11 @@ pub struct Price<'a> {
 #[derive(Default)]
 pub struct ComparisonPrices<'a> {
     sorted: Vec<Price<'a>>,
-    standalone_items: BTreeMap<&'a str, &'a PremiumObservation>,
+    observations: BTreeMap<&'a str, &'a PremiumObservation>,
+    standalone_prices: BTreeMap<&'a str, i64>,
 }
 
-fn eligible_amount(row: &PremiumObservation) -> Option<i64> {
+fn eligible_amount(row: &PremiumObservation, basis: &PremiumComparisonBasis<'_>) -> Option<i64> {
     if !row.comparison_eligible
         || !matches!(
             row.price_basis,
@@ -32,7 +33,7 @@ fn eligible_amount(row: &PremiumObservation) -> Option<i64> {
         )
         || !is_rfc3339(&row.observed_at)
         || row.evidence.iter().any(|e| validate(&e.ref_).is_err())
-        || !check_premium_observation(row).is_empty()
+        || !check_premium_observation_for_basis(row, basis).is_empty()
     {
         return None;
     }
@@ -108,49 +109,54 @@ fn composition<'a>(
     components
 }
 
-/// Compare observations with the active mapping assertions of the same release.
+/// Compare observations with the independently selected basis and active mapping
+/// assertions of the same release.
 /// Supply an empty assertion slice for a release with no reviewed coverage mappings.
 pub fn compare_price<'a>(
     reference_id: &str,
+    basis: &PremiumComparisonBasis<'_>,
     observations: &'a [PremiumObservation],
     assertions: &[Assertion],
 ) -> ComparisonPrices<'a> {
-    let Some(reference) = observations.iter().find(|row| row.id == reference_id) else {
-        return ComparisonPrices::default();
+    let mut prices = ComparisonPrices {
+        observations: observations
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect(),
+        ..ComparisonPrices::default()
     };
-    if eligible_amount(reference).is_none() {
-        return ComparisonPrices::default();
+    let Some(&reference) = prices.observations.get(reference_id) else {
+        return prices;
+    };
+    if eligible_amount(reference, basis).is_none() {
+        return prices;
     }
     let Some(as_of) = reference.source_as_of.as_deref() else {
-        return ComparisonPrices::default();
+        return prices;
     };
-    let mut sorted = Vec::new();
     let mappings = reviewed_coverage_kinds(assertions, as_of);
     let components = composition(reference, &mappings);
-    let mut standalone_items = BTreeMap::new();
     for row in observations {
-        let Some(krw) = eligible_amount(row) else {
+        let Some(krw) = eligible_amount(row, basis) else {
             continue;
         };
-        if row.comparison_basis_id == reference.comparison_basis_id
-            && row.price_basis == reference.price_basis
+        if row.price_basis == reference.price_basis
             && row.conditions == reference.conditions
             && row.source_as_of == reference.source_as_of
             && row.payment_cycle == reference.payment_cycle
             && row.package_binding == reference.package_binding
             && composition(row, &mappings) == components
         {
-            sorted.push(Price { id: &row.id, krw });
+            prices.sorted.push(Price { id: &row.id, krw });
             if row.package_binding.as_deref() == Some("none") {
-                standalone_items.insert(row.id.as_str(), row);
+                prices.standalone_prices.insert(row.id.as_str(), krw);
             }
         }
     }
-    sorted.sort_unstable_by_key(|price| (price.krw, price.id));
-    ComparisonPrices {
-        sorted,
-        standalone_items,
-    }
+    prices
+        .sorted
+        .sort_unstable_by_key(|price| (price.krw, price.id));
+    prices
 }
 
 impl<'a> ComparisonPrices<'a> {
@@ -169,21 +175,29 @@ impl<'a> ComparisonPrices<'a> {
         let mut items = BTreeMap::new();
         let mut unpriced_count = 0;
         for id in selected_ids.iter().copied().collect::<BTreeSet<_>>() {
-            let Some(row) = self.standalone_items.get(id) else {
+            let Some(row) = self.observations.get(id) else {
                 unpriced_count += 1;
                 continue;
             };
-            let subject = (&row.product_ref, &row.sales_config_ref);
-            // Comparable concepts can refer to different concrete coverages of this purchase.
-            let components: BTreeSet<_> = row
-                .components
-                .iter()
-                .flatten()
-                .map(|component| (component.cov_ref.as_str(), component.insured_amount_krw))
-                .collect();
-            let quote = row
-                .raw_amount
-                .map(|krw| (&row.source_revision, &row.coverage_ref, components, krw));
+            let Some(subject) = row
+                .product_ref
+                .as_deref()
+                .zip(row.sales_config_ref.as_deref())
+            else {
+                unpriced_count += 1;
+                continue;
+            };
+            // Group by the purchase even when an observation was filtered out of comparison.
+            let quote = self.standalone_prices.get(id).map(|&krw| {
+                // Comparable concepts can refer to distinct concrete coverages of this purchase.
+                let components: BTreeSet<_> = row
+                    .components
+                    .iter()
+                    .flatten()
+                    .map(|component| (component.cov_ref.as_str(), component.insured_amount_krw))
+                    .collect();
+                (&row.source_revision, &row.coverage_ref, components, krw)
+            });
             items
                 .entry(subject)
                 .and_modify(|consensus| {

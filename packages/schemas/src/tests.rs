@@ -521,7 +521,16 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
     no_as_of.source_as_of = None;
     assert_eq!(check_premium_observation(&no_as_of).len(), 1);
 
-    for (name, value) in [("age", " \t"), (" ", "40")] {
+    for (name, value) in [
+        ("age", " \t"),
+        (" ", "40"),
+        ("sex", "not_disclosed"),
+        ("sex", "\tNOT_DISCLOSED "),
+        ("sex", "unknown"),
+        ("sex", "not_found"),
+        ("sex", "unreadable"),
+        ("sex", "conflicting"),
+    ] {
         let mut incomplete = eligible.clone();
         incomplete
             .conditions
@@ -533,6 +542,75 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
             "chk_premium_raw_vs_eligible"
         );
     }
+}
+
+#[test]
+fn premium_validates_required_dimensions_against_the_selected_basis() {
+    let basis = PremiumComparisonBasis {
+        id: "cb-fixture",
+        required_condition_dimensions: &["age", "sex", "risk_class"],
+    };
+    let mut row = eligible_premium_bundle();
+    assert_eq!(
+        check_premium_observation_for_basis(&row, &basis)[0].rule,
+        "chk_premium_basis_conditions"
+    );
+    row.comparison_eligible = false;
+    assert_eq!(
+        check_premium_observation_for_basis(&row, &basis)[0].rule,
+        "chk_premium_basis_conditions"
+    );
+    row.missing_dimensions
+        .extend(["conditions".into(), "risk_class".into()]);
+    assert!(check_premium_observation_for_basis(&row, &basis).is_empty());
+
+    row.comparison_eligible = true;
+    row.missing_dimensions.clear();
+    row.conditions
+        .as_mut()
+        .unwrap()
+        .insert("risk_class".into(), "not_applicable".into());
+    assert!(check_premium_observation_for_basis(&row, &basis).is_empty());
+    for wrong_basis in [
+        PremiumComparisonBasis {
+            id: "other-basis",
+            ..basis
+        },
+        PremiumComparisonBasis {
+            required_condition_dimensions: &[],
+            ..basis
+        },
+        PremiumComparisonBasis {
+            required_condition_dimensions: &["age", "age"],
+            ..basis
+        },
+    ] {
+        assert_eq!(
+            check_premium_observation_for_basis(&row, &wrong_basis)[0].rule,
+            "chk_premium_basis_conditions"
+        );
+    }
+}
+
+#[test]
+fn premium_partial_condition_fixture_preserves_unknown_as_a_declared_gap() {
+    let basis = PremiumComparisonBasis {
+        id: "cb-fixture",
+        required_condition_dimensions: &["age", "sex"],
+    };
+    let mut row: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    assert_eq!(row.conditions.as_ref().unwrap()["age"], "not_disclosed");
+    assert_eq!(row.conditions.as_ref().unwrap()["sex"], "male");
+    assert_eq!(row.value_state, ValueState::Observed);
+    assert_eq!(row.raw_amount, Some(51_290));
+    assert!(!row.comparison_eligible);
+    assert!(check_premium_observation_for_basis(&row, &basis).is_empty());
+    row.missing_dimensions.retain(|name| name != "conditions");
+    assert_eq!(
+        check_premium_observation(&row)[0].rule,
+        "chk_premium_missing_conditions"
+    );
 }
 
 fn eligible_premium_bundle() -> PremiumObservation {
@@ -589,7 +667,10 @@ fn premium_comparison_requires_a_complete_priced_subject_and_source_revision() {
         "chk_premium_raw_vs_eligible"
     );
     partial_amount.comparison_eligible = false;
+    partial_amount.missing_dimensions.push("components".into());
     assert!(check_premium_observation(&partial_amount).is_empty());
+    assert_eq!(partial_amount.value_state, ValueState::Observed);
+    assert_eq!(partial_amount.raw_amount, eligible.raw_amount);
 
     let mut partially_identified_bundle = eligible.clone();
     let components = partially_identified_bundle.components.as_mut().unwrap();

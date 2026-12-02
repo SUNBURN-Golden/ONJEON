@@ -58,6 +58,37 @@ class PriceObservationContract(unittest.TestCase):
             for operation in ("비교", "정렬", "합산", "예산 필터"):
                 self.assertIn(operation, source)
 
+    def test_price_collection_corrections_preserve_the_observed_price(self):
+        contract = (ROOT / "docs/blueprint/SYSTEM_CONTRACT.md").read_text(encoding="utf-8")
+        correction = contract.split("### 8.1 가격 수집 명세 정정", 1)[1].split("## 9.", 1)[0]
+        self.assertIn("§1 항목 1(저장 원칙)과 §15 항목 2(§15.2 조건 누락 수락 기준)", correction)
+        self.assertIn("허용 경로 밖", correction)
+        storage = next(line for line in correction.splitlines() if line.startswith("- **§1 항목 1"))
+        missing_amount = next(line for line in correction.splitlines() if line.startswith("- **§15.2"))
+        for term in ("원문 근거", "관측 시각", "원시 관측", "missing_dimensions", "comparison_eligible=false"):
+            self.assertIn(term, storage)
+        for term in ("가입금액", "value_state=observed", "raw_amount", "comparison_eligible=false",
+                     "비교·정렬·합산·예산 필터에서 제외"):
+            self.assertIn(term, missing_amount)
+        blueprint = BLUEPRINT.read_text(encoding="utf-8")
+        superseded = blueprint.split("### 7.3 ", 1)[1].split("## 8.", 1)[0]
+        bp_row = next(line for line in superseded.splitlines() if "가격_수집_명세.md" in line)
+        for term in ("§1 항목 1", "§15 항목 2(15.2)", "observed", "비교 자격은 보류",
+                     "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정", "허용 경로 밖"):
+            self.assertIn(term, bp_row)
+        ledger = LEDGER.read_text(encoding="utf-8")
+        conflict_row = one_row(ledger, "| 가격 수집 명세 §1 항목 1")
+        for term in ("§15.2", "value_state=observed", "comparison_eligible=false",
+                     "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정", "허용 경로 밖"):
+            self.assertIn(term, conflict_row)
+        adr = (ROOT / "docs/decisions/ADR-0023-원시-가격-보존과-비교-자격.md").read_text(encoding="utf-8")
+        for term in ("§1 항목 1", "§15.2", "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정"):
+            self.assertIn(term, adr)
+        readme_row = next(line for line in README.read_text(encoding="utf-8").splitlines()
+                          if line.startswith("| `docs/masterplan/가격_수집_명세.md`"))
+        for term in ("§1 저장 원칙", "§15.2", "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정"):
+            self.assertIn(term, readme_row)
+
 
 class PriceDisplayScope(unittest.TestCase):
     def setUp(self):

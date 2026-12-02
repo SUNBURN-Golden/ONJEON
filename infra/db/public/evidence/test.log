@@ -22,8 +22,14 @@ PASS  05 preserves the frozen manifest and its replayed content hash
 PASS  05 keeps the historical qualification and excludes the observation from current comparison
 PASS  05 rejects a new eligible row sent by the 04 bundle writer
 PASS  05 keeps upgraded prices immutable
+== 공개 DB 05 → 06 업그레이드 ==
+PASS  05 accepts complete, unknown and omitted conditions under the same basis ID
+PASS  06 holds prior prices until their basis is registered
+PASS  06 registers the historical basis with the known required dimensions
+PASS  06 rechecks historical rows and only exposes the complete one
+PASS  06 preserves historical observation contents and frozen release replay
 == 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 ==
-PASS  chk_no_private_ids on every public/criteria table (19)
+PASS  chk_no_private_ids on every public/criteria table (20)
 PASS  all 15 public + 3 criteria + 9 personal tables exist
 PASS  FK fk_assertion_review_decision exists
 PASS  FK fk_segment_raw exists
@@ -45,6 +51,13 @@ PASS  realizes with only a value (no object) is rejected
 PASS  personal/writer roles cannot shadow guard tables with TEMP tables
 PASS  guard functions pin search_path
 == I7: 가격 ==
+PASS  I7 collection cannot register a comparison basis
+PASS  I7 registers selected condition dimensions independently of observations
+PASS  I7 rejects a malformed required dimension set ('{}')
+PASS  I7 rejects a malformed required dimension set ('{age,age}')
+PASS  I7 rejects a malformed required dimension set ('{age,NULL}')
+PASS  I7 rejects a malformed required dimension set ('{age," "}')
+PASS  I7 registered basis dimensions are immutable
 PASS  I7 eligible row without conditions is rejected
 PASS  I7 raw row with undeclared missing conditions is rejected
 PASS  I7 eligible row without package binding is rejected
@@ -54,7 +67,7 @@ PASS  I7 raw row with empty conditions records the gap
 PASS  I7 missing_dimensions with a NULL element cannot hide a blank package binding
 PASS  I7 raw row with all three gaps is preserved
 PASS  I7 reads back amount, evidence, observation time, all gaps and false eligibility
-PASS  I7 shared raw fixture round-trips with all of its evidence and declared gaps
+PASS  I7 partial conditions round-trip outside comparison and pass the shared schema
 PASS  I7 raw row requires evidence
 PASS  I7 raw row requires raw_amount
 PASS  I7 raw row requires observed_at
@@ -84,6 +97,8 @@ PASS  I7 rejects eligible bundle with incomplete components (jsonb_set('[{"cov_r
 PASS  I7 declaring a component gap cannot grant comparison eligibility
 PASS  I7 retains the known part of an incomplete source bundle
 PASS  I7 partial composition and its gap round-trip
+PASS  I7 retains the observed premium when a component's insured amount is absent
+PASS  I7 the observed premium with absent insured amount stays outside comparison and passes the shared schema
 PASS  I7 comparison requires comparison_basis_id
 PASS  I7 comparison requires payment_cycle
 PASS  I7 comparison requires product_ref
@@ -105,18 +120,32 @@ PASS  I7 rejects a reversed effective period
 PASS  I7 rejects an open-ended period with an end date
 PASS  I7 accepts a confirmed open end beyond the original end date
 PASS  I7 a false open-end flag cannot supply a missing end date
-PASS  I7 comparison requires known condition values ({"age":null,"sex":"male"})
-PASS  I7 raw row must declare its known condition gap ({"age":null,"sex":"male"})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"not_disclosed"})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"not_disclosed"})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"\tNOT_DISCLOSED "})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"\tNOT_DISCLOSED "})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"unknown"})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"unknown"})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"not_found"})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"not_found"})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"unreadable"})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"unreadable"})
+PASS  I7 comparison requires known condition values ({"age":"40","sex":"conflicting"})
+PASS  I7 raw row must declare its known condition gap ({"age":"40","sex":"conflicting"})
 PASS  I7 comparison requires known condition values ({"age":" "})
 PASS  I7 raw row must declare its known condition gap ({"age":" "})
 PASS  I7 comparison requires known condition values ({"":"40"})
 PASS  I7 raw row must declare its known condition gap ({"":"40"})
-PASS  I7 comparison requires known condition values ({"age":40})
-PASS  I7 raw row must declare its known condition gap ({"age":40})
-PASS  I7 comparison requires known condition values ({"age":["40"]})
-PASS  I7 raw row must declare its known condition gap ({"age":["40"]})
-PASS  I7 raw row preserves partial conditions with the gap declared
-PASS  I7 partial conditions and their declared gap round-trip outside current comparison
+PASS  I7 raw condition values must be strings even with a declared gap ({"age":null,"sex":"male"})
+PASS  I7 raw condition values must be strings even with a declared gap ({"age":40})
+PASS  I7 raw condition values must be strings even with a declared gap ({"age":["40"]})
+PASS  I7 eligible observations need a registered basis
+PASS  I7 comparison rejects an omitted dimension with no declared gap under the selected basis
+PASS  I7 selecting an extended basis requires the additional dictionary dimension
+PASS  I7 raw row with an omitted required dimension needs a declared gap
+PASS  I7 raw row records the omitted dimension of its registered basis
+PASS  I7 an explicit not_applicable satisfies the additional required dimension
+PASS  I7 a complete observation with an explicit not_applicable qualifies under its basis
 PASS  I7 comparison requires an observed or derived amount
 PASS  I7 comparison requires a public price basis
 PASS  I7 comparison requires a known package binding
@@ -261,11 +290,14 @@ PASS  mutation 'I12 grants': input now passes, so the real constraint was what r
 PASS  mutation 'fk_realizes_edition': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_structural_ref_object': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_premium_missing_no_null': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_missing_conditions': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_condition_value_types': input now passes, so the real constraint was what rejected it
+PASS  mutation 'premium_basis_guard': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_c0_basis': input now passes, so the real constraint was what rejected it
 == 정적 검사 ==
 PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=246 failed=0
+RESULT: passed=277 failed=0
 DB CONSTRAINTS: PASSED

@@ -1,5 +1,13 @@
-use onjeon_contracts::{Assertion, AssertionOrigin, PremiumObservation, PriceBasis, ReviewStatus};
+use onjeon_contracts::{
+    checks::PremiumComparisonBasis, Assertion, AssertionOrigin, PremiumObservation, PriceBasis,
+    ReviewStatus,
+};
 use onjeon_knowledge_premium::{compare_price, Price, Subtotal};
+
+const BASIS: PremiumComparisonBasis<'_> = PremiumComparisonBasis {
+    id: "cb-fixture",
+    required_condition_dimensions: &["age", "sex"],
+};
 
 fn standalone(id: usize, amount: i64) -> PremiumObservation {
     let mut row: PremiumObservation = serde_json::from_str(include_str!(
@@ -38,7 +46,7 @@ fn premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget() {
         low.clone(),
         held.clone(),
     ];
-    let prices = compare_price(&low.id, &rows, &[]);
+    let prices = compare_price(&low.id, &BASIS, &rows, &[]);
     assert_eq!(
         prices.by_price(),
         [
@@ -74,8 +82,12 @@ fn premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget() {
             unpriced_count: 1
         }
     );
-    assert!(compare_price("absent", &rows, &[]).by_price().is_empty());
-    assert!(compare_price(&held.id, &rows, &[]).by_price().is_empty());
+    assert!(compare_price("absent", &BASIS, &rows, &[])
+        .by_price()
+        .is_empty());
+    assert!(compare_price(&held.id, &BASIS, &rows, &[])
+        .by_price()
+        .is_empty());
 }
 
 #[test]
@@ -107,7 +119,7 @@ fn premium_claimed_eligibility_needs_evidence_time_review_and_all_dimensions() {
         corrupt(&mut row);
         let rows = [reference.clone(), row];
         assert_eq!(
-            compare_price(&reference.id, &rows, &[]).by_price(),
+            compare_price(&reference.id, &BASIS, &rows, &[]).by_price(),
             [Price {
                 id: &reference.id,
                 krw: 100
@@ -139,11 +151,101 @@ fn premium_operations_require_the_selected_basis_date_cycle_and_composition() {
         change(&mut row);
         let rows = [reference.clone(), row];
         assert_eq!(
-            compare_price(&reference.id, &rows, &[]).by_price(),
+            compare_price(&reference.id, &BASIS, &rows, &[]).by_price(),
             [Price {
                 id: &reference.id,
                 krw: 100
             }],
+            "case {index}"
+        );
+    }
+}
+
+#[test]
+fn premium_operations_reject_equal_unknown_or_incomplete_conditions() {
+    let basis = PremiumComparisonBasis {
+        id: BASIS.id,
+        required_condition_dimensions: &["age", "sex", "risk_class"],
+    };
+    let mut first = standalone(1, 100);
+    let mut second = standalone(2, 200);
+    for row in [&mut first, &mut second] {
+        row.conditions
+            .as_mut()
+            .unwrap()
+            .insert("risk_class".into(), "not_applicable".into());
+    }
+    let rows = [first.clone(), second.clone()];
+    let prices = compare_price(&first.id, &basis, &rows, &[]);
+    assert_eq!(prices.by_price().len(), 2);
+    assert_eq!(prices.within_budget(200).len(), 2);
+    assert_eq!(
+        prices.selected_subtotal(&[&first.id, &second.id]).known_krw,
+        Some(300)
+    );
+
+    let corruptions: &[fn(&mut PremiumObservation)] = &[
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "not_disclosed".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "\tNOT_DISCLOSED ".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "unknown".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "not_found".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "unreadable".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("sex".into(), "conflicting".into());
+        },
+        |row| {
+            row.conditions
+                .as_mut()
+                .unwrap()
+                .insert("channel".into(), "not_disclosed".into());
+        },
+        |row| {
+            row.conditions.as_mut().unwrap().remove("risk_class");
+        },
+    ];
+    for (index, corrupt) in corruptions.iter().enumerate() {
+        let mut rows = [first.clone(), second.clone()];
+        for row in &mut rows {
+            corrupt(row);
+            assert!(row.missing_dimensions.is_empty(), "case {index}");
+        }
+        let prices = compare_price(&first.id, &basis, &rows, &[]);
+        assert!(prices.by_price().is_empty(), "case {index}");
+        assert!(prices.within_budget(200).is_empty(), "case {index}");
+        assert_eq!(
+            prices.selected_subtotal(&[&first.id, &second.id]),
+            Subtotal {
+                known_krw: None,
+                unpriced_count: 2,
+            },
             "case {index}"
         );
     }
@@ -186,7 +288,7 @@ fn subtotal_counts_each_priced_subject_once_and_holds_competing_revisions() {
             repeat.clone(),
             first.clone(),
         ];
-        let prices = compare_price(&first.id, &rows, &[]);
+        let prices = compare_price(&first.id, &BASIS, &rows, &[]);
         assert_eq!(prices.by_price().len(), 4);
         assert_eq!(
             prices.selected_subtotal(&[&first.id, &repeat.id, &other_product.id]),
@@ -273,7 +375,7 @@ fn subtotal_holds_conflicting_whole_product_coverage_targets() {
         kind_mapping(3, &conflict, 2, "disability"),
     ];
     let rows = [first.clone(), repeat.clone(), conflict.clone()];
-    let prices = compare_price(&first.id, &rows, &mappings);
+    let prices = compare_price(&first.id, &BASIS, &rows, &mappings);
     assert_eq!(prices.by_price().len(), 3);
     assert_eq!(
         prices.selected_subtotal(&[&first.id, &repeat.id]),
@@ -284,6 +386,97 @@ fn subtotal_holds_conflicting_whole_product_coverage_targets() {
     );
     assert_eq!(
         prices.selected_subtotal(&[&conflict.id, &repeat.id, &first.id]),
+        Subtotal {
+            known_krw: None,
+            unpriced_count: 1
+        }
+    );
+}
+
+#[test]
+fn subtotal_holds_a_selected_configuration_with_a_different_insured_amount() {
+    let first = standalone(1, 100);
+    let other = standalone(2, 250);
+    let mut conflict = first.clone();
+    conflict.id = format!("premium:{:026}", 3);
+    conflict.components.as_mut().unwrap()[0].insured_amount_krw = Some(20_000_000);
+    let rows = [first.clone(), other.clone(), conflict.clone()];
+    let prices = compare_price(&first.id, &BASIS, &rows, &[]);
+    assert_eq!(
+        prices.by_price(),
+        [
+            Price {
+                id: &first.id,
+                krw: 100
+            },
+            Price {
+                id: &other.id,
+                krw: 250
+            }
+        ]
+    );
+    for selected in [
+        [first.id.as_str(), conflict.id.as_str()],
+        [&conflict.id, &first.id],
+    ] {
+        assert_eq!(
+            prices.selected_subtotal(&selected),
+            Subtotal {
+                known_krw: None,
+                unpriced_count: 1
+            }
+        );
+    }
+    assert_eq!(
+        prices.selected_subtotal(&[&first.id, &conflict.id, &other.id]),
+        Subtotal {
+            known_krw: Some(250),
+            unpriced_count: 1
+        }
+    );
+    assert_eq!(
+        prices.selected_subtotal(&[&first.id]),
+        Subtotal {
+            known_krw: Some(100),
+            unpriced_count: 0
+        }
+    );
+
+    // An ineligible raw observation for the same configuration (e.g. missing insured amount)
+    // also marks the whole sales configuration as one unpriced item when selected alongside it.
+    let mut raw_same_config = first.clone();
+    raw_same_config.id = format!("premium:{:026}", 4);
+    raw_same_config.comparison_eligible = false;
+    raw_same_config.missing_dimensions.push("components".into());
+    raw_same_config.components.as_mut().unwrap()[0].insured_amount_krw = None;
+    let rows_with_raw = [first.clone(), other.clone(), raw_same_config.clone()];
+    let prices_with_raw = compare_price(&first.id, &BASIS, &rows_with_raw, &[]);
+    assert_eq!(
+        prices_with_raw.selected_subtotal(&[&first.id, &raw_same_config.id, &other.id]),
+        Subtotal {
+            known_krw: Some(250),
+            unpriced_count: 1
+        }
+    );
+
+    // Multi-component standalone configurations where one rider's insured amount differs
+    // are dropped from comparison before subtotal and must still count as one unpriced item.
+    let mut multi = insurer_bundle(10, 180);
+    multi.package_binding = Some("none".into());
+    let mut multi_conflict = multi.clone();
+    multi_conflict.id = format!("premium:{:026}", 11);
+    multi_conflict.components.as_mut().unwrap()[2].insured_amount_krw = Some(25_000_000);
+    let multi_rows = [multi.clone(), multi_conflict.clone()];
+    let multi_prices = compare_price(&multi.id, &BASIS, &multi_rows, &[]);
+    assert_eq!(
+        multi_prices.by_price(),
+        [Price {
+            id: &multi.id,
+            krw: 180
+        }]
+    );
+    assert_eq!(
+        multi_prices.selected_subtotal(&[&multi.id, &multi_conflict.id]),
         Subtotal {
             known_krw: None,
             unpriced_count: 1
@@ -308,7 +501,7 @@ fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
     wrong_amount.components.as_mut().unwrap()[0].insured_amount_krw = Some(20_000_000);
     mappings.last_mut().unwrap().object = Some("concept:death".into());
     let rows = [first.clone(), third, other.clone(), wrong_amount];
-    let prices = compare_price(&first.id, &rows, &mappings);
+    let prices = compare_price(&first.id, &BASIS, &rows, &mappings);
     assert_eq!(
         prices.by_price(),
         [
@@ -332,7 +525,12 @@ fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
 
     // Distinct clauses sharing only their names, or an unreviewed/scoped-out mapping,
     // do not establish a common kind.
-    assert_eq!(compare_price(&first.id, &rows, &[]).by_price().len(), 1);
+    assert_eq!(
+        compare_price(&first.id, &BASIS, &rows, &[])
+            .by_price()
+            .len(),
+        1
+    );
     for change in [
         (|a: &mut Assertion| a.review_status = ReviewStatus::Pending) as fn(&mut Assertion),
         |a| a.scope.sales_config = Some(format!("sc:{:026}", 99)),
@@ -342,7 +540,7 @@ fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
         let mut incomplete = mappings.clone();
         change(&mut incomplete[4]);
         assert_eq!(
-            compare_price(&first.id, &rows, &incomplete).by_price(),
+            compare_price(&first.id, &BASIS, &rows, &incomplete).by_price(),
             [Price {
                 id: &first.id,
                 krw: 100
@@ -359,7 +557,7 @@ fn premium_distinguishes_an_evidenced_zero_from_an_unpriced_selection() {
     incomplete.missing_dimensions.push("conditions".into());
     incomplete.comparison_eligible = false;
     let rows = [zero.clone(), incomplete.clone()];
-    let prices = compare_price(&zero.id, &rows, &[]);
+    let prices = compare_price(&zero.id, &BASIS, &rows, &[]);
     assert_eq!(
         prices.within_budget(0),
         [Price {

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import fcntl
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -16,8 +17,9 @@ REHEARSAL_OWNERS = ("T-DT-05", "T-OP-05")
 OWNERS = ("T-DT-03", "T-DT-04", *REHEARSAL_OWNERS)
 REQUEUE_TASKS = (*OWNERS, "T-DT-06", "T-OP-07")
 COLLECTION_TASKS = ("T-DT-01", "T-DT-02", *REQUEUE_TASKS)
-RESUME_ROOTS = (*REQUEUE_TASKS, "T-OP-08")
 ADAPTER_FORMAT_CRITERION = "CRAWL-14 형식 분류:"
+AUDIT_NODE_RE = re.compile(r"^audit\d+-")
+FINAL_HOLD_NOTE = "Audit 9 collection handoff hold: waiting for canonical prerequisites"
 RETIRED_CRAWL = {
     "CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
     "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor",
@@ -214,16 +216,24 @@ def project(program, tasks, *, fresh_nodes=None, retire_final_deps=()):
         retired_final_changed = True
 
     drop_from_final = {"CRAWL-13-runbook", *retired_final}
-    final_deps = [dep for dep in include(final["deps"], required_final) if dep not in drop_from_final]
+    required_audits = [
+        node["id"] for node in program["nodes"]
+        if AUDIT_NODE_RE.match(node["id"])
+        and node["id"] not in retired_final
+        and node["id"] not in RETIRED_CRAWL
+    ]
+    final_deps = [dep for dep in include(final["deps"], [*required_final, *required_audits])
+                  if dep not in drop_from_final]
     final_changed = final_deps != final["deps"] or retired_final_changed
     if final_deps != final["deps"]:
         final["deps"] = final_deps
     if retired_final:
         program["retired_final_deps"] = retired_final
-    if final.get("final") is not False:
-        # onjeonloop.py treats SKIPPED/PARKED/DECISION_REQUIRED deps as sufficient for
-        # final=True nodes. Require T-OP-07 (and every T-OP-08 dep) to be MERGED first.
-        final["final"] = False
+    if final.get("final") is not True:
+        # onjeonloop.py attaches run_pending_audit() nodes to the unique final=True node
+        # and accepts PARKED/DECISION_REQUIRED historical audits there. Keep final=True
+        # and enforce canonical prerequisite completion via --resume holding T-OP-08.
+        final["final"] = True
         final_changed = True
     if final_changed:
         changed.append("T-OP-08")
@@ -231,6 +241,8 @@ def project(program, tasks, *, fresh_nodes=None, retire_final_deps=()):
     # run_round() iterates nodes, even when a previously parked state is requeued.
     # Keep complete definitions outside that list. State/merge records live separately.
     for task_id, node in nodes.items():
+        if task_id != "T-OP-08" and task_id not in RETIRED_CRAWL and node.get("final"):
+            raise ValueError(f"only T-OP-08 may carry final=true: {task_id}")
         if task_id in RETIRED_CRAWL:
             archive = program.setdefault("retired_nodes", {})
             if not isinstance(archive, dict):
@@ -284,6 +296,18 @@ def resume(run_dir, tasks):
         pending = {}
         visited = set()
 
+        def report_no_diff(task_id):
+            if task_id in visited:
+                return
+            visited.add(task_id)
+            old = read_state(state_dir, task_id)
+            note = old.get("note", "supervisor review required")
+            if not is_protected_final_dep(task_id, tasks) and task_id in final_deps:
+                print(f"{task_id} blocked: NO_DIFF ({note}; resolve and merge, or retire from "
+                      f"T-OP-08 with --retire-final-dep {task_id})")
+            else:
+                print(f"{task_id} blocked: NO_DIFF ({note})")
+
         def requeue(task_id):
             if task_id in visited:
                 return
@@ -304,8 +328,7 @@ def resume(run_dir, tasks):
                               and not old.get("agy_used"))
             skipped_dependency = (task_id in tasks and phase == "SKIPPED"
                                   and old.get("note") == "dependency parked/blocked")
-            inspect_final = task_id == "T-OP-08" and phase == "NEW"
-            if not (parked_adapter or skipped_dependency or inspect_final):
+            if not (parked_adapter or skipped_dependency):
                 if phase == "NO_DIFF" and not is_protected_final_dep(task_id, tasks) and task_id in final_deps:
                     note = old.get("note", "supervisor review required")
                     print(f"{task_id} blocked: NO_DIFF ({note}; resolve and merge, or retire from "
@@ -324,11 +347,10 @@ def resume(run_dir, tasks):
             if missing:
                 print(f"{task_id} blocked: install canonical prerequisites: {', '.join(missing)}")
             if waiting:
-                if not inspect_final:
-                    print(f"{task_id} waiting for: {', '.join(waiting)}")
+                print(f"{task_id} waiting for: {', '.join(waiting)}")
                 for dep in waiting:
                     requeue(dep)
-            if inspect_final or missing or waiting:
+            if missing or waiting:
                 return
 
             hist = old.get("hist", [])
@@ -349,12 +371,87 @@ def resume(run_dir, tasks):
                                       "Address the previous review findings and rerun the task tests.")
             pending[task_id] = state
 
-        for task_id in RESUME_ROOTS:
+        def reconcile_final_gate():
+            visited.add("T-OP-08")
+            old = read_state(state_dir, "T-OP-08")
+            phase = old["phase"]
+            installed = nodes["T-OP-08"]["deps"]
+            required = tasks["T-OP-08"]["prereq_tasks"]
+            canonical_deps = [dep for dep in include(installed, required) if dep in tasks]
+            unmerged_canonical = [dep for dep in canonical_deps
+                                  if dep not in nodes or read_state(state_dir, dep)["phase"] != "MERGED"]
+            no_diff_deps = [dep for dep in installed
+                            if dep in nodes and read_state(state_dir, dep)["phase"] == "NO_DIFF"]
+
+            for dep in unmerged_canonical:
+                requeue(dep)
+            if phase != "MERGED":
+                for dep in no_diff_deps:
+                    report_no_diff(dep)
+
+            if phase == "PARKED" and old.get("agy_requeue"):
+                rq = old["agy_requeue"]
+                detail = (f"order={rq.get('order', 999)}, to={rq.get('to', 'REVIEW')}"
+                          if isinstance(rq, dict) else "pending")
+                print(f"T-OP-08 blocked: PARKED (agy_requeue {detail}; supervisor will promote)")
+                return
+
+            is_new = phase == "NEW"
+            is_managed_skip = (phase == "SKIPPED"
+                               and (bool(old.get("collection_handoff_hold"))
+                                    or old.get("note") == "dependency parked/blocked"))
+            if not (is_new or is_managed_skip):
+                if phase in ("PARKED", "SKIPPED", "NO_DIFF", "DECISION_REQUIRED"):
+                    print(f"T-OP-08 blocked: {phase} ({old.get('note', 'supervisor review required')})")
+                return
+
+            if unmerged_canonical:
+                print(f"T-OP-08 waiting for: {', '.join(unmerged_canonical)}")
+                if is_new:
+                    hist = old.get("hist", [])
+                    if not isinstance(hist, list) or (old.get("pr") and not old.get("head")):
+                        raise ValueError("T-OP-08 has an invalid history or incomplete PR state")
+                    state = old.copy()
+                    entry = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} SKIPPED {FINAL_HOLD_NOTE}"
+                    state.update(phase="SKIPPED", fix=old.get("fix", 0), note=FINAL_HOLD_NOTE,
+                                 hist=[*hist, entry], collection_handoff_hold=True,
+                                 pre_collection_handoff=old.get("pre_collection_handoff", old))
+                    pending["T-OP-08"] = state
+                return
+
+            if no_diff_deps:
+                print(f"T-OP-08 waiting for: {', '.join(no_diff_deps)}")
+                return
+
+            if is_managed_skip:
+                hist = old.get("hist", [])
+                if not isinstance(hist, list) or (old.get("pr") and not old.get("head")):
+                    raise ValueError("T-OP-08 has an invalid history or incomplete PR state")
+                state = old.copy()
+                for field in ("retry_after", "lease", "infra_fail", "err", "transient", "force_fix",
+                              "fable_fix", "rev_cache", "reviews", "review_models", "review_incomplete",
+                              "collection_handoff_hold"):
+                    state.pop(field, None)
+                new_phase = "REVIEW" if old.get("pr") else "NEW"
+                note = f"Audit 9 collection handoff requeued from {phase}"
+                entry = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} {new_phase} {note}"
+                state.update(phase=new_phase, fix=0, note=note, hist=[*hist, entry],
+                             pre_collection_handoff=old.get("pre_collection_handoff", old))
+                if new_phase == "REVIEW":
+                    state["force_fix"] = (
+                        "Resume the existing branch against its task contract. "
+                        "Address the previous review findings and rerun the task tests."
+                    )
+                pending["T-OP-08"] = state
+
+        for task_id in REQUEUE_TASKS:
             requeue(task_id)
+        reconcile_final_gate()
 
         for task_id, state in pending.items():
             replace_state(state_dir / f"{task_id}.json", state)
-            print(f"{task_id} requeued as {state['phase']}")
+            action = "held as" if state.get("collection_handoff_hold") else "requeued as"
+            print(f"{task_id} {action} {state['phase']}")
 
 
 def main():

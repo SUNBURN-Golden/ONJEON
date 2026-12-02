@@ -144,13 +144,12 @@ object maps the roles in the table to registered JSON exports. Register
 decision exports, audits, clause basis records and screen captures in the same
 evidence list. Older incomplete registrations stay open.
 
-P06, P07, P08 and P10 each identify the observation run with a nonempty
-`run_id`. Use that ID on the row's execution results and in the named test's
-output. A report can cover
-multiple roles if it contains each role's observed fields. An export marked
-`is_service_evidence: false`, `fixture_only: true` or with a test environment,
-fixture origin or historical profile leaves the row open. All SHA-256 values
-are lowercase hex digests of the referenced file's exact bytes.
+All five rows identify the observation run with a nonempty `run_id`. Use that
+ID on the row's execution results and in the named test's output. A report can
+cover multiple roles if it contains each role's observed fields. An export
+marked `is_service_evidence: false`, `fixture_only: true` or with a test
+environment, fixture origin or historical profile leaves the row open. All
+SHA-256 values are lowercase hex digests of the referenced file's exact bytes.
 
 | Row | Acceptance test | Input kind | Required artifact roles |
 | --- | --- | --- | --- |
@@ -166,8 +165,8 @@ registered execution. The checker reads the same bytes whose digest it verifies.
 - P04, P06 and P07 use Cargo's plain libtest output. The named case must have
   one `ok` result in a completed, successful test binary. Rust function names
   can use underscores for the registered hyphens and can have a module prefix.
-  For P06 and P07 pass `--show-output` after Cargo's `--` so libtest retains
-  the passing case's captured stdout under its fully qualified name.
+  Pass `--show-output` after Cargo's `--` so libtest retains the passing case's
+  captured stdout under its fully qualified name.
 - P08 and P10 use the JSON event stream from `flutter test --machine` on the
   integration suite. Keep reporter stdout in the log. The suite path must
   contain the `integration_test` directory. Use the case name in the table
@@ -175,7 +174,7 @@ registered execution. The checker reads the same bytes whose digest it verifies.
   successful, unskipped completion must share a test ID, and the run must
   finish successfully.
 
-For P06, P07, P08 and P10, the named test emits exactly one line starting with
+For all five rows, the named test emits exactly one line starting with
 `ONJEON_ACCEPTANCE ` followed by a JSON object with `run_id`, `kind` and the
 fields below. Emit the values observed by the test as it runs. For Flutter,
 use `print` inside the test so the reporter attributes the message to its test
@@ -183,9 +182,10 @@ ID between start and completion.
 
 | Row | Additional run binding fields |
 | --- | --- |
+| P04 | `disclosure_ids`, `review_decision_ids`, `assertion_ids` (the counted label assertions), `realizes_assertion_ids` and `terms_edition_ids` (empty lists when no C0 claims exist) |
 | P06 | `profile: "service_conformance"`, `review_decision_ids` and `disclosure_ids` from the constraints report, plus `review_decision_id` and `disclosure_id` from the hold path |
 | P07 and P10 | `sample_id` and `snapshot_id` from the approved enrollment run |
-| P08 | `release_id` of the production twin used in the boundary calculation and display |
+| P08 | `release_id` and `publication_state: "released"` of the production twin used in the boundary calculation and display |
 
 #### Public disclosure and review
 
@@ -218,16 +218,22 @@ dictionary kind to a distinct `assertion_id`, `origin: "pipeline"`,
 disclosure basis export maps the clause in `clauses` to the reviewed original's
 raw ID. The embedded source hash prefix must match. A C0 clause must belong
 to a terms, rider terms or annex segment linked to a confirmed `TermsEdition`
-under K1. In the basis export's `realizes` map, key the link by the clause's
-`SegmentRef` and record its `assertion_id`, `review_decision_id`,
-`review_status: "accepted"` and `current: true`. The named production
-decision must review the same disclosure. Its `approved_assertions` entry
-for the link ID records `predicate: "realizes"`, the exact segment as
-`subject`, a `TermsEditionId` (`ted:<ULID>`) as `object` and `origin: "pipeline"`.
-For `가입 제약` (enrollment restrictions)
-at C1 or C2, a `business_method` clause is also eligible. A summary can
-serve only as a cross-check for an enrollment restriction. Several assertions
-may cite the same clause. [Implementation contract §6a](../../docs/blueprint/proposals/설계검토_결과/02_구현계약.md#6a-근거-정책-주장-종류별-허용-근거-f12-대응)
+under K1, K14 and K16. In the basis export's `realizes` map, key the link by
+the clause's `SegmentRef` and record `assertion_id`, `origin: "pipeline"`,
+`review_status: "accepted"`, `decision.by: "review_decision"` (with any `ref`
+matching `review_decision_id`), `review_decision_id`, `terms_edition_id`
+(`ted:<ULID>`) and `current: true`. The named production decision must review
+the same disclosure. Its `approved_assertions` entry for the link ID records
+`predicate: "realizes"`, the exact segment as `subject`, `terms_edition_id` as
+`object`, `origin: "pipeline"` and `edition_status: "confirmed"`. The basis
+export's `terms_editions` map must resolve `terms_edition_id` to a non-fixture
+`TermsEdition` record with matching `id`, `edition_status: "confirmed"`,
+`accepted_realizes` containing the link's `assertion_id`, and no missing parts
+or unreviewed mismatches. A `realizes` assertion ID cannot also be counted as a
+label kind. For `가입 제약` (enrollment restrictions) at C1 or C2, a
+`business_method` clause is also eligible. A summary can serve only as a
+cross-check for an enrollment restriction. Several assertions may cite the same
+clause. [Implementation contract §6a](../../docs/blueprint/proposals/설계검토_결과/02_구현계약.md#6a-근거-정책-주장-종류별-허용-근거-f12-대응)
 
 **P06.** The trace records `profile: "service_conformance"`,
 `fixture_rejected: true` and integer `hold_engine_calls: 0`. Each of the three
@@ -245,11 +251,13 @@ fields and lists the corresponding audited sources in its plural fields.
 **P08.** The trace's `release_id` matches the production release export's `id`
 and the shared `ReleaseId` schema (`rel:<yyyymmdd>-<n>`). The export has
 `release_kind: "production"`, `publication_state: "released"` and the same
-`review_decision_ids` as the trace. Both boundary reports identify the same release, run and twin
-kind. The calculation's `boundary_results` maps `reduction` and `exemption`
-to references identifying the normalized boundary-day results. The mobile
-export supplies the independently observed `displayed_results` and a capture
-for each result. The two result maps must agree.
+`review_decision_ids` as the trace. The trace, both boundary reports and the
+mobile test's run binding all record the same release, run, twin kind and
+`publication_state: "released"`. The calculation's `boundary_results` maps
+`reduction` and `exemption` to references identifying the normalized
+boundary-day results. The mobile export supplies the independently observed
+`displayed_results` and a capture for each result. The two result maps must
+agree.
 
 #### Approved enrollment samples and screens
 

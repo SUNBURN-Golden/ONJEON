@@ -213,6 +213,8 @@ def service_record(data, name):
             f"{name}: historical or non-service evidence cannot close row")
     require(data.get("environment", "release") in ("release", "production"),
             f"{name}: evidence must be production or release")
+    require(data.get("publication_state") != "fixture_only",
+            f"{name}: fixture_only publication_state cannot close release row")
     return data
 
 
@@ -304,8 +306,19 @@ def check_run_binding(output, trace, **inputs):
     binding = service_record(json.loads(markers[0], object_pairs_hook=unique_object), "acceptance run binding")
     for field, expected in dict(inputs, run_id=trace["run_id"], kind=trace["kind"]).items():
         value = binding.get(field)
-        matches = strings(value) and set(value) == expected if isinstance(expected, set) else value == expected
+        if isinstance(expected, set):
+            matches = value == [] if not expected else strings(value) and set(value) == expected
+        else:
+            matches = type(value) is type(expected) and value == expected
         require(matches, f"acceptance run binding does not match observed {field}")
+    decision = binding.get("decision")
+    require(binding.get("publication_state") != "fixture_only"
+            and binding.get("release_kind", "production") == "production"
+            and binding.get("provider_kind", "live") == "live"
+            and ("decision" not in binding
+                 or (isinstance(decision, dict) and decision.get("by") == "review_decision")),
+            "acceptance run binding reports non-service evidence")
+    return binding
 
 
 def check_captures(report, keys, artifact):
@@ -337,6 +350,7 @@ def check_review_decisions(trace, reports, artifact, row):
         audit_bytes = verified_bytes(artifact(decision.get("audit_log")), decision.get("audit_log_sha256"),
                                      "ReviewDecision audit log")
         audit = service_record(json.loads(audit_bytes, object_pairs_hook=unique_object), "review audit")
+        require(audit.get("environment", "production") == "production", "ReviewDecision audit must be production")
         require(audit.get("review_decision_id") == decision_id
                 and audit.get("decision_id", decision_id) == decision_id
                 and decision.get("disclosure_id") in sources
@@ -357,7 +371,7 @@ def check_review_decisions(trace, reports, artifact, row):
     return audits
 
 
-def check_label_kinds(trace, reports, audits, artifact, definitions):
+def check_label_kinds(trace, reports, audits, artifact, definitions, output):
     dictionary = reports["label_dictionary"]
     kinds = dictionary.get("label_kinds")
     require(dictionary.get("approved") is True and strings(kinds) and LABEL_KINDS <= set(kinds),
@@ -365,6 +379,10 @@ def check_label_kinds(trace, reports, audits, artifact, definitions):
     claims = trace.get("label_kinds")
     require(isinstance(claims, dict) and set(kinds) == claims.keys(), "missing label kinds")
     counted = set()
+    used_decisions = set()
+    used_disclosures = set()
+    realizes_assertions = set()
+    confirmed_editions = set()
     for label, claim in claims.items():
         require(isinstance(claim, dict) and claim.get("origin") == "pipeline"
                 and claim.get("review_status") == "accepted"
@@ -373,6 +391,7 @@ def check_label_kinds(trace, reports, audits, artifact, definitions):
                 and claim["review_decision_id"] in audits
                 and claim["decision"].get("ref", claim["review_decision_id"]) == claim["review_decision_id"],
                 f"{label}: missing accepted reviewed assertion")
+        service_record(claim, f"{label} claim")
         for field, schema in (("assertion_id", "AssertionId"), ("clause_ref", "ClauseRef")):
             value = claim.get(field)
             require(isinstance(value, str) and re.fullmatch(definitions[schema]["pattern"], value),
@@ -380,12 +399,19 @@ def check_label_kinds(trace, reports, audits, artifact, definitions):
         assertion_id, clause = claim["assertion_id"], claim["clause_ref"]
         require(assertion_id not in counted, f"{label}: assertion already counted")
         counted.add(assertion_id)
-        audit = audits[claim["review_decision_id"]]
+        decision_id = claim["review_decision_id"]
+        audit = audits[decision_id]
         approved = audit["approved_assertions"].get(assertion_id)
         require(isinstance(approved, dict) and approved.get("label_kind") == label
                 and approved.get("clause_ref") == clause and approved.get("origin") == "pipeline"
+                and approved.get("review_status", "accepted") == "accepted"
+                and ("decision" not in approved
+                     or (isinstance(approved["decision"], dict)
+                         and approved["decision"].get("by") == "review_decision"
+                         and approved["decision"].get("ref", decision_id) == decision_id))
                 and approved.get("criticality") in ("c0", "c1", "c2"),
                 f"{label}: review did not approve this assertion, kind and clause")
+        service_record(approved, f"{label} approved assertion")
         basis = evidence_object(artifact(claim.get("basis")))
         clauses = basis.get("clauses")
         source = audit["disclosure_id"]
@@ -396,26 +422,78 @@ def check_label_kinds(trace, reports, audits, artifact, definitions):
                 and (approved["criticality"] != "c0" or terms_clause)
                 and (label != "가입 제약" or terms_clause or doc_role == "business_method"),
                 f"{label}: basis is not an original clause in the reviewed disclosure")
+        used_decisions.add(decision_id)
+        used_disclosures.add(source)
         if approved["criticality"] == "c0":
             segment = clause.removeprefix("clause:").split("/", 1)[0]
-            check_terms_edition(basis, segment, source, audits, definitions, label)
+            link_decision, link_assertion, edition_id = check_terms_edition(
+                basis, segment, source, audits, definitions, label)
+            used_decisions.add(link_decision)
+            realizes_assertions.add(link_assertion)
+            confirmed_editions.add(edition_id)
+    require(counted.isdisjoint(realizes_assertions), "realizes assertion cannot be counted as a label kind")
+    check_run_binding(output, trace, disclosure_ids=used_disclosures, review_decision_ids=used_decisions,
+                      assertion_ids=counted, realizes_assertion_ids=realizes_assertions,
+                      terms_edition_ids=confirmed_editions)
 
 
 def check_terms_edition(basis, segment, source, audits, definitions, label):
-    message = f"{label}: C0 basis needs a current accepted realizes link to a terms edition"
+    message = f"{label}: C0 basis needs a current accepted realizes link to a confirmed terms edition"
     realizes = basis.get("realizes")
     link = realizes.get(segment) if isinstance(realizes, dict) else None
-    require(isinstance(link, dict) and link.get("current") is True and link.get("review_status") == "accepted",
+    require(isinstance(link, dict) and link.get("origin") == "pipeline"
+            and link.get("current") is True and link.get("review_status") == "accepted"
+            and isinstance(link.get("decision"), dict) and link["decision"].get("by") == "review_decision",
             message)
+    service_record(link, f"{label} realizes link")
     decision_id, assertion_id = link.get("review_decision_id"), link.get("assertion_id")
-    require(isinstance(decision_id, str) and decision_id in audits and isinstance(assertion_id, str)
-            and re.fullmatch(definitions["AssertionId"]["pattern"], assertion_id), message)
+    edition_id = link.get("terms_edition_id")
+    require(isinstance(decision_id, str) and decision_id in audits
+            and link["decision"].get("ref", decision_id) == decision_id
+            and isinstance(assertion_id, str)
+            and re.fullmatch(definitions["AssertionId"]["pattern"], assertion_id)
+            and isinstance(edition_id, str)
+            and re.fullmatch(definitions["TermsEditionId"]["pattern"], edition_id)
+            and link.get("object", edition_id) == edition_id
+            and link.get("subject", segment) == segment
+            and link.get("predicate", "realizes") == "realizes",
+            message)
     audit = audits[decision_id]
     approved = audit["approved_assertions"].get(assertion_id)
     require(audit["disclosure_id"] == source and isinstance(approved, dict) and approved.get("origin") == "pipeline"
+            and approved.get("review_status", "accepted") == "accepted"
+            and ("decision" not in approved
+                 or (isinstance(approved["decision"], dict)
+                     and approved["decision"].get("by") == "review_decision"
+                     and approved["decision"].get("ref", decision_id) == decision_id))
             and approved.get("predicate") == "realizes" and approved.get("subject") == segment
-            and isinstance(approved.get("object"), str)
-            and re.fullmatch(definitions["TermsEditionId"]["pattern"], approved["object"]), message)
+            and approved.get("object") == edition_id
+            and approved.get("edition_status") == "confirmed",
+            message)
+    service_record(approved, f"{label} approved realizes")
+    editions = basis.get("terms_editions")
+    edition = editions.get(edition_id) if isinstance(editions, dict) else None
+    require(isinstance(edition, dict) and edition.get("origin", "pipeline") == "pipeline", message)
+    service_record(edition, f"{label} terms edition")
+    accepted_realizes = edition.get("accepted_realizes")
+    edition_decision = edition.get("decision")
+    edition_review_id = edition.get("review_decision_id")
+    require(edition.get("id") == edition_id
+            and edition.get("edition_status") == "confirmed"
+            and edition.get("review_status", "accepted") == "accepted"
+            and strings(accepted_realizes) and assertion_id in accepted_realizes
+            and all(re.fullmatch(definitions["AssertionId"]["pattern"], aid) for aid in accepted_realizes)
+            and ("review_decision_id" not in edition or edition_review_id in audits)
+            and ("decision" not in edition
+                 or (isinstance(edition_decision, dict)
+                     and edition_decision.get("by") == "review_decision"
+                     and ("ref" not in edition_decision or edition_decision["ref"] in audits)
+                     and ("review_decision_id" not in edition
+                          or edition_decision.get("ref", edition_review_id) == edition_review_id)))
+            and not edition.get("missing") and not edition.get("missing_parts")
+            and not edition.get("unreviewed_mismatch") and not edition.get("unreviewed_mismatches"),
+            message)
+    return decision_id, assertion_id, edition_id
 
 
 def check_service_run(trace, reports, audits, output):
@@ -452,9 +530,13 @@ def check_service_run(trace, reports, audits, output):
     require(hold.get("decision_id", decision) == decision, "hold trace has conflicting decision IDs")
     calls = hold.get("hold_engine_calls")
     require(type(calls) is int and calls == 0, "hold trace must record zero engine calls")
-    check_run_binding(output, trace, profile=trace["profile"], review_decision_ids=set(audits),
-                      disclosure_ids={audit["disclosure_id"] for audit in audits.values()},
-                      review_decision_id=decision, disclosure_id=audits[decision]["disclosure_id"])
+    binding = check_run_binding(output, trace, profile=trace["profile"], review_decision_ids=set(audits),
+                                disclosure_ids={audit["disclosure_id"] for audit in audits.values()},
+                                review_decision_id=decision, disclosure_id=audits[decision]["disclosure_id"])
+    require(binding.get("fixture_rejected", True) is True
+            and type(binding.get("hold_engine_calls", 0)) is int and binding.get("hold_engine_calls", 0) == 0
+            and type(binding.get("violations", 0)) is int and binding.get("violations", 0) == 0,
+            "acceptance run binding contradicts observed service run")
 
 
 def check_boundary_run(trace, reports, artifact, definitions, output):
@@ -467,11 +549,14 @@ def check_boundary_run(trace, reports, artifact, definitions, output):
             and strings(release.get("review_decision_ids"))
             and set(release["review_decision_ids"]) == trace["review_decisions"].keys(),
             "product release does not trace to the reviewed decisions")
-    require(trace.get("publication_state", "released") == "released", "trace contradicts the released publication state")
+    require(trace.get("publication_state") == "released"
+            and trace.get("release_kind", "production") == "production",
+            "trace does not record the released publication state")
     for role in ("boundary_calculation", "mobile_boundary"):
         report = reports[role]
         require(report.get("release_id") == release_id and report.get("run_id") == trace["run_id"]
-                and report.get("publication_state", "released") == "released"
+                and report.get("publication_state") == "released"
+                and report.get("release_kind", "production") == "production"
                 and report.get("kind") == trace["kind"], f"{role.replace('_', ' ')} does not trace to release run")
     results = reports["boundary_calculation"].get("boundary_results")
     mobile = reports["mobile_boundary"]
@@ -479,7 +564,7 @@ def check_boundary_run(trace, reports, artifact, definitions, output):
             and all(nonempty(value) for value in results.values()) and mobile.get("displayed_results") == results,
             "mobile results do not match the calculated boundary days")
     check_captures(mobile, results, artifact)
-    check_run_binding(output, trace, release_id=release_id)
+    check_run_binding(output, trace, release_id=release_id, publication_state=release["publication_state"])
 
 
 def check_private_sample(trace, reports, artifact, row, output):
@@ -491,7 +576,8 @@ def check_private_sample(trace, reports, artifact, row, output):
             and approval.get("approved_for_use") is True, "missing D-17 approval for the actual sample")
     snapshot = reports["confirmed_snapshot"]
     require(snapshot.get("sample_id") == sample and snapshot.get("kind") == trace["kind"]
-            and snapshot.get("user_confirmed") is True and nonempty(snapshot.get("id")),
+            and snapshot.get("user_confirmed") is True and nonempty(snapshot.get("id"))
+            and snapshot.get("snapshot_id", snapshot["id"]) == snapshot["id"],
             "confirmed snapshot does not trace to approved sample")
     roles = ("contract_detail", "partial_hold") if row == "P07" else ("calculation", "four_state_api", "four_state_screens")
     for role in roles:
@@ -543,8 +629,7 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
     files = trace.get("artifacts")
     require(isinstance(files, dict) and set(roles) <= files.keys(), "missing observed artifacts")
     reports = {role: evidence_object(artifact(files[role])) for role in roles}
-    if row != "P04":
-        require(nonempty(trace.get("run_id")), "missing observation run ID")
+    require(nonempty(trace.get("run_id")), "missing observation run ID")
     if row in ("P07", "P10"):
         check_private_sample(trace, reports, artifact, row, output)
         return
@@ -557,7 +642,7 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
         return
     definitions = read_json(ROOT / "packages/schemas/json/common.schema.json")["$defs"]
     if row == "P04":
-        check_label_kinds(trace, reports, audits, artifact, definitions)
+        check_label_kinds(trace, reports, audits, artifact, definitions, output)
     else:
         check_boundary_run(trace, reports, artifact, definitions, output)
 

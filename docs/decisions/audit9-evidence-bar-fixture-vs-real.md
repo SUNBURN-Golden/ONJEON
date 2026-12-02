@@ -20,4 +20,6 @@ Decided by Claude Sonnet 5.5 xhigh (ONJEON autoloop, 2026-12-01 13:11 KST); reve
 
 5차 수정에서는 스키마 증거 시험이 실행 중인 작업 트리를 읽도록 수정했다. 다른 패키지 디렉터리에서 같은 시험 바이너리를 실행해 재현했다. [재현과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round5.md)
 
+7차 수정에서는 P04의 `label-kinds-complete` 시험 출력도 공시·검수 결정·승인 주장·`realizes`·확정 본문 판 식별자에 결합하고, C0 `realizes` 링크의 `origin=pipeline`·`review_decision` 승인과 확정(`confirmed`) `TermsEdition` 해석을 검사하며, P08 모바일 시험 출력과 관찰 보고서의 `publication_state: released`를 요구한다. [수정 전후 판정과 시험 결과](../../tools/evidence/audit9-evidence-bar-fixture-vs-real/round7.md)
+
 **Revisit if:** D-02·D-17 조건에 따라 실증 자료가 등록되면 T-OP-08이 승인 기록·검수 원장·원문과 화면을 대조하고 해당 행을 개별 재판정한다.

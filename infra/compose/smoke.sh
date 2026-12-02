@@ -12,7 +12,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ONJEON_SMOKE_SKIP_STATIC=1은 정적 시험이 smoke.sh 자신을 다시 부를 때 되풀이를 막는 용도다.
 if [ "${ONJEON_SMOKE_SKIP_STATIC:-0}" != 1 ]; then
   echo "== 1) 정적 시험 =="
-  python3 -I -m unittest discover -s "$HERE/tests" -t "$HERE/tests" -v
+  python="$HERE/../../target/compose-venv/bin/python"
+  if [[ ! -x "$python" ]]; then
+    python=python3
+  fi
+  "$python" -I -m unittest discover -s "$HERE/tests" -t "$HERE/tests" -v
 fi
 
 echo "== 2) 실제 기동 시험 =="

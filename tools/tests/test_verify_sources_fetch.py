@@ -6,6 +6,7 @@ import csv
 import functools
 import io
 import json
+import re
 import ssl
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,10 +26,122 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import verify_sources as vs
 
 
-PDF = b"%PDF-1.7\nnew disclosure bytes\n%%EOF"
+def _build_valid_pdf(text=b"new disclosure bytes", version=b"1.7"):
+    escaped = text.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+    stream = b"BT /F1 12 Tf 72 720 Td (" + escaped + b") Tj ET\n"
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"endstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-" + version + b"\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode())
+    for off in offsets:
+        out.extend(f"{off:010d} 00000 n \n".encode())
+    out.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode())
+    return bytes(out)
+
+
+def _build_valid_pdf15_xref_stream():
+    o1 = b"<< /Type /Catalog /Pages 2 0 R >>"
+    o2 = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+    header = f"1 0 2 {len(o1) + 1} ".encode()
+    objstm_comp = zlib.compress(header + o1 + b"\n" + o2)
+    page_stream = b"BT /F1 12 Tf 72 720 Td (pdf15 xref stream) Tj ET\n"
+    objs = {
+        3: b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+           b"/Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+        4: b"4 0 obj\n<< /Length " + str(len(page_stream)).encode() + b" >>\nstream\n" + page_stream + b"endstream\nendobj\n",
+        5: b"5 0 obj\n<< /Type /ObjStm /N 2 /First " + str(len(header)).encode()
+           + b" /Filter /FlateDecode /Length " + str(len(objstm_comp)).encode()
+           + b" >>\nstream\n" + objstm_comp + b"\nendstream\nendobj\n",
+        6: b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    }
+    out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for num in (3, 4, 5, 6):
+        offsets[num] = len(out)
+        out.extend(objs[num])
+    xref_pos = len(out)
+    offsets[7] = xref_pos
+    rows = [
+        bytes([0, 0, 0, 255]),
+        bytes([2, 0, 5, 0]),
+        bytes([2, 0, 5, 1]),
+        bytes([1]) + offsets[3].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[4].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[5].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[6].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[7].to_bytes(2, "big") + b"\x00",
+    ]
+    png_rows = bytearray()
+    prev = bytes(4)
+    for row in rows:
+        png_rows.append(2)
+        for a, b in zip(row, prev):
+            png_rows.append((a - b) & 0xFF)
+        prev = row
+    xref_comp = zlib.compress(bytes(png_rows))
+    out.extend(
+        f"7 0 obj\n<< /Type /XRef /Size 8 /Root 1 0 R /W [1 2 1] /Filter /FlateDecode "
+        f"/DecodeParms << /Predictor 12 /Columns 4 >> /Length {len(xref_comp)} >>\nstream\n".encode()
+        + xref_comp + b"\nendstream\nendobj\n"
+        + f"startxref\n{xref_pos}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def _build_valid_incremental_pdf():
+    base = _build_valid_pdf(b"incremental v1")
+    prev_off = int(re.search(rb"startxref\n(\d+)\n%%EOF", base).group(1))
+    out = bytearray(base)
+    info_off = len(out)
+    out.extend(b"6 0 obj\n<< /Title (Updated) >>\nendobj\n")
+    xref2_off = len(out)
+    out.extend(
+        f"xref\n6 1\n{info_off:010d} 00000 n \n"
+        f"trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R /Prev {prev_off} >>\n"
+        f"startxref\n{xref2_off}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def _build_split_multibyte_geoblock(encoding, window_bytes, meta=False):
+    head = f"<meta charset='{encoding}'>" if meta else ""
+    prefix = f"<html>{head}<p>해외 IP에서는 접속이 제한됩니다.</p><p>".encode(encoding)
+    char = "가".encode(encoding)
+    # Place a multibyte character so its first byte lands at index window_bytes - 1.
+    pad_len = window_bytes - 1 - len(prefix)
+    assert pad_len >= 0
+    return prefix + (b"a" * pad_len) + char + b"</p></html>"
+
+
+PDF = _build_valid_pdf()
 HTML = b"<html><title>Disclosure</title><a href='/login'>Login</a><table><tr><td>123</td></tr></table></html>"
+XHTML = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Disclosure</title></head>'
+    b'<body><a href="/login">Login</a><table><tr><td>123</td></tr></table></body></html>'
+)
 WAF = b"<html><title>Access Denied</title><p>Your IP has been blocked</p></html>"
 GEO_BLOCK = "<html><title>공지</title><p>해외&nbsp;<b>IP</b>에서의 접속이 제한됩니다.</p></html>".encode("euc-kr")
+GEO_BLOCK_PLAIN = "<html><title>안내</title><p>해외 IP에서는 접속이 제한됩니다</p></html>".encode("utf-8")
+GEO_BLOCK_EUCKR_CUT = _build_split_multibyte_geoblock("euc-kr", vs.HTML_CHECK_BYTES)
+XML_ERROR_BODY = b'<body xmlns="urn:example:status"><error>temporarily unavailable</error></body>'
+DISCLOSURE_FOOTER_LINK = (
+    "<html><head><title>보험료 공시</title></head><body>"
+    "<table><tr><th>상품</th><th>월 보험료</th></tr><tr><td>암보험</td><td>33,240원</td></tr></table>"
+    "<div class='footer'><a href='/notice/outage'>서비스 중단 안내</a></div>"
+    "</body></html>"
+).encode("utf-8")
 RECORDED_NOTICE = "<html><title>안내</title><p>고객센터에 문의해 주세요.</p></html>".encode()
 
 
@@ -239,28 +353,116 @@ class ResponseAdmission(unittest.TestCase):
                     self.fetch_with(response, expected_format=fmt)
                 self.assertEqual(response.read_sizes, [])
 
+    def test_conflicting_or_malformed_single_content_type_header_is_rejected_unread(self):
+        for fmt, mime in (
+            ("html", "text/html; charset=utf-8, application/xml"),
+            ("html", 'text/html; charset="utf-8", application/xml'),
+            ("html", "text/html; charset=utf-8, text/html"),
+            ("html", "text/html, application/xml"),
+            ("html", "text/html; charset=utf-8; charset=euc-kr"),
+            ("html", "text/html; charset=utf-8; garbage"),
+            ("html", 'text/html; charset="unterminated'),
+            ("html", "text/html; charset=utf-8\r\nX-Injected: 1"),
+            ("pdf", "application/pdf; charset=binary, text/html"),
+            ("pdf", "application/pdf, text/html"),
+        ):
+            with self.subTest(fmt=fmt, mime=mime):
+                response = Response(HTML if fmt == "html" else PDF, mime)
+                with self.assertRaisesRegex(vs.FetchRejected, "content_type_mismatch"):
+                    self.fetch_with(response, expected_format=fmt)
+                self.assertEqual(response.read_sizes, [])
+
+    def test_valid_rfc9110_content_type_parameters_are_admitted(self):
+        for fmt, body, mime, expected_ctype in (
+            ("pdf", PDF, 'application/pdf; name="a, b.pdf"', "application/pdf"),
+            ("html", HTML, "text/html; charset=euc-kr;", "text/html"),
+            ("html", HTML, 'text/html; charset="utf-8"', "text/html"),
+            ("html", XHTML, "application/xhtml+xml; charset=utf-8", "application/xhtml+xml"),
+        ):
+            with self.subTest(mime=mime):
+                got_body, got_ctype, _ = self.fetch_with(Response(body, mime), expected_format=fmt)
+                self.assertEqual((got_body, got_ctype), (body, expected_ctype))
+
     def test_empty_wrong_signature_and_truncated_bodies_are_rejected(self):
         for body, mime, fmt, length, reason in (
             (b"", "application/pdf", "pdf", None, "empty_body"),
             (WAF, "application/pdf", "pdf", None, "wrong_signature"),
             (WAF, "application/octet-stream", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.7\n", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.7\nnew disclosure bytes\n%%EOF", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-12345", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF[:-10], "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Pages 2 0 R", b"/Other 2 0 R"), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Type /Catalog", b"/Type /NotCat "), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Count 1", b"/Count 0"), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"startxref\n", b"startxref\n999999\n%"), "application/pdf", "pdf", None, "wrong_signature"),
             (PDF, "text/html", "html", None, "wrong_signature"),
             (PDF, "application/pdf", "pdf", len(PDF) + 1, "length_mismatch"),
         ):
-            with self.subTest(reason=reason, mime=mime), self.assertRaisesRegex(vs.FetchRejected, reason):
+            with self.subTest(reason=reason, mime=mime, body=body[:40]), \
+                    self.assertRaisesRegex(vs.FetchRejected, reason):
                 self.fetch_with(Response(body, mime, length=length), expected_format=fmt)
 
-    def test_html_mime_requires_recognizable_markup(self):
-        for body in (b"<", b"<html ", b"<html-like>text</html-like>", b"<error>Not available</error>",
-                     b'<?xml version="1.0"?><error><html></html></error>',
-                     b"<!-- <html>some text</html> -->"):
-            with self.subTest(body=body), self.assertRaisesRegex(vs.FetchRejected, "wrong_signature"):
-                self.fetch_with(Response(body, "text/html"), expected_format="html")
+    def test_valid_pdf_variants_are_admitted(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures/crawler"
+        for name, pdf in (
+            ("pdf17", PDF),
+            ("pdf15_xref_stream_objstm", _build_valid_pdf15_xref_stream()),
+            ("incremental_update", _build_valid_incremental_pdf()),
+            ("minimal_fixture", (fixtures / "minimal.pdf").read_bytes()),
+            ("adapter_fixture", (fixtures / "adapter_document.pdf").read_bytes()),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.fetch_with(Response(pdf, "application/pdf"), expected_format="pdf")[0], pdf)
+
+    def test_html_and_xhtml_mimes_require_valid_format(self):
+        for body, mime in (
+            (b"<", "text/html"),
+            (b"<html ", "text/html"),
+            (b"<!DOCTYPE html>", "text/html"),
+            (b"<!DOCTYPE xml><html></html>", "text/html"),
+            (b"plain text <html></html>", "text/html"),
+            (b"<html-like>text</html-like>", "text/html"),
+            (b"<error>Not available</error>", "text/html"),
+            (b'<?xml version="1.0"?><error><html></html></error>', "text/html"),
+            (b'<?xml version="1.0"?><body xmlns="urn:example:status">err</body>', "text/html"),
+            (XML_ERROR_BODY, "text/html"),
+            (b"<!-- <html>some text</html> -->", "text/html"),
+            (XML_ERROR_BODY, "application/xhtml+xml"),
+            (b'<html xmlns="urn:example:status"><p>err</p></html>', "application/xhtml+xml"),
+            (b"<html><body><p>missing xhtml namespace</p></body></html>", "application/xhtml+xml"),
+            (b'<html xmlns="http://www.w3.org/1999/xhtml"><p>unclosed</html>', "application/xhtml+xml"),
+            (b'<!DOCTYPE html [<!ENTITY x "boom">]><html xmlns="http://www.w3.org/1999/xhtml"><p>&x;</p></html>',
+             "application/xhtml+xml"),
+        ):
+            with self.subTest(body=body, mime=mime), self.assertRaisesRegex(vs.FetchRejected, "wrong_signature"):
+                self.fetch_with(Response(body, mime), expected_format="html")
 
     def test_html_signature_accepts_bom_comments_doctype_fragments_and_xhtml(self):
+        xhtml_prefixed = (
+            b'<?xml version="1.0"?><xh:html xmlns:xh="http://www.w3.org/1999/xhtml">'
+            b"<xh:body><xh:p>Disclosure</xh:p></xh:body></xh:html>"
+        )
+        xhtml10 = (
+            b'<?xml version="1.0"?>'
+            b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+            b'"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><p>hello&nbsp;disclosure</p></html>'
+        )
+        xhtml_euckr = (
+            '<?xml version="1.0" encoding="euc-kr"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><p>공시 내용</p></html>'
+        ).encode("euc-kr")
+        html_with_svg = b'<html><body><svg xmlns="http://www.w3.org/2000/svg"/><p>Disclosure</p></body></html>'
         for body, mime in ((b"\xef\xbb\xbf \n<!-- note -->\n<!DOCTYPE HTML><html></html>", "text/html"),
                            (b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"/>',
                             "application/xhtml+xml"),
+                           (XHTML, "application/xhtml+xml"),
+                           (xhtml_prefixed, "application/xhtml+xml"),
+                           (xhtml10, "application/xhtml+xml"),
+                           (xhtml_euckr, "application/xhtml+xml; charset=euc-kr"),
+                           (html_with_svg, "text/html"),
                            (b"<table><tr><td>Disclosure</td></tr></table>", "text/html")):
             with self.subTest(body=body, mime=mime):
                 self.assertEqual(self.fetch_with(Response(body, mime), expected_format="html")[0], body)
@@ -284,14 +486,51 @@ class ResponseAdmission(unittest.TestCase):
             self.assertEqual(raised.exception.final_url, "https://www.kyobo.com/final")
 
     def test_geographic_denial_and_outage_notices_are_rejected(self):
-        for body in (GEO_BLOCK, "<html><p>국외에서 접속할 수 없습니다.</p></html>".encode(),
-                     "<title>해외 IP 차단 안내</title>".encode(),
-                     "<title>해외 IP 접속 차단</title>".encode(),
-                     "<html><p>서비스 중단 안내</p></html>".encode(),
-                     b"<html><p>This site is not available in your region.</p></html>",
-                     b"<html><p>Access from outside Korea is blocked.</p></html>"):
-            with self.subTest(body=body), self.assertRaisesRegex(vs.FetchRejected, "block_page"):
-                self.fetch_with(Response(body, "text/html"), expected_format="html")
+        xhtml_cdata_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml">'
+            '<p><![CDATA[해외 IP에서는 접속이 제한됩니다.]]></p></html>'
+        ).encode("utf-8")
+        cases = (
+            (GEO_BLOCK, "text/html"),
+            (GEO_BLOCK_PLAIN, "text/html"),
+            ("<html><p>해외 IP에서는 접속이 제한됩니다.</p></html>".encode("euc-kr"), "text/html"),
+            ("<html><p>해외에서는 접속이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP에서는 이용이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP에서는 본 홈페이지를 이용하실 수 없습니다.</p></html>".encode(), "text/html"),
+            ("<html><title>안내</title><div class='header'><a href='/'>홈</div>"
+             "<p>해외 IP에서는 접속이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP 대역에서의 접속이 차단되었습니다.</p></html>".encode(), "text/html"),
+            ("<html><p>국외에서 접속할 수 없습니다.</p></html>".encode(), "text/html"),
+            ("<html><p>국내 IP에서만 접속 가능합니다.</p></html>".encode(), "text/html"),
+            ("<title>해외 IP 차단 안내</title>".encode(), "text/html"),
+            ("<title>해외 IP 접속 차단</title>".encode(), "text/html"),
+            ("<html><p>서비스 중단 안내</p></html>".encode(), "text/html"),
+            ("<html><title>서비스 중단 안내</title><p>점검 중입니다.</p></html>".encode(), "text/html"),
+            ("<html><header><h1>서비스 중단 안내</h1></header></html>".encode(), "text/html"),
+            ("<html><body><a href='/'>서비스 중단 안내</a></body></html>".encode(), "text/html"),
+            (b"<html><p>This site is not available in your region.</p></html>", "text/html"),
+            (b"<html><p>Access from outside Korea is blocked.</p></html>", "text/html"),
+            (xhtml_cdata_geo, "application/xhtml+xml"),
+        )
+        for body, mime in cases:
+            with self.subTest(body=body, mime=mime), self.assertRaisesRegex(vs.FetchRejected, "block_page"):
+                self.fetch_with(Response(body, mime), expected_format="html")
+
+    def test_split_multibyte_character_at_window_edge_does_not_garble_geoblock(self):
+        cases = (
+            ("euc-kr", 64 * 1024, False, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, False, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, True, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, False, "text/html; charset=euc-kr"),
+            ("utf-8", vs.HTML_CHECK_BYTES, False, "text/html; charset=utf-8"),
+        )
+        for enc, window, meta, mime in cases:
+            body = _build_split_multibyte_geoblock(enc, window, meta=meta)
+            with self.subTest(enc=enc, window=window, meta=meta, mime=mime), \
+                    mock.patch.object(vs, "HTML_CHECK_BYTES", window), \
+                    self.assertRaisesRegex(vs.FetchRejected, "block_page"):
+                self.fetch_with(Response(body, mime), expected_format="html")
 
     def test_recorded_notice_registry_is_required_for_html(self):
         with tempfile.TemporaryDirectory() as d:
@@ -305,13 +544,33 @@ class ResponseAdmission(unittest.TestCase):
                     self.assertEqual(raised.exception.final_url, "https://www.kyobo.com/final")
 
     def test_public_html_navigation_and_binary_pdf_words_are_not_block_pages(self):
-        for mime in ("text/html; charset=utf-8", "application/xhtml+xml"):
-            with self.subTest(mime=mime):
-                self.assertEqual(self.fetch_with(Response(HTML, mime), expected_format="html")[0], HTML)
-        pdf = PDF + b" captcha access denied login required"
+        self.assertEqual(self.fetch_with(Response(HTML, "text/html; charset=utf-8"), expected_format="html")[0], HTML)
+        self.assertEqual(self.fetch_with(Response(XHTML, "application/xhtml+xml"), expected_format="html")[0], XHTML)
+        pdf = _build_valid_pdf(b"captcha access denied login required")
         self.assertEqual(self.fetch_with(Response(pdf))[0], pdf)
-        disclosure = "<html><p>해외 IP 차단 서비스 가입 안내</p><p>해외 접속 시 유의사항</p></html>".encode()
-        self.assertEqual(self.fetch_with(Response(disclosure, "text/html"), expected_format="html")[0], disclosure)
+        disclosures = (
+            "<html><p>해외 IP 차단 서비스 가입 안내</p><p>해외 접속 시 유의사항</p></html>".encode(),
+            "<html><p>해외 거주자는 가입이 제한됩니다.</p><p>해외 치료비는 보장이 제한됩니다.</p></html>".encode(),
+            DISCLOSURE_FOOTER_LINK,
+            (
+                "<html><head><title>보험료 공시</title></head><body>"
+                "<table><tr><th>상품</th><th>보험료</th></tr><tr><td>암보험</td><td>33,240원</td></tr></table>"
+                "<footer><a href='/notice/outage'>서비스 중단 안내</a>"
+                "<a href='/notice/check'>서비스 점검</a>"
+                "<a href='/notice/geo'>해외 IP 차단 안내</a></footer>"
+                "</body></html>"
+            ).encode("utf-8"),
+            (
+                "<html><head><title>보험료 공시</title></head><body>"
+                "<nav><a href='/outage'><span>서비스 중단 안내</span></a></nav>"
+                "<table><tr><td>암보험</td><td>33,240원</td></tr></table>"
+                "<footer>정기 서비스 점검 예정</footer>"
+                "</body></html>"
+            ).encode("utf-8"),
+        )
+        for disclosure in disclosures:
+            with self.subTest(disclosure=disclosure[:80]):
+                self.assertEqual(self.fetch_with(Response(disclosure, "text/html"), expected_format="html")[0], disclosure)
 
     def test_unexpected_success_status_and_final_origin_are_refused_unread(self):
         for status, url, reason in ((204, "https://www.kyobo.com/final", "unexpected_status"),
@@ -438,12 +697,20 @@ class DetectLocalHTTPS(unittest.TestCase):
                 mime, body = {
                     "/waf": ("text/html", WAF),
                     "/geo-block": ("text/html", GEO_BLOCK),
+                    "/geo-block-plain": ("text/html; charset=utf-8", GEO_BLOCK_PLAIN),
+                    "/geo-block-euckr-cut": ("text/html", GEO_BLOCK_EUCKR_CUT),
                     "/notice": ("text/html", RECORDED_NOTICE),
                     "/public": ("text/html", HTML),
+                    "/public-xhtml": ("application/xhtml+xml; charset=utf-8", XHTML),
+                    "/disclosure-footer-link": ("text/html; charset=utf-8", DISCLOSURE_FOOTER_LINK),
                     "/missing-mime": (None, HTML),
                     "/duplicate-mime": ("text/html", HTML),
+                    "/comma-mime": ("text/html; charset=utf-8, application/xml", HTML),
                     "/fake-html": ("text/html", b"<error>Temporary response</error>"),
+                    "/xml-error-xhtml": ("application/xhtml+xml", XML_ERROR_BODY),
                     "/fake-pdf": ("application/pdf", WAF),
+                    "/header-only-pdf": ("application/pdf", b"%PDF-1.7\n"),
+                    "/fake-eof-pdf": ("application/pdf", b"%PDF-1.7\nnew disclosure bytes\n%%EOF"),
                 }.get(self.path, ("application/pdf", PDF))
                 if self.path == "/drip":
                     body = PDF + b" " * 100
@@ -627,10 +894,16 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("/waf", "text_pdf", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/waf", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-plain", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-euckr-cut", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/missing-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/duplicate-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
+            ("/comma-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/fake-html", "html", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/xml-error-xhtml", "html", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/fake-pdf", "scanned_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/header-only-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/fake-eof-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/declared-large", "text_pdf", 10, "too_large"),
             ("/streamed-large", "text_pdf", 10, "too_large"),
         ):
@@ -648,7 +921,9 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertTrue(result["detail"].startswith(reason), result)
                 if reason in ("content_type_mismatch", "block_page", "wrong_signature", "too_large"):
                     self.assertEqual(result["final_url"], self.origin + path)
-                if path in ("/geo-block", "/missing-mime", "/duplicate-mime", "/fake-html"):
+                if path in ("/geo-block", "/geo-block-plain", "/geo-block-euckr-cut",
+                            "/missing-mime", "/duplicate-mime", "/comma-mime",
+                            "/fake-html", "/xml-error-xhtml", "/header-only-pdf", "/fake-eof-pdf"):
                     self.assertEqual(self.requests.count(path), 1)
                 for key in ("sha256_now", "archived_object", "observation"):
                     self.assertNotIn(key, result)
@@ -688,13 +963,18 @@ class DetectLocalHTTPS(unittest.TestCase):
                     self.assertEqual(after, before)
 
     def test_admitted_pdf_unchanged_and_public_html_still_archive(self):
-        for path, fmt, body in (("/document", "text_pdf", PDF), ("/public", "html", HTML)):
-            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as d:
+        for path, fmt, body in (("/document", "text_pdf", PDF),
+                                ("/public", "html", HTML),
+                                ("/public-xhtml", "html", XHTML),
+                                ("/disclosure-footer-link", "html", DISCLOSURE_FOOTER_LINK)):
+            with self.subTest(path=path, fmt=fmt), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 code, result = self.run_detect(root, path, fmt, baseline=vs.sa.sha256_bytes(body))
                 self.assertEqual((code, result["status"]), (0, "unchanged_bytes"))
                 self.assertEqual((root / "downloads/source/document").read_bytes(), body)
                 self.assertIn("observation", result)
+                observation = json.loads((root / "archive" / result["observation"]).read_text())
+                self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), body)
 
 
 if __name__ == "__main__":

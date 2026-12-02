@@ -19,12 +19,14 @@ detect     현재 출처 변경 감지 — fetch permitted recorded URLs and com
 Originals come from the raw archive (tools/source_archive.py layout; file:// or s3://) or from a
 cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: HTTPS-only,
 exact hosts in data/registry/source_fetch_hosts.json, same-origin
-redirects only, final URL recorded, MIME/signature and known HTML block-page checks before any
-write. HTML checks include recorded HTTP 200 notice hashes and geographic denial phrases.
-Redirect response bodies are closed unread. Final bodies over MAX_FETCH_BYTES are refused
-(streaming stops at cap + 1 byte). TLS verification stays on; only network errors are retried.
-Each fetch has one wall-clock deadline across redirects, body reads and retries. Rejections are
-`fetch_failed`. Reproduction bounds extractor subprocesses and removes its temporary files.
+redirects only, final URL recorded, single RFC 9110 Content-Type validation, PDF/XHTML/HTML
+structural format checks, and known HTML block-page checks before any write. HTML checks include
+recorded HTTP 200 notice hashes and main-content geographic denial/outage checks (excluding link,
+navigation, and footer chrome when primary content is present). Redirect response bodies are closed
+unread. Final bodies over MAX_FETCH_BYTES are refused (streaming stops at cap + 1 byte). TLS
+verification stays on; only network errors are retried. Each fetch has one wall-clock deadline
+across redirects, body reads and retries. Rejections are `fetch_failed`. Reproduction bounds
+extractor subprocesses and removes its temporary files.
 
 Usage:
   verify_sources.py reproduce --raw file:///archive/raw [--derived file:///archive/derived] [--ocr] --report r.json
@@ -32,6 +34,7 @@ Usage:
   verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
 """
 import argparse
+import codecs
 import csv
 import datetime as dt
 import hashlib
@@ -48,7 +51,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.parsers.expat as expat
+import zlib
 from contextlib import ExitStack, contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -471,13 +477,25 @@ SOURCE_MIMES = {
     "pdf": {"application/pdf", "application/octet-stream", "binary/octet-stream"},
     "html": {"text/html", "application/xhtml+xml"},
 }
-HTML_CHECK_BYTES = 64 * 1024
-HTML_SIGNATURE = re.compile(
-    r"\ufeff?\s*(?:<\?xml\s+[^>]*\?>\s*)?(?:<!--(?:(?!-->).)*-->\s*)*"
-    r"(?:<!doctype\s+html|<(?:html|head|body|title|meta|table|div|p|a|form|iframe|script))"
-    r"(?=[\s/>])[^>]*>",
-    re.IGNORECASE | re.DOTALL,
-)
+HTTP_TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+HTTP_QUOTED_STRING = re.compile(r'"(?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\[\t \x21-\x7e\x80-\U0010ffff])*"')
+XHTML_NS = "http://www.w3.org/1999/xhtml"
+HTML_CHECK_BYTES = 256 * 1024
+HTML_START_TAGS = frozenset({
+    "html", "head", "body", "title", "meta", "table", "div", "p", "a", "form",
+    "iframe", "script", "link", "style", "section", "article", "main", "header",
+    "nav", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "span", "center",
+})
+HTML_CHROME_TAGS = frozenset({"a", "button", "option", "nav", "footer"})
+HTML_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+HTML_INLINE_TAGS = frozenset({
+    "b", "strong", "i", "em", "u", "span", "font", "small", "mark", "sup", "sub",
+    "s", "del", "ins", "code", "abbr", "cite", "q", "var", "time", "bdi", "bdo",
+})
+CATCH_ALL_ENCODINGS = frozenset({"iso8859-1", "cp1252", "ascii"})
 RECORDED_NOTICE_STATUSES = {"200_geoblock_notice", "200_service_outage_notice"}
 # Specific denial/challenge phrases, not bare "login" links in ordinary site navigation.
 BLOCK_PAGE_MARKERS = (
@@ -489,14 +507,1023 @@ BLOCK_PAGE_MARKERS = (
     "해외 ip 차단 안내", "해외ip 차단 안내", "서비스 점검", "서비스 중단 안내",
     "service unavailable", "internal server error",
 )
-GEO_BLOCK_NOTICE = re.compile(
-    r"(?:해외|국외)\s*(?:ip\s*)?(?:에서(?:의)?\s*|의\s*|로부터\s*)?"
-    r"(?:접속|접근)\s*(?:이\s*|을\s*|은\s*|는\s*)?"
-    r"(?:(?:차단|제한)(?:됩|되|합|\s+안내|(?=\s*(?:$|[.!?:|])))|하실 수 없|할 수 없|불가)"
-    r"|(?:not available|unavailable|restricted|blocked) (?:in|from) (?:your|this) (?:country|region|location)"
-    r"|access from (?:your (?:country|region|location)|outside (?:south )?korea) "
-    r"(?:is|has been) (?:denied|restricted|blocked)"
+_GEO_ADV = r"(?:\s*(?:현재|일시(?:적으로)?|임시(?:로)?|보안상|전면|모두|원천|잠시))?"
+_GEO_DENY = (
+    r"\s*(?:(?:차단|제한)\s*(?:됩|되|합|하고|중|했|하였|입|안내|(?=$|[.!?:|]))"
+    r"|금지\s*(?:됩|되|합|하고)|허용되지\s*않|(?:이용)?(?:하실|할)\s*수\s*없|불가(?:능)?)"
 )
+_GEO_PARTICLE = (
+    r"(?:\s*(?:에서(?:의|는|도|만)?|의|으로(?:의|는|도)?|로(?:의|는|도)?"
+    r"|로부터(?:의|는|도)?|(?:을|를)\s*통한|은|는|이|가))?"
+)
+_GEO_SITE = r"(?:(?:본|당사)\s*)?(?:홈페이지|웹사이트|사이트|서비스)"
+_GEO_USAGE = rf"(?:\s*(?:{_GEO_SITE}(?:을|를)?\s*)?이용(?:이|을|은|는)?)?"
+GEO_BLOCK_NOTICE = re.compile(
+    r"(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?"
+    r"(?:\s*(?:ip(?:\s*(?:주소|대역))?|지역|네트워크|망|환경))?"
+    + _GEO_PARTICLE + _GEO_ADV
+    + rf"\s*(?:{_GEO_SITE}\s*)?(?:접속|접근)"
+    r"(?:\s*(?:이|가|을|를|은|는|도|시|하여|하신\s*경우|할\s*경우))?"
+    + _GEO_USAGE + _GEO_ADV + _GEO_DENY
+    + r"|(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?\s*ip(?:\s*(?:주소|대역))?"
+    r"(?:\s*(?:에서(?:의|는|도|만)?|의|으로(?:의|는|도)?|로(?:의|는|도)?"
+    r"|로부터(?:의|는|도)?|(?:을|를)\s*통한|은|는|이|가|을|를))?"
+    + _GEO_ADV + _GEO_USAGE + _GEO_ADV + _GEO_DENY
+    + r"|(?:해외|국외)(?:\s*(?:지역|네트워크|망))?\s*(?:에서(?:의|는|도)?|의|로부터(?:의|는)?)"
+    + _GEO_ADV
+    + r"\s*(?:(?:본|당사)\s*)?(?:홈페이지|웹사이트|사이트|본\s*서비스|당사\s*서비스)(?:을|를)?\s*"
+    r"(?:이용(?:이|을|은|는)?)?"
+    + _GEO_ADV + _GEO_DENY
+    + rf"|(?:국내|대한민국|한국)\s*(?:ip|내)?(?:에서)?만\s*(?:{_GEO_SITE}\s*)?"
+    r"(?:접속|접근)(?:이|을|은|는)?\s*(?:가능|허용|(?:하실|할)\s*수\s*있)"
+    r"|(?:not\s+available|unavailable|restricted|blocked|denied)\s+(?:in|from)\s+(?:your|this)\s+(?:country|region|location)"
+    r"|access\s+from\s+(?:your\s+(?:country|region|location)|outside\s+(?:south\s+)?korea|overseas|foreign\s+ip(?:\s+address(?:es)?)?)\s+"
+    r"(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+    r"|(?:overseas|foreign\s+ip)\s+access\s+(?:is|has\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+    r"|(?:overseas|foreign)\s+ip(?:\s+address(?:es)?)?\s+(?:is|are|has\s+been|have\s+been)\s+(?:denied|restricted|blocked|prohibited)"
+    r"|only\s+(?:available|accessible)\s+(?:in|from)\s+(?:south\s+)?korea"
+)
+
+PDF_HEADER = re.compile(rb"%PDF-(?:1\.[0-7]|2\.0)[ \t]*(?:\r\n|\r|\n)")
+PDF_EOF = re.compile(rb"(?:^|[\x00\t\n\f\r ])startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF[\x00\t\n\f\r ]*\Z")
+PDF_OBJ_HEADER = re.compile(rb"(\d+)[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+obj(?=[\x00\t\n\f\r ()<>[\]{}/%])")
+PDF_XREF_SUBSECTION = re.compile(rb"(\d+)[ \t]+(\d+)[ \t]*(?:\r\n|\r|\n)")
+PDF_XREF_20_BLOCK = re.compile(rb"(?:\d{10} \d{5} [nf](?: \r| \n|\r\n))+")
+PDF_XREF_ENTRY = re.compile(rb"(\d{10}) (\d{5}) ([nf])[ \t]*(?:\r\n|\r|\n)")
+PDF_WS = frozenset(b"\x00\t\n\f\r ")
+PDF_DELIM = frozenset(b"()<>[]{}/%")
+PDF_WS_OR_DELIM = PDF_WS | PDF_DELIM
+PDF_MAX_XREF_HOPS = 64
+PDF_MAX_XREF_BYTES = 64 * 1024 * 1024
+PDF_KNOWN_XREF_FILTERS = frozenset({
+    b"/FlateDecode", b"/ASCIIHexDecode", b"/ASCII85Decode", b"/LZWDecode", b"/RunLengthDecode",
+})
+
+
+def parse_content_type(header_values):
+    """Parse a single RFC 9110 Content-Type header; reject duplicates, syntax errors, and commas."""
+    if not header_values:
+        raise FetchRejected("content_type_mismatch: missing Content-Type header")
+    if len(header_values) > 1:
+        raise FetchRejected("content_type_mismatch: duplicate Content-Type headers")
+    raw = header_values[0]
+    if not isinstance(raw, str) or any(c in raw for c in "\r\n\x00"):
+        raise FetchRejected("content_type_mismatch: invalid Content-Type header")
+    raw = raw.strip(" \t")
+    pos = 0
+    t_match = HTTP_TOKEN.match(raw, pos)
+    if not t_match or t_match.end() >= len(raw) or raw[t_match.end()] != "/":
+        raise FetchRejected("content_type_mismatch: invalid Content-Type header")
+    s_match = HTTP_TOKEN.match(raw, t_match.end() + 1)
+    if not s_match:
+        raise FetchRejected("content_type_mismatch: invalid Content-Type header")
+    media_type = f"{t_match.group(0)}/{s_match.group(0)}".lower()
+    pos = s_match.end()
+    params = {}
+    while pos < len(raw):
+        while pos < len(raw) and raw[pos] in " \t":
+            pos += 1
+        if pos >= len(raw):
+            break
+        if raw[pos] != ";":
+            raise FetchRejected("content_type_mismatch: invalid or conflicting Content-Type header")
+        pos += 1
+        while pos < len(raw) and raw[pos] in " \t":
+            pos += 1
+        if pos >= len(raw) or raw[pos] == ";":
+            continue
+        name_m = HTTP_TOKEN.match(raw, pos)
+        if not name_m:
+            raise FetchRejected("content_type_mismatch: invalid Content-Type parameter")
+        pname = name_m.group(0).lower()
+        pos = name_m.end()
+        while pos < len(raw) and raw[pos] in " \t":
+            pos += 1
+        if pos >= len(raw) or raw[pos] != "=":
+            raise FetchRejected("content_type_mismatch: invalid Content-Type parameter")
+        pos += 1
+        while pos < len(raw) and raw[pos] in " \t":
+            pos += 1
+        if pos < len(raw) and raw[pos] == '"':
+            val_m = HTTP_QUOTED_STRING.match(raw, pos)
+            if not val_m:
+                raise FetchRejected("content_type_mismatch: invalid Content-Type parameter")
+            pval = re.sub(r"\\(.)", r"\1", val_m.group(0)[1:-1])
+            pos = val_m.end()
+        else:
+            val_m = HTTP_TOKEN.match(raw, pos)
+            if not val_m:
+                raise FetchRejected("content_type_mismatch: invalid Content-Type parameter")
+            pval = val_m.group(0)
+            pos = val_m.end()
+        if pname in params and params[pname].lower() != pval.lower():
+            raise FetchRejected("content_type_mismatch: conflicting Content-Type parameters")
+        params[pname] = pval
+    return media_type, params.get("charset")
+
+
+def _lookup_text_encoding(name):
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        info = codecs.lookup(name.strip())
+    except LookupError:
+        return None
+    if not getattr(info, "_is_text_encoding", False):
+        return None
+    return info.name
+
+
+def decode_html_bytes(raw, declared_charset=None, truncated=False):
+    """Decode HTML/XHTML bytes without breaking on a multibyte sequence cut at the window edge."""
+    candidates, deferred = [], []
+    if raw.startswith(b"\xef\xbb\xbf"):
+        candidates.append("utf-8-sig")
+    elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        candidates.append("utf-16")
+    declared = []
+    if declared_charset:
+        declared.append(declared_charset)
+    xml_enc = re.search(rb"<\?xml[^>]+encoding\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", raw[:1024], re.I)
+    if xml_enc:
+        declared.append(xml_enc.group(1).decode("ascii", "ignore"))
+    meta_enc = re.search(rb"<meta[^>]+charset\s*=\s*['\"]?([A-Za-z0-9_-]+)", raw[:4096], re.I)
+    if meta_enc:
+        declared.append(meta_enc.group(1).decode("ascii", "ignore"))
+    preferred_declared = None
+    for name in declared:
+        enc = _lookup_text_encoding(name)
+        if not enc:
+            continue
+        if enc in CATCH_ALL_ENCODINGS:
+            deferred.append(enc)
+        else:
+            if preferred_declared is None:
+                preferred_declared = enc
+            candidates.append(enc)
+            if enc == "euc_kr":
+                candidates.append("cp949")
+    candidates.extend(["utf-8", "euc_kr", "cp949"])
+    candidates.extend(deferred)
+    seen = set()
+    for enc in candidates:
+        if enc in seen:
+            continue
+        seen.add(enc)
+        try:
+            decoder = codecs.getincrementaldecoder(enc)("strict")
+            text = decoder.decode(raw, final=not truncated)
+            if isinstance(text, str):
+                return text, enc
+        except (UnicodeDecodeError, LookupError, TypeError, ValueError):
+            continue
+    if preferred_declared is not None:
+        fb = "cp949" if preferred_declared == "euc_kr" else preferred_declared
+        text = codecs.getincrementaldecoder(fb)("replace").decode(raw, final=not truncated)
+        return text, f"{fb}-replace"
+    utf8_text = codecs.getincrementaldecoder("utf-8")("replace").decode(raw, final=not truncated)
+    cp949_text = codecs.getincrementaldecoder("cp949")("replace").decode(raw, final=not truncated)
+    if cp949_text.count("\ufffd") < utf8_text.count("\ufffd"):
+        return cp949_text, "cp949-replace"
+    return utf8_text, "utf-8-replace"
+
+
+def _skip_pdf_ws_comments(data, pos, end=None):
+    limit = len(data) if end is None else end
+    while pos < limit:
+        b = data[pos]
+        if b in PDF_WS:
+            pos += 1
+        elif b == 0x25:  # '%' comment to EOL
+            while pos < limit and data[pos] not in (0x0A, 0x0D):
+                pos += 1
+        else:
+            break
+    return pos
+
+
+def _scan_pdf_string(data, pos, limit):
+    # Starts at '('
+    depth, pos = 1, pos + 1
+    while pos < limit and depth > 0:
+        b = data[pos]
+        if b == 0x5C:  # '\\'
+            pos += 2
+            continue
+        if b == 0x28:  # '('
+            depth += 1
+        elif b == 0x29:  # ')'
+            depth -= 1
+        pos += 1
+    return pos if depth == 0 else None
+
+
+def _scan_pdf_dict(data, pos, max_len=65536):
+    if data[pos:pos + 2] != b"<<":
+        return None
+    limit = min(len(data), pos + max_len)
+    start, depth, i = pos, 1, pos + 2
+    while i < limit and depth > 0:
+        b = data[i]
+        if b == 0x25:  # '%'
+            while i < limit and data[i] not in (0x0A, 0x0D):
+                i += 1
+        elif b == 0x28:  # '('
+            i = _scan_pdf_string(data, i, limit)
+            if i is None:
+                return None
+        elif b == 0x3C:  # '<'
+            if i + 1 < limit and data[i + 1] == 0x3C:
+                depth += 1
+                i += 2
+            else:
+                i += 1
+                while i < limit and data[i] != 0x3E:
+                    i += 1
+                if i >= limit:
+                    return None
+                i += 1
+        elif b == 0x3E and i + 1 < limit and data[i + 1] == 0x3E:
+            depth -= 1
+            i += 2
+        else:
+            i += 1
+    return (start, i) if depth == 0 else None
+
+
+def _scan_pdf_array(data, pos, limit):
+    # Starts at '['
+    depth, i = 1, pos + 1
+    while i < limit and depth > 0:
+        b = data[i]
+        if b == 0x25:
+            while i < limit and data[i] not in (0x0A, 0x0D):
+                i += 1
+        elif b == 0x28:
+            i = _scan_pdf_string(data, i, limit)
+            if i is None:
+                return None
+        elif b == 0x3C:
+            if i + 1 < limit and data[i + 1] == 0x3C:
+                i += 2
+            else:
+                i += 1
+                while i < limit and data[i] != 0x3E:
+                    i += 1
+                if i >= limit:
+                    return None
+                i += 1
+        elif b == 0x5B:  # '['
+            depth += 1
+            i += 1
+        elif b == 0x5D:  # ']'
+            depth -= 1
+            i += 1
+        else:
+            i += 1
+    return i if depth == 0 else None
+
+
+def _read_pdf_token(data, pos, limit):
+    start = pos
+    while pos < limit and data[pos] not in PDF_WS_OR_DELIM:
+        pos += 1
+    return data[start:pos], pos
+
+
+def _read_pdf_value(data, pos, limit):
+    pos = _skip_pdf_ws_comments(data, pos, limit)
+    if pos >= limit:
+        return None, pos
+    b = data[pos]
+    if data[pos:pos + 2] == b"<<":
+        span = _scan_pdf_dict(data, pos, limit - pos)
+        if span is None:
+            return None, pos
+        return (b"dict", data[span[0]:span[1]]), span[1]
+    if b == 0x5B:  # '['
+        end = _scan_pdf_array(data, pos, limit)
+        if end is None:
+            return None, pos
+        return (b"array", data[pos:end]), end
+    if b == 0x28:  # '('
+        end = _scan_pdf_string(data, pos, limit)
+        if end is None:
+            return None, pos
+        return (b"string", data[pos:end]), end
+    if b == 0x3C:  # '<' hex string
+        end = data.find(b">", pos + 1, limit)
+        if end < 0:
+            return None, pos
+        return (b"hex", data[pos:end + 1]), end + 1
+    if b == 0x2F:  # '/' name
+        tok, end = _read_pdf_token(data, pos + 1, limit)
+        if not tok:
+            return None, pos
+        return (b"name", b"/" + tok), end
+    tok, end = _read_pdf_token(data, pos, limit)
+    if not tok:
+        return None, pos
+    if tok.isdigit():
+        p2 = _skip_pdf_ws_comments(data, end, limit)
+        tok2, end2 = _read_pdf_token(data, p2, limit)
+        if tok2.isdigit():
+            p3 = _skip_pdf_ws_comments(data, end2, limit)
+            tok3, end3 = _read_pdf_token(data, p3, limit)
+            if tok3 == b"R":
+                return (b"ref", (int(tok), int(tok2))), end3
+        return (b"int", int(tok)), end
+    return (b"token", tok), end
+
+
+def _parse_pdf_dict(dict_bytes):
+    """Parse top-level /Key Value pairs from a << ... >> dictionary."""
+    if len(dict_bytes) < 4 or not dict_bytes.startswith(b"<<") or not dict_bytes.endswith(b">>"):
+        return None
+    inner_end = len(dict_bytes) - 2
+    pos = 2
+    entries = {}
+    while True:
+        pos = _skip_pdf_ws_comments(dict_bytes, pos, inner_end)
+        if pos >= inner_end:
+            return entries
+        if dict_bytes[pos] != 0x2F:
+            return None
+        key_tok, pos = _read_pdf_token(dict_bytes, pos + 1, inner_end)
+        if not key_tok:
+            return None
+        val, pos = _read_pdf_value(dict_bytes, pos, inner_end)
+        if val is None:
+            return None
+        entries[b"/" + key_tok] = val
+
+
+def _parse_pdf_int_array(array_bytes):
+    if not array_bytes.startswith(b"[") or not array_bytes.endswith(b"]"):
+        return None
+    inner_end = len(array_bytes) - 1
+    pos = 1
+    vals = []
+    while True:
+        pos = _skip_pdf_ws_comments(array_bytes, pos, inner_end)
+        if pos >= inner_end:
+            return vals
+        tok, pos = _read_pdf_token(array_bytes, pos, inner_end)
+        if not tok or not tok.isdigit():
+            return None
+        vals.append(int(tok))
+
+
+def _undo_png_predictor(raw, columns, colors=1, bpc=8):
+    bpp = max(1, (colors * bpc + 7) // 8)
+    row_bytes = (columns * colors * bpc + 7) // 8
+    stride = row_bytes + 1
+    if row_bytes <= 0 or len(raw) % stride != 0:
+        return None
+    out = bytearray()
+    prev = bytes(row_bytes)
+    for row_start in range(0, len(raw), stride):
+        filt = raw[row_start]
+        src = raw[row_start + 1:row_start + stride]
+        cur = bytearray(row_bytes)
+        if filt == 0:
+            cur[:] = src
+        elif filt == 1:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + left) & 0xFF
+        elif filt == 2:
+            for i in range(row_bytes):
+                cur[i] = (src[i] + prev[i]) & 0xFF
+        elif filt == 3:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (src[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif filt == 4:
+            for i in range(row_bytes):
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                cur[i] = (src[i] + pr) & 0xFF
+        else:
+            return None
+        out.extend(cur)
+        prev = bytes(cur)
+    return bytes(out)
+
+
+def _lookup_xref_sections(sections, obj_num):
+    for section in sections:
+        kind = section[0]
+        if kind == "table20":
+            _, first, count, start, body = section
+            if first <= obj_num < first + count:
+                entry = body[start + (obj_num - first) * 20:start + (obj_num - first + 1) * 20]
+                if entry[17:18] == b"n":
+                    return 1, int(entry[:10]), int(entry[11:16])
+                return 0, 0, 0
+        elif kind == "table_map":
+            _, mapping = section
+            if obj_num in mapping:
+                return mapping[obj_num]
+        elif kind == "stream":
+            _, index_pairs, widths, decoded = section
+            w1, w2, w3 = widths
+            entry_width = w1 + w2 + w3
+            cursor = 0
+            for first, count in index_pairs:
+                if first <= obj_num < first + count:
+                    pos = (cursor + (obj_num - first)) * entry_width
+                    chunk = decoded[pos:pos + entry_width]
+                    etype = int.from_bytes(chunk[:w1], "big") if w1 else 1
+                    f2 = int.from_bytes(chunk[w1:w1 + w2], "big") if w2 else 0
+                    f3 = int.from_bytes(chunk[w1 + w2:], "big") if w3 else 0
+                    return etype, f2, f3
+                cursor += count
+    return None
+
+
+def _read_indirect_object(body, offset, expected_num, expected_gen):
+    if not (9 <= offset < len(body)):
+        return None
+    pos = _skip_pdf_ws_comments(body, offset, min(len(body), offset + 32))
+    m = PDF_OBJ_HEADER.match(body, pos, min(len(body), pos + 64))
+    if not m or int(m.group(1)) != expected_num or int(m.group(2)) != expected_gen:
+        return None
+    dict_pos = _skip_pdf_ws_comments(body, m.end())
+    span = _scan_pdf_dict(body, dict_pos)
+    if span is None:
+        return None
+    parsed = _parse_pdf_dict(body[span[0]:span[1]])
+    if parsed is None:
+        return None
+    after = _skip_pdf_ws_comments(body, span[1])
+    return parsed, after
+
+
+def _has_pdf_keyword(body, pos, kw):
+    end = pos + len(kw)
+    return body[pos:end] == kw and (end >= len(body) or body[end] in PDF_WS_OR_DELIM)
+
+
+def _check_stream_and_endobj(body, dict_entries, after_dict):
+    if not body[after_dict:after_dict + 6] == b"stream":
+        return None
+    stream_start = after_dict + 6
+    if body[stream_start:stream_start + 2] == b"\r\n":
+        stream_start += 2
+    elif body[stream_start:stream_start + 1] in (b"\n", b"\r"):
+        stream_start += 1
+    else:
+        return None
+    length_val = dict_entries.get(b"/Length")
+    if length_val is None:
+        return None
+    if length_val[0] == b"int":
+        length = length_val[1]
+        if length < 0 or stream_start + length > len(body):
+            return None
+        stream_data = body[stream_start:stream_start + length]
+        end_pos = stream_start + length
+        while end_pos < len(body) and body[end_pos] in PDF_WS:
+            end_pos += 1
+        if not _has_pdf_keyword(body, end_pos, b"endstream"):
+            return None
+        endobj_pos = _skip_pdf_ws_comments(body, end_pos + 9)
+        if not _has_pdf_keyword(body, endobj_pos, b"endobj"):
+            return None
+        return stream_data
+    if length_val[0] == b"ref":
+        end_pos = body.find(b"endstream", stream_start)
+        if end_pos < 0 or not _has_pdf_keyword(body, end_pos, b"endstream"):
+            return None
+        endobj_pos = _skip_pdf_ws_comments(body, end_pos + 9)
+        if not _has_pdf_keyword(body, endobj_pos, b"endobj"):
+            return None
+        stream_data = body[stream_start:end_pos]
+        if stream_data.endswith(b"\r\n"):
+            stream_data = stream_data[:-2]
+        elif stream_data.endswith((b"\n", b"\r")):
+            stream_data = stream_data[:-1]
+        return stream_data
+    return None
+
+
+def _parse_xref_stream_section(body, offset):
+    pos = _skip_pdf_ws_comments(body, offset, min(len(body), offset + 32))
+    m = PDF_OBJ_HEADER.match(body, pos, min(len(body), pos + 64))
+    if not m:
+        return None
+    dict_pos = _skip_pdf_ws_comments(body, m.end())
+    span = _scan_pdf_dict(body, dict_pos)
+    if span is None:
+        return None
+    entries = _parse_pdf_dict(body[span[0]:span[1]])
+    if not entries or entries.get(b"/Type") != (b"name", b"/XRef"):
+        return None
+    size_val = entries.get(b"/Size")
+    w_val = entries.get(b"/W")
+    if not size_val or size_val[0] != b"int" or size_val[1] < 1:
+        return None
+    if not w_val or w_val[0] != b"array":
+        return None
+    widths = _parse_pdf_int_array(w_val[1])
+    if not widths or len(widths) != 3 or sum(widths) <= 0 or any(w > 8 for w in widths):
+        return None
+    index_val = entries.get(b"/Index")
+    if index_val is None:
+        index_nums = [0, size_val[1]]
+    elif index_val[0] == b"array":
+        index_nums = _parse_pdf_int_array(index_val[1])
+        if not index_nums or len(index_nums) % 2 != 0:
+            return None
+    else:
+        return None
+    index_pairs = [(index_nums[i], index_nums[i + 1]) for i in range(0, len(index_nums), 2)]
+    total_entries = sum(count for _, count in index_pairs)
+    entry_width = sum(widths)
+    expected_decoded = total_entries * entry_width
+    if expected_decoded > PDF_MAX_XREF_BYTES:
+        return None
+    after = _skip_pdf_ws_comments(body, span[1])
+    stream_data = _check_stream_and_endobj(body, entries, after)
+    if stream_data is None:
+        return None
+    filt_val = entries.get(b"/Filter")
+    filters = []
+    if filt_val is not None:
+        if filt_val[0] == b"name":
+            filters = [filt_val[1]]
+        elif filt_val[0] == b"array":
+            inner = filt_val[1][1:-1]
+            p = 0
+            while True:
+                p = _skip_pdf_ws_comments(inner, p)
+                if p >= len(inner):
+                    break
+                val, p = _read_pdf_value(inner, p, len(inner))
+                if val is None or val[0] != b"name":
+                    return None
+                filters.append(val[1])
+        else:
+            return None
+    if any(f not in PDF_KNOWN_XREF_FILTERS for f in filters):
+        return None
+    if not filters or filters == [b"/FlateDecode"]:
+        predictor, columns, colors, bpc = 1, 1, 1, 8
+        parms_val = entries.get(b"/DecodeParms")
+        parms_dict = None
+        if parms_val is not None:
+            if parms_val[0] == b"dict":
+                parms_dict = _parse_pdf_dict(parms_val[1])
+            elif parms_val[0] == b"array":
+                inner = parms_val[1][1:-1]
+                first_p, _ = _read_pdf_value(inner, 0, len(inner))
+                if first_p and first_p[0] == b"dict":
+                    parms_dict = _parse_pdf_dict(first_p[1])
+        if parms_dict:
+            if (p_v := parms_dict.get(b"/Predictor")) and p_v[0] == b"int":
+                predictor = p_v[1]
+            if (c_v := parms_dict.get(b"/Columns")) and c_v[0] == b"int":
+                columns = c_v[1]
+            if (cl_v := parms_dict.get(b"/Colors")) and cl_v[0] == b"int":
+                colors = cl_v[1]
+            if (b_v := parms_dict.get(b"/BitsPerComponent")) and b_v[0] == b"int":
+                bpc = b_v[1]
+        if predictor in range(10, 16):
+            row_bytes = (columns * colors * bpc + 7) // 8
+            if row_bytes <= 0 or expected_decoded % row_bytes != 0:
+                return None
+            expected_raw = (expected_decoded // row_bytes) * (row_bytes + 1)
+        elif predictor == 1:
+            expected_raw = expected_decoded
+        else:
+            return entries, None
+        if filters == [b"/FlateDecode"]:
+            try:
+                decompressor = zlib.decompressobj()
+                raw = decompressor.decompress(stream_data, expected_raw + 1)
+                if decompressor.unconsumed_tail:
+                    return None
+                raw += decompressor.flush()
+            except zlib.error:
+                return None
+        else:
+            raw = stream_data
+        if len(raw) != expected_raw:
+            return None
+        if predictor in range(10, 16):
+            decoded = _undo_png_predictor(raw, columns, colors, bpc)
+            if decoded is None or len(decoded) != expected_decoded:
+                return None
+        else:
+            decoded = raw
+        return entries, ("stream", index_pairs, tuple(widths), decoded)
+    return entries, None
+
+
+def _parse_xref_table_section(body, offset):
+    pos = _skip_pdf_ws_comments(body, offset, min(len(body), offset + 32))
+    if body[pos:pos + 4] != b"xref" or (pos + 4 < len(body) and body[pos + 4] not in PDF_WS):
+        return None
+    pos = _skip_pdf_ws_comments(body, pos + 4)
+    subsections = []
+    seen_subsection = False
+    while pos < len(body):
+        if body[pos:pos + 7] == b"trailer" and (pos + 7 >= len(body) or body[pos + 7] in PDF_WS_OR_DELIM):
+            break
+        m = PDF_XREF_SUBSECTION.match(body, pos, min(len(body), pos + 64))
+        if not m:
+            return None
+        seen_subsection = True
+        first, count = int(m.group(1)), int(m.group(2))
+        if count > 10_000_000:
+            return None
+        pos = m.end()
+        if count > 0:
+            block_end = pos + 20 * count
+            if block_end <= len(body) and PDF_XREF_20_BLOCK.fullmatch(body, pos, block_end):
+                subsections.append(("table20", first, count, pos, body))
+                pos = block_end
+            else:
+                mapping = {}
+                for i in range(count):
+                    em = PDF_XREF_ENTRY.match(body, pos, min(len(body), pos + 32))
+                    if not em:
+                        return None
+                    if em.group(3) == b"n":
+                        mapping[first + i] = (1, int(em.group(1)), int(em.group(2)))
+                    else:
+                        mapping[first + i] = (0, 0, 0)
+                    pos = em.end()
+                subsections.append(("table_map", mapping))
+        pos = _skip_pdf_ws_comments(body, pos)
+    if not seen_subsection or body[pos:pos + 7] != b"trailer":
+        return None
+    dict_pos = _skip_pdf_ws_comments(body, pos + 7)
+    span = _scan_pdf_dict(body, dict_pos)
+    if span is None:
+        return None
+    trailer = _parse_pdf_dict(body[span[0]:span[1]])
+    if not trailer:
+        return None
+    size_val = trailer.get(b"/Size")
+    if not size_val or size_val[0] != b"int" or size_val[1] < 1:
+        return None
+    return trailer, subsections
+
+
+def _validate_pdf_objstm(body, sections, ostm_num, index_in_stm):
+    loc = _lookup_xref_sections(sections, ostm_num)
+    if not loc or loc[0] != 1 or loc[2] != 0:
+        return False
+    res = _read_indirect_object(body, loc[1], ostm_num, 0)
+    if res is None:
+        return False
+    entries, after = res
+    if entries.get(b"/Type") != (b"name", b"/ObjStm"):
+        return False
+    n_val = entries.get(b"/N")
+    first_val = entries.get(b"/First")
+    if not n_val or n_val[0] != b"int" or n_val[1] <= index_in_stm:
+        return False
+    if not first_val or first_val[0] != b"int" or first_val[1] < 0:
+        return False
+    stream_data = _check_stream_and_endobj(body, entries, after)
+    return bool(stream_data)
+
+
+def _validate_pdf(body):
+    """Verify PDF header, EOF/startxref, cross-reference table or stream, and Catalog/Pages structure."""
+    if not PDF_HEADER.match(body, 0, min(len(body), 32)):
+        raise FetchRejected("wrong_signature: expected PDF")
+    tail_start = max(0, len(body) - 1024)
+    eof_m = PDF_EOF.search(body, tail_start)
+    if not eof_m:
+        raise FetchRejected("wrong_signature: invalid PDF trailer or EOF")
+    startxref_pos = eof_m.start()
+    offset = int(eof_m.group(1))
+    if not (9 <= offset < startxref_pos):
+        raise FetchRejected("wrong_signature: invalid PDF startxref offset")
+    sections = []
+    has_undecoded_xref = False
+    root_ref = None
+    visited = set()
+    queue = [offset]
+    while queue:
+        if len(visited) >= PDF_MAX_XREF_HOPS:
+            raise FetchRejected("wrong_signature: PDF cross-reference chain too deep")
+        cur = queue.pop(0)
+        if cur in visited:
+            continue
+        if not (9 <= cur < len(body)):
+            raise FetchRejected("wrong_signature: invalid PDF cross-reference offset")
+        visited.add(cur)
+        parsed_table = _parse_xref_table_section(body, cur)
+        if parsed_table is not None:
+            trailer, sub_sections = parsed_table
+            sections.extend(sub_sections)
+        else:
+            parsed_stream = _parse_xref_stream_section(body, cur)
+            if parsed_stream is None:
+                raise FetchRejected("wrong_signature: invalid PDF cross-reference section")
+            trailer, stream_section = parsed_stream
+            if stream_section is not None:
+                sections.append(stream_section)
+            else:
+                has_undecoded_xref = True
+        if root_ref is None and (rv := trailer.get(b"/Root")) and rv[0] == b"ref":
+            root_ref = rv[1]
+        if (xstm := trailer.get(b"/XRefStm")) is not None:
+            if xstm[0] != b"int":
+                raise FetchRejected("wrong_signature: invalid PDF /XRefStm offset")
+            queue.append(xstm[1])
+        if (prev := trailer.get(b"/Prev")) is not None:
+            if prev[0] != b"int":
+                raise FetchRejected("wrong_signature: invalid PDF /Prev offset")
+            queue.append(prev[1])
+    if root_ref is None:
+        raise FetchRejected("wrong_signature: PDF trailer missing /Root")
+    root_num, root_gen = root_ref
+    root_loc = _lookup_xref_sections(sections, root_num)
+    if root_loc is None:
+        if has_undecoded_xref:
+            return
+        raise FetchRejected("wrong_signature: PDF /Root object missing from cross-reference")
+    if root_loc[0] == 2:
+        if root_gen != 0 or not _validate_pdf_objstm(body, sections, root_loc[1], root_loc[2]):
+            raise FetchRejected("wrong_signature: invalid PDF /Root object stream")
+        return
+    if root_loc[0] != 1 or root_loc[2] != root_gen:
+        raise FetchRejected("wrong_signature: invalid PDF /Root cross-reference entry")
+    root_obj = _read_indirect_object(body, root_loc[1], root_num, root_gen)
+    if root_obj is None:
+        raise FetchRejected("wrong_signature: invalid PDF /Root catalog object")
+    root_dict, root_after = root_obj
+    if not _has_pdf_keyword(body, root_after, b"endobj"):
+        raise FetchRejected("wrong_signature: unterminated PDF /Root catalog object")
+    if (rtype := root_dict.get(b"/Type")) is not None and rtype != (b"name", b"/Catalog"):
+        raise FetchRejected("wrong_signature: PDF /Root is not a Catalog")
+    pages_val = root_dict.get(b"/Pages")
+    if not pages_val or pages_val[0] != b"ref":
+        raise FetchRejected("wrong_signature: PDF Catalog missing /Pages")
+    pages_num, pages_gen = pages_val[1]
+    pages_loc = _lookup_xref_sections(sections, pages_num)
+    if pages_loc is None:
+        if has_undecoded_xref:
+            return
+        raise FetchRejected("wrong_signature: PDF /Pages object missing from cross-reference")
+    if pages_loc[0] == 2:
+        if pages_gen != 0 or not _validate_pdf_objstm(body, sections, pages_loc[1], pages_loc[2]):
+            raise FetchRejected("wrong_signature: invalid PDF /Pages object stream")
+        return
+    if pages_loc[0] != 1 or pages_loc[2] != pages_gen:
+        raise FetchRejected("wrong_signature: invalid PDF /Pages cross-reference entry")
+    pages_obj = _read_indirect_object(body, pages_loc[1], pages_num, pages_gen)
+    if pages_obj is None:
+        raise FetchRejected("wrong_signature: invalid PDF /Pages object")
+    pages_dict, pages_after = pages_obj
+    if not _has_pdf_keyword(body, pages_after, b"endobj"):
+        raise FetchRejected("wrong_signature: unterminated PDF /Pages object")
+    if (ptype := pages_dict.get(b"/Type")) is not None and ptype != (b"name", b"/Pages"):
+        raise FetchRejected("wrong_signature: PDF /Pages object has invalid /Type")
+    if b"/Kids" not in pages_dict or b"/Count" not in pages_dict:
+        raise FetchRejected("wrong_signature: PDF /Pages missing /Kids or /Count")
+    count_val = pages_dict[b"/Count"]
+    if count_val[0] == b"int" and count_val[1] < 1:
+        raise FetchRejected("wrong_signature: PDF has no pages")
+
+
+class _InvalidXHTML(Exception):
+    pass
+
+
+def _inspect_xhtml_document(body, encoding):
+    """Verify well-formed XHTML rooted at {http://www.w3.org/1999/xhtml}html and extract text."""
+    if encoding.endswith("-replace"):
+        raise FetchRejected("wrong_signature: invalid XHTML encoding")
+    parser = expat.ParserCreate(namespace_separator=" ")
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    root = None
+    has_password = False
+    hidden_depth = 0
+    chrome_depth = 0
+    in_title = 0
+    title_parts, primary_parts, all_parts = [], [], []
+    collected_chars = 0
+    xhtml_prefix = f"{XHTML_NS} "
+
+    def _local(name):
+        return name[len(xhtml_prefix):] if name.startswith(xhtml_prefix) else None
+
+    def _space():
+        if collected_chars < HTML_CHECK_BYTES:
+            all_parts.append(" ")
+            if not chrome_depth:
+                primary_parts.append(" ")
+
+    def reject_entity(*_args):
+        raise _InvalidXHTML("entity declarations disallowed")
+
+    def on_start(name, attrs):
+        nonlocal root, has_password, hidden_depth, chrome_depth, in_title
+        if root is None:
+            root = name
+            if root != f"{XHTML_NS} html":
+                raise _InvalidXHTML(f"unexpected root element {root!r}")
+        local = _local(name)
+        if hidden_depth:
+            if local in {"script", "style"}:
+                hidden_depth += 1
+            return
+        if local in {"script", "style"}:
+            hidden_depth += 1
+            return
+        if local == "input" and (attrs.get("type") or "").strip().lower() == "password":
+            has_password = True
+        if local == "title":
+            in_title += 1
+        if local in HTML_CHROME_TAGS:
+            _space()
+            chrome_depth += 1
+            return
+        if local not in HTML_INLINE_TAGS:
+            _space()
+
+    def on_end(name):
+        nonlocal hidden_depth, chrome_depth, in_title
+        local = _local(name)
+        if hidden_depth:
+            if local in {"script", "style"}:
+                hidden_depth -= 1
+            return
+        if local == "title" and in_title:
+            in_title -= 1
+        if local in HTML_CHROME_TAGS and chrome_depth:
+            chrome_depth -= 1
+            _space()
+            return
+        if local not in HTML_INLINE_TAGS:
+            _space()
+
+    def on_data(data):
+        nonlocal collected_chars
+        if hidden_depth or collected_chars >= HTML_CHECK_BYTES:
+            return
+        piece = data[:HTML_CHECK_BYTES - collected_chars]
+        collected_chars += len(piece)
+        all_parts.append(piece)
+        if not chrome_depth:
+            primary_parts.append(piece)
+        if in_title:
+            title_parts.append(piece)
+
+    def on_skipped_entity(entity_name, _is_parameter_entity):
+        if entity_name in {"nbsp", "ensp", "emsp", "thinsp"}:
+            _space()
+
+    parser.EntityDeclHandler = reject_entity
+    parser.StartElementHandler = on_start
+    parser.EndElementHandler = on_end
+    parser.CharacterDataHandler = on_data
+    parser.SkippedEntityHandler = on_skipped_entity
+    decoder = codecs.getincrementaldecoder(encoding)("strict")
+    first_chunk = True
+    try:
+        for i in range(0, len(body), 64 * 1024):
+            piece = decoder.decode(body[i:i + 64 * 1024], final=False)
+            if first_chunk and piece:
+                piece = piece.lstrip("\ufeff")
+                first_chunk = False
+            if piece:
+                parser.Parse(piece, False)
+        tail = decoder.decode(b"", final=True)
+        if first_chunk and tail:
+            tail = tail.lstrip("\ufeff")
+        parser.Parse(tail, True)
+    except (UnicodeDecodeError, expat.ExpatError, _InvalidXHTML) as e:
+        raise FetchRejected("wrong_signature: expected valid XHTML document") from e
+    if root != f"{XHTML_NS} html":
+        raise FetchRejected("wrong_signature: expected XHTML html root element")
+    return has_password, title_parts, primary_parts, all_parts
+
+
+class _HtmlInspector(HTMLParser):
+    """Validate HTML leading markup and separate main content from navigation/link chrome."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.seen_start = False
+        self.seen_xml_pi = False
+        self.invalid_signature = False
+        self.has_password = False
+        self.hidden_tag = None
+        self.in_title = False
+        self.tag_stack = []
+        self.chrome_count = 0
+        self.title_parts = []
+        self.primary_parts = []
+        self.all_parts = []
+
+    def _space(self):
+        self.all_parts.append(" ")
+        if not self.chrome_count:
+            self.primary_parts.append(" ")
+
+    def _push_tag(self, tag):
+        if tag in HTML_VOID_TAGS:
+            return
+        if tag in {"a", "button", "option"} and tag in self.tag_stack:
+            self._pop_tag(tag)
+        self.tag_stack.append(tag)
+        if tag in HTML_CHROME_TAGS:
+            self.chrome_count += 1
+
+    def _pop_tag(self, tag):
+        if tag not in self.tag_stack:
+            return
+        idx = len(self.tag_stack) - 1 - self.tag_stack[::-1].index(tag)
+        for popped in self.tag_stack[idx:]:
+            if popped in HTML_CHROME_TAGS:
+                self.chrome_count -= 1
+        del self.tag_stack[idx:]
+
+    def handle_pi(self, data):
+        if not self.seen_start and re.match(r"xml(?:\s|$)", data, re.I):
+            self.seen_xml_pi = True
+
+    def handle_decl(self, decl):
+        if not self.seen_start and not re.match(r"doctype\s+html(?:\s|$)", decl.strip(), re.I):
+            self.invalid_signature = True
+
+    def handle_starttag(self, tag, attrs):
+        if not self.seen_start:
+            self.seen_start = True
+            if self.seen_xml_pi:
+                if tag != "html":
+                    self.invalid_signature = True
+            elif tag not in HTML_START_TAGS:
+                self.invalid_signature = True
+            for k, v in attrs:
+                if k == "xmlns" and v and v.strip() != XHTML_NS:
+                    self.invalid_signature = True
+        elif tag in {"html", "body"}:
+            for k, v in attrs:
+                if k == "xmlns" and v and v.strip() != XHTML_NS:
+                    self.invalid_signature = True
+        if self.hidden_tag:
+            return
+        if tag == "input":
+            for k, v in attrs:
+                if k == "type" and (v or "").strip().lower() == "password":
+                    self.has_password = True
+        if tag in {"script", "style"}:
+            self.hidden_tag = tag
+            return
+        if tag == "title":
+            self.in_title = True
+        if tag in HTML_CHROME_TAGS:
+            self._space()
+            self._push_tag(tag)
+            return
+        self._push_tag(tag)
+        if tag not in HTML_INLINE_TAGS:
+            self._space()
+
+    def handle_endtag(self, tag):
+        if self.hidden_tag:
+            if tag == self.hidden_tag:
+                self.hidden_tag = None
+            return
+        if tag == "title":
+            self.in_title = False
+        if tag in {"body", "html"}:
+            self.tag_stack.clear()
+            self.chrome_count = 0
+        else:
+            self._pop_tag(tag)
+        if tag not in HTML_INLINE_TAGS:
+            self._space()
+
+    def handle_data(self, data):
+        if not self.seen_start:
+            if data.strip():
+                self.invalid_signature = True
+            return
+        if self.hidden_tag:
+            return
+        self.all_parts.append(data)
+        if not self.chrome_count:
+            self.primary_parts.append(data)
+        if self.in_title:
+            self.title_parts.append(data)
+
+    def handle_comment(self, data):
+        if self.seen_start and not self.hidden_tag:
+            self._space()
 
 
 def check_recorded_notice(body):
@@ -515,26 +1542,39 @@ def check_recorded_notice(body):
         raise FetchRejected("block_page: matches a recorded HTTP 200 notice")
 
 
-def check_source_body(body, kind):
+def check_source_body(body, kind, *, content_type=None, charset=None):
     if not body:
         raise FetchRejected("empty_body: source returned no document")
     if kind == "pdf":
-        if not body.startswith(b"%PDF-"):
-            raise FetchRejected("wrong_signature: expected PDF")
+        _validate_pdf(body)
         return
-    text, _ = hch.decode(body[:HTML_CHECK_BYTES])
-    if not HTML_SIGNATURE.match(text):
-        raise FetchRejected("wrong_signature: expected HTML markup")
+    truncated = len(body) > HTML_CHECK_BYTES
+    text, encoding = decode_html_bytes(body[:HTML_CHECK_BYTES], declared_charset=charset, truncated=truncated)
+    if content_type == "application/xhtml+xml":
+        has_password, title_parts, primary_parts, all_parts = _inspect_xhtml_document(body, encoding)
+    else:
+        inspector = _HtmlInspector()
+        inspector.feed(text.lstrip("\ufeff"))
+        inspector.close()
+        if inspector.invalid_signature or not inspector.seen_start:
+            raise FetchRejected("wrong_signature: expected HTML markup")
+        has_password = inspector.has_password
+        title_parts = inspector.title_parts
+        primary_parts = inspector.primary_parts
+        all_parts = inspector.all_parts
     check_recorded_notice(body)
-    text = text.lower()
-    # Check challenge markup before removing scripts; visible text catches split tags/entities.
-    challenge = any(marker in text for marker in (
+    raw_lower = text.lower()
+    title_text = re.sub(r"\s+", " ", "".join(title_parts)).strip().lower()
+    # Check challenge markup before stripping scripts; visible text catches split tags/entities.
+    challenge = any(marker in raw_lower for marker in (
         "cf-chl-", "/cdn-cgi/challenge-platform/", "g-recaptcha", "hcaptcha", "_incapsula_resource",
-    )) or re.search(r"<title\b[^>]*>\s*(?:just a moment[.!…\s]*|attention required!\s*\|\s*cloudflare)\s*</title", text)
-    password = re.search(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", text)
-    text = re.sub(r"<!--.*?-->|<script\b.*?</script\s*>|<style\b.*?</style\s*>", " ", text, flags=re.S)
-    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text)))
-    if challenge or password or GEO_BLOCK_NOTICE.search(text) or any(marker in text for marker in BLOCK_PAGE_MARKERS):
+    )) or bool(re.fullmatch(r"just a moment[.!…\s]*|attention required!\s*\|\s*cloudflare", title_text))
+    primary_text = re.sub(r"\s+", " ", "".join(primary_parts)).strip().lower()
+    all_text = re.sub(r"\s+", " ", "".join(all_parts)).strip().lower()
+    scan_text = primary_text or all_text
+    if (challenge or has_password
+            or GEO_BLOCK_NOTICE.search(scan_text)
+            or any(marker in scan_text for marker in BLOCK_PAGE_MARKERS)):
         raise FetchRejected("block_page: challenge, login, denial or outage HTML")
 
 
@@ -605,15 +1645,12 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
                     check_redirect(url, final_url)
                     if r.status != 200:
                         raise FetchRejected(f"unexpected_status: {r.status}")
-                    # Content-Type is a single header. get_content_type() defaults missing values to HTML.
-                    content_types = r.headers.get_all("Content-Type", [])
-                    if len(content_types) > 1:
-                        raise FetchRejected("content_type_mismatch: duplicate Content-Type headers")
-                    ctype = (content_types[0] if content_types else "").split(";", 1)[0].strip().lower()
+                    # Content-Type is a single RFC 9110 header. get_content_type() defaults missing values to HTML.
+                    ctype, charset = parse_content_type(r.headers.get_all("Content-Type", []))
                     if ctype not in SOURCE_MIMES[kind]:
-                        raise FetchRejected(f"content_type_mismatch: expected {kind}, received {ctype or 'missing'}")
+                        raise FetchRejected(f"content_type_mismatch: expected {kind}, received {ctype}")
                     body = read_capped(r, max_bytes)
-                    check_source_body(body, kind)
+                    check_source_body(body, kind, content_type=ctype, charset=charset)
                 except (FetchRejected, FetchTooLarge) as e:
                     e.final_url = final_url
                     raise

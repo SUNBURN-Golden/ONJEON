@@ -598,8 +598,9 @@ class FetchSizeCap(unittest.TestCase):
             return vs._fetch_https("https://www.kyobo.com/x", max_bytes=max_bytes)
 
     def test_body_at_the_cap_is_returned(self):
-        body, ctype, final_url = self.fetch_with(self.Resp(b"%PDF-12345"), 10)
-        self.assertEqual((body, ctype, final_url), (b"%PDF-12345", "application/pdf", "https://www.kyobo.com/x"))
+        pdf = (Path(__file__).resolve().parent / "fixtures/crawler/minimal.pdf").read_bytes()
+        body, ctype, final_url = self.fetch_with(self.Resp(pdf), len(pdf))
+        self.assertEqual((body, ctype, final_url), (pdf, "application/pdf", "https://www.kyobo.com/x"))
 
     def test_streamed_body_over_the_cap_is_refused(self):
         resp = self.Resp(b"x" * 100)

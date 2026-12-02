@@ -7907,6 +7907,7 @@
         "infra/observability/**",
         "docs/runbooks/**",
         "services/api/src/ops/**",
+        "tools/drills/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "forbidden_paths": [
@@ -7930,6 +7931,7 @@
       "produces": [
         "path:infra/observability/**",
         "path:docs/runbooks/**",
+        "path:tools/drills/**",
         "path:docs/release-readiness/evidence/T-OP-05/**"
       ],
       "consumes": [
@@ -7964,6 +7966,7 @@
       "conflict_paths": [
         "docs/runbooks/**",
         "infra/observability/tests/test_crawler_runbook.py",
+        "tools/drills/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,

@@ -16,6 +16,7 @@ REHEARSAL_OWNERS = ("T-DT-05", "T-OP-05")
 OWNERS = ("T-DT-03", "T-DT-04", *REHEARSAL_OWNERS)
 REQUEUE_TASKS = (*OWNERS, "T-DT-06", "T-OP-07")
 COLLECTION_TASKS = ("T-DT-01", "T-DT-02", *REQUEUE_TASKS)
+RESUME_ROOTS = (*REQUEUE_TASKS, "T-OP-08")
 ADAPTER_FORMAT_CRITERION = "CRAWL-14 형식 분류:"
 RETIRED_CRAWL = {
     "CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
@@ -85,6 +86,8 @@ def project(program, tasks):
         updates = {}
         if deps != node["deps"]:
             updates["deps"] = deps
+        if node.get("final"):
+            updates["final"] = False
         if owner in OWNERS:
             # program.json serializes the imported task spec as a JSON string.
             spec = json.loads(node["spec"])
@@ -113,8 +116,16 @@ def project(program, tasks):
             changed.append(owner)
 
     final = nodes["T-OP-08"]
+    final_changed = False
     if "CRAWL-13-runbook" in final["deps"]:
         final["deps"] = [dep for dep in final["deps"] if dep != "CRAWL-13-runbook"]
+        final_changed = True
+    if final.get("final") is not False:
+        # onjeonloop.py treats SKIPPED/PARKED/DECISION_REQUIRED deps as sufficient for
+        # final=True nodes. Require T-OP-07 (and every T-OP-08 dep) to be MERGED first.
+        final["final"] = False
+        final_changed = True
+    if final_changed:
         changed.append("T-OP-08")
 
     # run_round() iterates nodes, even when a previously parked state is requeued.
@@ -222,7 +233,7 @@ def resume(run_dir, tasks):
                                       "Address the previous review findings and rerun the task tests.")
             pending[task_id] = state
 
-        for task_id in REQUEUE_TASKS:
+        for task_id in RESUME_ROOTS:
             requeue(task_id)
 
         for task_id, state in pending.items():

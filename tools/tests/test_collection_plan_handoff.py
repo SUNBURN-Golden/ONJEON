@@ -13,21 +13,34 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from ci import check_bootstrap  # noqa: E402
+from daemon.core.gate_evaluator import paths_within_scope  # noqa: E402
+
 TASKS = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 DECISION = ROOT / "docs/decisions/audit9-collection-plan-fork.md"
 PROJECT = ROOT / "tools/project_collection_plan.py"
 UNFINISHED = ("CRAWL-03-scheduler-queue", "CRAWL-11-runner-memory-bounded",
               "CRAWL-12-systemd-unit-template", "CRAWL-13-runbook", "CRAWL-14-deepseek-flash-extractor")
 REQUEUE_TASKS = ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05", "T-DT-06", "T-OP-07")
+RESUME_TASKS = (*REQUEUE_TASKS, "T-OP-08")
+COLLECTION_HANDOFF_TASKS = ("T-DT-01", "T-DT-02", *RESUME_TASKS)
 RUNBOOK_DEPS = ["T-WB-02", "T-KN-07", "T-AP-06", "T-OP-03"]
 REHEARSAL_DEPS = ["T-OP-05", "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11",
                   "T-OP-04", "T-DT-05"]
 S1_DEPS = ["T-MB-02", "T-KN-07", "T-KN-06", "T-OP-10"]
+PRE_HANDOFF_RUNBOOK_ALLOWED = ["infra/observability/**", "docs/runbooks/**", "services/api/src/ops/**"]
+PRE_HANDOFF_RUNBOOK_TESTS = ["bash tools/drills/circuit_breaker.sh", "bash tools/drills/rollback.sh"]
 OLD_ADAPTER_CRITERION = (
     "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 시험은 모의 분류기의 "
     "라벨·신뢰도, 형식 미확인 시 gap, 모델 호출 0건인 정규 열거·변경 감지·스풀·업로드를 확인한다. "
     "분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다."
 )
+
+
+def final_prereqs():
+    tasks = {t["id"]: t for t in json.loads(TASKS.read_text())["tasks"]}
+    return list(tasks["T-OP-08"]["prereq_tasks"])
 
 
 def imported_node(task_id):
@@ -42,12 +55,18 @@ def supervisor_plan():
     adapter = imported_node("T-DT-04")
     adapter["deps"] = ["DEC-D-04", "T-DT-01", "existing-prerequisite"]
     runner = {**imported_node("T-DT-05"), "deps": ["T-DT-04", "T-KN-07"]}
-    runbook = {**imported_node("T-OP-05"), "deps": RUNBOOK_DEPS}
+    runbook = {**imported_node("T-OP-05"), "deps": RUNBOOK_DEPS.copy(),
+               "allowed_paths": PRE_HANDOFF_RUNBOOK_ALLOWED.copy(),
+               "tests": PRE_HANDOFF_RUNBOOK_TESTS.copy(),
+               "tests_all": PRE_HANDOFF_RUNBOOK_TESTS.copy()}
+    final_deps = final_prereqs()
+    extra_final_nodes = [task_id for task_id in final_deps if task_id != "T-OP-07"]
     return {"nodes": [
         restoration, adapter, runner, runbook,
         {"id": "T-DT-06", "deps": ["T-DT-04", "T-KN-09", "DEC-O02"]},
         {"id": "T-OP-07", "deps": REHEARSAL_DEPS.copy()},
-        {"id": "T-OP-08", "deps": ["T-OP-07", "CRAWL-13-runbook", "later-audit"], "final": True},
+        {"id": "T-OP-08", "title": "Final release audit",
+         "deps": [*final_deps, "CRAWL-13-runbook", "later-audit"], "final": True},
         {"id": "CRAWL-02-polite-fetch", "deps": []},
         {"id": UNFINISHED[0], "deps": ["CRAWL-02-polite-fetch"], "spec": "parked scheduler"},
         {"id": UNFINISHED[1], "deps": [UNFINISHED[0]]},
@@ -72,8 +91,36 @@ def supervisor_plan():
         *({"id": task_id, "deps": []} for task_id in (
             "T-WB-02", "T-AP-06", "T-OP-03", "T-MB-02", "T-KN-06", "T-OP-01", "T-CT-04",
             "T-TW-01", "T-TW-02", "T-CT-05", "T-KN-01", "T-KN-02",
-            "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11", "T-OP-04")),
+            "T-OP-06", "T-UX-01", "T-WB-01", "T-KN-10", "T-KN-11", "T-OP-04",
+            *extra_final_nodes)),
     ]}
+
+
+def make_runbook_worktree(directory):
+    """Create a disposable git repo with T-OP-05 drill scripts and runbook test."""
+    wt = Path(directory)
+    wt.mkdir(parents=True, exist_ok=True)
+    git = lambda *args: subprocess.run(["git", "-C", str(wt), *args], check=True, capture_output=True, text=True)
+    git("init")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    (wt / "README.md").write_text("fixture\n", encoding="utf-8")
+    git("add", "README.md")
+    git("commit", "-m", "base")
+    base = git("rev-parse", "HEAD").stdout.strip()
+    files = {
+        "tools/drills/circuit_breaker.sh": "#!/usr/bin/env bash\nset -euo pipefail\necho circuit_breaker_ok\n",
+        "tools/drills/rollback.sh": "#!/usr/bin/env bash\nset -euo pipefail\necho rollback_ok\n",
+        "infra/observability/tests/test_crawler_runbook.py": "print('runbook_ok')\n",
+        "docs/runbooks/crawler.md": "# Crawler runbook fixture\n",
+    }
+    for rel, content in files.items():
+        path = wt / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    git("add", *files)
+    git("commit", "-m", "add T-OP-05 artifacts")
+    return wt, base
 
 
 def run_projection(path, *flags):
@@ -230,7 +277,9 @@ class CollectionPlanHandoff(unittest.TestCase):
                     continue
                 node = nodes[task_id]
                 if task_id == "T-OP-08":
-                    expected = {**original_node, "deps": ["T-OP-07", "later-audit"]}
+                    expected = {**original_node,
+                                "deps": [dep for dep in original_node["deps"] if dep != "CRAWL-13-runbook"],
+                                "final": False}
                     self.assertEqual(expected, node)
                 elif task_id in ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05"):
                     task = self.tasks[task_id]
@@ -387,6 +436,7 @@ def import_tasks():
             self.assertEqual(["T-DT-01"], adapter["deps"])
             self.assertEqual(self.tasks["T-DT-04"]["decision_gates"], json.loads(adapter["spec"])["decision_gates"])
             self.assertFalse(any(n["id"].startswith("CRAWL-") for n in program["nodes"]))
+            self.assertIs(False, next(n for n in program["nodes"] if n["id"] == "T-OP-08")["final"])
             for task_id in ("T-DT-03", "T-DT-04"):
                 node = next(n for n in program["nodes"] if n["id"] == task_id)
                 self.assertIn("CRAWL-14", "\n".join(json.loads(node["spec"])["inputs"]))
@@ -394,6 +444,94 @@ def import_tasks():
             candidate = path / "candidate.json"
             candidate.write_text(result.stdout)
             self.assertEqual(0, run_projection(candidate).returncode)
+
+    def test_runbook_drills_are_in_scope_and_executable_for_projected_t_op_05(self):
+        strict_findings = check_bootstrap.check(ROOT, TASKS, strict_paths=True)
+        handoff_findings = [
+            f.render() for f in strict_findings
+            if any(f.message.startswith(f"{tid}:") for tid in COLLECTION_HANDOFF_TASKS)
+        ]
+        self.assertEqual([], handoff_findings)
+
+        task = self.tasks["T-OP-05"]
+        self.assertIn("tools/drills/**", task["allowed_paths"])
+        self.assertIn("tools/drills/**", task["conflict_paths"])
+        self.assertIn("path:tools/drills/**", task["produces"])
+
+        artifacts = [
+            "tools/drills/circuit_breaker.sh",
+            "tools/drills/rollback.sh",
+            "infra/observability/tests/test_crawler_runbook.py",
+            "docs/runbooks/crawler.md",
+        ]
+        self.assertTrue(paths_within_scope(artifacts, task))
+        without_drills = {**task, "allowed_paths": [p for p in task["allowed_paths"] if p != "tools/drills/**"]}
+        self.assertFalse(paths_within_scope(artifacts[:2], without_drills))
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            path.write_text(json.dumps(supervisor_plan()))
+            projected = json.loads(run_projection(path, "--emit").stdout)
+            runbook = next(n for n in projected["nodes"] if n["id"] == "T-OP-05")
+            self.assertIn("tools/drills/**", runbook["allowed_paths"])
+            self.assertIn("tools/drills/**", runbook["conflict_paths"])
+            self.assertIn("path:tools/drills/**", json.loads(runbook["spec"])["produces"])
+            self.assertTrue(paths_within_scope(artifacts, runbook))
+
+            # Removing the drill grant from a projected plan must fail recheck and be restored by --emit.
+            stale = json.loads(json.dumps(projected))
+            stale_runbook = next(n for n in stale["nodes"] if n["id"] == "T-OP-05")
+            stale_runbook["allowed_paths"].remove("tools/drills/**")
+            path.write_text(json.dumps(stale))
+            check = run_projection(path)
+            self.assertEqual(1, check.returncode, check.stderr)
+            self.assertEqual("Supervisor changes pending: T-OP-05", check.stdout.strip())
+            repaired = json.loads(run_projection(path, "--emit").stdout)
+            self.assertIn("tools/drills/**",
+                          next(n for n in repaired["nodes"] if n["id"] == "T-OP-05")["allowed_paths"])
+
+            wt, _ = make_runbook_worktree(root / "wt")
+            for command in runbook["tests"]:
+                proc = subprocess.run(command, shell=True, cwd=wt, capture_output=True, text=True, check=False)
+                self.assertEqual(0, proc.returncode, f"{command}: {proc.stdout}{proc.stderr}")
+            (wt / "tools/drills/rollback.sh").unlink()
+            missing_drill = subprocess.run("bash tools/drills/rollback.sh", shell=True, cwd=wt,
+                                           capture_output=True, text=True, check=False)
+            self.assertNotEqual(0, missing_drill.returncode)
+
+    def test_recheck_requires_final_audit_to_wait_for_merged_rehearsal(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "program.json"
+            state = root / "state"
+            state.mkdir()
+            path.write_text(json.dumps(supervisor_plan()))
+            projected = json.loads(run_projection(path, "--emit").stdout)
+            final = next(n for n in projected["nodes"] if n["id"] == "T-OP-08")
+            self.assertIs(False, final["final"])
+
+            for drift in (True, None):
+                with self.subTest(final=drift):
+                    candidate = json.loads(json.dumps(projected))
+                    node = next(n for n in candidate["nodes"] if n["id"] == "T-OP-08")
+                    if drift is None:
+                        node.pop("final", None)
+                    else:
+                        node["final"] = drift
+                    path.write_text(json.dumps(candidate))
+                    check = run_projection(path)
+                    self.assertEqual(1, check.returncode, check.stderr)
+                    self.assertEqual("Supervisor changes pending: T-OP-08", check.stdout.strip())
+                    resumed = run_projection(root, "--resume")
+                    self.assertEqual(2, resumed.returncode)
+                    self.assertIn("install the projected plan before requeuing: T-OP-08", resumed.stderr)
+                    repaired = run_projection(path, "--emit")
+                    self.assertEqual(0, repaired.returncode, repaired.stderr)
+                    self.assertIs(False, next(n for n in json.loads(repaired.stdout)["nodes"]
+                                              if n["id"] == "T-OP-08")["final"])
+                    path.write_text(repaired.stdout)
+                    self.assertEqual(0, run_projection(path).returncode)
 
     @unittest.skipUnless(os.environ.get("ONJEON_SUPERVISOR"), "set ONJEON_SUPERVISOR to the installed onjeonloop.py")
     def test_installed_supervisor_import_and_dispatch(self):
@@ -412,6 +550,7 @@ def import_tasks():
             nodes = supervisor["nodes"]()
             self.assertFalse(any(t.startswith("CRAWL-") for t in nodes))
             self.assertTrue(self.tasks.keys() <= nodes.keys())
+            self.assertIs(False, nodes["T-OP-08"]["final"])
             state = root / "state"
             state.mkdir()
             for task_id in ("T-DT-01", "T-OP-09", "CRAWL-02-polite-fetch",
@@ -424,6 +563,7 @@ def import_tasks():
             for owner in ("T-DT-03", "T-DT-04", "T-DT-05", "T-OP-05"):
                 self.assertEqual(self.tasks[owner]["decision_gates"], json.loads(nodes[owner]["spec"])["decision_gates"])
             self.assertIn("T-DT-05", nodes["T-OP-05"]["deps"])
+            self.assertIn("tools/drills/**", nodes["T-OP-05"]["allowed_paths"])
             for owner in ("T-DT-03", "T-DT-04"):
                 self.assertIn("CRAWL-14", "\n".join(nodes[owner]["acceptance"]))
             before = snapshot(state)
@@ -432,7 +572,9 @@ def import_tasks():
             self.assertEqual(before, snapshot(state))
 
             # Both the parked scheduler and the new extractor can dispatch in the old plan.
-            path.write_text(json.dumps(supervisor_plan()))
+            old_plan = supervisor_plan()
+            unprojected_runbook = next(n for n in old_plan["nodes"] if n["id"] == "T-OP-05")
+            path.write_text(json.dumps(old_plan))
             for retired in UNFINISHED:
                 write_state(state, retired, "NEW", hist=["requeued"])
             for task_id in (UNFINISHED[0], UNFINISHED[4]):
@@ -460,13 +602,44 @@ def import_tasks():
             write_state(state, "T-DT-04", "PARKED", hist=[], fix=6, fable_fix=2,
                         pr=144, head="a" * 40, issue=143, retry_after=9999999999)
 
-            # The REVIEW entry point can run without worktree or remote operations.
+            # Intercept worktree, build, and fix entry points without remote operations.
             step = supervisor["_node_step0"]
             stubs = step.__globals__
-            stubs["ensure_wt"] = lambda task_id, saved: ("existing-worktree", "existing-branch")
+            wt_calls, build_calls, fixes = [], [], []
+            stubs["ensure_wt"] = lambda task_id, saved: (wt_calls.append(task_id),
+                                                         ("existing-worktree", "existing-branch"))[1]
             stubs["ensure_issue"] = lambda task_id, node, saved: None
-            fixes = []
             stubs["redo"] = lambda *args: fixes.append(args)
+            stubs["chain"] = lambda kinds, prompt, logp, cwd, readonly, exclude=(): (
+                build_calls.append(Path(logp).name), (None, "", ""))[1]
+            stubs["log"] = lambda msg: None
+
+            # With T-OP-07, T-DT-05, and T-OP-05 SKIPPED, T-OP-08 must NOT reach its build entry.
+            self.assertIs(False, nodes["T-OP-08"]["final"])
+            self.assertFalse(stubs["deps_ok"](nodes["T-OP-08"]))
+            self.assertTrue(stubs["deps_dead"](nodes["T-OP-08"]))
+            step("T-OP-08", nodes["T-OP-08"])
+            self.assertEqual([], wt_calls)
+            self.assertEqual([], build_calls)
+            skipped_final = supervisor["sload"]("T-OP-08")
+            self.assertEqual(("SKIPPED", "dependency parked/blocked"),
+                             (skipped_final["phase"], skipped_final["note"]))
+            self.assertFalse(supervisor["runnable"]("T-OP-08", nodes["T-OP-08"]))
+
+            # T-OP-08 must also wait (without dispatching or skipping) while T-OP-07 is in non-dead phases.
+            for rehearsal_phase in ("NEW", "REVIEW", "DECISION_REQUIRED"):
+                with self.subTest(rehearsal_phase=rehearsal_phase):
+                    write_state(state, "T-OP-07", rehearsal_phase, hist=[], fix=0)
+                    write_state(state, "T-OP-08", "NEW", hist=[], fix=0)
+                    self.assertFalse(supervisor["runnable"]("T-OP-08", nodes["T-OP-08"]))
+                    step("T-OP-08", nodes["T-OP-08"])
+                    self.assertEqual([], wt_calls)
+                    self.assertEqual([], build_calls)
+                    self.assertEqual("NEW", supervisor["sload"]("T-OP-08")["phase"])
+
+            # Restore the skipped rehearsal and the skipped final audit produced by the supervisor above.
+            write_state(state, "T-OP-07", "SKIPPED", hist=[], fix=0, note="dependency parked/blocked")
+            (state / "T-OP-08.json").write_text(json.dumps(skipped_final))
 
             def assert_wave(*expected):
                 resumed = run_projection(root, "--resume")
@@ -489,6 +662,7 @@ def import_tasks():
             write_state(state, "T-DT-04", "MERGED")
             self.assertIn("T-KN-04 blocked: PARKED", assert_wave())
             self.assertEqual(parked, snapshot(state)["T-KN-04.json"])
+            self.assertEqual("SKIPPED", supervisor["sload"]("T-OP-08")["phase"])
 
             # An independently parked review must be resolved by its own supervisor workflow.
             write_state(state, "T-KN-04", "MERGED")
@@ -505,8 +679,36 @@ def import_tasks():
                         resumed = supervisor["sload"]("T-KN-07")
                         self.assertEqual(("REVIEW", 17, 0), (resumed["phase"], resumed["pr"], resumed["fix"]))
                         self.assertIn("against its task contract", resumed["force_fix"])
+                    if "T-OP-05" in wave:
+                        wt, base = make_runbook_worktree(root / "t_op_05_wt")
+                        try:
+                            supervisor["TL"].node = unprojected_runbook
+                            self.assertIn("outside allowed_paths: tools/drills/",
+                                          supervisor["guard"](str(wt), base))
+                            supervisor["TL"].node = nodes["T-OP-05"]
+                            self.assertEqual("", supervisor["guard"](str(wt), base))
+                            ok, out = supervisor["local_tests"](str(wt))
+                            self.assertTrue(ok, out)
+                            for cmd in nodes["T-OP-05"]["tests"]:
+                                self.assertIn(f"$ {cmd} rc=0", out)
+                            (wt / "tools/drills/circuit_breaker.sh").unlink()
+                            ok_missing, out_missing = supervisor["local_tests"](str(wt))
+                            self.assertFalse(ok_missing, out_missing)
+                        finally:
+                            supervisor["TL"].node = None
+                    if "T-OP-07" in wave:
+                        # T-OP-08 must stay skipped while T-OP-07 is still NEW (not yet MERGED).
+                        self.assertEqual("SKIPPED", supervisor["sload"]("T-OP-08")["phase"])
+                        self.assertEqual([], build_calls)
                     for task_id in wave:
                         write_state(state, task_id, "MERGED")
+
+            # Only once T-OP-07 is MERGED can --resume requeue T-OP-08 and dispatch its build.
+            assert_wave("T-OP-08")
+            self.assertEqual("NEW", supervisor["sload"]("T-OP-08")["phase"])
+            step("T-OP-08", nodes["T-OP-08"])
+            self.assertEqual(["T-DT-04", "T-OP-08"], wt_calls)
+            self.assertEqual(["T-OP-08_build"], build_calls)
             assert_wave()
 
             self.assertEqual(1, len(fixes))
@@ -523,7 +725,7 @@ def import_tasks():
             state = root / "state"
             state.mkdir()
             path.write_text(json.dumps(supervisor_plan()))
-            for task_id in REQUEUE_TASKS:
+            for task_id in RESUME_TASKS:
                 write_state(state, task_id, "SKIPPED", note="dependency parked/blocked",
                             fix=0, hist=[f"original {task_id}"])
             write_state(state, "T-DT-04", "PARKED", fix=6, fable_fix=2, infra_fail=5, err=3,
@@ -549,7 +751,7 @@ def import_tasks():
                 self.assertEqual(original, snapshot(state))
 
             nodes = {n["id"]: n for n in json.loads(result.stdout)["nodes"]}
-            for task_id in REQUEUE_TASKS:
+            for task_id in RESUME_TASKS:
                 with self.subTest(task_id=task_id):
                     for dep in nodes[task_id]["deps"]:
                         write_state(state, dep, "MERGED", hist=[f"merged {dep}"])
@@ -570,7 +772,7 @@ def import_tasks():
                             self.assertEqual(old[field], saved[field])
                         for field in ("fable_fix", "infra_fail", "retry_after", "lease", "err", "rev_cache"):
                             self.assertNotIn(field, saved)
-                    for later in REQUEUE_TASKS[REQUEUE_TASKS.index(task_id) + 1:]:
+                    for later in RESUME_TASKS[RESUME_TASKS.index(task_id) + 1:]:
                         self.assertEqual(original[f"{later}.json"], snapshot(state)[f"{later}.json"])
                     before = snapshot(state)
                     retry = run_projection(root, "--resume")

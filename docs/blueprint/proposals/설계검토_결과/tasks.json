@@ -4940,7 +4940,9 @@
       ],
       "inputs": [
         "GAP_REPORT G15",
-        "DATA_PIPELINE_CONTRACT §3"
+        "DATA_PIPELINE_CONTRACT §3",
+        "CRAWL-10 합성 원문 tools/tests/fixtures/crawler/sample_table.txt와 tools/crawler/tables가 쓰는 버전 CSV의 source_raw_sha256·source_page·extractor_version이 있는 표 행",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-14 DeepSeek Flash 보조 표 추출, 2026-11-05 소유자 승인)"
       ],
       "prereq_tasks": [
         "T-DT-02",
@@ -4985,20 +4987,30 @@
         "path:docs/release-readiness/evidence/T-DT-03/**"
       ],
       "consumes": [
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:tools/tests/fixtures/crawler/sample_table.txt",
+        "path:tools/crawler/tables/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파"
+        "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파",
+        "공개 보험사 공시의 보조 표 추출 후보와 AI 게이트웨이 인계 계약"
       ],
       "tests": [
-        "cd services/docproc && python3 -m pytest -q"
+        "cd services/docproc && python3 -m pytest -q",
+        "python3 -I tools/tests/test_crawler_tables.py WriterTest.test_versioned_rows_for_docproc",
+        "python3 -m pytest -q services/docproc/tests/test_table_restoration.py",
+        "python3 -m pytest -q services/docproc/tests/test_table_candidate_extraction.py"
       ],
       "done_criteria": [
         "불확실한 값은 hold_reason=extraction_uncertain",
         "쪽별 추출기·판이 기록된다",
         "구획 경계가 확정되지 않은 구획은 realizes 후보에서 보류된다",
-        "원문 오기는 보존된다"
+        "원문 오기는 보존된다",
+        "CRAWL-10 인계 시험은 버전 CSV를 다시 읽어 행별 source_raw_sha256을 합성 원문 바이트의 SHA-256과, source_page를 원문의 해당 담보 쪽(3·4·5)과 대조한다. extractor_version과 CSV 파일 내용 해시도 일치해야 한다.",
+        "docproc 표 복원 시험(test_table_restoration.py)은 이 버전 CSV의 행을 시험 입력으로 사용한다. 쪽·담보·셀 값을 원문과 대조하고, 좌표를 확인할 수 있는 표에서는 셀 좌표를 검증한다. 좌표 근거가 없는 합성 행은 hold_reason=extraction_uncertain으로 보류한다.",
+        "CRAWL-14 표 추출: 격리된 docproc은 공개 보험사 공시만 보조 후보 경로에 전달한다. 외부 제공자 호출은 AI 게이트웨이 경계에 맡긴다. 유효한 CRAWL-10 스키마와 원문에 대조한 source_raw_sha256·source_page가 있는 행만 needs_review 후보에 넣는다. 근거 누락·불일치 행은 버리고 계수한다.",
+        "CRAWL-14 모의 시험(test_table_candidate_extraction.py)은 유효 행, 근거 없는 행, 깨진 JSON, 요청 제한과 잔액 부족의 제한된 백오프 및 큐 보존을 확인한다. 개인 문서·비밀값은 전송하거나 로그에 남기지 않고 호출별 사용량은 기록한다. 시험은 모의 제공자만 사용한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -5011,7 +5023,7 @@
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
-      "notes": "S1 관문(T-OP-02) 통과 뒤 시작(BLUEPRINT §9.2 관문 순서)"
+      "notes": "S1 관문(T-OP-02) 통과 뒤 시작(BLUEPRINT §9.2 관문 순서). CRAWL-14의 실 DeepSeek Flash 제공자 어댑터는 수집 계획에서 폐기한다. AI 게이트웨이 인계는 모의 제공자로 검증한다."
     },
     {
       "id": "T-KN-08",
@@ -5684,7 +5696,8 @@
         "BLUEPRINT §7.1: insurers.csv와 cooperatives_and_others.csv의 in_denominator=true 행을 합친 ADR-0018 기관 분모",
         "DATA_PIPELINE_CONTRACT §1·§2",
         "ADR-0018 §3·§4",
-        "조사 H1~H14"
+        "조사 H1~H14",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-01·02·04·05·08 어댑터와 픽스처, CRAWL-14 보조 형식 분류)"
       ],
       "prereq_tasks": [
         "T-DT-01"
@@ -5737,7 +5750,8 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표"
+        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표",
+        "신규 사이트 형식 진단의 format_label·confidence 후보"
       ],
       "tests": [
         "cargo test -p onjeon-collect adapters",
@@ -5745,9 +5759,11 @@
       ],
       "done_criteria": [
         "기관마다 진행표가 있고 미확보 사유를 확보로 세지 않는다",
+        "O19 국내 IP 실행 환경이 기록돼야 실데이터를 열거한다. 그 전에는 픽스처와 확보된 공시 진입점 8곳으로 어댑터를 시험하고 09 P01·P02 분모 증거에서 제외한다.",
         "robots 확인 불가 호스트는 보류",
         "200 로그인 HTML을 성공으로 세지 않는다",
         "두 기관 원장의 in_denominator=true 행을 적재해 우체국보험을 포함한다. 공제는 분모에서 제외하고 사유를 남긴다(ADR-0018)",
+        "CRAWL-14 형식 분류: 신규 사이트의 format_label·confidence는 보조 진단이다. adapters 픽스처 시험은 모의 분류기의 라벨·신뢰도, 형식 미확인 시 gap, 정규 어댑터 열거에서 모델 호출 0건을 확인한다. 분류 결과로 접근 허용·어댑터 선택·확보 판정을 자동 변경하지 않는다.",
         "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다"
       ],
       "required_test_ids": [
@@ -5782,7 +5798,8 @@
         "tools/verify_sources.py detect",
         "tools/html_content_hash.py",
         "DATA_PIPELINE_CONTRACT §7",
-        "D15 분리 조건"
+        "D15 분리 조건",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-03·06·11·12, ONJEON box 실행 계약과 CRAWL-14 통합 실행 시험)"
       ],
       "prereq_tasks": [
         "T-DT-04",
@@ -5827,6 +5844,9 @@
       ],
       "produces": [
         "path:services/collect/src/schedule/**",
+        "path:services/collect/ops/**",
+        "path:services/collect/tests/scheduler_queue.rs",
+        "path:services/collect/tests/box_runner.rs",
         "path:docs/release-readiness/evidence/T-DT-05/**"
       ],
       "consumes": [
@@ -5837,16 +5857,29 @@
       "test_outputs_within_allowed": true,
       "outputs": [
         "스케줄러(수동 트리거 모드 기본), 변경 감지, 영향 집합 계산 호출",
-        "data 구역 단독 빌드 스크립트"
+        "data 구역 단독 빌드 스크립트",
+        "수집·상태 조회·별도 업로드가 가능한 메모리 제한 실행기와 services/collect/ops/의 ONJEON box 시작·정지·watchdog 스크립트"
       ],
       "tests": [
         "cargo test -p onjeon-collect schedule",
-        "bash services/collect/build_standalone.sh"
+        "cargo test -p onjeon-collect --test scheduler_queue",
+        "bash services/collect/build_standalone.sh",
+        "cargo test -p onjeon-collect --test box_runner",
+        "bash services/collect/ops/test_scheduled_launcher.sh",
+        "bash services/collect/ops/test_box_launcher.sh"
       ],
       "done_criteria": [
         "장애 주입 시 최신성 경고와 마지막 검증 데이터가 유지된다",
         "본문 해시 일치는 bytes_changed_content_same",
-        "예약 실행은 O17 통과 전 기본 off"
+        "예약 실행은 O17 통과 전 기본 off",
+        "CRAWL-03 주기 시험은 주입한 시계로 A=매일, B=매주, C=매월의 예정 시각 직전과 도달 시점, D=일회성 백필의 재등록 0건을 대조한다. 실패 시 last_attempt만 갱신하고 last_success는 유지한다. 상태를 JSON으로 복원해도 같은 시각에 같은 계획이 나온다.",
+        "CRAWL-03 큐 시험은 plan(now)가 입출력 없이 호스트별 가용 시각을 지키며 기한이 이른 소스부터 선택하는지 확인한다. 소스별 daily_cap에 도달하면 그날 추가 배정은 0건이고 다른 소스의 한도는 유지된다. 다음 날에는 기한이 된 소스를 다시 배정한다.",
+        "CRAWL-03 약관 시험은 sources.csv 헤더를 복사한 임시 CSV와 합성 행을 읽고 원본 바이트가 보존되는지 검사한다. terms_status=allowed만 실행 큐에 넣는다. unknown, restricted, 누락은 모두 skipped_terms에 기록하고 배정과 요청은 각각 0건이다.",
+        "CRAWL-11: 기본 dry-run. 실제 요청은 실행 플래그·네트워크 설정·환경 허용을 모두 확인한다. 오프라인 전 경로 시험에서 허용 소스만 조회하고 약관 미확인 소스는 보류한다. 403은 재시도 없이 gap, 같은 내용 재실행은 스풀 추가 0건이며 상태 JSON을 남긴다.",
+        "CRAWL-14 통합 음성 시험(box_runner)은 합성 소스와 로컬 모의 보관소로 정상 열거·변경 감지·스풀·검증 업로드가 완료되는 것을 확인하고, 같은 경로에서 호출 계수기를 단 모의 제공자의 모델 호출 0건을 검증한다.",
+        "호스트별 동시 1개와 전체 작업자 상한, 64 KiB 스트리밍·객체당 64 MiB·목록 쪽 상한, 스풀 1.5 GB를 지킨다. 48 MiB 합성 본문과 여러 목록 쪽을 스트리밍할 때 할당기가 측정한 최대 동시 힙 사용량은 32 MiB 미만, 전체 실행기의 최대 상주 메모리(RSS)는 300 MB 이하여야 통과한다. 스풀은 업로드 검증 뒤에만 정리한다.",
+        "CRAWL-12: ONJEON box(tini)의 단일 인스턴스를 flock으로 잠근다. 임시 base-dir과 모의 프로세스로 중복 시작, STOP 후 종료·재시작 억제, 주기별 heartbeat, 강제 종료·재부팅 뒤 저널 복구(중복 0건), heartbeat가 3주기 넘게 늦을 때 watchdog 재시작을 시험한다. nice 15·idle I/O, cgroup 또는 ulimit 메모리 제한과 로그 회전을 확인한다.",
+        "CRAWL-12 O17 음성 시험은 임시 base-dir에 state/ENABLE_EXECUTE를 만들고 network_enabled=true와 ONJEON_CRAWLER_ALLOW_NETWORK=1을 함께 설정한다. 현행 O17은 수동 단일 실행만 허용한다. 예약·부팅 시 시작과 watchdog 재시작은 모두 launch_scheduled.sh를 통해 dry-run으로 실행돼야 한다. 모의 실행기가 받은 인수에 --execute가 없고 수집 요청과 R2 쓰기가 각각 0건인지 확인한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -5858,6 +5891,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/schedule/**",
+        "services/collect/ops/**",
+        "services/collect/tests/scheduler_queue.rs",
+        "services/collect/tests/box_runner.rs",
         "docs/release-readiness/evidence/T-DT-05/**"
       ],
       "immediate_audit": false,
@@ -7846,13 +7882,15 @@
       "inputs": [
         "제3부 §52·§53.3·§57.5",
         "SYSTEM_CONTRACT §12",
-        "T-OP-03 실측"
+        "T-OP-03 실측",
+        "docs/decisions/audit9-collection-plan-fork.md (CRAWL-13), T-DT-05의 ONJEON box 실행기와 운영 스크립트"
       ],
       "prereq_tasks": [
         "T-WB-02",
         "T-KN-07",
         "T-AP-06",
-        "T-OP-03"
+        "T-OP-03",
+        "T-DT-05"
       ],
       "decision_gates": {
         "start": [],
@@ -7870,6 +7908,7 @@
         "infra/observability/**",
         "docs/runbooks/**",
         "services/api/src/ops/**",
+        "tools/drills/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "forbidden_paths": [
@@ -7893,24 +7932,30 @@
       "produces": [
         "path:infra/observability/**",
         "path:docs/runbooks/**",
+        "path:tools/drills/**",
         "path:docs/release-readiness/evidence/T-OP-05/**"
       ],
       "consumes": [
         "path:apps/web/app/console/**",
         "path:services/api/src/public/error_reports/**",
-        "path:docs/measurements/ai-review/**"
+        "path:docs/measurements/ai-review/**",
+        "path:services/collect/ops/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록"
+        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록",
+        "소스 장애 런북에 수집 운영 절차를 포함한다(docs/runbooks/crawler.md, T-OP-07 리허설 입력)."
       ],
       "tests": [
         "bash tools/drills/circuit_breaker.sh",
-        "bash tools/drills/rollback.sh"
+        "bash tools/drills/rollback.sh",
+        "python3 -I infra/observability/tests/test_crawler_runbook.py"
       ],
       "done_criteria": [
         "연습마다 실행 기록이 있다",
-        "롤백이 문제 있는 결과를 다시 유효하게 만들지 않는다"
+        "롤백이 문제 있는 결과를 다시 유효하게 만들지 않는다",
+        "CRAWL-13: 런북은 수집→스풀→보관 흐름, dry-run·픽스처·status·upload dry-run·중지·재개, gap·예산 80%·업로드 실패·heartbeat 36시간 알림별 대응, ONJEON box 제한과 단계별 확대·종료 기준을 담는다. 픽스처로 절차를 대조하고 추정·실측·실제 가동 상태를 구분한다.",
+        "런북 시험은 O02 소스별 조건·한도, O19 국내 IP, O14 보호, O17 개정 후 소유자 한도 승인·ADR-0017 예산 정책 및 작업 파일 검토, UA 연락처와 D-04 자격 처리 범위를 확인한다. 비밀값과 제한 우회 지침이 있으면 실패한다."
       ],
       "required_test_ids": [],
       "features": [
@@ -7921,6 +7966,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "docs/runbooks/**",
+        "infra/observability/tests/test_crawler_runbook.py",
+        "tools/drills/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,

@@ -196,6 +196,20 @@ class WriterTest(unittest.TestCase):
         self.assertRegex(path.name, r"^table-sample-text@1-[0-9a-f]{64}\.csv$")
         self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), path.name)
 
+    def test_versioned_rows_for_docproc(self):
+        path = w.write_table(self.rows, self.td.name, "sample-text@1")
+        rows = w.read_table(path)
+        self.assertEqual(
+            [(row["source_page"], row["coverage_name"], row["amount"]) for row in rows],
+            [("3", "암진단비", "5,000만원"), ("4", "수술비", "200만원"), ("5", "입원일당", "5만원")],
+        )
+        content_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+        for row in rows:
+            self.assertEqual(SHA, row["source_raw_sha256"])
+            self.assertEqual("needs_review", row["status"])
+            self.assertEqual("sample-text@1", row["extractor_version"])
+            self.assertEqual(f"table-{row['extractor_version']}-{content_hash}.csv", path.name)
+
     def test_same_content_is_same_file_noop(self):
         p1 = w.write_table(self.rows, self.td.name, "sample-text@1")
         p2 = w.write_table(list(self.rows), self.td.name, "sample-text@1")

@@ -31,9 +31,10 @@ Rules enforced by the archive tool (see infra/r2/ for storage controls):
 Targets: file:///abs/dir or s3://bucket[/prefix]. The s3:// target requires an S3 API endpoint from
 --endpoint-url or ONJEON_S3_ENDPOINT. Cloudflare R2 (infra/r2/) requires HTTPS, a budget job
 (--job), region "auto", and credentials from R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY. R2 encrypts
-every object at rest. For local testing, HTTP(S) on localhost/127.0.0.1 uses the SDK credential chain.
-Emulator requests use direct connections and path-style bucket addressing. AWS S3 and other remote
-endpoints are unsupported. A DNS root dot is accepted for R2 hosts and localhost.
+every object at rest. For local testing, HTTP(S) on localhost, localhost., or 127.0.0.1 uses the SDK
+credential chain. Emulator requests connect directly to 127.0.0.1 with path-style bucket addressing.
+HTTPS emulator certificates must be valid for 127.0.0.1. AWS S3 and other remote endpoints are
+unsupported. A DNS root dot is also accepted for R2 hosts.
 Never pass keys on the command line, never print them.
 
 Usage (pass --job before the subcommand for R2):
@@ -60,6 +61,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))  # r2_budget; -I leaves the script directory off sys.path
@@ -227,12 +229,17 @@ R2_HOST_SUFFIX = ".r2.cloudflarestorage.com"
 
 def provider_of(endpoint_url):
     """Classify R2 or allowlisted local emulators; refuse missing or other endpoints."""
+    provider, _ = _s3_endpoint(endpoint_url)
+    return provider
+
+
+def _s3_endpoint(endpoint_url):
+    """Return the provider and the endpoint URL to pass to the SDK."""
     if not endpoint_url:
         raise SystemExit("S3 API endpoint is required for s3:// targets; set --endpoint-url or ONJEON_S3_ENDPOINT")
-    from urllib.parse import urlparse
     refused = "unsupported S3 endpoint; use HTTPS R2 or a localhost/127.0.0.1 emulator"
     try:
-        u = urlparse(endpoint_url)
+        u = urlsplit(endpoint_url)
         host = u.hostname or ""
     except ValueError:
         raise SystemExit(refused) from None
@@ -244,9 +251,17 @@ def provider_of(endpoint_url):
     if dns_host.endswith(R2_HOST_SUFFIX):
         if u.scheme != "https":
             raise SystemExit("R2 endpoint must be https")
-        return "r2"
+        return "r2", endpoint_url
     if u.scheme in ("http", "https") and (dns_host == "localhost" or host == "127.0.0.1"):
-        return "emulator"
+        if u.username is not None:
+            raise SystemExit(refused)
+        try:
+            port = u.port
+        except ValueError:
+            raise SystemExit(refused) from None
+        # Pin the SDK authority so even localhost. never relies on host resolution.
+        authority = "127.0.0.1" if port is None else f"127.0.0.1:{port}"
+        return "emulator", u._replace(netloc=authority).geturl()
     raise SystemExit(refused)
 
 
@@ -256,7 +271,7 @@ class S3Store:
         self.bucket, _, prefix = rest.partition("/")
         self.prefix = prefix.strip("/")
         endpoint_url = endpoint_url or os.environ.get("ONJEON_S3_ENDPOINT") or None
-        self.provider = provider_of(endpoint_url)
+        self.provider, endpoint_url = _s3_endpoint(endpoint_url)
         import r2_budget
         # The session opens its ledger before ACTIVE is set. Use that session's
         # policy and meter from construction, including the admission requests.

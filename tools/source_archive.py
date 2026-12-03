@@ -676,44 +676,38 @@ def with_budget(job, endpoint_url, fn):
     """Run fn inside a budget session when a job is given; always settle; print the usage."""
     import r2_budget
     outcome, code = "error", 1
+    session = None
+    settlement_code = 0
     try:
         if job:
-            r2_budget.start(job, endpoint_url)
+            session = r2_budget.start_archive(job, endpoint_url)
         code = fn()
         outcome = "ok" if code == 0 else f"exit_{code}"
-        return code
     except Conflict as e:
         print(f"conflict: {e}", file=sys.stderr)
         outcome, code = "conflict", 3
-        return 3
     except UnsafeCachePath as e:
         print(f"unsafe cache_path: {e}", file=sys.stderr)
         outcome, code = "unsafe_cache_path", 1
-        return 1
     except UnsafeStoreKey as e:
         print(f"unsafe store key: {e}", file=sys.stderr)
         outcome, code = "unsafe_store_key", 1
-        return 1
     except InvalidObservationExtra as e:
         print(f"invalid observation extra: {e}", file=sys.stderr)
         outcome, code = "invalid_observation_extra", 1
-        return 1
     except r2_budget.BudgetError as e:
         print(str(e), file=sys.stderr)
         outcome, code = "budget_stop", 4
-        return 4
     except Exception as e:
         if not isinstance(e, boto_errors()):
             raise
         # Type only: a botocore message and traceback carry the endpoint URL (R2 account id).
         print(f"storage error: {type(e).__name__} (message and endpoint withheld)", file=sys.stderr)
         outcome, code = "storage_error", 5
-        return 5
     finally:
-        if job:
-            summary = r2_budget.finish(outcome)
-            print("budget " + (json.dumps(summary) if summary else "no reservation made; no archive request was sent"),
-                  file=sys.stderr)
+        if session is not None:
+            settlement_code = r2_budget.finish_cli(outcome)
+    return code or settlement_code
 
 
 def run(a):

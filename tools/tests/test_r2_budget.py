@@ -165,8 +165,8 @@ class StatusCli(Fixture):
         start = b.start
         out, err = io.StringIO(), io.StringIO()
         with self.cli(), redirect_stdout(out), redirect_stderr(err), \
-                mock.patch.object(b, "start", side_effect=lambda *args: start(
-                    args[0], ledger_store=self.ledger_store, policy_path=self.policy_path,
+                mock.patch.object(b, "start", side_effect=lambda path, endpoint, **kwargs: start(
+                    path, **kwargs, ledger_store=self.ledger_store, policy_path=self.policy_path,
                     gate_dir=self.gate_dir)):
             self.assertEqual(self.run_cli(), 0)
         status = json.loads(out.getvalue())

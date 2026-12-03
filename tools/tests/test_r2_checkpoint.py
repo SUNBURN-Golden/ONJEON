@@ -969,6 +969,29 @@ class EndToEnd(base.Fixture):
         records, _ = ledger.read()
         self.assertEqual((ledger.base_seq, [r["seq"] for r in records]), (102, [103, 104]))
 
+    def test_verify_copy_cli_sends_first_archive_request_after_checkpoint_settlement(self):
+        self.seed_full_ledger()
+        self.stub.objects[("raw", base.KEY)] = base.BODY
+        argv = ["source_archive.py", "--endpoint-url", self.stub.endpoint, "--job", str(self.job_path),
+                "verify-copy", "--expected", str(self.listing), "--dst", "s3://raw"]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, {"ONJEON_GATE_DIR": str(self.gate_dir)}), \
+                mock.patch.object(b, "load_policy", return_value=b.load_policy(self.policy_path)), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(sa.main(), 0)
+        self.assertEqual(json.loads(out.getvalue()), {"byte_identical": 1})
+        maintenance, workload = [json.loads(line.removeprefix("budget ")) for line in err.getvalue().splitlines()]
+        self.assertEqual((maintenance["checkpoint"]["seq"], maintenance["settlement"], workload["settlement"]),
+                         (100, 102, 104))
+        self.assertNotIn("checkpoint", workload)
+        events = [entry[:3] for entry in self.stub.log]
+        checkpoint = f"{b.CHECKPOINT_PREFIX}0000000100.json"
+        ordered = [events.index(("put", "ledger", checkpoint)), events.index(("get", "ledger", checkpoint))]
+        ordered.extend(events.index(("put", "ledger", f"{b.LEDGER_PREFIX}{seq:010d}.json")) for seq in (101, 102, 103))
+        ordered.append(next(i for i, (_, bucket, _) in enumerate(events) if bucket == "raw"))
+        self.assertEqual(ordered, sorted(ordered))
+
     def test_ordinary_sessions_enforce_ledger_cap_before_http_writes(self):
         self.seed_full_ledger()
         seeded = dict(self.stub.objects)

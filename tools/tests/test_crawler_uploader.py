@@ -291,7 +291,7 @@ class UploaderTest(unittest.TestCase):
         entry = self.write()
         before = snapshot(self.target_dir)
         with mock.patch.dict("os.environ", {"ONJEON_CRAWLER_ALLOW_R2": "1"}), \
-                mock.patch.object(budget, "start", side_effect=budget.BudgetError("fixture stop")) as start, \
+                mock.patch.object(budget, "start_archive", side_effect=budget.BudgetError("fixture stop")) as start, \
                 mock.patch.object(budget, "finish", return_value=None) as finish, \
                 mock.patch.object(archive, "store") as factory, redirect_stderr(self.err):
             code = uploader.upload(self.spool, "s3://fixture", "apply", allow_real_r2=True,
@@ -299,7 +299,7 @@ class UploaderTest(unittest.TestCase):
                                    clock=lambda: NOW, output=self.out)
         self.assertEqual(code, 4)
         start.assert_called_once_with("fixture-job", "http://127.0.0.1:1")
-        finish.assert_called_once_with("budget_stop")
+        finish.assert_not_called()
         factory.assert_not_called()
         self.assertEqual(snapshot(self.target_dir), before)
         self.assertEqual(self.marks(), [])

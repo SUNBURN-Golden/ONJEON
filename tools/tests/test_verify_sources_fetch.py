@@ -369,6 +369,7 @@ class DetectLocalHTTPS(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.requests = []
+        cls.drip_started = threading.Event()
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -405,7 +406,8 @@ class DetectLocalHTTPS(unittest.TestCase):
                 mime = "text/html" if self.path in ("/waf", "/public") else "application/pdf"
                 body = WAF if self.path in ("/waf", "/fake-pdf") else HTML if self.path == "/public" else PDF
                 if self.path == "/drip":
-                    body = PDF + b" " * 100
+                    # Four seconds of body data fits by itself, but follows a two-second redirect.
+                    body = PDF.ljust(100)
                 self.send_response(403 if self.path == "/denied" else 200)
                 self.send_header("Content-Type", mime)
                 if self.path == "/declared-large":
@@ -417,6 +419,7 @@ class DetectLocalHTTPS(unittest.TestCase):
                     if self.path == "/drip":
                         for value in body:
                             self.wfile.write(bytes([value]))
+                            cls.drip_started.set()
                             time.sleep(0.04)
                     else:
                         self.wfile.write(body)
@@ -455,6 +458,7 @@ class DetectLocalHTTPS(unittest.TestCase):
                "cache_path": "source/document", "sha256": baseline}
         bounded_fetch = functools.partial(vs.fetch, max_bytes=cap)
         run = subprocess.run
+        self.worker_timeouts = []
 
         def run_worker(command, **kwargs):
             self.assertEqual(command, [sys.executable, "-I", str(Path(vs.__file__).resolve()), "--fetch-worker"])
@@ -463,7 +467,11 @@ class DetectLocalHTTPS(unittest.TestCase):
                       "sys.path.insert(0, sys.argv[1]); import verify_sources as vs; "
                       "vs.SOURCE_HOST_REGISTRY = Path(sys.argv[2]); "
                       "vs._fetch_worker(sys.stdin.buffer, sys.stdout.buffer)")
-            return run([sys.executable, "-I", "-c", script, str(vs.ROOT / "tools"), str(self.policy)], **kwargs)
+            try:
+                return run([sys.executable, "-I", "-c", script, str(vs.ROOT / "tools"), str(self.policy)], **kwargs)
+            except subprocess.TimeoutExpired:
+                self.worker_timeouts.append(kwargs["timeout"])
+                raise
 
         with mock.patch.object(vs, "rows", return_value=[row]), \
                 mock.patch.object(vs, "fetch", bounded_fetch), \
@@ -478,11 +486,13 @@ class DetectLocalHTTPS(unittest.TestCase):
         deadline = self.REDIRECT_DEADLINE_SECONDS
         with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
             root = Path(d)
-            start = time.monotonic()
+            self.drip_started.clear()
             before = len(self.requests)
             code, result = self.run_detect(root, "/slow-redirect")
-            self.assertLess(time.monotonic() - start, deadline + 2)
             self.assertEqual(self.requests[before:], ["/slow-redirect", "/drip"])
+            self.assertTrue(self.drip_started.is_set())
+            # Observe expiration at the fetch boundary. Report generation has its own tool calls.
+            self.assertEqual(self.worker_timeouts, [deadline])
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
             self.assertFalse((root / "downloads").exists())

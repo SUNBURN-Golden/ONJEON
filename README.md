@@ -19,9 +19,9 @@
 | `docs/review/2026-10-08_Masterplan_v0.3_평가.md` | v0.3 평가와 보완 권고 |
 | `docs/design/README.md` | 선택된 무드 원본, 네 화면 견본, 상태별 UX/UI 구현 기준 |
 | `docs/design/화면_조작_설계서.md` | 내 설계 탭 화면·조작 상세 부록(시안 실측 치수·색, 조작, 보장·불이익 비교 모델). 상위: CONSUMER_FLOW_SPEC |
-| `docs/masterplan/가격_수집_명세.md` | 가격 수집 상세 부록(조건·특약 라인·가격 분모·검증·지표). 상위: PREMIUM_DATA_CONTRACT |
+| `docs/masterplan/가격_수집_명세.md` | PREMIUM_DATA_CONTRACT의 가격 수집 상세 부록(조건·특약 라인·가격 분모·검증·지표). §1 저장 원칙과 §15.2 조건 누락 수락 기준은 I7 및 [시스템 계약 §8.1](docs/blueprint/SYSTEM_CONTRACT.md#81-가격-수집-명세-정정)으로 대체한다 |
 | `docs/data/DATA_PIPELINE_CONTRACT.md` | 수집·분모·라벨·변경 전파·검증·릴리스 실행 계약 |
-| `docs/decisions/` | ADR 0001 스택, 0002 픽스처 우선, 0003 엔진 단일 구현, 0004 대상 범위, 0005 PDF 가져오기, 0006 AI 검수, 0007 단일 완성 출시, 0008 첫 출시 범위, 0009 원구상 복원과 화면·데이터 계약, 0010 선택 화면과 공개 가격, 0011 설계도 채택, 0012 설계도 실행계약과 구현 추적, 0013 전체 대상 목록 우선, 0014 V1 검증 결과의 설계 반영, 0015 원본 보관소 S3, 0016 원본 보관소 R2, 0017 R2 비용 제한, 0018 보험 데이터·지식 기반의 정체성과 범위, 0019 제품 완료와 작업 계약 한정 채택, 0020 작업 단계와 V1 관문 정합화, 0021 첫 출시 최소 접근성, 0022 제품 완료 범위 P20 확장, 0023 제품 완료 증거의 출처. ADR 원문 링크는 [BLUEPRINT §11 색인](docs/BLUEPRINT.md#11-현재-위치)에 있다. `DEC-*.md`의 원문·상태·조건은 [결정 색인](docs/decisions/README.md)에 있다(게이트 `DEC-D-xx`·`DEC-Oxx`, 정본 변경 기록 `DEC-CANON-*`, 묶음 상태 `DEC-BUNDLE-STATUS`) |
+| `docs/decisions/` | ADR 0001 스택, 0002 픽스처 우선, 0003 엔진 단일 구현, 0004 대상 범위, 0005 PDF 가져오기, 0006 AI 검수, 0007 단일 완성 출시, 0008 첫 출시 범위, 0009 원구상 복원과 화면·데이터 계약, 0010 선택 화면과 공개 가격, 0011 설계도 채택, 0012 설계도 실행계약과 구현 추적, 0013 전체 대상 목록 우선, 0014 V1 검증 결과의 설계 반영, 0015 원본 보관소 S3, 0016 원본 보관소 R2, 0017 R2 비용 제한, 0018 보험 데이터·지식 기반의 정체성과 범위, 0019 제품 완료와 작업 계약 한정 채택, 0020 작업 단계와 V1 관문 정합화, 0021 첫 출시 최소 접근성, 0022 제품 완료 범위 P20 확장, 0023 제품 완료 증거의 출처, 0024 원시 가격 보존과 비교 자격. ADR 원문 링크는 [BLUEPRINT §11 색인](docs/BLUEPRINT.md#11-현재-위치)에 있다. `DEC-*.md`의 원문·상태·조건은 [결정 색인](docs/decisions/README.md)에 있다(게이트 `DEC-D-xx`·`DEC-Oxx`, 정본 변경 기록 `DEC-CANON-*`, 묶음 상태 `DEC-BUNDLE-STATUS`) |
 | `docs/blueprint/VOCABULARY.md` | 상태 어휘 생성 문서(정본 `packages/schemas/vocabulary.json`, `tools/vocab_check.py --write`로 생성, 직접 수정 금지) |
 | `docs/blueprint/validation/` | V1 설계 검증 자료: 표본 목록·수집 기록·발췌·인코딩·GAP 보고·화면 연결·검사 실행 기록. 서비스 데이터가 아니다. 안내: `docs/blueprint/validation/README.md` |
 | `docs/blueprint/proposals/설계검토_결과/` | 설계 검토 결과 01 코드설계 · 02 구현계약 · 03 작업명세 · 04 자동개발명세 · 05 VM 실행 준비 · 06 검토사항 점검 · 07 수정 대응표 · 08 요구 추적표 · 09 제품 목적 대응표. ADR-0019로 09는 제품 완료 증거 기준, `tasks.json`은 데몬 작업 소스·개별 수락 기준으로 BLUEPRINT 하위에 한정 채택했다. `daemon_rules.json`은 실행 기준만 유지하며 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)·common_done_criteria와 공통 PR 기준 채택은 제외한다. 자동 개발 입력 `tasks.json`·`daemon_rules.json`, 재검토 요청과 검증 기록도 같은 디렉터리에 있다(안내: 디렉터리의 `README.md`) |
@@ -62,12 +62,14 @@ target/test-venv/bin/python -m pip install boto3==1.43.100
 cargo fetch --locked
 cargo fetch --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked
 cargo fetch --manifest-path services/scenario-api/Cargo.toml --locked
+cargo fetch --manifest-path services/knowledge/premium/Cargo.toml --locked
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo fetch --locked)
 target/test-venv/bin/python -m unittest discover -s tools/tests -v
 target/test-venv/bin/python -m unittest discover -s tools/daemon/runner_verify/tests -v
 cargo test --all --locked --offline
 cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked --offline --target-dir target/premium
 (cd docs/blueprint/proposals/온톨로지/검증/runner && cargo test --locked --offline)
 ```
 

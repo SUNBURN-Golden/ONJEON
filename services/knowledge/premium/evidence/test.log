@@ -1,0 +1,30 @@
+$ cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked --offline --target-dir target/premium
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests lib.rs (target/premium/debug/deps/onjeon_knowledge_premium-f1dc2b8a00c985d7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/premium.rs (target/premium/debug/deps/premium-4286416c5b953088)
+
+running 9 tests
+test premium_distinguishes_an_evidenced_zero_from_an_unpriced_selection ... ok
+test premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget ... ok
+test premium_operations_reject_equal_unknown_or_incomplete_conditions ... ok
+test subtotal_holds_a_selected_configuration_with_a_different_insured_amount ... ok
+test premium_operations_require_the_selected_basis_date_cycle_and_composition ... ok
+test subtotal_counts_each_priced_subject_once_and_holds_competing_revisions ... ok
+test subtotal_holds_conflicting_whole_product_coverage_targets ... ok
+test premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity ... ok
+test premium_claimed_eligibility_needs_evidence_time_review_and_all_dimensions ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests onjeon_knowledge_premium
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit code: 0

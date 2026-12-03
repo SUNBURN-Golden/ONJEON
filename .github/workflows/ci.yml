@@ -24,6 +24,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Public database migrations and constraints
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql
+          bash infra/db/public/test.sh
       - name: Local storage and network isolation
         env:
           ONJEON_SMOKE_SKIP_STATIC: "0"
@@ -112,6 +117,8 @@ jobs:
           bash packages/schemas/codegen/build_check.sh
           bash packages/schemas/codegen/check_compat.sh --latest
           python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -k stale_probe_lockfile -v
+      - name: Public premium comparison regressions
+        run: cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked --target-dir target/premium
       - name: Scenario API input and result regressions
         run: cargo test --manifest-path services/scenario-api/Cargo.toml --locked --target-dir target/scenario-api
       - name: Blueprint counts (engine tests/doctests, real-clause rules, tamper tests, vocabulary axes)

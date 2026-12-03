@@ -9,7 +9,16 @@
   "raw_amount": 51290,
   "price_basis": "illustrative",
   "observed_at": "2026-10-01T09:00:00Z",
+  "comparison_basis_id": "cb-fixture",
+  "conditions": {
+    "age": "not_disclosed",
+    "sex": "male"
+  },
   "missing_dimensions": [
+    "conditions",
+    "age",
+    "package_binding",
+    "as_of",
     "channel",
     "risk_class"
   ],

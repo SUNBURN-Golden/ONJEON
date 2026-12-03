@@ -64,6 +64,72 @@ pub fn check_assertion(a: &Assertion) -> Vec<Violation> {
     out
 }
 
+/// The selected basis's required dimensions come from the applicable label dictionary.
+/// The caller supplies the registered definition independently of the observations.
+pub struct PremiumComparisonBasis<'a> {
+    pub id: &'a str,
+    pub required_condition_dimensions: &'a [&'a str],
+}
+
+/// Validate the observation against a selected basis as well as the standalone contract.
+pub fn check_premium_observation_for_basis(
+    p: &PremiumObservation,
+    basis: &PremiumComparisonBasis<'_>,
+) -> Vec<Violation> {
+    let mut out = check_premium_observation(p);
+    let dimensions = basis.required_condition_dimensions;
+    let mut unique = HashSet::new();
+    let matches_basis = p.comparison_basis_id.as_deref() == Some(basis.id);
+    let all_dimensions_present = p
+        .conditions
+        .as_ref()
+        .is_some_and(|conditions| dimensions.iter().all(|name| conditions.contains_key(*name)));
+    if p.comparison_eligible
+        && (!matches_basis
+            || dimensions.is_empty()
+            || !dimensions
+                .iter()
+                .all(|name| !name.trim().is_empty() && unique.insert(*name))
+            || !all_dimensions_present)
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "comparison_eligible needs the selected basis and all its required condition dimensions",
+        ));
+    }
+    if !p.comparison_eligible
+        && p.raw_amount.is_some()
+        && matches_basis
+        && !all_dimensions_present
+        && !declares_condition_gap(p)
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "missing required basis conditions need a declared gap",
+        ));
+    }
+    out
+}
+
+fn declares_condition_gap(p: &PremiumObservation) -> bool {
+    p.missing_dimensions.iter().any(|name| name == "conditions")
+}
+
+fn known_condition_value(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && ![
+            "unknown",
+            "not_found",
+            "unreadable",
+            "conflicting",
+            "not_disclosed",
+        ]
+        .iter()
+        .any(|unknown| value.eq_ignore_ascii_case(unknown))
+}
+
+/// Validate the stored fields. Comparison also requires the selected basis definition.
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     let mut out = Vec::new();
     let amount_known = match p.value_state {
@@ -147,6 +213,19 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "the effective period must use valid dates in order and cannot have both an end date and an open end",
         ));
     }
+    let conditions_complete = p.conditions.as_ref().is_some_and(|conditions| {
+        !conditions.is_empty()
+            && conditions
+                .iter()
+                .all(|(name, value)| !name.trim().is_empty() && known_condition_value(value))
+    });
+    if amount_known && !p.comparison_eligible && !conditions_complete && !declares_condition_gap(p)
+    {
+        out.push(v(
+            "chk_premium_missing_conditions",
+            "conditions must be listed in missing_dimensions when the raw price has unknown conditions",
+        ));
+    }
     if p.comparison_eligible {
         if !amount_known || p.raw_amount.is_none() {
             out.push(v(
@@ -154,7 +233,6 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs an observed or derived amount",
             ));
         }
-        let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
         let composition_complete = !components.is_empty()
             && components.iter().all(|c| c.insured_amount_krw.is_some())
             && p.coverage_ref
@@ -167,7 +245,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                     && start.is_some_and(|from| from <= as_of)
                     && (open_ended || end.is_some_and(|to| as_of <= to))
             });
-        if conditions_missing
+        if !conditions_complete
             || p.evidence.is_empty()
             || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
             || p.comparison_basis_id.as_deref().is_none_or(|id| !no_ws(id))

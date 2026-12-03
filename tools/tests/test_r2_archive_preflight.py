@@ -203,11 +203,17 @@ class ArchivePreflight(fixture.LedgerFixture):
 
     def test_checkpoint_saved_but_not_confirmed_is_settled_on_retry(self):
         self.runs(41)
-        # Both LISTs see an empty result, including read-back immediately after the checkpoint PUT.
-        with mock.patch.object(b.Ledger, "checkpoints", return_value=[]):
+        original_get = self.ledger_store.get
+
+        def fail_checkpoint_readback(key):
+            if key == f"{b.CHECKPOINT_PREFIX}{82:010d}.json":
+                raise OSError("read-back failed")
+            return original_get(key)
+
+        with mock.patch.object(self.ledger_store, "get", side_effect=fail_checkpoint_readback):
             self.assertEqual(self.verify(), 4)
         self.assertFalse(self.report.exists())
-        self.assertIn("could not confirm", self.err.getvalue())
+        self.assertIn("unreadable", self.err.getvalue())
         ledger = self.fresh()
         self.assertEqual(ledger.read()[0], [])
         self.assertTrue(b.pending_checkpoint(ledger.base, []))

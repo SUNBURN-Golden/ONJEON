@@ -244,7 +244,7 @@
     "docs/decisions/DEC-O14.md": "4c3b1c20de72186d8eea7b4198470befeca8b3044e7b6156d38ecbe05b2a0e3f",
     "docs/decisions/DEC-O17.md": "63f3638c51cb803da6865413c479110ae549a06bf4e76b26762c9c1c8de3cb24",
     "docs/decisions/ADR-0017-R2-비용-제한.md": "90b82bc0a530c54c6682d12ca8659aefdb6a1b2e67f08715e048e71fa722340a",
-    "infra/r2/BUDGET.md": "14c5e092dec7da8b0c715eb659ae3d2ae38adc56cdc6784c90d52626158513eb",
+    "infra/r2/BUDGET.md": "b0f25953d9ccf1221550dfde3d5b9b586a01d9ce3dfdf5b9dc32f1ad253d53f3",
     "infra/r2/budget_policy.json": "e914b74ed5590895fc47b67f3c8934ce1750bc8b95caa94d6e31cdd16ee8fee5",
     "docs/blueprint/proposals/설계검토_결과/daemon_rules.json": "528637dd650eb4b45e5fc5895a384164f3948f56d7de2606647b75643595f0dd"
   }

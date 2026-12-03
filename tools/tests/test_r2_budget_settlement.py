@@ -245,19 +245,18 @@ class SettlementRobustness(fixture.Fixture):
         self.stub.objects[("ledger", key)] = raw
         policy, _ = self.load()
         policy["per_request"]["max_attempts"] = 1
-        factory = sa.S3Store
         stores = []
 
-        def create(*args, **kwargs):
-            store = factory(*args, **kwargs)
-            stores.append(store)
-            return store
+        class RecordingStore(sa.S3Store):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                stores.append(self)
 
         argv = ["r2_budget.py", "--endpoint-url", self.stub.endpoint, "init-pre-ledger",
                 "--job", str(self.job_path), "--amounts", str(self.root / "unused.json")]
         with mock.patch.object(fixture.sys, "argv", argv), \
                 mock.patch.object(b, "load_policy", return_value=policy), \
-                mock.patch.object(sa, "S3Store", side_effect=create):
+                mock.patch.object(sa, "S3Store", RecordingStore):
             with self.assertRaisesRegex(b.BudgetError, "can only be the first record"):
                 b._cli()
         self.assertEqual(len(stores), 1)

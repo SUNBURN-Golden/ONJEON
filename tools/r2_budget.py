@@ -93,8 +93,8 @@ class BudgetError(SystemExit):
         self.code = 4
 
 
-class AdmissionIndexAdvanced(Exception):
-    """History was durably indexed within this admission. Resume with a fresh admission."""
+class HistoryScanAdvanced(Exception):
+    """History was indexed or a checkpoint cursor saved. Resume with a fresh admission."""
 
 
 def sha256_file(p):
@@ -383,7 +383,7 @@ class LocalGate:
 
 
 LEDGER_KEY = re.compile(r"^ledger/v1/(\d{10})\.json$")
-CHECKPOINT_KEY = re.compile(r"^checkpoint/v1/(\d{10})\.json$")
+CHECKPOINT_KEY = re.compile(r"^checkpoint/v1/([0-9]{10})\.json$")
 
 
 class Ledger:
@@ -402,6 +402,7 @@ class Ledger:
         self.over_limit_ok = over_limit_ok
         self.checkpoint_result = None
         self.admission_cache = None
+        self.checkpoint_cache = None
 
     def _list(self, prefix):
         try:
@@ -437,28 +438,74 @@ class Ledger:
             yield seq, key, raw
             seq += 1
 
-    def checkpoints(self):
-        keys = sorted(self._list(CHECKPOINT_PREFIX))
-        for k in keys:
-            if not CHECKPOINT_KEY.match(k):
-                raise BudgetError(f"foreign key in checkpoints: {k}")
-        return keys
-
-    def load_base(self):
-        """The newest checkpoint (one LIST, one GET), checked against the policy. None if there is none."""
+    def _checkpoint_pages(self, after=None):
         import source_archive as sa
-        self.base, self.base_seq, self.base_sha = None, 0, None
-        keys = self.checkpoints()
-        if not keys:
-            return None
-        raw = self._get(keys[-1], "checkpoint")
+        try:
+            if isinstance(self.st, sa.S3Store):
+                pages = self.st.list_pages(CHECKPOINT_PREFIX, start_after=after)
+            else:
+                keys = sorted(self._list(CHECKPOINT_PREFIX))
+                pages = [(keys if after is None else [key for key in keys if key > after], False)]
+            for keys, more in pages:
+                for key in keys:
+                    if not CHECKPOINT_KEY.fullmatch(key):
+                        raise BudgetError(f"foreign key in checkpoints: {key}")
+                yield keys, more
+        except Exception as e:
+            raise BudgetError(f"ledger list failed ({type(e).__name__}); not running") from None
+
+    def checkpoints(self):
+        return [key for page, _ in self._checkpoint_pages() for key in page]
+
+    def load_checkpoint(self, key):
+        import source_archive as sa
+        raw = self._get(key, "checkpoint")
         try:
             cp = json.loads(raw)
         except ValueError:
-            raise BudgetError(f"checkpoint {keys[-1]} is not JSON")
-        check_checkpoint(cp, keys[-1], self.policy)
+            raise BudgetError(f"checkpoint {key} is not JSON")
+        check_checkpoint(cp, key, self.policy)
         self.base, self.base_seq, self.base_sha, self.genesis_sha = cp, cp["seq"], sa.sha256_bytes(raw), cp["genesis_sha256"]
+        if self.checkpoint_cache is not None:
+            try:
+                tmp = self.checkpoint_cache.with_suffix(".tmp")
+                tmp.write_text(key, encoding="ascii")
+                tmp.replace(self.checkpoint_cache)
+            except OSError as e:
+                raise BudgetError(f"checkpoint cursor unavailable ({type(e).__name__}); not running") from None
         return cp
+
+    def load_base(self, *, for_reservation=False):
+        """Find the newest checkpoint using the last known key as a LIST lower bound."""
+        after = f"{CHECKPOINT_PREFIX}{self.base_seq:010d}.json" if self.base else None
+        if after is None and self.checkpoint_cache is not None:
+            try:
+                after = self.checkpoint_cache.read_text(encoding="ascii")
+            except FileNotFoundError:
+                pass
+            except (OSError, UnicodeError) as e:
+                raise BudgetError(f"checkpoint cursor unavailable ({type(e).__name__}); not running") from None
+            if after is not None and not CHECKPOINT_KEY.fullmatch(after):
+                raise BudgetError("invalid local checkpoint cursor; not running")
+        latest = after
+        for keys, more in self._checkpoint_pages(after):
+            if keys:
+                latest = keys[-1]
+            if more and for_reservation and self.checkpoint_cache is not None:
+                meter = self.st.meter
+                # Leave Class A room for the ledger tail LIST, checkpoint PUT and reservation PUT.
+                if meter.used["class_a"] >= meter.limits["class_a"] - 3:
+                    if latest == after:
+                        raise BudgetError("checkpoint listing did not advance; not running")
+                    self.load_checkpoint(latest)
+                    raise HistoryScanAdvanced("advanced_checkpoint_cursor")
+        return self.load_checkpoint(latest) if latest is not None else None
+
+    def checkpoint_advanced(self):
+        """One LIST detects any checkpoint published above this reservation's verified base."""
+        after = f"{CHECKPOINT_PREFIX}{self.base_seq:010d}.json" if self.base else None
+        keys, more = next(self._checkpoint_pages(after))
+        return bool(keys or more)
 
     def _list_block(self, block):
         import source_archive as sa
@@ -548,7 +595,7 @@ class Ledger:
             self.base, self.base_seq, self.base_sha, self.hashes = None, 0, None, {}
         elif known is None or preflight_retry:
             previous_base = self.base_sha
-            self.load_base()
+            self.load_base(for_reservation=for_reservation)
             if self.base_sha != previous_base:
                 known = None
         limit = self.policy["per_request"]["max_ledger_records"]
@@ -681,9 +728,9 @@ class Ledger:
                         or meter.used["class_a"] >= meter.limits["class_a"] - 1):
                     # Commit the remote witness before publishing the disposable local copy.
                     self._save_admission_index(past)
-                    raise AdmissionIndexAdvanced
+                    raise HistoryScanAdvanced("indexed_admissions")
             return rows
-        except (BudgetError, AdmissionIndexAdvanced):
+        except (BudgetError, HistoryScanAdvanced):
             raise
         except Exception as e:
             raise BudgetError(f"admission history unavailable ({type(e).__name__}); not running")
@@ -846,7 +893,8 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
             # the verified read and admissions so a full backlog still fits the admission meter.
             ledger.checkpoint_result = write_checkpoint(ledger, at, known=(records, prev), admissions=admissions,
                                                         require_settlement=True)
-            ledger.load_base()
+            if count:
+                ledger.load_checkpoint(f"{CHECKPOINT_PREFIX}{count:010d}.json")
             if ledger.base_seq != count or (count and ledger.base["tail_sha256"] != prev):
                 raise BudgetError("could not confirm the saved checkpoint at the verified tail")
             ledger.check_clock(at)
@@ -1122,8 +1170,8 @@ class Session:
         while True:
             try:
                 return self._open()
-            except AdmissionIndexAdvanced:
-                print("budget " + json.dumps({"indexed_admissions": True, "run_id": self.run_id,
+            except HistoryScanAdvanced as progress:
+                print("budget " + json.dumps({str(progress): True, "run_id": self.run_id,
                                               "used": self.meter.used}), file=sys.stderr)
                 self._new_admission()
 
@@ -1150,6 +1198,7 @@ class Session:
                 namespace = [st.s3.meta.endpoint_url, st.bucket, st.prefix, self.policy.get("ledger_genesis_sha256")]
                 digest = hashlib.sha256(json.dumps(namespace).encode()).hexdigest()
                 self.ledger.admission_cache = self.gate.state_path.parent / f"r2_admissions_{digest}.json"
+                self.ledger.checkpoint_cache = self.gate.state_path.parent / f"r2_checkpoint_{digest}.key"
             scope = self.ledger.closed(month, self.job["job_id"], admitted_at.date())
             if scope:
                 self.gate.remember_closed(scope)
@@ -1177,9 +1226,16 @@ class Session:
             self.meter.deadline_s = self.job["per_run"]["seconds"]
             if self.purpose == "preflight":
                 self.ledger.over_limit_ok = False
+                # A checkpoint can be published without a maintenance reservation. Check again
+                # after the workload reservation wins its slot, before allowing any archive call.
+                if self.checkpoint_result is None and self.ledger.checkpoint_advanced():
+                    raise BudgetError("checkpoint advanced during reservation; repeat preflight")
             self.meter.archive_allowed = self.checkpoint_result is None
         except BaseException:
-            self.gate.leave()
+            if self.reservation is None:
+                self.gate.leave()
+            else:
+                print("budget " + json.dumps(self.settle_and_summarize("error")), file=sys.stderr)
             raise
         if hasattr(signal, "SIGALRM"):  # wall clock limit even while no request is in flight
             def alarm(signum, frame):
@@ -1242,6 +1298,13 @@ class Session:
                 "reservation_seq": self.reservation and self.reservation["seq"],
                 "limits": self.meter.limits, "used": self.meter.snapshot(), "requests": self.meter.calls}
 
+    def settle_and_summarize(self, outcome):
+        settled = self.settle(outcome)
+        summary = {**self.summary(), "settlement": settled and settled.get("seq", settled)}
+        if self.purpose == "preflight" and self.checkpoint_result is not None:
+            summary["checkpoint"] = self.checkpoint_result
+        return summary
+
 
 ACTIVE = None  # the Session of this process; source_archive.store() refuses R2 without it
 
@@ -1259,13 +1322,7 @@ def start(job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate
 def finish(outcome):
     global ACTIVE
     s, ACTIVE = ACTIVE, None
-    if s is None:
-        return None
-    settled = s.settle(outcome)
-    summary = {**s.summary(), "settlement": settled and settled.get("seq", settled)}
-    if s.purpose == "preflight" and s.checkpoint_result is not None:
-        summary["checkpoint"] = s.checkpoint_result
-    return summary
+    return s.settle_and_summarize(outcome) if s is not None else None
 
 
 def finish_cli(outcome):

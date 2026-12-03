@@ -916,8 +916,8 @@ class EndToEnd(base.Fixture):
                       gate_dir=self.root / "g", purpose="checkpoint")
         s.open()
         # every request before the reservation still fits the admission limits: 2 HEADs + 100 record
-        # GETs + checkpoint GET of class B, 4 LISTs + 3 PUTs of class A
-        self.assertEqual((s.meter.used["class_a"], s.meter.used["class_b"]), (7, 103))
+        # GETs + checkpoint GET of class B, 3 LISTs + 3 PUTs of class A
+        self.assertEqual((s.meter.used["class_a"], s.meter.used["class_b"]), (6, 103))
         for d in ("class_a", "class_b"):
             self.assertLessEqual(s.meter.used[d], base.ADMISSION[d], d)
         out = s.checkpoint_result
@@ -1081,6 +1081,150 @@ class EndToEnd(base.Fixture):
 
     def test_preflight_rotation_with_3000_historical_admissions(self):
         self.check_large_history_rotation(manual=False)
+
+    def check_checkpoint_history_rotation(self, checkpoints, history_admissions):
+        policy, _ = self.load()
+        ledger = b.Ledger(self.ledger_store, policy)
+        prev = None
+        at = b.stamp()
+        tail = checkpoints + 82
+        for seq in range(1, tail + 1):
+            rec = {"seq": seq, "kind": "pre_ledger_usage", "job_id": "t", "run_id": "seed",
+                   "at": at, "amounts": amounts(), "prev_sha256": prev, "policy_sha256": policy["_sha256"]}
+            raw = json.dumps(rec).encode()
+            self.stub.objects["ledger", f"{b.LEDGER_PREFIX}{seq:010d}.json"] = raw
+            prev = sa.sha256_bytes(raw)
+            if seq == 1:
+                ledger.genesis_sha = prev
+            if seq <= checkpoints:
+                cp = b.build_checkpoint(ledger, [rec], prev, [], at)
+                raw = json.dumps(cp).encode()
+                self.stub.objects["ledger", f"{b.CHECKPOINT_PREFIX}{seq:010d}.json"] = raw
+                ledger.base, ledger.base_seq, ledger.base_sha = cp, seq, sa.sha256_bytes(raw)
+
+        def preflight(gate_dir):
+            return b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path,
+                             gate_dir=gate_dir, purpose="preflight")
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            maintenance = preflight(self.gate_dir)
+            maintenance.open()
+        self.assertEqual(len(err.getvalue().splitlines()), history_admissions)
+        if history_admissions:
+            self.assertIn("advanced_checkpoint_cursor", err.getvalue())
+        self.assertEqual(maintenance.checkpoint_result["seq"], tail)
+        self.assertEqual(maintenance.reservation["checkpoint_seq"], tail)
+        self.assertFalse(maintenance.meter.archive_allowed)
+
+        events = [entry[:3] for entry in self.stub.log]
+        starts = [i for i, (op, _, key) in enumerate(events) if op == "put" and key.startswith(b.ADMISSION_PREFIX)]
+        self.assertEqual(len(starts), history_admissions + 1)
+        for start, stop in zip(starts, starts[1:] + [len(events)]):
+            span = events[start:stop]
+            self.assertEqual(span.count(("list", "ledger", b.CHECKPOINT_PREFIX)), 3)
+            self.assertLessEqual(sum(op in ("put", "list") for op, _, _ in span), base.ADMISSION["class_a"])
+        cp_key = f"{b.CHECKPOINT_PREFIX}{tail:010d}.json"
+        self.assertEqual(events[-3:], [("put", "ledger", cp_key), ("get", "ledger", cp_key),
+                                       ("put", "ledger", f"{b.LEDGER_PREFIX}{tail + 1:010d}.json")])
+        self.assertEqual(maintenance.settle("ok")["seq"], tail + 2)
+
+        before = len(self.stub.log)
+        workload = preflight(self.gate_dir)
+        workload.open()
+        self.assertTrue(workload.meter.archive_allowed)
+        self.assertEqual(workload.ledger.base_seq, tail)
+        self.assertEqual(sum(entry[:3] == ("list", "ledger", b.CHECKPOINT_PREFIX)
+                             for entry in self.stub.log[before:]), 2)  # one page each for discovery and guard
+        self.assertEqual(workload.settle("ok")["seq"], tail + 4)
+
+    def test_preflight_rotates_with_2001_checkpoints_in_one_admission(self):
+        self.check_checkpoint_history_rotation(2001, history_admissions=0)
+
+    def test_preflight_resumes_checkpoint_discovery_in_a_fresh_admission(self):
+        self.check_checkpoint_history_rotation(5001, history_admissions=1)
+
+    def test_metered_retry_rechecks_checkpoint_published_without_reservation(self):
+        policy_doc = json.loads(self.policy_path.read_text())
+        policy_doc["per_request"]["max_object_bytes"] = b.load_policy()["per_request"]["max_object_bytes"]
+        self.policy_path.write_text(json.dumps(policy_doc))
+        self.seed_full_ledger(runs=2)
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        policy, _ = self.load()
+        reservation_key = f"{b.LEDGER_PREFIX}{5:010d}.json"
+        cp_key = f"{b.CHECKPOINT_PREFIX}{5:010d}.json"
+        put, pages = store.put_new, store.list_pages
+        checkpoint_lists = 0
+
+        def race(key, raw, content_type):
+            if key == reservation_key:
+                other = json.dumps(dict(json.loads(raw), run_id="other-workload")).encode()
+                self.ledger_store.put_new(key, other, content_type)
+                self.stub.objects["ledger", key] = other
+                b.write_checkpoint(b.Ledger(self.ledger_store, policy), require_settlement=True)
+            return put(key, raw, content_type)
+
+        def publish_after_retry_list(prefix, *, start_after=None):
+            nonlocal checkpoint_lists
+            for page in pages(prefix, start_after=start_after):
+                if prefix == b.CHECKPOINT_PREFIX:
+                    checkpoint_lists += 1
+                    if checkpoint_lists == 2:
+                        self.assertEqual(page, ([], False))
+                        self.stub.objects["ledger", cp_key] = self.ledger_store.get(cp_key)
+                yield page
+
+        def preflight():
+            return b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                             gate_dir=self.gate_dir, purpose="preflight")
+
+        loser = preflight()
+        verify = mock.Mock(return_value=0)
+        with mock.patch.object(store, "put_new", side_effect=race), \
+                mock.patch.object(store, "list_pages", side_effect=publish_after_retry_list), \
+                mock.patch.object(b, "Session", return_value=loser), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(sa.with_budget(self.job_path, self.stub.endpoint, verify), 4)
+        verify.assert_not_called()
+        self.assertEqual(checkpoint_lists, 3)
+        self.assertFalse(loser.meter.archive_allowed)
+        summary, error = err.getvalue().splitlines()
+        self.assertIn("checkpoint advanced during reservation", error)
+        self.assertEqual(json.loads(summary.removeprefix("budget "))["settlement"], 7)
+        settlement = json.loads(self.stub.objects["ledger", f"{b.LEDGER_PREFIX}{7:010d}.json"])
+        self.assertEqual((settlement["reservation_seq"], settlement["outcome"]), (6, "error"))
+
+        repair = preflight()
+        repair.open()
+        self.assertFalse(repair.meter.archive_allowed)
+        self.assertEqual(repair.reservation["checkpoint_seq"], 7)
+        self.assertEqual(repair.settle("ok")["seq"], 9)
+        workload = preflight()
+        workload.open()
+        self.assertTrue(workload.meter.archive_allowed)
+        self.assertEqual(workload.settle("ok")["seq"], 11)
+
+    def test_checkpoint_cache_pointer_must_resolve_in_the_ledger(self):
+        self.seed_full_ledger(runs=2)
+
+        def session():
+            return b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path,
+                             gate_dir=self.gate_dir, purpose="checkpoint")
+
+        first = session()
+        first.open()
+        self.assertEqual(first.settle("ok")["seq"], 6)
+        cursor = first.ledger.checkpoint_cache
+        cursor.write_text(f"{b.CHECKPOINT_PREFIX}{9:010d}.json")  # no matching remote object
+        refused = session()
+        with self.assertRaisesRegex(b.BudgetError, "checkpoint .* unreadable"):
+            refused.open()
+        self.assertIsNone(refused.reservation)
+
+        cursor.unlink()
+        recovery = session()
+        recovery.open()
+        self.assertEqual(recovery.checkpoint_result["seq"], 6)
+        self.assertEqual(recovery.settle("ok")["seq"], 8)
 
     def test_metered_retry_stops_at_competitors_pending_checkpoint(self):
         self.seed_full_ledger(runs=2)

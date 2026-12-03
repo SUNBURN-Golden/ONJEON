@@ -828,10 +828,14 @@ class EndToEnd(Fixture):
             self.assertEqual([entry[3] for entry in writes],
                              [412] * losses + ([] if exhaust else [200]))
             seen = self.stub.counts(before)
-            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1))
+            guard = int(purpose == "preflight" and not exhaust)
+            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1) + guard)
             self.assertEqual(session.meter.used["class_a"], seen["class_a"])
             for dimension, actual in seen.items():
-                self.assertLessEqual(actual, shipped["admission"]["limits"][dimension], dimension)
+                self.assertLessEqual(actual - (guard if dimension == "class_a" else 0),
+                                     shipped["admission"]["limits"][dimension], dimension)
+            if guard:
+                self.assertEqual(log[-1][:3], ("list", "ledger", b.CHECKPOINT_PREFIX))
             if exhaust:
                 self.assertIsNone(session.reservation)
                 self.assertFalse(session.meter.archive_allowed)

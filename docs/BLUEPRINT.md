@@ -449,7 +449,7 @@ CI의 최소 읽기 권한·checkout 자격 증명 비보존·액션 SHA 고정�
 
 코드 CI는 모든 PR과 `main`·`claude/**` 푸시에서 Compose 정적·실기동 스모크, 기관 원장 검사, 생성 계약의 Rust·TypeScript·Dart 빌드와 태그 호환 검사, rule-0.2 효과 왕복 및 T-OP-09 전체 실행기 회귀를 실행한다. Rust 도구 체인과 작업 공간 의존성은 버전 및 잠금 파일로 고정한다. [Audit 8 CI 검증 기록](blueprint/audits/2026-11-30_ci_missing_jobs.md).
 
-수집 전송은 네트워크 이중 게이트를 통과한 뒤 해석된 주소가 모두 전역 유니캐스트일 때만 연결한다. 요청마다 단조 시계로 헤더와 본문 읽기까지의 기한을 적용하고, robots 조회와 캐시 갱신은 호스트별로 직렬화한다. [Audit 9 수집 전송 검증](../tools/evidence/audit9-transport-deadline-and-non-global-addrs/README.md).
+수집 전송은 네트워크 이중 게이트를 통과한 뒤 해석된 주소가 모두 전역 유니캐스트일 때만 연결한다. 요청마다 단조 시계로 DNS 대기부터 헤더와 본문 읽기까지 하나의 기한을 적용하고, robots 조회와 캐시 갱신은 호스트별로 직렬화한다. [Audit 9 수집 전송 검증](../tools/evidence/audit9-transport-deadline-and-non-global-addrs/README.md).
 
 ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/README.md)은 모바일 골격의 확대·대비·시맨틱 회귀 시험과 문서·작업 계약 검사 결과를 담는다. 실제 앱·공개 웹·보조 기술 시험과 참가자 시험은 09 P18·P19 완료 증거로 남아 있다.
 

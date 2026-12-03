@@ -9,8 +9,8 @@ UrllibTransport (stdlib) rules:
 - redirects are NOT followed: a 3xx is returned and the caller validates the target (same host).
   Non-2xx statuses are returned as responses, not raised.
 - environment proxies are ignored (an explicit empty proxy handler); there is no proxy support.
-- timeout is one monotonic budget through header and body reads. A synchronous system DNS lookup
-  cannot be interrupted, but its elapsed time is charged before any connection can start.
+- timeout is one monotonic budget for DNS, connection, and header and body reads.
+- system DNS lookups run in bounded daemon threads because the system call cannot be interrupted.
 - the body is streamed in bounded chunks and never exceeds max_bytes (BodyTooLargeError).
 """
 import abc
@@ -20,8 +20,10 @@ import ipaddress
 import math
 import os
 import socket
+import threading
 import time
 import urllib.request
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Callable, Iterator, Mapping, Optional
@@ -34,6 +36,10 @@ ENV_ALLOW_NETWORK = "ONJEON_CRAWLER_ALLOW_NETWORK"
 CHUNK_BYTES = 64 * 1024
 ALLOWED_REQUEST_HEADERS = frozenset({"accept", "if-none-match", "if-modified-since"})
 DEFAULT_ACCEPT = "*/*"
+# Bound lookups even after their callers time out and release their host reservations.
+_DNS_SLOTS = threading.BoundedSemaphore(16)
+# IANA's deprecated 6to4 relay block includes the non-global 6a44 relay at 192.88.99.2.
+_DEPRECATED_RELAY = ipaddress.IPv4Network("192.88.99.0/24")
 
 
 class TransportError(Exception):
@@ -102,13 +108,41 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
+def _resolve(address, deadline):
+    slots = _DNS_SLOTS
+    result = Future()
+
+    def lookup():
+        try:
+            _remaining(deadline)
+            candidates = socket.getaddrinfo(*address, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        except BaseException as exc:
+            result.set_exception(exc)
+        else:
+            result.set_result(candidates)
+        finally:
+            slots.release()
+
+    worker = threading.Thread(target=lookup, name="crawler-dns", daemon=True)
+    if not slots.acquire(timeout=_remaining(deadline)):
+        raise TimeoutError("request deadline exceeded")
+    try:
+        worker.start()
+    except BaseException:
+        slots.release()
+        raise
+    candidates = result.result(timeout=_remaining(deadline))
+    _remaining(deadline)
+    return candidates
+
+
 def _is_global_unicast(address: str) -> bool:
     ip = ipaddress.ip_address(address)
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.scope_id is not None or ip.is_site_local:
             return False
         ip = ip.ipv4_mapped or ip
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved)
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip in _DEPRECATED_RELAY)
 
 
 class _DeadlineReader(io.RawIOBase):
@@ -138,9 +172,7 @@ class _DeadlineConnection:
         self._create_connection = self._connect_global
 
     def _connect_global(self, address, _timeout, _source_address):
-        _remaining(self._deadline)
-        candidates = socket.getaddrinfo(*address, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
-        _remaining(self._deadline)
+        candidates = _resolve(address, self._deadline)
         if not candidates or any(
             family not in (socket.AF_INET, socket.AF_INET6) or not _is_global_unicast(endpoint[0])
             for family, _, _, _, endpoint in candidates

@@ -29,6 +29,8 @@ from crawler import robots as r  # noqa: E402
 from crawler import transport as t  # noqa: E402
 from crawler import useragent as u  # noqa: E402
 from crawler.config import CrawlerConfig  # noqa: E402
+from crawler.hostlimit import HostRateLimiter  # noqa: E402
+from crawler.polite import PoliteFetcher  # noqa: E402
 from crawler.transport import (BodyTooLargeError, NetworkDisabledError, Response, Transport,  # noqa: E402
                                TransportError)
 from crawler.useragent import UserAgentError  # noqa: E402
@@ -850,11 +852,13 @@ class DestinationTest(NetworkEnabledCase):
     def test_any_non_global_dns_answer_refuses_the_entire_request(self):
         other_host = "http://insurer.invalid/x"
         for ips in ((), ("127.0.0.1",), ("169.254.1.1", GLOBAL_IP), (GLOBAL_IP, "fd00::1"),
-                    (GLOBAL_IP, "::ffff:10.0.0.1")):
+                    (GLOBAL_IP, "::ffff:10.0.0.1"), ("192.88.99.2",), (GLOBAL_IP, "192.88.99.1"),
+                    (GLOBAL_IP, "::ffff:192.88.99.2")):
             with self.subTest(ips=ips), mock.patch("socket.getaddrinfo", return_value=resolved_addresses(*ips)), \
-                    mock.patch("socket.socket", side_effect=AssertionError("socket opened")):
+                    mock.patch("socket.socket", side_effect=AssertionError("socket opened")) as open_socket:
                 with self.assertRaises(t.RefusedRequestError):
                     self.tr.request(other_host, None, 1, 100)
+                open_socket.assert_not_called()
 
     def test_resolution_consumes_the_deadline_before_tcp(self):
         clock = FakeClock()
@@ -867,6 +871,90 @@ class DestinationTest(NetworkEnabledCase):
                 mock.patch("socket.socket", side_effect=AssertionError("socket opened")):
             with self.assertRaisesRegex(TransportError, "TimeoutError"):
                 self.tr.request("http://insurer.invalid/x", None, 1, 100)
+
+    def test_timed_out_dns_lookup_occupies_a_worker_slot_until_it_returns(self):
+        slots = threading.BoundedSemaphore(1)
+        unblock = threading.Event()
+
+        def resolve(*args, **kwargs):
+            if not unblock.wait(5):
+                raise AssertionError("test failed to unblock the resolver")
+            return resolved_addresses(GLOBAL_IP)
+
+        with mock.patch.object(t, "_DNS_SLOTS", slots), \
+                mock.patch("socket.getaddrinfo", side_effect=resolve) as dns, \
+                mock.patch("socket.socket", side_effect=AssertionError("socket opened")) as tcp:
+            try:
+                for url in ("http://slow.invalid/x", "http://other.invalid/x"):
+                    with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                        self.tr.request(url, None, 0.1, 100)
+                    dns.assert_called_once_with("slow.invalid", 80, type=socket.SOCK_STREAM,
+                                                proto=socket.IPPROTO_TCP)
+                tcp.assert_not_called()
+            finally:
+                unblock.set()
+                self.assertTrue(slots.acquire(timeout=1))
+                slots.release()
+
+    def test_stalled_robots_dns_releases_the_global_host_reservation(self):
+        started = threading.Event()
+        unblock = threading.Event()
+        finished = threading.Event()
+        slow_url = "http://slow.invalid/page"
+        other_url = "http://other.invalid/page"
+
+        def resolve(host, port, **kwargs):
+            if host == "slow.invalid":
+                started.set()
+                try:
+                    if not unblock.wait(5):
+                        raise AssertionError("test failed to unblock the resolver")
+                finally:
+                    finished.set()
+            else:
+                self.assertEqual(host, "other.invalid")
+            return resolved_addresses(GLOBAL_IP, port=port)
+
+        replies = iter((b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"))
+
+        def open_socket(*args):
+            conn = mock.Mock()
+            conn.makefile.return_value = io.BufferedReader(io.BytesIO(next(replies)))
+            return conn
+
+        config = cfg(network_enabled=True, max_global_hosts=1)
+        clock = FakeClock()
+        transport = t.UrllibTransport(config)
+        cache = r.RobotsCache(transport, UA, clock=clock, timeout_s=0.1)
+        limiter = HostRateLimiter(config, clock=clock, sleep=clock.advance)
+        fetcher = PoliteFetcher(transport, cache, limiter, config, clock=clock, sleep=clock.advance)
+        with mock.patch("socket.getaddrinfo", side_effect=resolve) as dns, \
+                mock.patch("socket.socket", side_effect=open_socket) as tcp, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(fetcher.fetch, slow_url, "slow")
+            try:
+                self.assertTrue(started.wait(1))
+                slow = pending.result(timeout=1)
+                self.assertFalse(finished.is_set())
+                self.assertEqual((slow.kind, slow.reason), ("blocked", "connection_reset"))
+                self.assertIsNotNone(slow.blocked_until)
+                tcp.assert_not_called()
+
+                other = fetcher.fetch(other_url, "other", timeout=1)
+                try:
+                    self.assertEqual(other.kind, "success")
+                    self.assertEqual(b"".join(other.body_iter), b"OK")
+                finally:
+                    other.close()
+                self.assertEqual(fetcher.fetch(slow_url, "slow").blocked_until, slow.blocked_until)
+                self.assertFalse(finished.is_set())
+                self.assertEqual([call.args[0] for call in dns.call_args_list],
+                                 ["slow.invalid", "other.invalid", "other.invalid"])
+                self.assertEqual(tcp.call_count, 2)
+            finally:
+                unblock.set()
+                self.assertTrue(finished.wait(1))
 
     def test_socket_failure_tries_the_next_validated_address(self):
         candidates = resolved_addresses("2606:4700:4700::1111", GLOBAL_IP)

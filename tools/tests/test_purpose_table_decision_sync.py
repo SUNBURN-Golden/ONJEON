@@ -56,7 +56,7 @@ class PurposeTableDecisionSync(unittest.TestCase):
     def test_p14_records_owner_permission_without_enabling_the_flag_or_repo_redistribution(self):
         scope = self.require_scope("P14", "DEC-D-12", "소유자 직접 결정",
                                    "2026-10-14 07:23 KST", "선택 C", "소비자 앱",
-                                   "원문 이미지·발췌 표시 허용", "플래그 적용", "게이트 등록",
+                                   "원문 이미지·발췌 표시 허용", "플래그 적용", "게이트 등록 완료",
                                    "별도", "공개 저장소의 새 원문 발췌 추가는 승인하지 않음",
                                    "조항 참조·출처 링크", "범위 축소 아님")
         self.assertNotIn("위임 결정", scope)

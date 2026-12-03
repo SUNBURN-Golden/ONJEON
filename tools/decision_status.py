@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = Path("docs")
 BUNDLE = DOCS / "blueprint/proposals/설계검토_결과"
 LEDGER = DOCS / "blueprint/DECISIONS.md"
+DECISIONS = DOCS / "decisions"
+INDEX = DECISIONS / "index.json"
 REGISTRY = BUNDLE / "tasks.json"
 PURPOSE = BUNDLE / "09_제품목적_대응표.md"
 GATE_TABLES = (BUNDLE / "README.md", BUNDLE / "03_작업명세.md")
@@ -30,6 +32,17 @@ SOURCE = ("<!-- decision-status-source:start -->", "<!-- decision-status-source:
 GENERATED = ("<!-- decision-status-table:start -->", "<!-- decision-status-table:end -->")
 PURPOSE_COLUMN = "결정 상태(작업·범위)"
 GATE_ID = r"(?:D-\d{2}|O\d{2})"
+RECORDED_SECTION = "## 저장소 게이트 등록"
+UNDECIDED = {"open", "awaiting_audit", "scope_only"}
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
 
 
 def region(text, markers):
@@ -72,7 +85,7 @@ def ledger_metadata(ledger, record_names):
             raise ValueError(f"duplicate decision or invalid metadata: {gate}")
         if (status == "open") != (target is None):
             raise ValueError(f"{gate}: only open entries lack a DEC record")
-        if (status in {"open", "awaiting_audit", "scope_only"}) != (decided_by == "—"):
+        if (status in UNDECIDED) != (decided_by == "—"):
             raise ValueError(f"{gate}: decided_by must reflect the decision status")
         index[gate] = {
             "status": status,
@@ -89,13 +102,53 @@ def build_index(metadata, tasks):
         gate: {**entry, **{phase: [] for phase in PHASES}}
         for gate, entry in sorted(metadata.items())
     }
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("tasks must be a nonempty array")
+    task_ids = set()
     for task in tasks:
+        task_id = task["id"]
+        if not isinstance(task_id, str) or not task_id or task_id in task_ids:
+            raise ValueError(f"invalid or duplicate task ID: {task_id}")
+        task_ids.add(task_id)
+        gates = task["decision_gates"]
+        if not isinstance(gates, dict) or gates.keys() != set(PHASES):
+            raise ValueError(f"{task_id}: decision_gates requires {', '.join(PHASES)}")
         for phase in PHASES:
-            for gate in task["decision_gates"][phase]:
+            ids = gates[phase]
+            if (not isinstance(ids, list)
+                    or not all(isinstance(gate, str) and re.fullmatch(GATE_ID, gate, re.ASCII) for gate in ids)
+                    or len(ids) != len(set(ids))):
+                raise ValueError(f"{task_id} {phase}: expected unique decision gate IDs")
+            for gate in ids:
                 if gate not in index:
-                    raise ValueError(f"{task['id']} {phase}: {gate} is missing from the decision ledger")
-                index[gate][phase].append(task["id"])
+                    raise ValueError(f"{task_id} {phase}: {gate} is missing from the decision ledger")
+                index[gate][phase].append(task_id)
     return index
+
+
+def recorded_gates(record, gate, entry):
+    """Read an explicit registration and check its scope against the task catalog."""
+    sections = re.split(r"(?m)^## ", record)
+    heading = RECORDED_SECTION.removeprefix("## ") + "\n"
+    matches = [section for section in sections[1:] if section.startswith(heading)]
+    if not matches:
+        return {}
+    blocks = re.findall(r"(?ms)^```json\n(.*?)^```[ \t]*$", matches[0])
+    if len(matches) != 1 or len(blocks) != 1:
+        raise ValueError(f"{gate}: expected one JSON block in {RECORDED_SECTION}")
+    recorded = json.loads(blocks[0], object_pairs_hook=unique_object)
+    if entry["status"] in UNDECIDED:
+        raise ValueError(f"{gate}: cannot register gates with status {entry['status']}")
+    if not isinstance(recorded, dict) or not recorded or recorded.keys() - set(PHASES):
+        raise ValueError(f"{gate}: expected recorded gates keyed by phase")
+    for phase, tasks in recorded.items():
+        if (not isinstance(tasks, list) or not tasks or not all(isinstance(task, str) for task in tasks)
+                or len(tasks) != len(set(tasks))):
+            raise ValueError(f"{gate} {phase}: expected a nonempty array of unique task IDs")
+        unassigned = set(tasks) - set(entry[phase])
+        if unassigned:
+            raise ValueError(f"{gate} {phase}: registered tasks without this gate: {', '.join(sorted(unassigned))}")
+    return recorded
 
 
 def record_link(gate, entry):
@@ -110,7 +163,10 @@ def render_gate_table(index):
     for gate, entry in index.items():
         rows.append(table_row([
             record_link(gate, entry), STATUS_LABELS[entry["status"]], entry["decided_by"] or "—",
-            *[", ".join(entry[phase]) or "—" for phase in PHASES],
+            *[", ".join(
+                f"{task} (결정 등록)" if task in entry["recorded"].get(phase, []) else task
+                for task in entry[phase]
+            ) or "—" for phase in PHASES],
         ]))
     return "\n".join(rows)
 
@@ -145,14 +201,21 @@ def render_purpose(text, index, tasks):
 
 def projections(root):
     ledger = (root / LEDGER).read_text(encoding="utf-8")
-    record_names = {path.stem for path in (root / DOCS / "decisions").glob("DEC-*.md") if path.is_file()}
-    registry = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
-    index = build_index(ledger_metadata(ledger, record_names), registry["tasks"])
+    records = {path.stem: path for path in (root / DECISIONS).glob("DEC-*.md") if path.is_file()}
+    registry = json.loads((root / REGISTRY).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    index = build_index(ledger_metadata(ledger, records.keys()), registry["tasks"])
     registry["decision_index"] = index
     yield REGISTRY, json.dumps(registry, ensure_ascii=False, indent=2) + "\n"
+    decisions = {}
+    for gate, entry in index.items():
+        # A tracking alias can link to the same source without inheriting its registrations.
+        source = records.get(f"DEC-{gate}")
+        recorded = recorded_gates(source.read_text(encoding="utf-8"), gate, entry) if source else {}
+        decisions[gate] = {**entry, "recorded": recorded}
+    yield INDEX, json.dumps({"version": 1, "decisions": decisions}, ensure_ascii=False, indent=2) + "\n"
     for path in GATE_TABLES:
         before, _, after = region((root / path).read_text(encoding="utf-8"), GENERATED)
-        yield path, f"{before}{GENERATED[0]}\n{render_gate_table(index)}\n{GENERATED[1]}{after}"
+        yield path, f"{before}{GENERATED[0]}\n{render_gate_table(decisions)}\n{GENERATED[1]}{after}"
     yield PURPOSE, render_purpose((root / PURPOSE).read_text(encoding="utf-8"), index, registry["tasks"])
 
 
@@ -163,7 +226,7 @@ def main():
     try:
         outputs = list(projections(ROOT))
         stale = [(path, content) for path, content in outputs
-                 if (ROOT / path).read_text(encoding="utf-8") != content]
+                 if not (ROOT / path).is_file() or (ROOT / path).read_text(encoding="utf-8") != content]
         for path, content in stale:
             if args.write:
                 (ROOT / path).write_text(content, encoding="utf-8")
@@ -171,11 +234,11 @@ def main():
             else:
                 print(f"Stale decision status: {path}", file=sys.stderr)
         if stale and not args.write:
-            print("Run python3 tools/decision_status.py --write", file=sys.stderr)
+            print("Run python3 -I tools/decision_status.py --write", file=sys.stderr)
             return 1
         print("Decision index and tables are synchronized")
         return 0
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError) as exc:
         print(f"Cannot synchronize decision status: {exc}", file=sys.stderr)
         return 1
 

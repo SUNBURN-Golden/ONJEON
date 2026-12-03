@@ -38,8 +38,26 @@ ALLOWED_REQUEST_HEADERS = frozenset({"accept", "if-none-match", "if-modified-sin
 DEFAULT_ACCEPT = "*/*"
 # Bound lookups even after their callers time out and release their host reservations.
 _DNS_SLOTS = threading.BoundedSemaphore(16)
-# IANA's deprecated 6to4 relay block includes the non-global 6a44 relay at 192.88.99.2.
-_DEPRECATED_RELAY = ipaddress.IPv4Network("192.88.99.0/24")
+
+# Use the IANA special-purpose registries for the crawler's destination policy.
+# The ipaddress classification tables differ between Python patch releases.
+_NON_GLOBAL_IPV4 = tuple(ipaddress.IPv4Network(prefix) for prefix in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+))
+_GLOBAL_IPV4_ANYCAST = frozenset(map(ipaddress.IPv4Address, ("192.0.0.9", "192.0.0.10")))
+
+# Within IANA's IPv6 global unicast space, exclude non-global and deprecated prefixes.
+_IPV6_GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+_NON_GLOBAL_IPV6 = tuple(ipaddress.IPv6Network(prefix) for prefix in (
+    "2001::/23", "2001:db8::/32", "2002::/16", "3ffe::/16", "3fff::/20",
+))
+# Globally reachable assignments within the otherwise non-global 2001::/23.
+_GLOBAL_IPV6_PROTOCOL_ASSIGNMENTS = tuple(ipaddress.IPv6Network(prefix) for prefix in (
+    "2001:1::1/128", "2001:1::2/128", "2001:1::3/128", "2001:3::/32",
+    "2001:4:112::/48", "2001:20::/28", "2001:30::/28",
+))
 
 
 class TransportError(Exception):
@@ -139,10 +157,16 @@ def _resolve(address, deadline):
 def _is_global_unicast(address: str) -> bool:
     ip = ipaddress.ip_address(address)
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip.scope_id is not None or ip.is_site_local:
+        if ip.scope_id is not None:
             return False
-        ip = ip.ipv4_mapped or ip
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip in _DEPRECATED_RELAY)
+        mapped = ip.ipv4_mapped
+        if mapped is None:
+            return ip in _IPV6_GLOBAL_UNICAST and (
+                any(ip in network for network in _GLOBAL_IPV6_PROTOCOL_ASSIGNMENTS)
+                or not any(ip in network for network in _NON_GLOBAL_IPV6)
+            )
+        ip = mapped
+    return ip in _GLOBAL_IPV4_ANYCAST or not any(ip in network for network in _NON_GLOBAL_IPV4)
 
 
 class _DeadlineReader(io.RawIOBase):
@@ -305,7 +329,8 @@ def _stream(resp, content_length: Optional[str], max_bytes: int, deadline: float
         if declared is not None and declared > max_bytes:
             raise BodyTooLargeError("declared Content-Length exceeds the cap")
         total = 0
-        while True:
+        # HTTPResponse can finish framing during the last read that returned data.
+        while not resp.isclosed():
             try:
                 _remaining(deadline)
                 chunk = resp.read(min(CHUNK_BYTES, max_bytes - total + 1))

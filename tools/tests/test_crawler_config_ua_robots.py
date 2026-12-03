@@ -4,6 +4,7 @@ FakeClock and FakeTransport live in tests. Wire tests connect only to a local se
 """
 import ast
 import dataclasses
+import http.client
 import io
 import json
 import os
@@ -34,6 +35,7 @@ from crawler.polite import PoliteFetcher  # noqa: E402
 from crawler.transport import (BodyTooLargeError, NetworkDisabledError, Response, Transport,  # noqa: E402
                                TransportError)
 from crawler.useragent import UserAgentError  # noqa: E402
+from crawler.validate import BodyStreamInfo, validate_document  # noqa: E402
 
 
 # ---- fake transport / clock ----
@@ -558,8 +560,19 @@ class FakeHttpResponse:
         self.read_sizes.append(n)
         return self._buf.read(n)
 
+    def isclosed(self):
+        return self.closed
+
     def close(self):
         self.closed = True
+
+
+def http_response(message):
+    sock = mock.Mock()
+    sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n" + message)
+    response = http.client.HTTPResponse(sock)
+    response.begin()
+    return response
 
 
 class NoSocketCase(unittest.TestCase):
@@ -825,6 +838,64 @@ class HeadersAndLimitsTest(NetworkEnabledCase):
         self.assertEqual(resp.read_sizes, [])
         self.assertTrue(resp.closed)
 
+    def test_completed_http_body_validates_even_if_consumer_finishes_after_deadline(self):
+        body = b"%PDF-1.7"
+        chunked = b"Transfer-Encoding: chunked\r\n\r\n8\r\n" + body + b"\r\n0\r\nX-Trailer: yes\r\n\r\n"
+        fixed = b"Content-Length: 8\r\n\r\n" + body
+
+        for message, content_length in ((fixed, len(body)), (chunked, None)):
+            with self.subTest(content_length=content_length):
+                resp = http_response(message)
+                clock = FakeClock()
+
+                def consume(chunks):
+                    for chunk in chunks:
+                        self.assertTrue(resp.isclosed())
+                        clock.advance(6)
+                        yield chunk
+
+                with mock.patch.object(self.tr._opener, "open", return_value=resp), \
+                        mock.patch.object(t.time, "monotonic", clock), \
+                        mock.patch.object(resp, "read", wraps=resp.read) as read:
+                    with self.tr.request("http://insurer.invalid/x", None, 5, 100) as response:
+                        info = BodyStreamInfo(consume(response.body_iter), content_length=content_length)
+                        result = validate_document(info, "pdf")
+                    self.assertTrue(result.ok, result.reason)
+                    self.assertEqual(result.size_bytes, len(body))
+                    read.assert_called_once()
+
+    def test_deadline_applies_while_http_framing_is_incomplete(self):
+        for message in (b"Content-Length: 3\r\n\r\nOK!", b"\r\nOK!",
+                        b"Transfer-Encoding: chunked\r\n\r\n2\r\nOK\r\n0\r\n\r\n"):
+            with self.subTest(message=message):
+                resp = http_response(message)
+                clock = FakeClock()
+                with mock.patch.object(self.tr._opener, "open", return_value=resp), \
+                        mock.patch.object(t.time, "monotonic", clock), mock.patch.object(t, "CHUNK_BYTES", 2):
+                    with self.tr.request("http://insurer.invalid/x", None, 5, 100) as response:
+                        self.assertEqual(next(response.body_iter), b"OK")
+                        self.assertFalse(resp.isclosed())
+                        clock.advance(6)
+                        with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                            next(response.body_iter)
+                self.assertTrue(resp.isclosed())
+
+    def test_final_read_that_runs_past_deadline_is_rejected(self):
+        clock = FakeClock()
+        resp = http_response(b"Content-Length: 2\r\n\r\nOK")
+        read = resp.read
+
+        def slow_read(size):
+            clock.advance(6)
+            return read(size)
+
+        with mock.patch.object(self.tr._opener, "open", return_value=resp), \
+                mock.patch.object(t.time, "monotonic", clock), mock.patch.object(resp, "read", slow_read):
+            with self.tr.request("http://insurer.invalid/x", None, 5, 100) as response:
+                with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                    next(response.body_iter)
+                self.assertTrue(resp.isclosed())
+
 
 def resolved_addresses(*ips, port=80):
     return [
@@ -859,6 +930,30 @@ class DestinationTest(NetworkEnabledCase):
                 with self.assertRaises(t.RefusedRequestError):
                     self.tr.request(other_host, None, 1, 100)
                 open_socket.assert_not_called()
+
+    def test_non_global_special_purpose_answers_are_refused_before_socket_creation(self):
+        for ip in ("192.0.0.8", "192.0.0.11", "192.0.0.255", "::ffff:192.0.0.8",
+                   "192.0.2.1", "198.51.100.1", "203.0.113.1", "198.18.0.1", "255.255.255.255",
+                   "64:ff9b:1::1", "100:0:0:1::1", "2001:2::1", "2001:db8::1", "2002::1",
+                   "3ffe::1", "3fff::1", "5f00::1"):
+            with self.subTest(ip=ip), mock.patch("socket.getaddrinfo", return_value=resolved_addresses(GLOBAL_IP, ip)), \
+                    mock.patch("socket.socket", side_effect=AssertionError("socket opened")) as open_socket:
+                with self.assertRaises(t.RefusedRequestError):
+                    self.tr.request("http://insurer.invalid/x", None, 1, 100)
+                open_socket.assert_not_called()
+
+    def test_global_protocol_assignments_connect_to_the_resolved_addresses(self):
+        for ip in ("192.0.0.9", "192.0.0.10", "::ffff:192.0.0.9", "2001:1::1", "2001:1::2",
+                   "2001:1::3", "2001:3::1", "2001:4:112::1", "2001:20::1", "2001:30::1"):
+            candidate, = resolved_addresses(ip)
+            connected = mock.Mock()
+            connected.makefile.return_value = io.BufferedReader(io.BytesIO(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+            with self.subTest(ip=ip), mock.patch("socket.getaddrinfo", return_value=[candidate]), \
+                    mock.patch("socket.socket", return_value=connected):
+                with self.tr.request("http://insurer.invalid/x", None, 1, 100) as response:
+                    self.assertEqual(list(response.body_iter), [])
+                connected.connect.assert_called_once_with(candidate[-1])
 
     def test_resolution_consumes_the_deadline_before_tcp(self):
         clock = FakeClock()

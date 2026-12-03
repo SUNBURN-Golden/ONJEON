@@ -64,3 +64,21 @@
 | Rust·TypeScript·Dart 계약 빌드와 호환 시험 | 세 언어 빌드와 호환 시험 3개 통과. 이력에 출시 태그가 없어 `--latest`는 자체 시험을 실행했고, 별도 시험은 임시 태그로 세 언어의 호환 결과를 확인했다 |
 | 포맷·Clippy·설계도·어휘·기관 원장·검증 표본·설계 명세·변경 경로 검사 | 통과 |
 | Compose 정적 시험 | ShellCheck 포함 41개 통과. Docker Compose 부재로 실제 기동 시험 생략 |
+
+## 수정 5차 Python 버전 간 주소 정책과 본문 종료 재검증
+
+- CPython 3.12.3에서 기존 주소 검사로 `192.0.0.8`과 해당 IPv4 매핑 주소가 TCP 소켓 생성까지 진행하는 것을 재현했다. 수집기는 IANA 주소 대역을 코드에 두고 `ipaddress`는 주소 구문 분석과 대역 소속 확인에 사용한다. 수정 후 두 주소와 이를 포함한 혼합 DNS 응답은 소켓 생성 전에 거부됐고, `192.0.0.9`·`192.0.0.10`과 `2001::/23`의 전역 IPv6 배정 주소는 해석된 주소로 연결을 시도했다. [IPv4 특수 목적 주소](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) · [IPv6 특수 목적 주소](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) · [IPv6 전역 유니캐스트 주소](https://www.iana.org/assignments/ipv6-unicast-address-assignments/ipv6-unicast-address-assignments.xhtml).
+- 수정 전 고정 길이 PDF와 청크 인코딩 PDF를 실제 `HTTPResponse`로 읽고, 본문 수신 완료 후 소비 중에 가짜 시계를 기한 너머로 이동하면 검증기가 `STREAM_ERROR`를 반환했다. 수정 후 두 경우 모두 추가 읽기 없이 정상 종료해 문서 검증을 통과했다. 본문 바이트·청크 종료 표식·연결 종료가 아직 남아 있거나 마지막 읽기가 기한을 넘기면 여전히 타임아웃이 발생한다.
+
+빌드와 로그는 작업 트리의 `tools/tests/target/audit9-round5/`에 뒀다. Rust 1.98.1로 잠금 파일과 오프라인 모드를 사용했다.
+첫 Python 실행에서는 작업 트리 안의 `TMPDIR`을 지정해 온톨로지 임시 파일 격리 시험 3개가 실패했다. 기본 임시 경로를 복원한 뒤 해당 회귀 시험과 Python 전체 시험을 다시 실행해 통과했다.
+
+| 실행 | 결과 |
+|---|---|
+| 수집기 Python 시험 | CPython 3.12.3과 3.13.5에서 각각 319개 통과. 각 실행에 루프백 소켓 시험 5개 포함 |
+| 전체 Python 시험 | 1,883개 실행, 1,877개 통과, 6개 건너뜀 |
+| 데몬 실행기·CI 검사기 Python 시험 | 각각 84개·21개 통과 |
+| Rust 작업 공간 및 순서 독립 해시·시나리오 API·온톨로지 실행기 | 각각 567개·2개·4개·4개 통과. 작업 공간 시험 1개 무시. 내장 Python 시험 39개 통과, 코드 생성 시험 158개 중 2개 건너뜀 |
+| Rust·TypeScript·Dart 계약 빌드와 호환 시험 | 세 언어 빌드와 호환 시험 3개 통과. 출시 태그 조회에서는 쓰일 태그가 없어 자체 시험을 실행했다 |
+| 포맷·Clippy·어휘·기관 원장·검증 표본·설계도·설계 명세·데몬 모의 실행·경로 검사 | 통과 |
+| Compose 정적 시험 | ShellCheck 포함 41개 통과. Docker Compose 부재로 실제 기동 시험 생략 |

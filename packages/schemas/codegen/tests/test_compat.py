@@ -202,14 +202,27 @@ class Versions(unittest.TestCase):
         self.assertIsNone(compat.required_bump_ok("0.1.0", version, breaking=True, changed=True))
 
     def test_invalid_contract_metadata_does_not_fall_back_to_the_crate_version(self):
+        cases = [
+            (
+                '[package]\nversion = "0.1.0"\n[package.metadata.onjeon-contracts]\nversion = "0.2"\n',
+                r"expected a contracts version x\.y\.z",
+            ),
+            (
+                '[package]\nversion = "0.1.0"\nmetadata = "broken"\n',
+                r"expected \[package\.metadata\] table",
+            ),
+            (
+                '[package]\nversion = "0.1.0"\n[package.metadata]\nonjeon-contracts = "0.2.0"\n',
+                r"expected a contracts version x\.y\.z",
+            ),
+        ]
         with tempfile.TemporaryDirectory() as t:
             manifest = Path(t) / "Cargo.toml"
-            manifest.write_text(
-                '[package]\nversion = "0.1.0"\n[package.metadata.onjeon-contracts]\nversion = "0.2"\n',
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(sm.SchemaError, r"expected a contracts version x\.y\.z"):
-                sm.contracts_version(manifest)
+            for content, pattern in cases:
+                with self.subTest(content=content):
+                    manifest.write_text(content, encoding="utf-8")
+                    with self.assertRaisesRegex(sm.SchemaError, pattern):
+                        sm.contracts_version(manifest)
 
 
 class Probe(unittest.TestCase):
@@ -337,8 +350,13 @@ class CheckCompatScript(unittest.TestCase):
 
     @staticmethod
     def bump(dst, version):
-        with (dst / "Cargo.toml").open("a", encoding="utf-8") as manifest:
-            manifest.write(f'\n[package.metadata.onjeon-contracts]\nversion = "{version}"\n')
+        manifest = dst / "Cargo.toml"
+        section = f'\n[package.metadata.onjeon-contracts]\nversion = "{version}"\n'
+        text = manifest.read_text(encoding="utf-8")
+        marker = "\n[package.metadata.onjeon-contracts]\n"
+        if marker in text:
+            text = text.split(marker, 1)[0]
+        manifest.write_text(text + section, encoding="utf-8")
 
     def test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe(self):
         root, dst = self.repo()
@@ -467,6 +485,11 @@ class CheckCompatScript(unittest.TestCase):
         rc, out = self.run_check(root, dst, "contracts-0.2.0")
         self.assertEqual(rc, 1, out)
         self.assertIn("schemas changed but the version is still 0.2.0", out)
+        self.bump(dst, "0.2.1")
+        rc, out = self.run_check(root, dst, "contracts-0.2.0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("compile probe", out)
+        self.assertIn("compatible with contracts-0.2.0", out)
 
     def mutate_vocab(self, dst, fn):
         edit(dst / "vocabulary.json", fn)

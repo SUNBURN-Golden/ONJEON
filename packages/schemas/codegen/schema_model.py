@@ -292,11 +292,18 @@ def build_model(json_dir: Path = JSON_DIR, vocab_path: Path = VOCAB_PATH, strict
 def contracts_version(cargo_toml: Path = SCHEMAS_DIR / "Cargo.toml") -> str:
     """Read the shared contract version, falling back to the crate version for legacy tags."""
     try:
-        package = tomllib.loads(cargo_toml.read_text(encoding="utf-8")).get("package", {})
+        package = tomllib.loads(cargo_toml.read_text(encoding="utf-8")).get("package")
     except tomllib.TOMLDecodeError as e:
         raise SchemaError(f"{cargo_toml}: {e}") from e
-    metadata = package.get("metadata", {}) if isinstance(package, dict) else {}
-    contracts = metadata.get("onjeon-contracts", package) if isinstance(metadata, dict) else package
+    if not isinstance(package, dict):
+        raise SchemaError(f"expected [package] table in {cargo_toml}")
+    if "metadata" in package:
+        metadata = package["metadata"]
+        if not isinstance(metadata, dict):
+            raise SchemaError(f"expected [package.metadata] table in {cargo_toml}")
+        contracts = metadata.get("onjeon-contracts", package)
+    else:
+        contracts = package
     version = contracts.get("version") if isinstance(contracts, dict) else None
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SchemaError(f"expected a contracts version x.y.z in {cargo_toml}")

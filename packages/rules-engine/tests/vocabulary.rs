@@ -3,7 +3,7 @@
 mod common;
 
 use onjeon_rules_engine::rule::{InputType, CONTRACT_EFFECTS, PUBLICATION_STATES};
-use onjeon_rules_engine::{AmountOut, Payout, Rule, Tri};
+use onjeon_rules_engine::{AmountOut, ContractEffect, ContractEffectOut, Payout, Rule, Tri};
 use serde_json::{json, Value as J};
 use std::collections::BTreeSet;
 
@@ -139,6 +139,24 @@ fn doc() -> J {
     })
 }
 
+// Exhaustive so adding a ContractEffect variant requires updating its canonical spelling here.
+fn contract_effect_name(effect: ContractEffect) -> &'static str {
+    match effect {
+        ContractEffect::None => "none",
+        ContractEffect::VoidRefundPremium => "void_refund_premium",
+        ContractEffect::TerminatedPayReserve => "terminated_pay_reserve",
+    }
+}
+
+// Exhaustive so adding a ContractEffectOut variant requires updating its canonical spelling here.
+fn contract_effect_out_kind(out: &ContractEffectOut) -> &'static str {
+    match out {
+        ContractEffectOut::None => "none",
+        ContractEffectOut::Applies { .. } => "applies",
+        ContractEffectOut::Undetermined { .. } => "undetermined",
+    }
+}
+
 #[test]
 fn contract_effect_values_are_canonical() {
     let declared = CONTRACT_EFFECTS.map(str::to_owned).into_iter().collect();
@@ -148,6 +166,7 @@ fn contract_effect_values_are_canonical() {
         let mut d = doc();
         d["contract_effect"] = json!(effect);
         let rule = Rule::from_json(&d).unwrap();
+        assert_eq!(contract_effect_name(rule.contract_effect()), effect);
         assert_eq!(
             serde_json::to_value(rule.contract_effect()).unwrap(),
             effect
@@ -166,7 +185,12 @@ fn contract_effect_result_kinds_are_canonical() {
         .into_iter()
         .map(|inputs| {
             let result = rule.evaluate(&inputs).unwrap();
-            kind(serde_json::to_value(result.contract_effect).unwrap())
+            let serialized_kind = kind(serde_json::to_value(&result.contract_effect).unwrap());
+            assert_eq!(
+                serialized_kind,
+                contract_effect_out_kind(&result.contract_effect)
+            );
+            serialized_kind
         })
         .collect();
     assert_eq!(axis("contract_effect_kind"), kinds);

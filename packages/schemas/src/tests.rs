@@ -211,6 +211,9 @@ fn contracts_version_matches_the_generated_clients() {
     let ts =
         std::fs::read_to_string(schemas_dir().join("codegen/generated/ts/package.json")).unwrap();
     assert!(ts.contains(&format!("\"version\": \"{CONTRACTS_VERSION}\"")));
+    let dart =
+        std::fs::read_to_string(schemas_dir().join("codegen/generated/dart/pubspec.yaml")).unwrap();
+    assert!(dart.contains(&format!("\nversion: {CONTRACTS_VERSION}\n")));
 }
 
 // ---- wire compatibility with the real rule engine -----------------------

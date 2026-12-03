@@ -59,3 +59,15 @@ PR 기준 커밋 `d54a2826`의 `packages/schemas`를 `git archive`로 추출해 
 실제 작업 트리에서 `ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline`이 Rust 시험 567개와 내장 Python 계약 시험 148개·API 시험 39개를 통과했다. Rust 픽스처 재생성 시험 1개는 기본 설정에 따라 제외됐다. Rust·TypeScript·Dart 빌드, 서식 검사·Clippy, 키 순서 보존·시나리오 API·온톨로지 실행기 시험도 통과했다. 어휘 52축·277값과 최신 생성물 30개를 확인했으며 설계도 수치, 검증 자료, 온톨로지, 설계 묶음, 데몬 검증 시험 81개가 통과했다.
 
 Python 도구 시험은 총 1,812개 중 1,806개가 통과했고 기존 건너뜀 6개가 있었다. 전체를 `target/` 아래 복사본에서 실행했을 때 설계 검사 세 건은 경로 규칙에 따라 크레이트 검색에서 제외됐다. 설계 검사를 포함한 나머지 시험을 실제 작업 트리에서 실행하고, 소스 외부의 임시 디렉터리가 필요한 온톨로지 시험 6개를 복사본에서 실행해 재검증했다.
+
+## 수정 7차 검증
+
+생성된 Dart 계약 패키지 판(0.2.0)에 맞춰 `apps/mobile/pubspec.lock`의 로컬 경로 의존성 `onjeon_contracts` 판을 `0.2.0`으로 동기화했다. `packages/schemas/codegen/schema_model.py`의 `contracts_version()`이 비정상 `[package]` 또는 `[package.metadata]` 구조를 만나면 크레이트 판으로 폴백하지 않고 실패하도록 강화했다. 회귀 시험을 보강해 Rust `contracts_version_matches_the_generated_clients`가 TypeScript와 Dart 매니페스트를 모두 대조하고, `test_schemas.py`가 생성 문서(`VOCABULARY.md`)·Rust·Dart의 G23 `terminated_pay_reserve` 정의 및 `apps/mobile/pubspec.lock` 판 일치를 검사하며, `test_compat.py`가 메타데이터 기반 태그의 `0.2.0 → 0.2.1` 재상향·컴파일 탐침과 비정상 메타데이터 거부를 검증하고, `packages/rules-engine/tests/vocabulary.rs`가 `ContractEffect`와 `ContractEffectOut`의 모든 변형을 망라적으로 대조하도록 했다.
+
+재검증 결과:
+- `d54a2826` 대비 `packages/schemas/codegen/compat.py --prev`에서 타입 변경 3건과 어휘 축 추가 2건, `0.1.0 → 0.2.0` 상향으로 `compatible`(종료 코드 0)을 확인했다.
+- `tools/vocab_check.py --additive-since`에서 1.9.0 대비 +2축·+6값 순수 확장을 확인했고, 어휘 52축·277값과 생성물 30개(`packages/schemas/codegen/gen.sh --check`), 설계도 수치(`tools/blueprint_counts.py`)가 모두 일치했다.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline`(567개 통과, 픽스처 재생성 1개 기본 제외; 내장 Python API 39개 통과, 계약 149개 중 147개 통과·`tsc`/`dart` 미설치로 `all_clients` 2개 건너뜀)가 통과했다.
+- `order-tests` 2개, `services/scenario-api` 4개, 온톨로지 실행기 4개, `ontology_check.py`, `spec_check.py`, `tools/daemon/dry_run.py`, `validation_check.py`(일반 및 변이 40건 자체 시험), `registry_check.py`, `workflow_check.py`, `check_tracked_secrets.py`, `tools/ci/{check_deps,check_leak,check_skeleton}.py`, `packages/design-tokens` 생성 검사·시험, `check_compat.sh --latest`(이전 `contracts-*` 태그 없어 자체 시험 수행)가 통과했다.
+- `packages/schemas/codegen/build_check.sh`는 생성물 30개 최신성과 Rust `onjeon-contracts`·`onjeon-api-types`(기본 및 `skeleton`) 빌드를 통과했으나, 이 컨테이너에 `tsc`와 `dart`가 설치돼 있지 않아 두 언어는 `SKIPPED`(종료 코드 3)로 종료됐다. TypeScript·Dart 빌드 및 세 언어 호환 탐침은 CI에서 확인한다.
+- 이 작업 트리의 Python 도구 시험(`tools/tests`, 1,812개 중 1,806개 통과·기존 6개 건너뜀)과 `CredentialLeaseFencing`(10개)도 통과했다.

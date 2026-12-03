@@ -21,7 +21,9 @@ mod view_model_tests;
 mod engine_fixtures;
 
 fn schemas_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Cargo runs unit tests from the package directory. A binary reused from a
+    // shared target must read the checkout under test, even if built elsewhere.
+    std::env::current_dir().expect("schema package directory")
 }
 
 /// JSON has one number type: `12` and `12.0` are the same value (display-only 만원 fields are f64).
@@ -233,6 +235,47 @@ fn python_codegen_suite_passes() {
         .status()
         .expect("python3 is required to run the codegen suite");
     assert!(status.success(), "packages/schemas/codegen/tests failed");
+}
+
+#[test]
+fn python_codegen_suite_uses_the_runtime_package_directory() {
+    let output = std::process::Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            r#"
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as directory:
+    suite = pathlib.Path(directory, "codegen", "tests")
+    suite.mkdir(parents=True)
+    marker = "runtime schema checkout probe executed"
+    (suite / "test_checkout.py").write_text(
+        "import unittest\n"
+        "class RuntimeCheckout(unittest.TestCase):\n"
+        f"    def test_checkout(self): print({marker!r})\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.argv[1], "--exact", "tests::python_codegen_suite_passes", "--nocapture"],
+        cwd=directory, capture_output=True, text=True,
+    )
+    if result.returncode != 0 or marker not in result.stdout.splitlines():
+        sys.exit(result.stdout + result.stderr)
+"#,
+        ])
+        .arg(std::env::current_exe().expect("Rust test executable"))
+        .output()
+        .expect("python3 is required to probe the codegen suite");
+    assert!(
+        output.status.success(),
+        "codegen suite did not run from the runtime package directory:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// A deleted field must fail the compatibility check (structural diff and compile probe).

@@ -36,7 +36,21 @@ CROSSCHECK_DATE = "2026-11-10"
 CROSSCHECK = f"authority_crosscheck_{CROSSCHECK_DATE}.csv"
 SUPERVISORY_REQUESTS = "tools/evidence/audit5-registry-readme-sync/requests.tsv"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-SOURCE_ORG_TAG = re.compile(r"^\[([A-Z]+)\]")
+# Explicit HTTP 200 institution-list sources for `listed_in` and `entity_evidence`.
+# Grouped by source organization (KLIA, KNIA, KIDI, DART); exploratory, failed,
+# company-page, and separate 2026-11-10 FSS cross-check sources are excluded.
+LIST_SOURCE_ORGS = {
+    "klia_member": "KLIA",
+    "klia_pub_mngtdis": "KLIA",
+    "knia_partner01": "KNIA",
+    "knia_kpub_regular": "KNIA",
+    "kidi_sitelink": "KIDI",
+    "dart_ind_6511": "DART",
+    "dart_ind_6512": "DART",
+    "dart_ind_652": "DART",
+    "dart_ind_651_p1": "DART",
+    "dart_ind_651_p2": "DART",
+}
 ENTITY_ROW_COUNTS = {INSURERS: 53, OTHER_INSTITUTIONS: 16, "excluded_or_historical.csv": 49}
 OBSERVATION_ROW_COUNTS = {
     SOURCES: ("retrieved_at", {"2026-10-09": 66, CROSSCHECK_DATE: 9}),
@@ -76,6 +90,42 @@ FINE_CATEGORIES = {
     "life_foreign": ("외국생명보험회사", 1),
     "nonlife_domestic": ("국내손해보험회사", 2),
     "nonlife_foreign": ("외국손해보험회사", 2),
+}
+# Explicit purposes for the five 2026-11-10 supervisory requests that have no
+# sources.csv row (mapped by method, url, post_data).
+SUPERVISORY_NON_SOURCE_PURPOSES = {
+    ("GET", "https://fisis.fss.or.kr/", ""): "probe:fisis_home.html",
+    ("GET", "https://fisis.fss.or.kr/page/fsv302.jsp", ""): "discover:fsv302.jsp",
+    ("POST", "https://fisis.fss.or.kr/fss/wa/fsv302_getPartDiv.do", ""): "meta:fsv302_getPartDiv.json",
+    ("POST", "https://fisis.fss.or.kr/fss/wa/fsv000_selectEndMonth.do", ""): "meta:fsv000_selectEndMonth.json",
+    ("GET", "https://fine.fss.or.kr/fine/main/main.do?menuNo=900000", ""): "probe:fine_home.html",
+}
+
+
+def _supervisory_list_spec():
+    stamp = CROSSCHECK_DATE.replace("-", "")
+    requests = {}
+    categories = {}
+    for group, part in (("life", "H"), ("nonlife", "I")):
+        source_id = f"fisis_{stamp}_{group}_list"
+        requests[source_id] = ("POST", FISIS_URL, f"partDiv={part}&baseMonth={FISIS_BASE_MONTH}", "json")
+    for category, (name, pages) in FINE_CATEGORIES.items():
+        fine_ids = []
+        for page in range(1, pages + 1):
+            source_id = f"fine_{stamp}_{category}_p{page}"
+            query = urlencode(dict(menuNo=900038, pageIndex=page, searchTyin=name))
+            requests[source_id] = ("GET", f"{FINE_URL}?{query}", "", "html")
+            fine_ids.append(source_id)
+        group = category.split("_", 1)[0]
+        categories[category] = (f"fisis_{stamp}_{group}_list", ";".join(fine_ids))
+    return requests, categories
+
+
+SUPERVISORY_LIST_REQUESTS, SUPERVISORY_CATEGORIES = _supervisory_list_spec()
+SUPERVISORY_REQUEST_SPECS = {
+    **{key: (purpose, None) for key, purpose in SUPERVISORY_NON_SOURCE_PURPOSES.items()},
+    **{(method, url, post_data): (f"source:{source_id}.{extension}", source_id)
+       for source_id, (method, url, post_data, extension) in SUPERVISORY_LIST_REQUESTS.items()},
 }
 REQUIRED = {
     **{name: {"insurer_id", "name_ko", "listed_in", "home_access", "disclosure_access"}
@@ -278,13 +328,9 @@ def expected_source_final_url(source):
 
 
 def list_source_org(source):
-    notes = source["notes"]
-    if (source["http_status"] != "200"
-            or entity_source_purpose(source["source_id"]) is not None
-            or "목록 출처 아님" in notes or "파싱 실패" in notes or "사용하지 않음" in notes):
+    if source["http_status"] != "200":
         return None
-    match = SOURCE_ORG_TAG.match(notes)
-    return match.group(1) if match else None
+    return LIST_SOURCE_ORGS.get(source["source_id"])
 
 
 def check_snapshot_counts(tables, fail):
@@ -328,8 +374,22 @@ def check_access_digests(tables, manifest, fail, problems):
         source_line, source = sources_by_request.get(key, (None, None))
         manifest_line, request = manifest_by_request.get(key, (None, None))
         if request is not None and not matches_manifest_request(row, request):
-            fail(ACCESS_LOG, line, f"no matching supervisory request for {row['purpose']!r} "
-                 f"(conflicts with {SUPERVISORY_REQUESTS}:{manifest_line})")
+            detail = manifest_request_detail(request)
+            spec = supervisory_request_spec(request)
+            transport_ok = (detail is not None
+                            and request["started_at"].startswith(CROSSCHECK_DATE + "T")
+                            and request["http_code"] == "200"
+                            and request["curl_exit"] == "0"
+                            and row["detail"] == detail
+                            and all(row[field] == request[field]
+                                    for field in ("host", "final_url", "http_code", "curl_exit")))
+            if transport_ok and spec is not None and row["purpose"] != spec[0]:
+                fail(ACCESS_LOG, line,
+                     f"supervisory request {SUPERVISORY_REQUESTS}:{manifest_line} expects purpose "
+                     f"{spec[0]!r}, got {row['purpose']!r}")
+            else:
+                fail(ACCESS_LOG, line, f"no matching supervisory request for {row['purpose']!r} "
+                     f"(conflicts with {SUPERVISORY_REQUESTS}:{manifest_line})")
             continue
         recorded_success = source is not None or (
             request is not None and request["http_code"] == "200" and request["curl_exit"] == "0"
@@ -345,6 +405,13 @@ def check_access_digests(tables, manifest, fail, problems):
         if row["attempted_at"].startswith(CROSSCHECK_DATE + "T"):
             if request is None:
                 fail(ACCESS_LOG, line, f"no matching supervisory request for {row['purpose']!r}")
+                continue
+            _, expected_source_id = supervisory_request_spec(request)
+            actual_source_id = source["source_id"] if source is not None else None
+            if actual_source_id != expected_source_id:
+                fail(ACCESS_LOG, line,
+                     f"supervisory request {SUPERVISORY_REQUESTS}:{manifest_line} expects source_id "
+                     f"{expected_source_id!r}, got {actual_source_id!r}")
                 continue
             digest = request["sha256"]
             evidence = f"{SUPERVISORY_REQUESTS}:{manifest_line}"
@@ -396,14 +463,28 @@ def check_access_digests(tables, manifest, fail, problems):
     return digests
 
 
-def matches_manifest_request(row, request):
+def manifest_request_detail(request):
     if request["method"] == "GET" and not request["post_data"]:
-        detail = ""
-    elif request["method"] == "POST":
-        detail = f"POST {request['post_data']}"
-    else:
-        return False
-    return (row["detail"] == detail
+        return ""
+    if request["method"] == "POST":
+        return f"POST {request['post_data']}"
+    return None
+
+
+def supervisory_request_spec(request):
+    return SUPERVISORY_REQUEST_SPECS.get((request["method"], request["url"], request["post_data"]))
+
+
+def matches_manifest_request(row, request):
+    detail = manifest_request_detail(request)
+    spec = supervisory_request_spec(request)
+    return (detail is not None
+            and spec is not None
+            and request["started_at"].startswith(CROSSCHECK_DATE + "T")
+            and request["http_code"] == "200"
+            and request["curl_exit"] == "0"
+            and row["purpose"] == spec[0]
+            and row["detail"] == detail
             and all(row[field] == request[field] for field in ("host", "final_url", "http_code", "curl_exit")))
 
 
@@ -434,23 +515,8 @@ def check_scope(tables, fail):
 
 def check_authority_crosscheck(tables, entities, sources, fail):
     """Verify the dated list joins and their provenance using only local evidence."""
-    stamp = CROSSCHECK_DATE.replace("-", "")
-    requests = {}
-    categories = {}
-    for group, part in (("life", "H"), ("nonlife", "I")):
-        source_id = f"fisis_{stamp}_{group}_list"
-        requests[source_id] = (FISIS_URL, "json", f"POST partDiv={part}&baseMonth={FISIS_BASE_MONTH}")
-    for category, (name, pages) in FINE_CATEGORIES.items():
-        fine_ids = []
-        for page in range(1, pages + 1):
-            source_id = f"fine_{stamp}_{category}_p{page}"
-            query = urlencode(dict(menuNo=900038, pageIndex=page, searchTyin=name))
-            requests[source_id] = (f"{FINE_URL}?{query}", "html", "")
-            fine_ids.append(source_id)
-        group = category.split("_", 1)[0]
-        categories[category] = (f"fisis_{stamp}_{group}_list", ";".join(fine_ids))
-
-    for source_id, (url, extension, detail) in requests.items():
+    for source_id, (method, url, post_data, extension) in SUPERVISORY_LIST_REQUESTS.items():
+        detail = f"POST {post_data}" if method == "POST" else ""
         if source_id not in sources:
             fail("sources.csv", 1, f"missing supervisory list source {source_id!r}")
             continue
@@ -472,11 +538,11 @@ def check_authority_crosscheck(tables, entities, sources, fail):
     matched = set()
     for line, row in tables[CROSSCHECK]:
         category = row["category"]
-        if category not in categories:
+        if category not in SUPERVISORY_CATEGORIES:
             fail(CROSSCHECK, line, f"unknown supervisory category {category!r}")
             continue
         for column, ref, expected in zip(("fisis_id", "fine_id"), ("fisis_source_id", "fine_source_ids"),
-                                         categories[category]):
+                                         SUPERVISORY_CATEGORIES[category]):
             code = row[column]
             if code:
                 if not re.fullmatch(r"[0-9]+", code) or code in seen[column]:

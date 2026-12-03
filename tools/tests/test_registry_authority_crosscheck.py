@@ -4,10 +4,14 @@ Checks the registry against the recorded retrieval manifest locally.
 """
 import csv
 import re
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import registry_check as rc
 
 ROOT = Path(__file__).resolve().parents[2]
 REG = ROOT / "data/registry"
@@ -150,6 +154,11 @@ class RetrievalEvidence(unittest.TestCase):
         self.assertEqual({r["host_access"] for r in recheck}, {"reachable"})
         self.assertEqual(Counter(r["purpose"].split(":", 1)[0] for r in recheck),
                          Counter(probe=2, discover=1, meta=2, source=9))
+        expected_purposes = [purpose for purpose, _ in rc.SUPERVISORY_REQUEST_SPECS.values()]
+        self.assertEqual(Counter(r["purpose"] for r in recheck), Counter(expected_purposes))
+        with REQUESTS.open(encoding="utf-8", newline="") as f:
+            manifest_keys = [rc.supervisory_request_key(r) for r in csv.DictReader(f, delimiter="\t")]
+        self.assertEqual(Counter(manifest_keys), Counter(list(rc.SUPERVISORY_REQUEST_SPECS)))
         source_rows = [r for r in recheck if r["purpose"].startswith("source:")]
         source_ids = {r["source_id"] for r in rows("sources")
                       if r["source_id"].startswith(("fisis_20261110_", "fine_20261110_"))}

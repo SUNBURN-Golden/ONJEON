@@ -356,11 +356,27 @@ def check_access_digests(tables, manifest, fail, problems):
             sources_by_request[key] = line, row
 
     manifest_by_request = {}
+    manifest_by_identity = {}
     for line, row in manifest:
         key = (row["started_at"], row["url"])
         if key in manifest_by_request:
             problems.append(f"{SUPERVISORY_REQUESTS}:{line}: duplicate request for {key!r}")
         manifest_by_request[key] = line, row
+        identity = supervisory_request_key(row)
+        if identity not in SUPERVISORY_REQUEST_SPECS:
+            problems.append(f"{SUPERVISORY_REQUESTS}:{line}: unexpected supervisory request {identity!r}")
+        elif identity in manifest_by_identity:
+            problems.append(
+                f"{SUPERVISORY_REQUESTS}:{line}: duplicate supervisory request {identity!r} "
+                f"(already recorded at line {manifest_by_identity[identity]})"
+            )
+        else:
+            manifest_by_identity[identity] = line
+    for identity, (purpose, _) in SUPERVISORY_REQUEST_SPECS.items():
+        if identity not in manifest_by_identity:
+            problems.append(
+                f"{SUPERVISORY_REQUESTS}:1: missing expected supervisory request {purpose!r} ({identity!r})"
+            )
 
     seen = set()
     missing_access_records = set(LEGACY_ACCESS_RECORD_DIGESTS)
@@ -471,8 +487,12 @@ def manifest_request_detail(request):
     return None
 
 
+def supervisory_request_key(request):
+    return (request["method"], request["url"], request["post_data"])
+
+
 def supervisory_request_spec(request):
-    return SUPERVISORY_REQUEST_SPECS.get((request["method"], request["url"], request["post_data"]))
+    return SUPERVISORY_REQUEST_SPECS.get(supervisory_request_key(request))
 
 
 def matches_manifest_request(row, request):

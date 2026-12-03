@@ -454,6 +454,106 @@ class RegistryCheck(unittest.TestCase):
                 (self.reg / "access_log.csv").write_bytes(access_original)
                 self.manifest.write_bytes(manifest_original)
 
+    def test_supervisory_request_cannot_be_replaced_by_duplicate_preserving_counts(self):
+        self.copy_scripts()
+        access_original = (self.reg / "access_log.csv").read_bytes()
+        manifest_original = self.manifest.read_bytes()
+
+        # Reproduce count-preserving replacement: replace Fine homepage probe with a copy
+        # of the FISIS homepage probe in both inputs while keeping the original timestamps.
+        manifest = self.rows(self.manifest, delimiter="\t")
+        manifest[6] = dict(manifest[0], seq=manifest[6]["seq"],
+                           started_at=manifest[6]["started_at"],
+                           finished_at=manifest[6]["finished_at"])
+        self.write(self.manifest, manifest, delimiter="\t")
+
+        attempts = self.rows("access_log.csv")
+        fisis_attempt = next(r for r in attempts if r["purpose"] == "probe:fisis_home.html")
+        fine_index = next(i for i, r in enumerate(attempts) if r["purpose"] == "probe:fine_home.html")
+        attempts[fine_index] = dict(fisis_attempt, attempted_at=attempts[fine_index]["attempted_at"])
+        self.write("access_log.csv", attempts)
+
+        self.assertEqual(len(self.rows(self.manifest, delimiter="\t")), 14)
+        self.assertEqual(sum(r["attempted_at"].startswith("2026-11-10T") for r in self.rows("access_log.csv")), 14)
+
+        expected_duplicate = (
+            f"{rc.SUPERVISORY_REQUESTS}:8: duplicate supervisory request "
+            "('GET', 'https://fisis.fss.or.kr/', '') (already recorded at line 2)"
+        )
+        expected_missing = (
+            f"{rc.SUPERVISORY_REQUESTS}:1: missing expected supervisory request 'probe:fine_home.html' "
+            "(('GET', 'https://fine.fss.or.kr/fine/main/main.do?menuNo=900000', ''))"
+        )
+        problems = rc.check(self.root)
+        self.assertIn(expected_duplicate, problems)
+        self.assertIn(expected_missing, problems)
+
+        for flag, error_stream in (([], "stdout"), (["--access-digests"], "stderr"), (["--denominator"], "stderr")):
+            with self.subTest(flag=flag):
+                before = self.snapshot()
+                manifest_before = self.manifest.read_bytes()
+                result = subprocess.run(
+                    [sys.executable, "-I", "tools/registry_check.py", *flag],
+                    cwd=self.root, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                errors = getattr(result, error_stream)
+                other = result.stderr if error_stream == "stdout" else result.stdout
+                self.assertEqual(other, "")
+                self.assertIn(expected_duplicate, errors)
+                self.assertIn(expected_missing, errors)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.manifest.read_bytes(), manifest_before)
+
+        (self.reg / "access_log.csv").write_bytes(access_original)
+        self.manifest.write_bytes(manifest_original)
+
+        # Count-preserving replacement of POST metadata requests is also rejected.
+        manifest = self.rows(self.manifest, delimiter="\t")
+        manifest[3] = dict(manifest[2], seq=manifest[3]["seq"],
+                           started_at=manifest[3]["started_at"],
+                           finished_at=manifest[3]["finished_at"])
+        self.write(self.manifest, manifest, delimiter="\t")
+        attempts = self.rows("access_log.csv")
+        part_div = next(r for r in attempts if r["purpose"] == "meta:fsv302_getPartDiv.json")
+        end_month_index = next(i for i, r in enumerate(attempts) if r["purpose"] == "meta:fsv000_selectEndMonth.json")
+        attempts[end_month_index] = dict(part_div, attempted_at=attempts[end_month_index]["attempted_at"])
+        self.write("access_log.csv", attempts)
+        problems = rc.check(self.root)
+        self.assertIn(
+            f"{rc.SUPERVISORY_REQUESTS}:5: duplicate supervisory request "
+            "('POST', 'https://fisis.fss.or.kr/fss/wa/fsv302_getPartDiv.do', '') (already recorded at line 4)",
+            problems,
+        )
+        self.assertIn(
+            f"{rc.SUPERVISORY_REQUESTS}:1: missing expected supervisory request 'meta:fsv000_selectEndMonth.json' "
+            "(('POST', 'https://fisis.fss.or.kr/fss/wa/fsv000_selectEndMonth.do', ''))",
+            problems,
+        )
+        (self.reg / "access_log.csv").write_bytes(access_original)
+        self.manifest.write_bytes(manifest_original)
+
+        # An extra duplicate manifest row or an unexpected manifest identity is also rejected.
+        manifest = self.rows(self.manifest, delimiter="\t")
+        extra = dict(manifest[0], seq="15", started_at="2026-11-10T11:09:50Z", finished_at="2026-11-10T11:09:51Z")
+        self.write(self.manifest, [*manifest, extra], delimiter="\t")
+        self.assertFinding(
+            f"{rc.SUPERVISORY_REQUESTS}:16: duplicate supervisory request "
+            "('GET', 'https://fisis.fss.or.kr/', '') (already recorded at line 2)"
+        )
+        self.manifest.write_bytes(manifest_original)
+
+        manifest = self.rows(self.manifest, delimiter="\t")
+        manifest[6]["url"] = "https://fine.fss.or.kr/fine/main/unknown.do"
+        self.write(self.manifest, manifest, delimiter="\t")
+        problems = rc.check(self.root)
+        self.assertIn(
+            f"{rc.SUPERVISORY_REQUESTS}:8: unexpected supervisory request "
+            "('GET', 'https://fine.fss.or.kr/fine/main/unknown.do', '')",
+            problems,
+        )
+        self.assertIn(expected_missing, problems)
+
     def test_seed_and_artifact_purposes_are_not_dangling_entity_references(self):
         self.assertTrue(any(not r["listed_in"] and r["entity_evidence"] == "seed"
                             for r in self.rows("cooperatives_and_others.csv")))
@@ -896,6 +996,32 @@ class RegistryCheck(unittest.TestCase):
         self.assertIn("cooperatives_and_others.csv:15: listed_in references non-list source_id 'klia_home'",
                       result.stdout)
         self.assertEqual(self.snapshot(), before)
+
+        # Count-preserving duplicate supervisory replacement fails under the real CI command.
+        for filename, contents in baseline.items():
+            (self.reg / filename).write_bytes(contents)
+        manifest_original = self.manifest.read_bytes()
+        manifest = self.rows(self.manifest, delimiter="\t")
+        manifest[6] = dict(manifest[0], seq=manifest[6]["seq"],
+                           started_at=manifest[6]["started_at"],
+                           finished_at=manifest[6]["finished_at"])
+        self.write(self.manifest, manifest, delimiter="\t")
+        attempts = self.rows("access_log.csv")
+        fisis_attempt = next(r for r in attempts if r["purpose"] == "probe:fisis_home.html")
+        fine_index = next(i for i, r in enumerate(attempts) if r["purpose"] == "probe:fine_home.html")
+        attempts[fine_index] = dict(fisis_attempt, attempted_at=attempts[fine_index]["attempted_at"])
+        self.write("access_log.csv", attempts)
+        before = self.snapshot()
+        manifest_before = self.manifest.read_bytes()
+        result = subprocess.run(["bash", "-e", "-c", command], cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn(f"{rc.SUPERVISORY_REQUESTS}:8: duplicate supervisory request", result.stdout)
+        self.assertIn("missing expected supervisory request 'probe:fine_home.html'", result.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.manifest.read_bytes(), manifest_before)
+        self.manifest.write_bytes(manifest_original)
 
 
 if __name__ == "__main__":

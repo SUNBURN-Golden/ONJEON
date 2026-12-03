@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "decisions": {
+    "BUNDLE-STATUS": {
+      "status": "partially_superseded",
+      "decided_by": "사용자(실행 기준)·어시스턴트(ONJEON, 정본 지위 구분)",
+      "record_ref": "docs/decisions/DEC-BUNDLE-STATUS.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "CANON-T-CT-02": {
+      "status": "conditional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-CANON-T-CT-02.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "D-02": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-02.md",
+      "start": [
+        "T-OP-03"
+      ],
+      "real_data": [
+        "T-KN-06",
+        "T-OP-02"
+      ],
+      "merge": [
+        "T-OP-02"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-03": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-03.md",
+      "start": [
+        "T-OP-07"
+      ],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "D-04": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-04.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "D-06": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-06.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-AP-08"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-07": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-07.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-AP-08"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-08": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop), 2026-10-12 소유자 결정 범위 확인",
+      "record_ref": "docs/decisions/DEC-D-08.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-14"
+      ],
+      "recorded": {}
+    },
+    "D-09": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-09.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-CT-05"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-10": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-10.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-CT-05"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-12": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-12.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-AP-02",
+        "T-OP-07"
+      ],
+      "recorded": {
+        "release": [
+          "T-AP-02",
+          "T-OP-07"
+        ]
+      }
+    },
+    "D-14": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-14.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-KN-11"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-15": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-15.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-CT-03",
+        "T-CT-08",
+        "T-MB-01"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "D-16": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-16.md",
+      "start": [
+        "T-UX-01"
+      ],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "D-17": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-17.md",
+      "start": [],
+      "real_data": [
+        "T-PS-01",
+        "T-PS-02",
+        "T-PS-03"
+      ],
+      "merge": [],
+      "release": [
+        "T-OP-07"
+      ],
+      "recorded": {}
+    },
+    "D-18": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-18.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-OP-07"
+      ],
+      "recorded": {}
+    },
+    "O02": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O02.md",
+      "start": [],
+      "real_data": [
+        "T-DT-06"
+      ],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "O03": {
+      "status": "scope_only",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-O03.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-05",
+        "T-KN-08"
+      ],
+      "recorded": {}
+    },
+    "O04": {
+      "status": "provisional_scope_resolved",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-O04.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-09"
+      ],
+      "recorded": {}
+    },
+    "O12": {
+      "status": "provisional_scope_resolved",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-O12.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-TW-04",
+        "T-TW-05"
+      ],
+      "recorded": {}
+    },
+    "O14": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O14.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-OP-04"
+      ],
+      "release": [],
+      "recorded": {}
+    },
+    "O16": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-12.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    },
+    "O17": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O17.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-DT-05"
+      ],
+      "recorded": {}
+    },
+    "O19": {
+      "status": "open",
+      "decided_by": null,
+      "record_ref": null,
+      "start": [],
+      "real_data": [
+        "T-DT-04"
+      ],
+      "merge": [],
+      "release": [],
+      "recorded": {}
+    }
+  }
+}

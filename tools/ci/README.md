@@ -16,6 +16,7 @@ python3 -I tools/ci/check_pr_body_traceability.py --body-file FILE   # PR body n
 python3 -I tools/ci/check_pr_body_traceability.py --selftest
 python3 -I tools/blueprint_status.py          # §11 date/index matches every ADR/DEC path and content
 python3 -I tools/blueprint_counts.py          # §11 engine test/doctest, real-clause, mutation and vocabulary counts
+python3 -I tools/decision_status.py           # DEC registrations, task-gate assignments and generated decision tables
 python3 -I tools/registry_check.py            # registry IDs, source references, canonical vocabulary and access evidence (read-only)
 python3 -I -m unittest discover -s tools/tests -p test_product_purpose.py -v
 python3 -I tools/ci/check_<name>.py --selftest # every checker has one
@@ -105,6 +106,11 @@ UTC date and regenerates only its full file index and content digest. Status
 rows still need review; index freshness does not approve gates or prove a
 milestone or a product-purpose row complete. No record change means an older
 snapshot date remains valid. [Audit 1 evidence](../../docs/blueprint/audits/2026-10-26_blueprint_s11_refresh.md).
+
+The `design-specs` job checks [the repo decision ledger](../../docs/decisions/index.json)
+against the four phases in `tasks.json` and the explicitly registered task and phase
+pairs in DEC records. It also checks the generated tables. Run
+`python3 -I tools/decision_status.py --write` to regenerate the projections.
 
 The product-purpose guard runs through `tools/tests/test_product_purpose.py`, discovered by the existing `python3 -m unittest discover -s tools/tests -v` CI step. It checks the live bundle and exercises missing IDs, missing assigned owners and dangling row tasks using temporary inputs. A test ID registered elsewhere cannot replace a required owner. The live UX matrix also checks that the test descriptions exist and that 03's IDs and completion criteria match tasks.json. The `spec_check.py` G12 list remains unchanged; this companion supplies the omitted checks without workflow changes. [Audit 3 evidence](../../docs/blueprint/audits/2026-10-29_tasks_purpose_test_ids.md).
 

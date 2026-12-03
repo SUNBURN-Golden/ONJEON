@@ -2,6 +2,10 @@
 import copy
 import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -62,6 +66,33 @@ class DecisionStatusSync(unittest.TestCase):
         summary = next(line for line in self.ledger.splitlines() if line.startswith("| [O16]("))
         self.assertIn("공개 저장소의 새 원문 발췌 추가·그 밖의 재배포 조건은 잔여", summary)
 
+    def test_repo_ledger_records_only_the_existing_d12_app_display_decision(self):
+        ledger = json.loads((self.root / sync.INDEX).read_text(encoding="utf-8"))
+        self.assertEqual(ledger["version"], 1)
+        self.assertEqual(
+            {gate: {k: v for k, v in entry.items() if k != "recorded"}
+             for gate, entry in ledger["decisions"].items()},
+            self.index,
+        )
+        decisions = ledger["decisions"]
+        self.assertEqual(decisions["D-12"]["recorded"], {"release": ["T-AP-02", "T-OP-07"]})
+        for gate in ("D-02", "D-09", "D-10", "D-15", "O03", "O16", "O19"):
+            with self.subTest(gate=gate):
+                self.assertEqual(decisions[gate]["recorded"], {})
+        rehearsal = next(task for task in self.registry["tasks"] if task["id"] == "T-OP-07")
+        pending = {
+            phase: [gate for gate in gates
+                    if rehearsal["id"] not in decisions[gate]["recorded"].get(phase, [])]
+            for phase, gates in rehearsal["decision_gates"].items()
+        }
+        self.assertEqual(pending, {"start": ["D-03"], "real_data": [], "merge": [], "release": ["D-17", "D-18"]})
+        for path in sync.GATE_TABLES:
+            rows = (self.root / path).read_text(encoding="utf-8").splitlines()
+            row = next(line for line in rows if line.startswith("| [D-12]("))
+            self.assertEqual(sync.table_cells(row)[-4:], [
+                "—", "—", "—", "T-AP-02 (결정 등록), T-OP-07 (결정 등록)",
+            ])
+
     def test_purpose_displays_task_gates_and_scope_decisions(self):
         rows = {}
         lines = self.purpose.splitlines()
@@ -114,6 +145,119 @@ class DecisionStatusSync(unittest.TestCase):
         source["decision_gates"]["release"].append("D-99")
         with self.assertRaisesRegex(ValueError, "T-DT-04 release: D-99"):
             sync.build_index(self.metadata, tasks)
+
+    def test_malformed_task_gates_are_rejected(self):
+        valid = {"id": "T-OP-07", "decision_gates": dict.fromkeys(sync.PHASES, [])}
+        for gates in (
+            None,
+            {"release": ["D-12"]},
+            {**valid["decision_gates"], "releases": []},
+            {**valid["decision_gates"], "release": "D-12"},
+            {**valid["decision_gates"], "release": ["D-12", "D-12"]},
+            {**valid["decision_gates"], "release": ["BP-D-12"]},
+        ):
+            with self.subTest(gates=gates), self.assertRaisesRegex(ValueError, "T-OP-07"):
+                sync.build_index(self.metadata, [{**valid, "decision_gates": gates}])
+        with self.assertRaisesRegex(ValueError, "duplicate task ID: T-OP-07"):
+            sync.build_index(self.metadata, [valid, valid])
+
+    def test_unapproved_and_malformed_recorded_scopes_are_rejected(self):
+        entry = self.index["D-12"]
+        valid = '\n## 저장소 게이트 등록\n\n```json\n{"release": ["T-AP-02"]}\n```\n'
+        for status in ("open", "awaiting_audit", "scope_only"):
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "cannot register"):
+                sync.recorded_gates(valid, "D-12", {**entry, "status": status})
+        for source in (
+            valid + valid,
+            valid.replace("release", "releases"),
+            valid.replace('["T-AP-02"]', '["T-AP-02", "T-AP-02"]'),
+            valid.replace('["T-AP-02"]', '"T-AP-02"'),
+            valid.replace('["T-AP-02"]', '[]'),
+            valid.replace('"T-AP-02"]', '"T-AP-02"], "release": ["T-OP-07"]'),
+        ):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                sync.recorded_gates(source, "D-12", entry)
+
+
+class DecisionLedgerCI(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.script = Path("tools/decision_status.py")
+        paths = [self.script, sync.LEDGER, sync.REGISTRY, sync.INDEX, sync.PURPOSE, *sync.GATE_TABLES]
+        paths.extend(path.relative_to(sync.ROOT) for path in (sync.ROOT / sync.DECISIONS).glob("DEC-*.md"))
+        for path in paths:
+            destination = self.root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(sync.ROOT / path, destination)
+
+    def run_check(self, *args, expected=0):
+        result = subprocess.run([sys.executable, "-I", str(self.script), *args],
+                                cwd=self.root, capture_output=True, text=True, check=False)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, expected, output)
+        return output
+
+    def edit_task_gate(self, task_id, phase, gate, *, remove=False):
+        path = self.root / sync.REGISTRY
+        data = json.loads(path.read_text(encoding="utf-8"))
+        task = next(task for task in data["tasks"] if task["id"] == task_id)
+        gates = task["decision_gates"][phase]
+        if remove:
+            gates.remove(gate)
+        else:
+            gates.append(gate)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def test_read_only_ci_rejects_missing_or_forged_ledger_and_stale_table(self):
+        workflow = (sync.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("run: python3 -I tools/decision_status.py\n", workflow.split("  design-specs:\n")[1])
+        self.run_check()
+        index = self.root / sync.INDEX
+        table = self.root / sync.GATE_TABLES[0]
+        original_index = index.read_bytes()
+        original_table = table.read_text(encoding="utf-8")
+        index.unlink()
+        self.assertIn(str(sync.INDEX), self.run_check(expected=1))
+        self.assertFalse(index.exists())
+        self.run_check("--write")
+        self.assertEqual(index.read_bytes(), original_index)
+        edited = json.loads(original_index)
+        edited["decisions"]["D-09"]["recorded"] = {"merge": ["T-CT-05"]}
+        index.write_text(json.dumps(edited), encoding="utf-8")
+        stale_table = original_table.replace("T-AP-02 (결정 등록), T-OP-07 (결정 등록)", "T-AP-02, T-OP-07")
+        table.write_text(stale_table, encoding="utf-8")
+        diagnostic = self.run_check(expected=1)
+        self.assertIn(str(sync.INDEX), diagnostic)
+        self.assertIn(str(sync.GATE_TABLES[0]), diagnostic)
+        self.assertEqual(json.loads(index.read_text(encoding="utf-8")), edited)
+        self.assertEqual(table.read_text(encoding="utf-8"), stale_table)
+        self.run_check("--write")
+        self.run_check()
+        self.assertEqual(index.read_bytes(), original_index)
+        self.assertEqual(table.read_text(encoding="utf-8"), original_table)
+
+    def test_registration_cannot_follow_a_task_to_another_phase(self):
+        self.edit_task_gate("T-AP-02", "release", "D-12", remove=True)
+        self.edit_task_gate("T-AP-02", "start", "D-12")
+        message = "D-12 release: registered tasks without this gate: T-AP-02"
+        self.assertIn(message, self.run_check(expected=1))
+        self.assertIn(message, self.run_check("--write", expected=1))
+
+    def test_new_assignment_stays_pending_even_for_a_registered_decision(self):
+        self.edit_task_gate("T-AP-01", "release", "D-12")
+        self.edit_task_gate("T-AP-02", "release", "O16")
+        diagnostic = self.run_check(expected=1)
+        self.assertIn(str(sync.INDEX), diagnostic)
+        self.assertIn(str(sync.REGISTRY), diagnostic)
+        self.run_check("--write")
+        self.run_check()
+        decisions = json.loads((self.root / sync.INDEX).read_text(encoding="utf-8"))["decisions"]
+        self.assertEqual(decisions["D-12"]["release"], ["T-AP-01", "T-AP-02", "T-OP-07"])
+        self.assertEqual(decisions["D-12"]["recorded"], {"release": ["T-AP-02", "T-OP-07"]})
+        self.assertEqual(decisions["O16"]["release"], ["T-AP-02"])
+        self.assertEqual(decisions["O16"]["recorded"], {})
 
 
 if __name__ == "__main__":

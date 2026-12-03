@@ -374,7 +374,8 @@ class DecisionRecords(unittest.TestCase):
         self.assertRegex(self.hierarchy, r"ADR.*이 문서를 바꾸는 유일한 경로")
         self.assertIn("DEC-*.md", self.hierarchy)
         self.assertIn("결정 게이트 기록", self.hierarchy)
-        self.assertIn("ADR을 대신하지 않는다", self.hierarchy)
+        self.assertIn("설계도 변경은 ADR 경로를 따른다", self.hierarchy)
+        self.assertIn("[저장소 결정 인덱스](decisions/index.json)", self.hierarchy)
         self.assertIn("[결정 원장 §3](blueprint/DECISIONS.md#3-구현-전-미정-사항과-차단-범위)",
                       self.hierarchy)
 
@@ -403,10 +404,11 @@ class DecisionRecords(unittest.TestCase):
         self.assertEqual(sorted(indexed), list(RECORDS))
         self.assertIn("docs/decisions/DEC-*.md", index_intro)
 
-    def test_index_registration_does_not_open_operational_gates(self):
-        self.assertIn("이 표의 등록은 문서 색인", self.section)
-        self.assertIn("`decisions_recorded` 등록", self.section)
-        self.assertIn("관문 통과의 증거가 아니다", self.section)
+    def test_repo_registration_describes_its_scope_and_operational_conditions(self):
+        intro = self.section.split("### 3.1 ", 1)[1].split("<!-- decision-status-source:start -->", 1)[0]
+        self.assertIn("[저장소 결정 인덱스](../decisions/index.json)의 `recorded`", intro)
+        self.assertIn("DEC가 명시한 과제·단계의 결정 요건", intro)
+        self.assertIn("실데이터 접근·정본 변경·병합·출시에는 각각의 승인·검증 절차", intro)
 
     def test_d02_keeps_delegation_and_access_conditions(self):
         cells = self.row("DEC-D-02")
@@ -528,7 +530,7 @@ class DecisionRecords(unittest.TestCase):
                     self.assertIn(phrase, row)
         self.assertIn("소유자 직접 결정", index[1])
         for phrase in ("2026-10-14 07:23 KST", "기존 발췌·Git 이력 유지",
-                       "표시 플래그 적용·게이트 등록은 별도"):
+                       "D-12 release 게이트 등록 완료", "표시 플래그 적용은 별도"):
             self.assertIn(phrase, " ".join(index))
         self.assertIn("다음 원문 발췌 추가", blueprint_row)
         self.assertIn("재배포 결정 없이 원본 파일을 공개 저장소에 올리지 않음", ledger_row)

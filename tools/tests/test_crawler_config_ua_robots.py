@@ -1,7 +1,6 @@
 """crawler core 1 (config, user agent, robots, transport) plus the static no-circumvention guard.
 
-One file on purpose (the node's allowed test path). FakeClock/FakeTransport live here, in tools/tests: the
-production package tools/crawler ships no fake and no test hook. No sockets, no sleeping, no real network.
+FakeClock and FakeTransport live in tests. Wire tests connect only to a local server through test doubles.
 """
 import ast
 import dataclasses
@@ -9,11 +8,16 @@ import io
 import json
 import os
 import re
+import socket
+import socketserver
+import ssl
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
 from unittest import mock
@@ -318,6 +322,65 @@ class RobotsTest(unittest.TestCase):
             self.assertTrue(c.check(u).allowed)
         self.assertEqual(len(t.requests), 4)
 
+    def test_pending_refresh_does_not_block_other_hosts_or_duplicate_same_origin(self):
+        reading = threading.Event()
+        release = threading.Event()
+
+        def slow_body():
+            reading.set()
+            if not release.wait(5):
+                raise AssertionError("test did not release the robots body")
+            yield b"User-agent: *\nDisallow: /private\n"
+
+        other = "https://b.example/robots.txt"
+        cache, transport, _ = make({ROBOTS: Response(200, {}, slow_body()), other: (404, {}, b"")})
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            first = pool.submit(cache.check, "https://a.example/private")
+            try:
+                self.assertTrue(reading.wait(2))
+                same = pool.submit(cache.check, "https://A.example/public")
+                unrelated = pool.submit(cache.check, "https://b.example/public")
+                self.assertTrue(unrelated.result(timeout=2).allowed)
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=2).reason, "robots_disallow")
+            self.assertTrue(same.result(timeout=2).allowed)
+        self.assertEqual(transport.urls, [ROBOTS, other])
+
+    def test_concurrent_other_origin_of_same_host_waits_for_deferral(self):
+        reading = threading.Event()
+        checking = threading.Event()
+        release = threading.Event()
+        second_fetch = threading.Event()
+
+        def slow_failure():
+            reading.set()
+            if not release.wait(5):
+                raise AssertionError("test did not release the robots body")
+            raise TransportError("read failed: TimeoutError")
+
+        def second_request(*args):
+            second_fetch.set()
+            return Response(404, {}, iter(()))
+
+        def check_other_origin():
+            checking.set()
+            return cache.check("http://a.example:8080/open", request=second_request)
+
+        cache, transport, _ = make({ROBOTS: Response(200, {}, iter(slow_failure, None))})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(cache.check, "https://a.example/private")
+            try:
+                self.assertTrue(reading.wait(2))
+                same_host = pool.submit(check_other_origin)
+                self.assertTrue(checking.wait(2))
+                self.assertFalse(second_fetch.wait(0.1))
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=2).reason, "robots_unreachable")
+            self.assertEqual(same_host.result(timeout=2), first.result())
+        self.assertEqual(transport.urls, [ROBOTS])
+
     def test_5xx_defers_host_for_the_day_and_never_fetches_again(self):
         for status in (500, 503, 599):
             with self.subTest(status=status):
@@ -471,6 +534,8 @@ class RobotsTest(unittest.TestCase):
 # ---- transport ----
 
 UA_RE = r"^ONJEON-SourceArchiver/\S+ \(\+ops@example\.org\)$"
+SYSTEM_GETADDRINFO = socket.getaddrinfo
+GLOBAL_IP = "93.184.216.34"
 
 
 def cfg(**kw):
@@ -507,6 +572,12 @@ class NoSocketCase(unittest.TestCase):
             q = mock.patch(target, side_effect=AssertionError("socket/DNS touched"))
             q.start()
             self.addCleanup(q.stop)
+
+
+class NetworkEnabledCase(NoSocketCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, {t.ENV_ALLOW_NETWORK: "1"}))
 
 
 class GateTest(NoSocketCase):
@@ -546,11 +617,12 @@ class GateTest(NoSocketCase):
                     self.assertEqual(b"".join(r.body_iter), b"ok")
                 op.assert_called_once()
 
-    def test_loopback_literals_allowed_without_flags(self):
-        tr = t.UrllibTransport(cfg())
+    def test_loopback_literals_require_both_flags_before_even_resolving(self):
         for url in ("http://127.0.0.1:8080/x", "http://127.9.9.9/x", "http://[::1]:9/x"):
-            with self.subTest(url=url):
-                tr.check_destination(url)
+            for config_enabled, env_enabled in ((False, False), (False, True), (True, False)):
+                with self.subTest(url=url, config_enabled=config_enabled, env_enabled=env_enabled):
+                    with mock.patch.dict(os.environ, {t.ENV_ALLOW_NETWORK: str(int(env_enabled))}):
+                        self.refused_before_opener(t.UrllibTransport(cfg(network_enabled=config_enabled)), url)
 
     def test_network_flag_cannot_be_set_from_transport_arguments(self):
         import inspect
@@ -572,7 +644,7 @@ class GateTest(NoSocketCase):
             t.UrllibTransport(CrawlerConfig(contact="Mozilla/5.0"))
 
 
-class OpenerTest(NoSocketCase):
+class OpenerTest(NetworkEnabledCase):
     def test_env_proxies_are_ignored(self):
         proxies = {"HTTP_PROXY": "http://proxy.invalid:3128", "HTTPS_PROXY": "http://proxy.invalid:3128",
                    "http_proxy": "http://proxy.invalid:3128", "https_proxy": "http://proxy.invalid:3128",
@@ -585,13 +657,13 @@ class OpenerTest(NoSocketCase):
 
         with mock.patch.dict(os.environ, proxies):
             self.assertEqual(urllib.request.getproxies()["http"], "http://proxy.invalid:3128")  # the env is hostile
-            tr = t.UrllibTransport(cfg())
+            tr = t.UrllibTransport(cfg(network_enabled=True))
             # ProxyHandler({}) defines no *_open methods, so OpenerDirector does not even list it: no proxy
             # handler (and no env lookup) exists in the opener. The explicit call is pinned by StaticTest below.
             self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler) for h in tr._opener.handlers))
             with mock.patch.object(urllib.request.HTTPHandler, "do_open", fake_do_open):
-                tr.request("http://127.0.0.1:1/x", None, 5, 10).close()
-        self.assertEqual(seen, [("127.0.0.1:1", "/x", "http")])  # went to the target itself, not the proxy
+                tr.request("http://insurer.invalid:1/x", None, 5, 10).close()
+        self.assertEqual(seen, [("insurer.invalid:1", "/x", "http")])  # went to the target itself, not the proxy
 
     def test_explicit_empty_proxy_handler_has_no_proxies(self):
         h = urllib.request.ProxyHandler({})
@@ -599,25 +671,24 @@ class OpenerTest(NoSocketCase):
         self.assertEqual([m for m in dir(h) if m.endswith("_open") and m != "proxy_open"], [])
 
     def test_opener_has_no_redirect_error_or_default_header_handlers(self):
-        op = t.UrllibTransport(cfg())._opener
-        kinds = {type(h) for h in op.handlers}
-        self.assertEqual(kinds, {urllib.request.HTTPHandler, urllib.request.HTTPSHandler})
+        op = t.UrllibTransport(cfg(network_enabled=True))._opener
+        self.assertEqual({type(h) for h in op.handlers}, {t._HTTPHandler, t._HTTPSHandler})
         self.assertFalse(any(isinstance(h, urllib.request.HTTPRedirectHandler) for h in op.handlers))
         self.assertFalse(any(isinstance(h, urllib.request.HTTPErrorProcessor) for h in op.handlers))
         self.assertEqual(op.addheaders, [])  # no Python-urllib default User-agent
 
     def test_redirect_is_returned_not_followed_and_headers_are_exact(self):
-        tr = t.UrllibTransport(cfg())
+        tr = t.UrllibTransport(cfg(network_enabled=True))
         calls = []
 
         def fake_do_open(self_, http_class, req, **kw):
             calls.append(req)
-            return FakeHttpResponse(302, {"Location": "http://127.0.0.1:2/elsewhere"}, b"moved")
+            return FakeHttpResponse(302, {"Location": "http://insurer.invalid:2/elsewhere"}, b"moved")
 
         with mock.patch.object(urllib.request.HTTPHandler, "do_open", fake_do_open):
-            with tr.request("http://127.0.0.1:1/start", {"If-None-Match": '"abc"'}, 5, 1000) as r:
+            with tr.request("http://insurer.invalid:1/start", {"If-None-Match": '"abc"'}, 5, 1000) as r:
                 self.assertEqual(r.status, 302)
-                self.assertEqual(r.headers["location"], "http://127.0.0.1:2/elsewhere")
+                self.assertEqual(r.headers["location"], "http://insurer.invalid:2/elsewhere")
         self.assertEqual(len(calls), 1)  # the redirect target was never requested
         sent = {k.lower(): v for k, v in calls[0].header_items()}
         self.assertEqual(set(sent), {"user-agent", "accept", "if-none-match", "host"})
@@ -626,17 +697,17 @@ class OpenerTest(NoSocketCase):
         self.assertEqual(calls[0].get_method(), "GET")
 
     def test_error_statuses_come_back_as_responses(self):
-        tr = t.UrllibTransport(cfg())
+        tr = t.UrllibTransport(cfg(network_enabled=True))
         for status in (403, 404, 503):
             with mock.patch.object(urllib.request.HTTPHandler, "do_open", lambda *a, s=status, **k: FakeHttpResponse(s, {}, b"x")):
-                with tr.request("http://127.0.0.1:1/x", None, 5, 10) as r:
+                with tr.request("http://insurer.invalid:1/x", None, 5, 10) as r:
                     self.assertEqual(r.status, status)
 
 
-class HeadersAndLimitsTest(NoSocketCase):
+class HeadersAndLimitsTest(NetworkEnabledCase):
     def setUp(self):
         super().setUp()
-        self.tr = t.UrllibTransport(cfg())
+        self.tr = t.UrllibTransport(cfg(network_enabled=True))
 
     def test_only_allowed_headers(self):
         h = self.tr.build_headers({"accept": "text/html", "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"})
@@ -655,15 +726,15 @@ class HeadersAndLimitsTest(NoSocketCase):
     def test_argument_validation(self):
         for timeout in (0, -1, float("nan"), True, "5"):
             with self.subTest(timeout=timeout), self.assertRaises(ValueError):
-                self.tr.request("http://127.0.0.1:1/x", None, timeout, 10)
+                self.tr.request("http://insurer.invalid:1/x", None, timeout, 10)
         for cap in (0, -5, 1.5, True, CrawlerConfig().object_cap_bytes + 1):
             with self.subTest(cap=cap), self.assertRaises(ValueError):
-                self.tr.request("http://127.0.0.1:1/x", None, 5, cap)
+                self.tr.request("http://insurer.invalid:1/x", None, 5, cap)
 
     def test_body_cap_while_streaming(self):
         resp = FakeHttpResponse(200, {}, b"x" * 1000)
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            r = self.tr.request("http://127.0.0.1:1/x", None, 5, 300)
+            r = self.tr.request("http://insurer.invalid:1/x", None, 5, 300)
             got = bytearray()
             with self.assertRaises(t.BodyTooLargeError):
                 for chunk in r.body_iter:
@@ -677,7 +748,7 @@ class HeadersAndLimitsTest(NoSocketCase):
         size = 3 * t.CHUNK_BYTES + 5
         resp = FakeHttpResponse(200, {}, b"y" * size)
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            r = self.tr.request("http://127.0.0.1:1/x", None, 5, size)
+            r = self.tr.request("http://insurer.invalid:1/x", None, 5, size)
             chunks = list(r.body_iter)
         self.assertEqual(sum(map(len, chunks)), size)
         self.assertLessEqual(max(map(len, chunks)), t.CHUNK_BYTES)
@@ -686,7 +757,7 @@ class HeadersAndLimitsTest(NoSocketCase):
     def test_declared_content_length_over_cap_reads_nothing(self):
         resp = FakeHttpResponse(200, {"Content-Length": "5000"}, b"z" * 5000)
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+            r = self.tr.request("http://insurer.invalid:1/x", None, 5, 100)
             self.assertEqual(r.status, 200)
             with self.assertRaises(t.BodyTooLargeError):
                 next(r.body_iter)
@@ -697,7 +768,7 @@ class HeadersAndLimitsTest(NoSocketCase):
         for value, oversize in (("\u00b2", False), ("9" * 5000, True), ("abc", False), ("-5", False)):
             resp = FakeHttpResponse(200, {"Content-Length": value}, b"ok")
             with mock.patch.object(self.tr._opener, "open", return_value=resp):
-                r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+                r = self.tr.request("http://insurer.invalid:1/x", None, 5, 100)
                 if oversize:
                     with self.assertRaises(t.BodyTooLargeError):
                         next(r.body_iter)
@@ -707,21 +778,21 @@ class HeadersAndLimitsTest(NoSocketCase):
     def test_close_without_iterating_closes_the_connection(self):
         resp = FakeHttpResponse(200, {}, b"abc")
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            self.tr.request("http://127.0.0.1:1/x", None, 5, 100).close()
+            self.tr.request("http://insurer.invalid:1/x", None, 5, 100).close()
         self.assertTrue(resp.closed)
 
     def test_network_errors_become_transport_errors_without_details(self):
         for exc in (urllib.error.URLError("secret-host-detail"), TimeoutError("t"), ConnectionResetError("r")):
             with self.subTest(exc=type(exc).__name__), mock.patch.object(self.tr._opener, "open", side_effect=exc):
                 with self.assertRaises(t.TransportError) as cm:
-                    self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+                    self.tr.request("http://insurer.invalid:1/x", None, 5, 100)
                 self.assertNotIn("secret-host-detail", str(cm.exception))
 
     def test_read_error_mid_stream_is_a_transport_error(self):
         resp = FakeHttpResponse(200, {}, b"abc")
         resp.read = mock.Mock(side_effect=ConnectionResetError("boom"))
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+            r = self.tr.request("http://insurer.invalid:1/x", None, 5, 100)
             with self.assertRaises(t.TransportError):
                 list(r.body_iter)
         self.assertTrue(resp.closed)
@@ -731,9 +802,201 @@ class HeadersAndLimitsTest(NoSocketCase):
         resp.headers["Set-Cookie"] = "a=1"
         resp.headers["Set-Cookie"] = "b=2"
         with mock.patch.object(self.tr._opener, "open", return_value=resp):
-            r = self.tr.request("http://127.0.0.1:1/x", None, 5, 100)
+            r = self.tr.request("http://insurer.invalid:1/x", None, 5, 100)
         self.assertEqual(r.headers["content-type"], "text/html")
         self.assertEqual(r.headers["set-cookie"], "a=1, b=2")
+
+    def test_time_until_consumption_counts_against_the_same_deadline(self):
+        clock = FakeClock()
+        resp = FakeHttpResponse(200, {}, b"ok")
+
+        def open_response(*args, **kwargs):
+            clock.advance(3)
+            return resp
+
+        with mock.patch.object(self.tr._opener, "open", side_effect=open_response), \
+                mock.patch.object(t.time, "monotonic", clock):
+            with self.tr.request("https://insurer.invalid/x", None, 5, 100) as response:
+                clock.advance(2)
+                with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                    next(response.body_iter)
+        self.assertEqual(resp.read_sizes, [])
+        self.assertTrue(resp.closed)
+
+
+def resolved_addresses(*ips, port=80):
+    return [
+        (socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+         (ip, port, 0, 0) if ":" in ip else (ip, port))
+        for ip in ips
+    ]
+
+
+class DestinationTest(NetworkEnabledCase):
+    def setUp(self):
+        super().setUp()
+        self.tr = t.UrllibTransport(cfg(network_enabled=True))
+
+    def test_non_global_literals_are_refused_with_both_flags_enabled(self):
+        for host in ("127.0.0.1", "127.1", "2130706433", "[::1]", "[::ffff:127.0.0.1]",
+                     "10.0.0.1", "169.254.1.1", "100.64.0.1", "224.0.0.1", "0.0.0.0",
+                     "[fc00::1]", "[fe80::1]", "[ff02::1]", "[fec0::1]", "[::]"):
+            with self.subTest(host=host), mock.patch("socket.getaddrinfo", wraps=SYSTEM_GETADDRINFO) as dns, \
+                    mock.patch("socket.socket", side_effect=AssertionError("socket opened")):
+                with self.assertRaises(t.RefusedRequestError):
+                    self.tr.request(f"http://{host}/x", None, 1, 100)
+                dns.assert_called_once()
+
+    def test_any_non_global_dns_answer_refuses_the_entire_request(self):
+        other_host = "http://insurer.invalid/x"
+        for ips in ((), ("127.0.0.1",), ("169.254.1.1", GLOBAL_IP), (GLOBAL_IP, "fd00::1"),
+                    (GLOBAL_IP, "::ffff:10.0.0.1")):
+            with self.subTest(ips=ips), mock.patch("socket.getaddrinfo", return_value=resolved_addresses(*ips)), \
+                    mock.patch("socket.socket", side_effect=AssertionError("socket opened")):
+                with self.assertRaises(t.RefusedRequestError):
+                    self.tr.request(other_host, None, 1, 100)
+
+    def test_resolution_consumes_the_deadline_before_tcp(self):
+        clock = FakeClock()
+
+        def resolve(*args, **kwargs):
+            clock.advance(2)
+            return resolved_addresses(GLOBAL_IP)
+
+        with mock.patch("socket.getaddrinfo", side_effect=resolve), mock.patch.object(t.time, "monotonic", clock), \
+                mock.patch("socket.socket", side_effect=AssertionError("socket opened")):
+            with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                self.tr.request("http://insurer.invalid/x", None, 1, 100)
+
+    def test_socket_failure_tries_the_next_validated_address(self):
+        candidates = resolved_addresses("2606:4700:4700::1111", GLOBAL_IP)
+        connected = mock.Mock()
+        conn = t._HTTPConnection("insurer.invalid", deadline=t.time.monotonic() + 1)
+        with mock.patch("socket.getaddrinfo", return_value=candidates) as resolver, \
+                mock.patch("socket.socket", side_effect=[OSError("IPv6 unavailable"), connected]):
+            conn.connect()
+        resolver.assert_called_once()
+        connected.connect.assert_called_once_with((GLOBAL_IP, 80))
+        self.assertIs(conn.sock, connected)
+        conn.close()
+
+
+class WireTransportTest(unittest.TestCase):
+    def serve(self, first, *, drip=b""):
+        stop = threading.Event()
+        started_dripping = threading.Event()
+        finished_dripping = threading.Event()
+        requests = []
+
+        class Handler(socketserver.StreamRequestHandler):
+            timeout = 2
+
+            def handle(self):
+                for line in self.rfile:
+                    if line == b"\r\n":
+                        break
+                    requests.append(line)
+                try:
+                    self.request.sendall(first)
+                    for i, byte in enumerate(drip):
+                        if stop.wait(0.03):
+                            return
+                        if i == len(drip) - 1:
+                            finished_dripping.set()
+                        self.request.sendall(bytes([byte]))
+                        if i == 1:
+                            started_dripping.set()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        server = self.enterContext(socketserver.TCPServer(("127.0.0.1", 0), Handler))
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(stop.set)
+        self.enterContext(mock.patch.dict(os.environ, {t.ENV_ALLOW_NETWORK: "1"}))
+        return server.server_address, requests, started_dripping, finished_dripping
+
+    def route(self, server_address, port):
+        connect = socket.socket.connect
+        sockets = []
+
+        def connect_local(sock, endpoint):
+            self.assertEqual(endpoint, (GLOBAL_IP, port))
+            sockets.append(sock)
+            return connect(sock, server_address)
+
+        resolver = self.enterContext(mock.patch("socket.getaddrinfo", return_value=resolved_addresses(GLOBAL_IP, port=port)))
+        self.enterContext(mock.patch("socket.socket.connect", connect_local))
+        return resolver, sockets
+
+    def test_https_uses_validated_address_and_keeps_host_header_and_sni(self):
+        address, requests, _, _ = self.serve(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        resolver, sockets = self.route(address, 443)
+        tr = t.UrllibTransport(cfg(network_enabled=True))
+        handler = next(h for h in tr._opener.handlers if isinstance(h, urllib.request.HTTPSHandler))
+
+        def wrap_socket(sock, *, server_hostname):
+            self.assertEqual(server_hostname, "insurer.invalid")
+            return sock  # record the TLS arguments and use the local server's HTTP stream
+
+        self.assertTrue(handler._context.check_hostname)
+        self.assertEqual(handler._context.verify_mode, ssl.CERT_REQUIRED)
+        with mock.patch.object(handler._context, "wrap_socket", side_effect=wrap_socket) as tls:
+            with tr.request("https://insurer.invalid/x", None, 2, 100) as response:
+                self.assertEqual(b"".join(response.body_iter), b"OK")
+            tls.assert_called_once()
+        resolver.assert_called_once_with("insurer.invalid", 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        self.assertIn(b"Host: insurer.invalid\r\n", requests)
+        self.assertEqual([sock.fileno() for sock in sockets], [-1])
+
+    def assert_drip_times_out(self, first, drip, *, headers_received):
+        address, _, started, finished = self.serve(first, drip=drip)
+        _, sockets = self.route(address, 80)
+        tr = t.UrllibTransport(cfg(network_enabled=True))
+        if headers_received:
+            with tr.request("http://insurer.invalid/x", None, 0.5, 1024) as response:
+                self.assertEqual(response.status, 200)
+                with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                    next(response.body_iter)
+        else:
+            with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                tr.request("http://insurer.invalid/x", None, 0.5, 1024)
+        self.assertTrue(started.is_set())
+        self.assertFalse(finished.is_set())
+        self.assertEqual([sock.fileno() for sock in sockets], [-1])
+
+    def test_slow_drip_inside_a_single_content_length_read(self):
+        self.assert_drip_times_out(b"HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\nx",
+                                   b"x" * 79, headers_received=True)
+
+    def test_slow_drip_inside_a_chunked_metadata_read(self):
+        self.assert_drip_times_out(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;",
+                                   b"x" * 80 + b"\r\nOK\r\n0\r\n\r\n", headers_received=True)
+
+    def test_slow_drip_inside_a_header_read(self):
+        self.assert_drip_times_out(b"HTTP/1.1 200 OK\r\nX-Test: ",
+                                   b"x" * 80 + b"\r\nContent-Length: 0\r\n\r\n", headers_received=False)
+
+    def test_robots_drip_defers_host_and_discards_partial_rules(self):
+        prefix = b"User-agent: *\nAllow: /\n"
+        rest = b"#" * 78 + b"\n"
+        first = f"HTTP/1.1 200 OK\r\nContent-Length: {len(prefix + rest)}\r\n\r\n".encode() + prefix
+        address, requests, started, finished = self.serve(first, drip=rest)
+        resolver, sockets = self.route(address, 80)
+        tr = t.UrllibTransport(cfg(network_enabled=True))
+        cache = r.RobotsCache(tr, UA, clock=FakeClock(), timeout_s=0.5)
+        decision = cache.check("http://insurer.invalid/page")
+        self.assertFalse(decision.allowed)
+        self.assertTrue(decision.deferred)
+        self.assertEqual(decision.reason, "robots_unreachable")
+        self.assertEqual(cache.check("http://insurer.invalid/other"), decision)
+        resolver.assert_called_once()
+        self.assertEqual(requests[0], b"GET /robots.txt HTTP/1.1\r\n")
+        self.assertTrue(started.is_set())
+        self.assertFalse(finished.is_set())
+        self.assertEqual([sock.fileno() for sock in sockets], [-1])
 
 
 class FakeTransportTest(unittest.TestCase):

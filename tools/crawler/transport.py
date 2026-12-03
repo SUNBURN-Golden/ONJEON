@@ -2,23 +2,28 @@
 
 Transport.request(url, headers, timeout, max_bytes) -> Response(status, headers, body_iter).
 UrllibTransport (stdlib) rules:
-- any non-loopback host is refused BEFORE a socket is opened unless config.network_enabled is true AND
-  the environment has ONJEON_CRAWLER_ALLOW_NETWORK=1. Loopback means a literal 127.0.0.0/8 or ::1
-  address (no DNS lookup is ever needed to decide).
+- all requests need config.network_enabled and ONJEON_CRAWLER_ALLOW_NETWORK=1 before DNS or TCP.
+  Every resolved address must be global unicast. TCP uses those exact addresses without resolving again.
 - the only headers sent are User-Agent (the configured honest one), Accept, and the conditional headers
   If-None-Match / If-Modified-Since; anything else a caller passes is an error, never silently sent.
 - redirects are NOT followed: a 3xx is returned and the caller validates the target (same host).
   Non-2xx statuses are returned as responses, not raised.
 - environment proxies are ignored (an explicit empty proxy handler); there is no proxy support.
+- timeout is one monotonic budget through header and body reads. A synchronous system DNS lookup
+  cannot be interrupted, but its elapsed time is charged before any connection can start.
 - the body is streamed in bounded chunks and never exceeds max_bytes (BodyTooLargeError).
 """
 import abc
 import http.client
+import io
 import ipaddress
 import math
 import os
+import socket
+import time
 import urllib.request
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Callable, Iterator, Mapping, Optional
 from urllib.parse import urlsplit
 
@@ -36,11 +41,11 @@ class TransportError(Exception):
 
 
 class NetworkDisabledError(TransportError):
-    """A non-loopback request was refused before any socket was opened."""
+    """The network gate refused the request before DNS or TCP."""
 
 
 class RefusedRequestError(TransportError):
-    """The request itself is refused before any socket opens (bad URL, credentials, scheme)."""
+    """The request was refused before TCP (invalid URL, credentials, or destination)."""
 
 
 class BodyTooLargeError(TransportError):
@@ -78,16 +83,7 @@ class Transport(abc.ABC):
         """GET url. Never follows redirects. body_iter yields at most max_bytes in total."""
 
 
-def is_loopback_host(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _split(url: str):
+def _validate_url(url: str) -> None:
     try:
         parts = urlsplit(url)
         host, _ = parts.hostname, parts.port
@@ -97,7 +93,103 @@ def _split(url: str):
         raise RefusedRequestError("only absolute http(s) URLs are supported")
     if parts.username is not None or parts.password is not None:
         raise RefusedRequestError("URLs with credentials are refused")
-    return parts, host
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("request deadline exceeded")
+    return remaining
+
+
+def _is_global_unicast(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id is not None or ip.is_site_local:
+            return False
+        ip = ip.ipv4_mapped or ip
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved)
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Apply the remaining budget to every receive, even inside a buffered read or readline."""
+
+    def __init__(self, raw, sock, deadline):
+        self._raw = raw
+        self._sock = sock
+        self._deadline = deadline
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        self._sock.settimeout(_remaining(self._deadline))
+        return self._raw.readinto(buffer)
+
+    def close(self):
+        self._raw.close()
+        super().close()
+
+
+class _DeadlineConnection:
+    def __init__(self, *args, deadline, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._deadline = deadline
+        self._create_connection = self._connect_global
+
+    def _connect_global(self, address, _timeout, _source_address):
+        _remaining(self._deadline)
+        candidates = socket.getaddrinfo(*address, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        _remaining(self._deadline)
+        if not candidates or any(
+            family not in (socket.AF_INET, socket.AF_INET6) or not _is_global_unicast(endpoint[0])
+            for family, _, _, _, endpoint in candidates
+        ):
+            raise RefusedRequestError("destination did not resolve exclusively to global unicast addresses")
+
+        for family, kind, protocol, _, endpoint in candidates:
+            timeout = _remaining(self._deadline)
+            sock = None
+            try:
+                sock = socket.socket(family, kind, protocol)
+                sock.settimeout(timeout)
+                sock.connect(endpoint)
+                sock.settimeout(_remaining(self._deadline))  # limit TLS handshake too
+                return sock
+            except OSError as exc:
+                if sock is not None:
+                    sock.close()
+                last_error = exc
+        raise last_error
+
+    def connect(self):
+        super().connect()
+        self.sock.settimeout(_remaining(self._deadline))  # budget for sending the request
+
+    def response_class(self, sock, *args, **kwargs):
+        response = http.client.HTTPResponse(sock, *args, **kwargs)
+        # Keep the socket file's lifetime management and put the deadline under its buffering.
+        raw = response.fp.detach()
+        response.fp = io.BufferedReader(_DeadlineReader(raw, sock, self._deadline))
+        return response
+
+
+class _HTTPConnection(_DeadlineConnection, http.client.HTTPConnection):
+    pass
+
+
+class _HTTPSConnection(_DeadlineConnection, http.client.HTTPSConnection):
+    pass
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(partial(_HTTPConnection, deadline=req.deadline), req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(partial(_HTTPSConnection, deadline=req.deadline), req, context=self._context)
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -105,8 +197,8 @@ def _build_opener() -> urllib.request.OpenerDirector:
     responses), no file/ftp/data handlers, no default User-agent."""
     opener = urllib.request.OpenerDirector()
     opener.add_handler(urllib.request.ProxyHandler({}))
-    opener.add_handler(urllib.request.HTTPHandler())
-    opener.add_handler(urllib.request.HTTPSHandler())
+    opener.add_handler(_HTTPHandler())
+    opener.add_handler(_HTTPSHandler())
     opener.addheaders = []
     return opener
 
@@ -118,10 +210,8 @@ class UrllibTransport(Transport):
         self._opener = _build_opener()
 
     def check_destination(self, url: str) -> None:
-        """Raise NetworkDisabledError unless the URL may be requested. Opens no socket."""
-        _, host = _split(url)
-        if is_loopback_host(host):
-            return
+        """Validate the URL and network gate. Address validation happens at connect time."""
+        _validate_url(url)
         if not self._config.network_enabled:
             raise NetworkDisabledError("network access is disabled in the crawler config")
         if os.environ.get(ENV_ALLOW_NETWORK) != "1":
@@ -146,8 +236,14 @@ class UrllibTransport(Transport):
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 0 < max_bytes <= self._config.object_cap_bytes:
             raise ValueError("max_bytes must be between 1 and config.object_cap_bytes")
         req = urllib.request.Request(url, headers=req_headers, method="GET")
+        req.deadline = deadline = time.monotonic() + timeout
         try:
             resp = self._opener.open(req, timeout=timeout)
+            try:
+                _remaining(deadline)
+            except TimeoutError:
+                resp.close()
+                raise
         except (OSError, http.client.HTTPException) as e:  # URLError, timeouts, TLS failures
             detail = type(e).__name__
             inner = getattr(e, "reason", None)  # URLError wraps the real OSError
@@ -158,7 +254,7 @@ class UrllibTransport(Transport):
         for k, v in resp.headers.items():
             k = k.lower()
             hdrs[k] = f"{hdrs[k]}, {v}" if k in hdrs else v
-        return Response(resp.status, hdrs, _stream(resp, hdrs.get("content-length"), max_bytes), resp.close)
+        return Response(resp.status, hdrs, _stream(resp, hdrs.get("content-length"), max_bytes, deadline), resp.close)
 
 
 def _declared_length(value: Optional[str]) -> Optional[int]:
@@ -171,7 +267,7 @@ def _declared_length(value: Optional[str]) -> Optional[int]:
     return int(value) if len(value) <= 18 else 1 << 62
 
 
-def _stream(resp, content_length: Optional[str], max_bytes: int) -> Iterator[bytes]:
+def _stream(resp, content_length: Optional[str], max_bytes: int, deadline: float) -> Iterator[bytes]:
     try:
         declared = _declared_length(content_length)
         if declared is not None and declared > max_bytes:
@@ -179,7 +275,9 @@ def _stream(resp, content_length: Optional[str], max_bytes: int) -> Iterator[byt
         total = 0
         while True:
             try:
+                _remaining(deadline)
                 chunk = resp.read(min(CHUNK_BYTES, max_bytes - total + 1))
+                _remaining(deadline)
             except (OSError, http.client.HTTPException) as e:
                 raise TransportError(f"read failed: {type(e).__name__}") from None
             if not chunk:

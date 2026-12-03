@@ -1,0 +1,63 @@
+nm --demangle /workspace/onjeon-run/shared-target/debug/deps/loader_tightening-d15d4590190f2629 | exact symbol onjeon_rules_engine::rule::validate_json_size
+(no match)
+
+nm --demangle /workspace/onjeon-run/wt/audit9-transport-deadline-and-non-global-addrs/target/audit9-round1/workspace/debug/deps/loader_tightening-d15d4590190f2629 | exact symbol onjeon_rules_engine::rule::validate_json_size
+00000000000fd560 t onjeon_rules_engine::rule::validate_json_size
+
+$ /workspace/onjeon-run/shared-target/debug/deps/loader_tightening-d15d4590190f2629
+running 9 tests
+test duplicate_keys_are_compared_after_json_string_decoding ... ok
+test duplicate_nested_members_fail_in_inputs_expressions_parameters_and_dead_branches ... ok
+test rule_json_depth_limit_is_inclusive ... FAILED
+test example_kind_rejects_wrong_types_blank_and_unknown_values ... ok
+test repeated_keys_in_separate_objects_and_key_like_string_contents_are_valid ... ok
+test duplicate_top_level_members_fail_even_when_identical_or_last_value_is_valid ... ok
+test example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results ... ok
+test rule_json_node_budget_is_shared_by_eligibility_and_amount ... FAILED
+test rule_json_node_limit_is_inclusive_and_covers_metadata ... FAILED
+
+failures:
+
+---- rule_json_depth_limit_is_inclusive stdout ----
+
+thread 'rule_json_depth_limit_is_inclusive' (4176302) panicked at packages/rules-engine/tests/loader_tightening.rs:54:13:
+oversized rule JSON must fail at load
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- rule_json_node_budget_is_shared_by_eligibility_and_amount stdout ----
+
+thread 'rule_json_node_budget_is_shared_by_eligibility_and_amount' (4176303) panicked at packages/rules-engine/tests/loader_tightening.rs:54:13:
+oversized rule JSON must fail at load
+
+---- rule_json_node_limit_is_inclusive_and_covers_metadata stdout ----
+
+thread 'rule_json_node_limit_is_inclusive_and_covers_metadata' (4176304) panicked at packages/rules-engine/tests/loader_tightening.rs:54:13:
+oversized rule JSON must fail at load
+
+
+failures:
+    rule_json_depth_limit_is_inclusive
+    rule_json_node_budget_is_shared_by_eligibility_and_amount
+    rule_json_node_limit_is_inclusive_and_covers_metadata
+
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+Exit 101
+
+$ CARGO_TARGET_DIR=/workspace/onjeon-run/wt/audit9-transport-deadline-and-non-global-addrs/target/audit9-round1/workspace cargo test -p onjeon-rules-engine --test loader_tightening --locked --offline
+Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.44s
+     Running tests/loader_tightening.rs (target/audit9-round1/workspace/debug/deps/loader_tightening-d15d4590190f2629)
+
+running 9 tests
+test duplicate_nested_members_fail_in_inputs_expressions_parameters_and_dead_branches ... ok
+test duplicate_keys_are_compared_after_json_string_decoding ... ok
+test repeated_keys_in_separate_objects_and_key_like_string_contents_are_valid ... ok
+test example_kind_rejects_wrong_types_blank_and_unknown_values ... ok
+test duplicate_top_level_members_fail_even_when_identical_or_last_value_is_valid ... ok
+test example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results ... ok
+test rule_json_depth_limit_is_inclusive ... ok
+test rule_json_node_budget_is_shared_by_eligibility_and_amount ... ok
+test rule_json_node_limit_is_inclusive_and_covers_metadata ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+Exit 0

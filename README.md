@@ -50,6 +50,8 @@ CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은
 작업 트리 경로에만 rustup 재정의를 등록한다. 이 설정은 다른 작업 트리에
 적용되지 않으며, 온톨로지 실행기의 `rust-toolchain.toml`은 해당 디렉터리에만
 적용된다. Cargo 캐시와 Python 가상 환경은 작업 트리의 `target/`에 둔다.
+`CARGO_TARGET_DIR`도 작업 트리별로 지정한다. 공유 빌드 경로에서는 다른 체크아웃의
+라이브러리나 시험 바이너리가 재사용될 수 있다.
 `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
 
 ```sh
@@ -57,6 +59,7 @@ rustup toolchain install 1.98.1 --profile minimal
 rustup override set --path "$PWD" 1.98.1
 cargo --version
 export CARGO_HOME="$PWD/target/cargo-home"
+export CARGO_TARGET_DIR="$PWD/target/workspace"
 python3 -m venv target/test-venv
 target/test-venv/bin/python -m pip install boto3==1.43.100
 cargo fetch --locked
@@ -68,7 +71,7 @@ target/test-venv/bin/python -m unittest discover -s tools/daemon/runner_verify/t
 cargo test --all --locked --offline
 cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
-(cd docs/blueprint/proposals/온톨로지/검증/runner && cargo test --locked --offline)
+cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
 ```
 
 Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하며, 첫 실행에

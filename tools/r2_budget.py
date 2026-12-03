@@ -17,7 +17,8 @@ sending them and counts GET body bytes as they are read (with at most one bounda
                                                      one per run, written before any read
   closed     s3://<ledger>/closed/v1/<YYYY-MM>/<job | _global>.json
                                                      admissions for the month used up
-  checkpoint s3://<ledger>/checkpoint/v1/<seq>.json  write-once summary of ledger records 1..seq
+  checkpoint s3://<ledger>/checkpoint/v1/<predecessor>.next.json
+                                                     write-once summary of ledger records 1..seq
                                                      (infra/r2/checkpoint/DESIGN.md); a run reads the
                                                      newest checkpoint plus the records after it
 
@@ -383,7 +384,7 @@ class LocalGate:
 
 
 LEDGER_KEY = re.compile(r"^ledger/v1/(\d{10})\.json$")
-CHECKPOINT_KEY = re.compile(r"^checkpoint/v1/([0-9]{10})\.json$")
+CHECKPOINT_KEY = re.compile(r"^checkpoint/v1/([0-9]{10})(\.next)?\.json$")
 
 
 class Ledger:
@@ -397,6 +398,7 @@ class Ledger:
     def __init__(self, st, policy, over_limit_ok=False):
         self.st, self.policy = st, policy
         self.base, self.base_seq, self.base_sha, self.genesis_sha = None, 0, None, None
+        self.base_key = None
         self.hashes = {}  # seq -> SHA-256 of every record read (audit compares checkpoints with these)
         self.last_at = None  # timestamp of the last record seen by read() or tail()
         self.over_limit_ok = over_limit_ok
@@ -420,23 +422,9 @@ class Ledger:
         except Exception as e:
             raise BudgetError(f"{what} {key} unreadable ({type(e).__name__})")
 
-    def _records_after_conflict(self, first):
-        """The conflicting slot exists. Probe successive immutable slots until the first missing GET.
-        This leaves the retry's Class A requests for admissions, checkpoint discovery and the PUT."""
-        from botocore.exceptions import ClientError
-        seq = first
-        while True:
-            key = f"{LEDGER_PREFIX}{seq:010d}.json"
-            try:
-                raw = self.st.get(key)
-            except ClientError as e:
-                if seq > first and e.response["Error"]["Code"] == "NoSuchKey":
-                    return
-                raise BudgetError(f"ledger record {key} unreadable ({type(e).__name__})")
-            except Exception as e:
-                raise BudgetError(f"ledger record {key} unreadable ({type(e).__name__})")
-            yield seq, key, raw
-            seq += 1
+    def successor_key(self):
+        # Every writer extending this base must contend for the same key, even at different tails.
+        return f"{CHECKPOINT_PREFIX}{self.base_seq:010d}.next.json"
 
     def _checkpoint_pages(self, after=None):
         import source_archive as sa
@@ -466,6 +454,7 @@ class Ledger:
             raise BudgetError(f"checkpoint {key} is not JSON")
         check_checkpoint(cp, key, self.policy)
         self.base, self.base_seq, self.base_sha, self.genesis_sha = cp, cp["seq"], sa.sha256_bytes(raw), cp["genesis_sha256"]
+        self.base_key = key
         if self.checkpoint_cache is not None:
             try:
                 tmp = self.checkpoint_cache.with_suffix(".tmp")
@@ -477,7 +466,7 @@ class Ledger:
 
     def load_base(self, *, for_reservation=False):
         """Find the newest checkpoint using the last known key as a LIST lower bound."""
-        after = f"{CHECKPOINT_PREFIX}{self.base_seq:010d}.json" if self.base else None
+        after = self.base_key
         if after is None and self.checkpoint_cache is not None:
             try:
                 after = self.checkpoint_cache.read_text(encoding="ascii")
@@ -503,8 +492,7 @@ class Ledger:
 
     def checkpoint_advanced(self):
         """One LIST detects any checkpoint published above this reservation's verified base."""
-        after = f"{CHECKPOINT_PREFIX}{self.base_seq:010d}.json" if self.base else None
-        keys, more = next(self._checkpoint_pages(after))
+        keys, more = next(self._checkpoint_pages(self.base_key))
         return bool(keys or more)
 
     def _list_block(self, block):
@@ -583,31 +571,23 @@ class Ledger:
             if earlier:
                 raise BudgetError(f"clock {at} is earlier than the {label} at {floor}; not writing")
 
-    def read(self, known=None, full=False, *, for_reservation=False, preflight_retry=False):
+    def read(self, known=None, full=False, *, for_reservation=False):
         """All sequence records after the checkpoint (all of them with full=True, which ignores
         checkpoints and the record limit: audit only), verified. With known=(records, prev) only newer
         records are fetched. A recovery session (over_limit_ok) also ignores the record limit: it reads
         the backlog it exists to shrink, and the meter still bounds every request it makes.
-        for_reservation requires room for both writes on ordinary ledgers. A preflight retry after
-        a lost sequence reloads the checkpoint before deciding whether the cached prefix is usable."""
+        for_reservation requires room for both writes on ordinary ledgers."""
         import source_archive as sa
         if full:
-            self.base, self.base_seq, self.base_sha, self.hashes = None, 0, None, {}
-        elif known is None or preflight_retry:
-            previous_base = self.base_sha
+            self.base, self.base_seq, self.base_sha, self.base_key, self.hashes = None, 0, None, None, {}
+        elif known is None:
             self.load_base(for_reservation=for_reservation)
-            if self.base_sha != previous_base:
-                known = None
         limit = self.policy["per_request"]["max_ledger_records"]
         first = self.base_seq + 1
         records, prev = (list(known[0]), known[1]) if known else ([], self.base and self.base["tail_sha256"])
-        if preflight_retry and known and self.over_limit_ok and isinstance(self.st, sa.S3Store):
-            bodies = self._records_after_conflict(first + len(records))
-        else:
-            keys = self._verified_keys(first, limit, full, for_reservation, len(records))
-            bodies = ((seq, key, self._get(key, "ledger record"))
-                      for seq, key in enumerate(keys[len(records):], first + len(records)))
-        for i, key, raw in bodies:
+        keys = self._verified_keys(first, limit, full, for_reservation, len(records))
+        for i, key in enumerate(keys[len(records):], first + len(records)):
+            raw = self._get(key, "ledger record")
             rec = self._decode_record(raw, key)
             if rec.get("seq") != i or rec.get("prev_sha256") != prev:
                 raise BudgetError(f"ledger chain broken at {key}")
@@ -863,11 +843,20 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
     import source_archive as sa
     attempts = attempts or policy["per_request"]["reserve_attempts"]
     known = None
+    conflicted_seq = 0
     for attempt in range(attempts):
         if attempt:  # a lost race means other runs were admitted meanwhile: the headroom must see them
             admissions = refresh_admissions() if refresh_admissions else ledger.admissions()
-        records, prev = ledger.read(known, for_reservation=True, preflight_retry=preflight and attempt > 0)
+        # An S3 workload retry uses its remaining Class A requests for admissions, ledger LIST
+        # and the conditional PUT. Session._open checks for a newer checkpoint before archive access.
+        retry_s3_workload = preflight and attempt > 0 and known is not None and isinstance(ledger.st, sa.S3Store)
+        if preflight and attempt and not retry_s3_workload:
+            known = None
+        records, prev = ledger.read(known, for_reservation=True)
         known = (records, prev)
+        count = ledger.base_seq + len(records)
+        if count < conflicted_seq:
+            raise BudgetError(f"conflicting ledger record at seq {conflicted_seq} disappeared; not running")
         if preflight and any(r.get("checkpoint_seq", 0) > ledger.base_seq for r in records):
             raise BudgetError("checkpoint advanced during the ledger read; repeat preflight")
         at = stamp()
@@ -884,17 +873,19 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
             if used_job[d] + want[d] + room_job[d] > job["job_caps"][d]:
                 raise BudgetError(f"job {job['job_id']} {d}: used {used_job[d]} + reservation {want[d]} + "
                                   f"admission room {room_job[d]} > job cap {job['job_caps'][d]}")
-        count = ledger.base_seq + len(records)
         if preflight and (len(records) > rotation_threshold(policy) or pending_checkpoint(ledger.base, records)):
+            if retry_s3_workload:
+                raise BudgetError("checkpoint needed after reservation race; repeat preflight")
             checkpoint = True  # keep this a maintenance run even after a sequence retry
         if checkpoint:
             # The admission pays for every request up to the reservation. Persist the checkpoint
             # first: if this fails, neither reservation nor settlement can grow the backlog. Reuse
             # the verified read and admissions so a full backlog still fits the admission meter.
+            key = ledger.successor_key()
             ledger.checkpoint_result = write_checkpoint(ledger, at, known=(records, prev), admissions=admissions,
                                                         require_settlement=True)
-            if count:
-                ledger.load_checkpoint(f"{CHECKPOINT_PREFIX}{count:010d}.json")
+            if records:
+                ledger.load_checkpoint(key)
             if ledger.base_seq != count or (count and ledger.base["tail_sha256"] != prev):
                 raise BudgetError("could not confirm the saved checkpoint at the verified tail")
             ledger.check_clock(at)
@@ -908,6 +899,7 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
             rec, rec_sha = ledger.append(body, count, prev)
             return rec, rec_sha, {d: policy["caps"][d] - glob[d] - want[d] for d in DIMENSIONS}
         except sa.Exists:
+            conflicted_seq = count + 1
             continue  # lost the race: read the newer records, re-list admissions, re-check
         except BudgetError:
             raise
@@ -921,9 +913,18 @@ def check_checkpoint(cp, key, policy):
     m = CHECKPOINT_KEY.match(key)
     state = cp.get("state") if isinstance(cp, dict) else None
     if (not isinstance(state, dict) or cp.get("format") != CHECKPOINT_FORMAT or not m
-            or cp.get("seq") != int(m.group(1)) or not isinstance(cp["seq"], int) or cp["seq"] < 1
+            or type(cp.get("seq")) is not int or cp["seq"] < 1 or "prev_checkpoint" not in cp
             or not all(isinstance(cp.get(k), str) for k in ("tail_sha256", "genesis_sha256", "month", "at"))
             or not all(isinstance(state.get(k), list) for k in ("totals", "open", "settled_runs"))):
+        raise BudgetError(f"checkpoint {key} is malformed")
+    key_seq = int(m.group(1))
+    if m.group(2):
+        prev = cp["prev_checkpoint"]
+        if (cp["seq"] <= key_seq or (key_seq == 0 and prev is not None)
+                or (key_seq > 0 and (not isinstance(prev, dict) or prev.get("seq") != key_seq
+                                     or not isinstance(prev.get("sha256"), str)))):
+            raise BudgetError(f"checkpoint {key} is malformed")
+    elif cp["seq"] != key_seq:
         raise BudgetError(f"checkpoint {key} is malformed")
     if cp.get("policy_sha256") not in policy["_accepted_sha256"]:
         raise BudgetError(f"checkpoint {key} was written under an unknown policy")
@@ -1006,7 +1007,7 @@ def pending_checkpoint(base, records):
 
 
 def write_checkpoint(ledger, at=None, *, known=None, admissions=None, require_settlement=False):
-    """Summarise the ledger up to its current last record into checkpoint/v1/<seq>.json (write-once).
+    """Publish the write-once successor of the verified base, covering records through the tail.
     known/admissions reuse the verified reservation preflight without repeating metered reads."""
     import source_archive as sa
     records, prev = ledger.read() if known is None else known
@@ -1021,11 +1022,17 @@ def write_checkpoint(ledger, at=None, *, known=None, admissions=None, require_se
     body = json.dumps(cp, ensure_ascii=False, sort_keys=True, indent=1).encode() + b"\n"
     if len(body) > CHECKPOINT_BYTES:
         raise BudgetError(f"checkpoint would be {len(body)} bytes > {CHECKPOINT_BYTES}; nothing was written")
-    key = f"{CHECKPOINT_PREFIX}{cp['seq']:010d}.json"
+    key = ledger.successor_key()
     try:
         ledger.st.put_new(key, body, "application/json")
     except sa.Exists:
-        other = json.loads(ledger._get(key, "checkpoint"))
+        try:
+            other = json.loads(ledger._get(key, "checkpoint"))
+        except ValueError:
+            raise BudgetError(f"checkpoint {key} is not JSON")
+        check_checkpoint(other, key, ledger.policy)
+        if other["seq"] != cp["seq"]:
+            raise BudgetError("checkpoint advanced during rotation; repeat preflight")
         if {k: v for k, v in other.items() if k != "at"} != {k: v for k, v in cp.items() if k != "at"}:
             raise BudgetError(f"{key} already holds a different checkpoint; run audit")
         return {"status": "already_present", "seq": cp["seq"]}
@@ -1053,6 +1060,8 @@ def audit_checkpoints(ledger):
         lo = base["seq"] if base else 0
         if cp["seq"] > len(records):
             raise BudgetError(f"{key}: covers records the ledger does not have")
+        if cp["seq"] <= lo:
+            raise BudgetError(f"{key}: checkpoint sequence did not advance")
         if reader.hashes[cp["seq"]] != cp["tail_sha256"]:
             raise BudgetError(f"{key}: tail hash differs from ledger record {cp['seq']}")
         if cp["genesis_sha256"] != reader.hashes[1]:

@@ -20,4 +20,6 @@ python3 -I tools/r2_budget.py daily-admissions --job infra/r2/jobs/initial-119.j
 
 **4차 보완.** 작업 예약이 기록된 뒤 새 체크포인트가 있는지 한 번 더 확인한다. 경쟁 실행이 재시도의 목록 조회 뒤에 체크포인트만 저장한 경우 보관 요청을 보내기 전에 작업 예약을 오류로 정산하고 종료 코드 4를 반환한다. 다음 입장은 유지보수를 완료한 뒤 작업을 시작할 수 있다. 체크포인트 쓰기는 정확한 키를 GET해 확인하며, 이후 목록 조회는 저장한 키 뒤에서 시작한다. 2,001개 체크포인트와 꼬리 82건은 체크포인트 회전과 예약까지 Class A 8회로 처리했다. 5,001개 이력은 추가 입장 한 번으로 이어 읽었다. 이 추가 입장도 월별 한도에 포함된다. [4차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round4/verification.txt)
 
+**5차 보완.** 같은 직전 체크포인트에서 출발한 두 실행이 서로 다른 원장 꼬리를 읽어도 하나의 키로 경쟁한다. 81번과 82번 회전이 경합할 때 두 번째 공개를 거부하고, 새 기준에서 82번을 공개한 뒤 전체 감사를 통과한다. S3 예약 경합 뒤 원장 목록에 빈 순번이나 사라진 선점 기록이 있으면 예약과 보관 작업을 중단한다. 검증된 꼬리와 새 입장 목록을 쓰는 재시도는 한 페이지씩 조회할 때 Class A 8회 안에 예약을 마친다. 예약 직후에는 보관소를 열기 전에 최신 체크포인트를 다시 확인한다. [5차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round5/verification.txt)
+
 **검증 근거.** 합성 원장과 루프백 S3에서 100번 체크포인트의 쓰기·확인, 101번 예약, 102번 정산, 103번 검증 예약 이후 첫 보관소 요청을 확인했다. CLI 경합·실패 우선순위와 월 경계 사용량, 31일간 93회 검증·3회 회전은 회귀 시험에 포함한다. [CLI 회귀 시험](../../tools/tests/test_r2_archive_preflight.py) · [루프백 요청 순서 시험](../../tools/tests/test_r2_checkpoint.py) · [1차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round1/verification.txt) · [2차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round2/verification.txt)

@@ -1,0 +1,64 @@
+Audit 9 / R2 ledger rotation / fix round 5
+
+Both reviewer reproductions failed on aa9c21ed before the implementation
+change. The stale checkpoint writer published a second successor and the gap
+reproduction returned CLI exit 0. After the change:
+
+test_competing_rotations_at_different_tails_share_one_successor
+  Two writers verify tails 81 and 82 against the same base. Only the first can
+  publish. The full audit passes with one checkpoint. A new read can then
+  publish checkpoint 82 as a successor of 81, and the full audit passes again.
+
+test_metered_retry_refuses_a_gap_before_writing_or_opening_archive
+  The loopback S3 test loses sequence 2, then lists a ledger with sequence 4
+  present and sequence 3 absent. The CLI returns 4 without running the workload
+  or sending another ledger PUT. Sequence 3 remains absent.
+
+test_metered_retry_refuses_a_disappearing_conflict_slot
+  A record seen in the conflict confirmation disappears before the retry LIST.
+  The retry refuses to reuse that sequence number.
+
+test_metered_retry_defers_newly_required_rotation_to_the_next_preflight
+  A competing reservation takes the tail from 80 to 81. The retry stops
+  before publishing. The next admitted preflight rotates and settles normally.
+
+Existing loopback regressions verify that a successful workload retry fits
+the eight Class A admission requests and that an intervening checkpoint blocks
+archive access until maintenance settles. The 2,001-checkpoint rotation is
+still handled in one admission. Existing checkpoints remain readable, and
+mixed histories are checked with the audit and stored-cursor tests.
+
+Offline daily-admissions on initial-119.json returned the expected exit 4
+for both one run per day (32 admissions) and three per day (96 admissions).
+The job allows 20 per UTC month. The lifetime job caps and the O17 scheduling
+gate are recorded in docs/decisions/audit9-r2-ledger-rotation-before-o17.md.
+
+Local project checks / Python 3.13.5, boto3 1.43.100, Rust 1.98.1
+
+python3 -B -m unittest discover -s tools/tests -p 'test_r2*.py' -v
+  199 passed.
+CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target/round2-cargo" python3 -B -m unittest discover -s tools/tests -v
+  1,936 ran in 304.484s with six skips and zero failures. Five skips needed
+  local archive inputs or pdftotext. One requires botocore without conditional PUT.
+python3 -B -m unittest discover -s tools/daemon/runner_verify/tests
+  84 passed.
+python3 -B -m unittest discover -s tools/ci/tests
+  21 passed.
+python3 -I -B -m unittest discover -s infra/compose/tests
+  41 ran with one skip for missing ShellCheck. Docker was also unavailable
+  for the live Compose smoke test.
+cargo test --all --locked --offline
+  568 passed including doctests, one ignored.
+cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+  2 passed.
+cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+  4 passed.
+cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
+  4 passed.
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+  Both passed.
+
+The workflow permissions and pins, registry, validation consistency and
+self-test, blueprint counts, and design bundle checks also passed.
+Storage regressions ran against local storage and loopback S3.

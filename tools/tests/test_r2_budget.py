@@ -1084,8 +1084,9 @@ class EndToEnd(Fixture):
                         self.assertEqual(s.meter.used[dim], count, dim)
                     reads = [key for kind, _, key, status, _ in self.stub.log[before:]
                              if kind == "get" and status == 200]
-                    prefix = b.CHECKPOINT_PREFIX if checkpoint else b.LEDGER_PREFIX
-                    self.assertEqual(reads, [f"{prefix}0000000001.json"])
+                    key = (f"{b.CHECKPOINT_PREFIX}0000000000.next.json" if checkpoint
+                           else f"{b.LEDGER_PREFIX}0000000001.json")
+                    self.assertEqual(reads, [key])
                     self.assertIsNone(s.reservation)
                     self.assertIsNone(s.gate._lock)
                     self.assertIsNone(b.ACTIVE)

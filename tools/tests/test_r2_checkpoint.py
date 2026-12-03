@@ -345,7 +345,7 @@ class Distrust(LedgerFixture):
         super().setUp()
         self.runs(5)
         self.led, _ = self.checkpoint()
-        self.cp_key = f"{b.CHECKPOINT_PREFIX}{10:010d}.json"
+        self.cp_key = f"{b.CHECKPOINT_PREFIX}0000000000.next.json"
         self.cp_path = self.ledger_store.root / self.cp_key
 
     def edit(self, fn):
@@ -367,8 +367,8 @@ class Distrust(LedgerFixture):
         self.cp_path.write_text(json.dumps({"format": "x"}))
         self.refuses("malformed")
 
-    def test_key_and_document_must_agree(self):
-        self.edit(lambda d: d.__setitem__("seq", 9))
+    def test_key_and_predecessor_must_agree(self):
+        self.edit(lambda d: d.__setitem__("prev_checkpoint", {"seq": 9, "sha256": "1" * 64}))
         self.refuses("malformed")
 
     def test_unknown_policy(self):
@@ -408,7 +408,7 @@ class Distrust(LedgerFixture):
         self.checkpoint()                                  # second checkpoint at 20
         out = b.audit_checkpoints(self.fresh())
         self.assertEqual((out["checkpoints"], out["records"], out["last_checkpoint_seq"]), (2, 20, 20))
-        second = self.ledger_store.root / f"{b.CHECKPOINT_PREFIX}{20:010d}.json"
+        second = self.ledger_store.root / f"{b.CHECKPOINT_PREFIX}0000000010.next.json"
         doc = json.loads(second.read_text())
         for t in doc["state"]["totals"]:
             t["amounts"] = [0] * len(DIMS)                 # a checkpoint that hides all usage
@@ -420,7 +420,7 @@ class Distrust(LedgerFixture):
     def test_audit_catches_a_broken_chain_and_a_wrong_tail(self):
         self.runs(2, first=5)
         self.checkpoint()
-        second = self.ledger_store.root / f"{b.CHECKPOINT_PREFIX}{14:010d}.json"
+        second = self.ledger_store.root / f"{b.CHECKPOINT_PREFIX}0000000010.next.json"
         doc = json.loads(second.read_text())
         good = json.dumps(doc)
         doc["prev_checkpoint"]["sha256"] = "2" * 64
@@ -459,6 +459,24 @@ class Writing(LedgerFixture):
         self.assertIn("different checkpoint", str(cm.exception))
         self.assertEqual(len(self.ledger_store.list(b.CHECKPOINT_PREFIX)), 1)
 
+    def test_competing_rotations_at_different_tails_share_one_successor(self):
+        self.runs(40)
+        self.runs(1, settle=False, first=40)
+        first, second = self.fresh(), self.fresh()
+        first_tail = first.read()
+        self.runs(1, settle=False, first=41)
+        second_tail = second.read()
+        self.assertEqual([len(first_tail[0]), len(second_tail[0])], [81, 82])
+
+        self.assertEqual(b.write_checkpoint(first, known=first_tail)["seq"], 81)
+        with self.assertRaisesRegex(b.BudgetError, "checkpoint advanced during rotation"):
+            b.write_checkpoint(second, known=second_tail)
+        self.assertEqual(b.audit_checkpoints(self.fresh()),
+                         {"checkpoints": 1, "records": 82, "last_checkpoint_seq": 81})
+        self.assertEqual(b.write_checkpoint(second)["seq"], 82)
+        self.assertEqual(b.audit_checkpoints(self.fresh()),
+                         {"checkpoints": 2, "records": 82, "last_checkpoint_seq": 82})
+
     def test_a_checkpoint_too_big_for_the_profile_is_not_written(self):
         self.runs(3)
         with mock.patch.object(b, "CHECKPOINT_BYTES", 200):
@@ -479,7 +497,7 @@ class Writing(LedgerFixture):
         led, _ = self.checkpoint()
         self.runs(2, first=2)
         led, out = self.checkpoint()
-        doc = json.loads((self.ledger_store.root / f"{b.CHECKPOINT_PREFIX}{out['seq']:010d}.json").read_text())
+        doc = json.loads(self.ledger_store.get(f"{b.CHECKPOINT_PREFIX}0000000004.next.json"))
         self.assertEqual(doc["prev_checkpoint"]["seq"], 4)
         self.assertEqual(doc["prev_checkpoint"]["sha256"], led.base_sha)
         self.assertEqual(doc["seq"], 8)
@@ -928,7 +946,7 @@ class EndToEnd(base.Fixture):
         # 102 is retained history, not a 102-record backlog: the checkpoint
         # must be stored and verified before the two recovery records are sent.
         log = self.stub.log[before:]
-        cp_key = f"{b.CHECKPOINT_PREFIX}0000000100.json"
+        cp_key = f"{b.CHECKPOINT_PREFIX}0000000000.next.json"
         reservation_key = f"{b.LEDGER_PREFIX}0000000101.json"
         positions = [next(i for i, entry in enumerate(log)
                           if entry[:4] == (kind, "ledger", key, 200))
@@ -986,7 +1004,7 @@ class EndToEnd(base.Fixture):
                          (100, 102, 104))
         self.assertNotIn("checkpoint", workload)
         events = [entry[:3] for entry in self.stub.log]
-        checkpoint = f"{b.CHECKPOINT_PREFIX}0000000100.json"
+        checkpoint = f"{b.CHECKPOINT_PREFIX}0000000000.next.json"
         ordered = [events.index(("put", "ledger", checkpoint)), events.index(("get", "ledger", checkpoint))]
         ordered.extend(events.index(("put", "ledger", f"{b.LEDGER_PREFIX}{seq:010d}.json")) for seq in (101, 102, 103))
         ordered.append(next(i for i, (_, bucket, _) in enumerate(events) if bucket == "raw"))
@@ -1123,7 +1141,7 @@ class EndToEnd(base.Fixture):
             span = events[start:stop]
             self.assertEqual(span.count(("list", "ledger", b.CHECKPOINT_PREFIX)), 3)
             self.assertLessEqual(sum(op in ("put", "list") for op, _, _ in span), base.ADMISSION["class_a"])
-        cp_key = f"{b.CHECKPOINT_PREFIX}{tail:010d}.json"
+        cp_key = f"{b.CHECKPOINT_PREFIX}{checkpoints:010d}.next.json"
         self.assertEqual(events[-3:], [("put", "ledger", cp_key), ("get", "ledger", cp_key),
                                        ("put", "ledger", f"{b.LEDGER_PREFIX}{tail + 1:010d}.json")])
         self.assertEqual(maintenance.settle("ok")["seq"], tail + 2)
@@ -1151,9 +1169,10 @@ class EndToEnd(base.Fixture):
         store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
         policy, _ = self.load()
         reservation_key = f"{b.LEDGER_PREFIX}{5:010d}.json"
-        cp_key = f"{b.CHECKPOINT_PREFIX}{5:010d}.json"
+        cp_key = f"{b.CHECKPOINT_PREFIX}0000000000.next.json"
         put, pages = store.put_new, store.list_pages
         checkpoint_lists = 0
+        ledger_lists = 0
 
         def race(key, raw, content_type):
             if key == reservation_key:
@@ -1164,12 +1183,14 @@ class EndToEnd(base.Fixture):
             return put(key, raw, content_type)
 
         def publish_after_retry_list(prefix, *, start_after=None):
-            nonlocal checkpoint_lists
+            nonlocal checkpoint_lists, ledger_lists
             for page in pages(prefix, start_after=start_after):
                 if prefix == b.CHECKPOINT_PREFIX:
                     checkpoint_lists += 1
-                    if checkpoint_lists == 2:
-                        self.assertEqual(page, ([], False))
+                elif prefix == b.LEDGER_PREFIX:
+                    ledger_lists += 1
+                    if ledger_lists == 2:
+                        self.assertNotIn(("ledger", cp_key), self.stub.objects)
                         self.stub.objects["ledger", cp_key] = self.ledger_store.get(cp_key)
                 yield page
 
@@ -1185,7 +1206,7 @@ class EndToEnd(base.Fixture):
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             self.assertEqual(sa.with_budget(self.job_path, self.stub.endpoint, verify), 4)
         verify.assert_not_called()
-        self.assertEqual(checkpoint_lists, 3)
+        self.assertEqual(checkpoint_lists, 2)
         self.assertFalse(loser.meter.archive_allowed)
         summary, error = err.getvalue().splitlines()
         self.assertIn("checkpoint advanced during reservation", error)
@@ -1231,7 +1252,7 @@ class EndToEnd(base.Fixture):
         store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
         policy, _ = self.load()
         b.write_checkpoint(b.Ledger(self.ledger_store, policy), require_settlement=True)
-        key = f"{b.CHECKPOINT_PREFIX}{4:010d}.json"
+        key = f"{b.CHECKPOINT_PREFIX}0000000000.next.json"
         put = store.put_new
 
         def race(record, raw, content_type):
@@ -1246,11 +1267,11 @@ class EndToEnd(base.Fixture):
                              gate_dir=self.gate_dir, purpose="preflight")
 
         loser = preflight()
-        with mock.patch.object(store, "put_new", side_effect=race), self.assertRaises(b.BudgetError):
+        with mock.patch.object(store, "put_new", side_effect=race), \
+                self.assertRaisesRegex(b.BudgetError, "checkpoint advanced during the ledger read"):
             loser.open()
         self.assertIsNone(loser.reservation)
         self.assertFalse(loser.meter.archive_allowed)
-        self.assertEqual(loser.ledger.base_seq, 4)
         self.assertLessEqual(self.stub.counts()["class_a"], 8)
         self.assertNotIn(("ledger", f"{b.LEDGER_PREFIX}{6:010d}.json"), self.stub.objects)
 
@@ -1263,6 +1284,92 @@ class EndToEnd(base.Fixture):
         workload.open()
         self.assertTrue(workload.meter.archive_allowed)
         self.assertEqual(workload.settle("ok")["seq"], 9)
+
+    def test_metered_retry_refuses_a_gap_before_writing_or_opening_archive(self):
+        self.seed_full_ledger(runs=1)
+        keys = [f"{b.LEDGER_PREFIX}{seq:010d}.json" for seq in range(1, 5)]
+        del self.stub.objects["ledger", keys[1]]
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        put = store.put_new
+
+        def race(key, raw, content_type):
+            if key == keys[1]:
+                winner = dict(json.loads(raw), run_id="other")
+                winner_raw = json.dumps(winner).encode()
+                missing = dict(winner, seq=3, prev_sha256=sa.sha256_bytes(winner_raw))
+                later = dict(winner, seq=4, prev_sha256=sa.sha256_bytes(json.dumps(missing).encode()))
+                self.stub.objects["ledger", keys[1]] = winner_raw
+                self.stub.objects["ledger", keys[3]] = json.dumps(later).encode()
+            return put(key, raw, content_type)
+
+        loser = b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                          gate_dir=self.gate_dir, purpose="preflight")
+        verify = mock.Mock(return_value=0)
+        with mock.patch.object(store, "put_new", side_effect=race), \
+                mock.patch.object(b, "Session", return_value=loser), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(sa.with_budget(self.job_path, self.stub.endpoint, verify), 4)
+        self.assertIn("ledger gap", err.getvalue())
+        verify.assert_not_called()
+        self.assertIsNone(loser.reservation)
+        self.assertFalse(loser.meter.archive_allowed)
+        self.assertNotIn(("ledger", keys[2]), self.stub.objects)
+        writes = [entry[:4] for entry in self.stub.log if entry[0] == "put" and entry[2].startswith(b.LEDGER_PREFIX)]
+        self.assertEqual(writes, [("put", "ledger", keys[1], 412)])
+        self.assertLessEqual(loser.meter.used["class_a"], base.ADMISSION["class_a"])
+
+    def test_metered_retry_refuses_a_disappearing_conflict_slot(self):
+        self.seed_full_ledger(runs=1)
+        key = f"{b.LEDGER_PREFIX}0000000003.json"
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        put, get = store.put_new, store.get
+
+        def race(record_key, raw, content_type):
+            if record_key == key:
+                self.stub.objects["ledger", key] = json.dumps(dict(json.loads(raw), run_id="other")).encode()
+            return put(record_key, raw, content_type)
+
+        def delete_after_conflict_read(record_key):
+            raw = get(record_key)
+            if record_key == key:
+                del self.stub.objects["ledger", key]
+            return raw
+
+        loser = b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                          gate_dir=self.gate_dir, purpose="preflight")
+        with mock.patch.object(store, "put_new", side_effect=race), \
+                mock.patch.object(store, "get", side_effect=delete_after_conflict_read), \
+                self.assertRaisesRegex(b.BudgetError, "conflicting ledger record at seq 3 disappeared"):
+            loser.open()
+        self.assertIsNone(loser.reservation)
+        self.assertNotIn(("ledger", key), self.stub.objects)
+
+    def test_metered_retry_defers_newly_required_rotation_to_the_next_preflight(self):
+        self.seed_full_ledger(runs=40)
+        key = f"{b.LEDGER_PREFIX}0000000081.json"
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        put = store.put_new
+
+        def race(record_key, raw, content_type):
+            if record_key == key:
+                self.stub.objects["ledger", key] = json.dumps(dict(json.loads(raw), run_id="other")).encode()
+            return put(record_key, raw, content_type)
+
+        def preflight():
+            return b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                             gate_dir=self.gate_dir, purpose="preflight")
+
+        loser = preflight()
+        with mock.patch.object(store, "put_new", side_effect=race), \
+                self.assertRaisesRegex(b.BudgetError, "checkpoint needed after reservation race"):
+            loser.open()
+        self.assertIsNone(loser.reservation)
+        self.assertFalse(any(key.startswith(b.CHECKPOINT_PREFIX) for _, key in self.stub.objects))
+        maintenance = preflight()
+        maintenance.open()
+        self.assertFalse(maintenance.meter.archive_allowed)
+        self.assertEqual(maintenance.checkpoint_result["seq"], 81)
+        self.assertEqual(maintenance.settle("ok")["seq"], 83)
 
     def test_index_rebuild_verifies_digest_and_keeps_rollover_month_live(self):
         self.stub.page_size = 3

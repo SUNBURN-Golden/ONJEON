@@ -206,7 +206,7 @@ class ArchivePreflight(fixture.LedgerFixture):
         original_get = self.ledger_store.get
 
         def fail_checkpoint_readback(key):
-            if key == f"{b.CHECKPOINT_PREFIX}{82:010d}.json":
+            if key == f"{b.CHECKPOINT_PREFIX}0000000000.next.json":
                 raise OSError("read-back failed")
             return original_get(key)
 

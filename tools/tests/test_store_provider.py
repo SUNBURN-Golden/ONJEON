@@ -1,6 +1,6 @@
 """S3-compatible store selection (Cloudflare R2 / loopback emulator) and copy verification.
 
-No network: S3 calls are checked with botocore's Stubber (skipped when boto3 is not installed).
+S3 calls use botocore's Stubber or a loopback HTTP server (skipped when boto3 is not installed).
 R2 uses region "auto", its own credentials, and automatic encryption at rest. Every put must
 send If-None-Match: * and omit x-amz-server-side-encryption.
 """
@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ class Provider(unittest.TestCase):
         self.assertEqual(sa.provider_of(R2), "r2")
 
     def test_only_allowlisted_local_hosts_are_emulators(self):
-        for host in ("localhost", "LOCALHOST.", "127.0.0.1", "127.0.0.1."):
+        for host in ("localhost", "LOCALHOST.", "127.0.0.1"):
             for scheme in ("http", "https"):
                 with self.subTest(host=host, scheme=scheme):
                     self.assertEqual(sa.provider_of(f"{scheme}://{host}:5000/"), "emulator")
@@ -56,13 +57,15 @@ class Provider(unittest.TestCase):
         for endpoint in ("https://s3.amazonaws.com", "https://s3.ap-northeast-2.amazonaws.com.",
                          "https://bucket.s3.us-east-1.amazonaws.com", "http://192.0.2.1:5000",
                          "https://example.invalid", "http://127.0.0.2:5000",
+                         "http://127.0.0.1.:5000",
                          "http://localhost.example.invalid", "http://127.0.0.1.example.invalid"):
             with self.subTest(endpoint=endpoint), self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint"):
                 sa.provider_of(endpoint)
 
     def test_malformed_or_non_http_endpoints_are_refused(self):
         for endpoint in ("localhost:5000", "//localhost:5000", "http://", "https://[broken",
-                         "ftp://localhost", "file://127.0.0.1"):
+                         "ftp://localhost", "file://127.0.0.1", "http://localhost..:5000", R2 + "..",
+                         "http://localhost:65536", "http://localhost:invalid", "http://user@localhost:5000"):
             with self.subTest(endpoint=endpoint), self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint"):
                 sa.provider_of(endpoint)
 
@@ -165,9 +168,37 @@ class EndpointGate(unittest.TestCase):
                         self.assertNotIn(endpoint, str(cm.exception))
                     self.assertFalse(report.exists())
 
+    def test_archive_cli_refuses_custom_endpoint_with_or_without_job(self):
+        endpoint = "https://archive.storage.example.invalid"
+        job = sa.ROOT / "infra/r2/jobs/initial-119.json"
+        for from_env in (False, True):
+            for job_args in ([], ["--job", str(job)]):
+                with self.subTest(from_env=from_env, job=bool(job_args)), tempfile.TemporaryDirectory() as tmp:
+                    env = {"ONJEON_GATE_DIR": tmp}
+                    endpoint_args = []
+                    if from_env:
+                        env["ONJEON_S3_ENDPOINT"] = endpoint
+                    else:
+                        endpoint_args = ["--endpoint-url", endpoint]
+                    report = Path(tmp) / "listing.json"
+                    argv = ["source_archive.py", *endpoint_args, *job_args,
+                            "listing", "--src", "s3://onjeon-raw-sources", "--out", str(report)]
+                    with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
+                            mock.patch.object(boto3, "client") as client, \
+                            self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint") as cm:
+                        sa.main()
+                    client.assert_not_called()
+                    self.assertNotIn(endpoint, str(cm.exception))
+                    self.assertFalse(report.exists())
+                    self.assertIsNone(r2_budget.ACTIVE)
+
     def test_local_emulator_can_create_a_client_without_a_budget(self):
-        for endpoint in ("http://localhost:5000", "http://127.0.0.1:5000",
-                         "http://LOCALHOST.:5000", "http://127.0.0.1.:5000"):
+        for endpoint, expected in (
+            ("http://localhost:5000", "http://127.0.0.1:5000"),
+            ("http://127.0.0.1:5000", "http://127.0.0.1:5000"),
+            ("https://LOCALHOST.:5000/s3/", "https://127.0.0.1:5000/s3/"),
+            ("http://localhost", "http://127.0.0.1"),
+        ):
             for from_env in (False, True):
                 with self.subTest(endpoint=endpoint, from_env=from_env), \
                         mock.patch.dict(os.environ, {"ONJEON_S3_ENDPOINT": endpoint}), \
@@ -178,7 +209,54 @@ class EndpointGate(unittest.TestCase):
                     st = sa.S3Store("s3://raw", None if from_env else endpoint)
                     self.assertEqual(st.provider, "emulator")
                     self.assertIsNone(st.meter)
-                    self.assertEqual(client.call_args.kwargs["endpoint_url"], endpoint)
+                    self.assertEqual(client.call_args.kwargs["endpoint_url"], expected)
+
+    def test_emulator_uses_loopback_with_proxy_and_virtual_host_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "aws-config"
+            config.write_text("[default]\ns3 =\n    addressing_style = virtual\n", encoding="utf-8")
+            env = {"AWS_CONFIG_FILE": str(config), "AWS_ACCESS_KEY_ID": "fixture",
+                   "AWS_SECRET_ACCESS_KEY": "fixture", "AWS_EC2_METADATA_DISABLED": "true",
+                   "HTTP_PROXY": "http://proxy.example.invalid:8080",
+                   "HTTPS_PROXY": "http://proxy.example.invalid:8080"}
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(r2_budget, "ACTIVE", None), \
+                    mock.patch.object(boto3, "client", side_effect=boto3.session.Session().client):
+                for scheme in ("http", "https"):
+                    endpoint = f"{scheme}://localhost.:5000"
+                    with self.subTest(endpoint=endpoint):
+                        st = sa.S3Store("s3://raw", endpoint)
+                        self.addCleanup(st.s3.close)
+                        url = st.s3.generate_presigned_url(
+                            "get_object", Params={"Bucket": "raw", "Key": "fixture"})
+                        self.assertEqual(url.split("?", 1)[0], f"{scheme}://127.0.0.1:5000/raw/fixture")
+                        self.assertIsNone(st.s3._endpoint.http_session._proxy_config.proxy_url_for(url))
+
+    def test_emulator_connects_without_resolving_localhost_aliases(self):
+        from s3_stub import S3Stub
+
+        stub = S3Stub()
+        self.addCleanup(stub.stop)
+        stub.objects[("raw", "fixture")] = b"loopback only"
+        getaddrinfo = socket.getaddrinfo
+
+        def resolve_loopback_only(host, *args, **kwargs):
+            self.assertEqual(host, "127.0.0.1")  # fail before the resolver can look up a hostname
+            return getaddrinfo(host, *args, **kwargs)
+
+        env = {"AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
+               "AWS_EC2_METADATA_DISABLED": "true"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(r2_budget, "ACTIVE", None), \
+                mock.patch.object(boto3, "client", side_effect=boto3.session.Session().client), \
+                mock.patch.object(socket, "getaddrinfo", side_effect=resolve_loopback_only) as resolve:
+            for host in ("localhost.", "localhost", "127.0.0.1"):
+                with self.subTest(host=host):
+                    resolve.reset_mock()
+                    st = sa.S3Store("s3://raw", stub.endpoint.replace("127.0.0.1", host))
+                    self.addCleanup(st.s3.close)
+                    self.assertEqual(st.get("fixture"), b"loopback only")
+                    resolve.assert_called()
 
 
 @unittest.skipUnless(HAVE_BOTO, "boto3 not installed")

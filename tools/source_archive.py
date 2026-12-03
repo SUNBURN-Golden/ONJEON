@@ -31,8 +31,10 @@ Rules enforced by the archive tool (see infra/r2/ for storage controls):
 Targets: file:///abs/dir or s3://bucket[/prefix]. The s3:// target requires an S3 API endpoint from
 --endpoint-url or ONJEON_S3_ENDPOINT. Cloudflare R2 (infra/r2/) requires HTTPS, a budget job
 (--job), region "auto", and credentials from R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY. R2 encrypts
-every object at rest. For local testing, HTTP(S) on localhost/127.0.0.1 uses the SDK credential chain.
-AWS S3 and other remote endpoints are unsupported. DNS trailing dots are ignored for classification.
+every object at rest. For local testing, HTTP(S) on localhost, localhost., or 127.0.0.1 uses the SDK
+credential chain. Emulator requests connect directly to 127.0.0.1 with path-style bucket addressing.
+HTTPS emulator certificates must be valid for 127.0.0.1. AWS S3 and other remote endpoints are
+unsupported. A DNS root dot is also accepted for R2 hosts.
 Never pass keys on the command line, never print them.
 
 Usage (pass --job before the subcommand for R2):
@@ -59,6 +61,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))  # r2_budget; -I leaves the script directory off sys.path
@@ -226,25 +229,39 @@ R2_HOST_SUFFIX = ".r2.cloudflarestorage.com"
 
 def provider_of(endpoint_url):
     """Classify R2 or allowlisted local emulators; refuse missing or other endpoints."""
+    provider, _ = _s3_endpoint(endpoint_url)
+    return provider
+
+
+def _s3_endpoint(endpoint_url):
+    """Return the provider and the endpoint URL to pass to the SDK."""
     if not endpoint_url:
         raise SystemExit("S3 API endpoint is required for s3:// targets; set --endpoint-url or ONJEON_S3_ENDPOINT")
-    from urllib.parse import urlparse
     refused = "unsupported S3 endpoint; use HTTPS R2 or a localhost/127.0.0.1 emulator"
     try:
-        u = urlparse(endpoint_url)
-        # A DNS root dot denotes the same host; it must not bypass R2's budget gate.
-        host = (u.hostname or "").rstrip(".").lower()
+        u = urlsplit(endpoint_url)
+        host = u.hostname or ""
     except ValueError:
         raise SystemExit(refused) from None
     # The SDK can treat a backslash as the end of the authority; urlparse does not.
     if "\\" in u.netloc:
         raise SystemExit(refused)
-    if host.endswith(R2_HOST_SUFFIX):
+    # A final dot is a DNS root marker. Require an exact match for the IP literal.
+    dns_host = host.removesuffix(".")
+    if dns_host.endswith(R2_HOST_SUFFIX):
         if u.scheme != "https":
             raise SystemExit("R2 endpoint must be https")
-        return "r2"
-    if u.scheme in ("http", "https") and host in ("localhost", "127.0.0.1"):
-        return "emulator"
+        return "r2", endpoint_url
+    if u.scheme in ("http", "https") and (dns_host == "localhost" or host == "127.0.0.1"):
+        if u.username is not None:
+            raise SystemExit(refused)
+        try:
+            port = u.port
+        except ValueError:
+            raise SystemExit(refused) from None
+        # Pin the SDK authority so even localhost. never relies on host resolution.
+        authority = "127.0.0.1" if port is None else f"127.0.0.1:{port}"
+        return "emulator", u._replace(netloc=authority).geturl()
     raise SystemExit(refused)
 
 
@@ -254,7 +271,7 @@ class S3Store:
         self.bucket, _, prefix = rest.partition("/")
         self.prefix = prefix.strip("/")
         endpoint_url = endpoint_url or os.environ.get("ONJEON_S3_ENDPOINT") or None
-        self.provider = provider_of(endpoint_url)
+        self.provider, endpoint_url = _s3_endpoint(endpoint_url)
         import r2_budget
         # The session opens its ledger before ACTIVE is set. Use that session's
         # policy and meter from construction, including the admission requests.
@@ -276,6 +293,9 @@ class S3Store:
         # Config.max_attempts counts retries; the policy counts the initial attempt too.
         base = {"signature_version": "s3v4", "retries": {"total_max_attempts": attempts, "mode": "standard"},
                 "connect_timeout": r2_budget.CONNECT_TIMEOUT, "read_timeout": r2_budget.READ_TIMEOUT}
+        if self.provider == "emulator":
+            # Connect directly to the approved host and keep the bucket in the request path.
+            base.update(proxies={}, s3={"addressing_style": "path"})
         try:  # botocore >= 1.36 adds default CRC checksums; older versions have neither the default nor the option
             cfg = Config(**base, request_checksum_calculation="when_required",
                          response_checksum_validation="when_required")

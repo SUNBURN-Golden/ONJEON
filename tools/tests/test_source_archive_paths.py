@@ -175,7 +175,7 @@ class LocalStorePaths(unittest.TestCase):
 
     def test_budget_is_settled_on_unsafe_key(self):
         import r2_budget
-        with mock.patch.object(r2_budget, "start"), \
+        with mock.patch.object(r2_budget, "start_archive"), \
                 mock.patch.object(r2_budget, "finish", return_value=None) as finish, \
                 redirect_stderr(io.StringIO()):
             code = sa.with_budget("fixture-job", None, lambda: self.store.get("../outside/sentinel"))

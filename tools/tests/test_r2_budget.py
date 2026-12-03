@@ -165,8 +165,8 @@ class StatusCli(Fixture):
         start = b.start
         out, err = io.StringIO(), io.StringIO()
         with self.cli(), redirect_stdout(out), redirect_stderr(err), \
-                mock.patch.object(b, "start", side_effect=lambda *args: start(
-                    args[0], ledger_store=self.ledger_store, policy_path=self.policy_path,
+                mock.patch.object(b, "start", side_effect=lambda path, endpoint, **kwargs: start(
+                    path, **kwargs, ledger_store=self.ledger_store, policy_path=self.policy_path,
                     gate_dir=self.gate_dir)):
             self.assertEqual(self.run_cli(), 0)
         status = json.loads(out.getvalue())
@@ -778,7 +778,7 @@ class EndToEnd(Fixture):
                    for kind, bucket, key, status, _ in self.stub.log[before:]
                    if kind == "get" and status == 200)
 
-    def check_shipped_reservation_races(self, exhaust):
+    def check_shipped_reservation_races(self, exhaust, purpose=None):
         # Use the shipped request/admission limits: the general fixture's larger
         # request allowance must not hide an unreachable reservation attempt.
         shipped = b.load_policy()
@@ -795,7 +795,7 @@ class EndToEnd(Fixture):
         losses = attempts if exhaust else attempts - 1
         store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
         session = b.Session(str(self.job_path), policy_path=self.policy_path,
-                            gate_dir=self.gate_dir, ledger_store=store)
+                            gate_dir=self.gate_dir, ledger_store=store, purpose=purpose)
         put = store.put_new
         raced = 0
 
@@ -828,10 +828,14 @@ class EndToEnd(Fixture):
             self.assertEqual([entry[3] for entry in writes],
                              [412] * losses + ([] if exhaust else [200]))
             seen = self.stub.counts(before)
-            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1))
+            guard = int(purpose == "preflight" and not exhaust)
+            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1) + guard)
             self.assertEqual(session.meter.used["class_a"], seen["class_a"])
             for dimension, actual in seen.items():
-                self.assertLessEqual(actual, shipped["admission"]["limits"][dimension], dimension)
+                self.assertLessEqual(actual - (guard if dimension == "class_a" else 0),
+                                     shipped["admission"]["limits"][dimension], dimension)
+            if guard:
+                self.assertEqual(log[-1][:3], ("list", "ledger", b.CHECKPOINT_PREFIX))
             if exhaust:
                 self.assertIsNone(session.reservation)
                 self.assertFalse(session.meter.archive_allowed)
@@ -842,6 +846,9 @@ class EndToEnd(Fixture):
 
     def test_shipped_policy_reserves_on_final_attempt_within_admission(self):
         self.check_shipped_reservation_races(exhaust=False)
+
+    def test_archive_preflight_reserves_on_final_attempt_within_admission(self):
+        self.check_shipped_reservation_races(exhaust=False, purpose="preflight")
 
     def test_shipped_policy_reports_concurrency_when_all_reservation_attempts_lose(self):
         self.check_shipped_reservation_races(exhaust=True)
@@ -1077,8 +1084,9 @@ class EndToEnd(Fixture):
                         self.assertEqual(s.meter.used[dim], count, dim)
                     reads = [key for kind, _, key, status, _ in self.stub.log[before:]
                              if kind == "get" and status == 200]
-                    prefix = b.CHECKPOINT_PREFIX if checkpoint else b.LEDGER_PREFIX
-                    self.assertEqual(reads, [f"{prefix}0000000001.json"])
+                    key = (f"{b.CHECKPOINT_PREFIX}0000000000.next.json" if checkpoint
+                           else f"{b.LEDGER_PREFIX}0000000001.json")
+                    self.assertEqual(reads, [key])
                     self.assertIsNone(s.reservation)
                     self.assertIsNone(s.gate._lock)
                     self.assertIsNone(b.ACTIVE)

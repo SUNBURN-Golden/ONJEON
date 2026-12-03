@@ -1,0 +1,81 @@
+Audit 9 / R2 ledger rotation / fix round 3
+
+Reproductions use local write-once files and a loopback S3 server. Both CLI
+rotation tests run real botocore requests with the eight-request Class A
+admission limit, a 24,576-byte PUT profile and synthetic lifetime job caps.
+
+Before controls: loaded tools/r2_budget.py and tools/source_archive.py from
+e8705d67 into the test process. All three reviewer reproductions failed.
+The 24,576-byte verification returned 4. With the fixture raised to 40,000
+PUT bytes to isolate listing costs, manual rotation attempted Class A
+request nine. The competing-checkpoint test reached verify-copy with
+pending_checkpoint(...) still true.
+
+test_manual_rotation_with_3000_historical_admissions
+test_preflight_rotation_with_3000_historical_admissions
+  3,000 historical admissions over 30 UTC months and two jobs. Checkpoint
+  960 leaves 82 raw records crossing sequence 1000. One paid admission
+  indexes the expired keys. Each CLI writes checkpoint 1042 and settles
+  maintenance at 1044. The archive is first read after workload reservation
+  1045 and verification settles at 1046. Both wire traces count 7 Class A
+  requests through the index write, 7 through the maintenance reservation
+  and 5 through the workload reservation (admission limit 8).
+  The next workload lists one page of admissions. A full audit checks both
+  checkpoints. Tightening the fixture's lifetime cap refuses the next run
+  because earlier refused admissions still count.
+
+test_minimum_put_profile_can_rotate_and_verify
+  The ordinary minimum funds rotation at 82 records and a successful verify.
+
+test_archive_preflight_reserves_on_final_attempt_within_admission
+  A loopback control before optimizing the checkpoint refresh failed before
+  sending request nine. After the fix an ordinary 412 is retried under the
+  same admission and the server counts exactly eight Class A requests.
+
+test_reservation_race_with_unsettled_checkpoint_repeats_preflight
+test_metered_retry_stops_at_competitors_pending_checkpoint
+  A competing writer saves a checkpoint and wins the sequence for maintenance
+  without settling. The losing preflight reloads the checkpoint. With the
+  wire meter active it exhausts its admission before a workload reservation.
+  A fresh admission settles maintenance before archive access is enabled.
+  test_checkpoint_advanced_between_base_and_tail_reads_stops_work also
+  publishes the competing reservation between the two lists on the first
+  attempt. Verification stops before reading the archive.
+
+test_index_rebuild_verifies_digest_and_keeps_rollover_month_live
+test_r2_closure_date_must_match_before_admission_is_written
+  A two-admission index build on January 1 retains a December admission
+  that appears later. A changed cached list is refused. Losing the cache
+  reconstructs it and reconciles the existing immutable digest. A mismatched
+  or missing service date stops R2 admission before the PUT. The index build
+  that uses a month's last admission writes closure and refuses a second
+  admission (test_history_index_admission_respects_monthly_closure).
+
+Local checks / 2026-12-04 / Python 3.13.5, boto3 1.43.100, Rust 1.98.1
+
+python3 -B -m unittest discover -s tools/tests -p 'test_r2*.py' -v
+  191 tests passed, zero skips.
+CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target/round2-cargo" python3 -B -m unittest discover -s tools/tests -v
+  1,928 tests ran in 276.198s, 6 skipped, zero errors or failures. The gate
+  fixture pins the revised BUDGET.md; the other recorded SHA-256 values
+  were checked against their files.
+python3 -B -m unittest discover -s tools/daemon/runner_verify/tests
+  84 tests passed.
+python3 -B -m unittest discover -s tools/ci/tests
+  21 tests passed.
+python3 -I -B -m unittest discover -s infra/compose/tests
+  41 tests ran, one skip (ShellCheck unavailable).
+cargo test --all --locked --offline
+  Workspace including doctests: 568 passed, one ignored.
+cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+  2 passed.
+cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+  4 passed.
+cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
+  4 passed.
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+  Both passed.
+python3 -I -B tools/r2_budget.py daily-admissions --job infra/r2/jobs/initial-119.json --runs-per-day 3
+  Expected exit 4. Workload 93 and rotation 3 require 96 admissions;
+  the shipped job allows 20. Index builds require additional admissions.

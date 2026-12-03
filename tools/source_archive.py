@@ -362,27 +362,44 @@ class S3Store:
         c = h.get("ChecksumSHA256")
         return base64.b64decode(c).hex() if c and "-" not in c else None
 
-    def exists(self, key):
+    def exists(self, key, *, utc_day=None):
         from botocore.exceptions import ClientError
         try:
-            self.s3.head_object(Bucket=self.bucket, Key=self._k(key))
-            return True
+            response = self.s3.head_object(Bucket=self.bucket, Key=self._k(key))
+            found = True
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
-                return False
-            raise
+            if e.response["Error"]["Code"] not in ("404", "NoSuchKey", "NotFound"):
+                raise
+            found, response = False, e.response
+        if utc_day is not None:
+            from email.utils import parsedate_to_datetime
+            from r2_budget import BudgetError
+            date_header = response.get("ResponseMetadata", {}).get("HTTPHeaders", {}).get("date", "")
+            try:
+                remote = parsedate_to_datetime(date_header)
+            except (TypeError, ValueError, OverflowError):
+                raise BudgetError("ledger service returned an invalid date; not admitting") from None
+            if remote.tzinfo is None or remote.astimezone(dt.timezone.utc).date() != utc_day:
+                raise BudgetError("local UTC date disagrees with the ledger service; not admitting")
+        return found
 
-    def list(self, prefix):
-        out, token = [], None
+    def list_pages(self, prefix, *, start_after=None):
+        token = None
         while True:
             kw = {"Bucket": self.bucket, "Prefix": self._k(prefix)}
             if token:
                 kw["ContinuationToken"] = token
+            elif start_after is not None:
+                kw["StartAfter"] = self._k(start_after)
             r = self.s3.list_objects_v2(**kw)
-            out += [o["Key"][len(self.prefix) + 1:] if self.prefix else o["Key"] for o in r.get("Contents", [])]
-            if not r.get("IsTruncated"):
-                return sorted(out)
+            more = bool(r.get("IsTruncated"))
+            yield [o["Key"][len(self.prefix) + 1:] if self.prefix else o["Key"] for o in r.get("Contents", [])], more
+            if not more:
+                return
             token = r["NextContinuationToken"]
+
+    def list(self, prefix):
+        return sorted(key for page, _ in self.list_pages(prefix) for key in page)
 
 
 def describe(st, target):
@@ -696,44 +713,38 @@ def with_budget(job, endpoint_url, fn):
     """Run fn inside a budget session when a job is given; always settle; print the usage."""
     import r2_budget
     outcome, code = "error", 1
+    session = None
+    settlement_code = 0
     try:
         if job:
-            r2_budget.start(job, endpoint_url)
+            session = r2_budget.start_archive(job, endpoint_url)
         code = fn()
         outcome = "ok" if code == 0 else f"exit_{code}"
-        return code
     except Conflict as e:
         print(f"conflict: {e}", file=sys.stderr)
         outcome, code = "conflict", 3
-        return 3
     except UnsafeCachePath as e:
         print(f"unsafe cache_path: {e}", file=sys.stderr)
         outcome, code = "unsafe_cache_path", 1
-        return 1
     except UnsafeStoreKey as e:
         print(f"unsafe store key: {e}", file=sys.stderr)
         outcome, code = "unsafe_store_key", 1
-        return 1
     except InvalidObservationExtra as e:
         print(f"invalid observation extra: {e}", file=sys.stderr)
         outcome, code = "invalid_observation_extra", 1
-        return 1
     except r2_budget.BudgetError as e:
         print(str(e), file=sys.stderr)
         outcome, code = "budget_stop", 4
-        return 4
     except Exception as e:
         if not isinstance(e, boto_errors()):
             raise
         # Type only: a botocore message and traceback carry the endpoint URL (R2 account id).
         print(f"storage error: {type(e).__name__} (message and endpoint withheld)", file=sys.stderr)
         outcome, code = "storage_error", 5
-        return 5
     finally:
-        if job:
-            summary = r2_budget.finish(outcome)
-            print("budget " + (json.dumps(summary) if summary else "no reservation made; no archive request was sent"),
-                  file=sys.stderr)
+        if session is not None:
+            settlement_code = r2_budget.finish_cli(outcome)
+    return code or settlement_code
 
 
 def run(a):

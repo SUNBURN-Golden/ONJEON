@@ -219,7 +219,7 @@ class StorageErrors(unittest.TestCase):
 
     def test_budget_settles_as_storage_error(self):
         import r2_budget
-        with mock.patch.object(r2_budget, "start"), \
+        with mock.patch.object(r2_budget, "start_archive"), \
                 mock.patch.object(r2_budget, "finish", return_value=None) as fin, \
                 mock.patch.object(sa, "boto_errors", lambda: (self.FakeBotoError,)), \
                 redirect_stderr(io.StringIO()):

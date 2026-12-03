@@ -199,6 +199,7 @@ def check_scope(tables, fail):
 
 def check_historical_scope(rows, entities, fail):
     name = rn.HISTORICAL_TABLE
+    successors = {}
     for line, row in rows:
         scope = row["historical_product_scope"]
         if scope not in rn.HISTORICAL_SCOPES:
@@ -224,6 +225,8 @@ def check_historical_scope(rows, entities, fail):
         if (successor == row["insurer_id"] or entity is None or entity[0] == OTHER_INSTITUTIONS
                 or entity[2]["sector"] not in INSURER_SECTORS):
             fail(name, line, f"invalid successor_insurer_id {successor!r}")
+        elif row["insurer_id"] and row["insurer_id"] not in successors:
+            successors[row["insurer_id"]] = (line, successor)
         try:
             url = urlsplit(evidence)
             valid_url = (url.scheme == "https" and url.hostname and url.username is None
@@ -232,6 +235,18 @@ def check_historical_scope(rows, entities, fail):
             valid_url = False
         if not valid_url:
             fail(name, line, "successor_evidence_url must be a public HTTPS source")
+
+    for start, (line, current) in successors.items():
+        path = [start]
+        seen = {start}
+        while current:
+            path.append(current)
+            if current in seen:
+                fail(name, line, f"circular successor_insurer_id chain: {' -> '.join(path)}")
+                break
+            seen.add(current)
+            nxt = successors.get(current)
+            current = nxt[1] if nxt else None
 
 
 def check_authority_crosscheck(tables, entities, sources, fail):

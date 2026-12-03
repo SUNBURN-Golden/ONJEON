@@ -68,16 +68,16 @@ class RegistryCheck(unittest.TestCase):
                          Counter(two_or_more_sources=2, one_source=47))
         self.assertTrue(all(r["in_current_assoc_list"] == "false" for r in historical))
         self.assertEqual(Counter(r["historical_product_scope"] for r in historical),
-                         Counter(in_scope=8, review_required=35, out_of_scope=6))
+                         Counter(in_scope=10, review_required=33, out_of_scope=6))
         for field in ("disclosure_status", "product_list_status"):
             self.assertEqual(Counter(r[field] for r in historical), Counter(unqueried=49))
 
         expected_successors = {
             "hist-nonlife-mg": "nonlife-yebyeol", "hist-nonlife-carrot": "nonlife-hanwha",
-            "dart-592232da": "hist-nonlife-mg",
+            "dart-1eb5f533": "life-miraeasset", "dart-592232da": "hist-nonlife-mg",
             "dart-9027ec66": "life-miraeasset", "dart-d8d5621b": "life-shinhan",
-            "dart-da28807a": "dart-a3a75abb", "dart-a3a75abb": "life-kb",
-            "dart-6da11385": "nonlife-hanwha",
+            "dart-471cd8bb": "life-miraeasset", "dart-da28807a": "dart-a3a75abb",
+            "dart-a3a75abb": "life-kb", "dart-6da11385": "nonlife-hanwha",
         }
         self.assertEqual({r["insurer_id"]: r["successor_insurer_id"] for r in historical
                           if r["historical_product_scope"] == "in_scope"}, expected_successors)
@@ -96,6 +96,19 @@ class RegistryCheck(unittest.TestCase):
         hanil = next(r for r in self.rows(HISTORICAL_TABLE) if r["insurer_id"] == "dart-da28807a")
         self.assertEqual(hanil["product_list_status"], "unqueried")
         self.assertIn("awaiting_T-DT-04", hanil["product_list_reason_codes"].split(";"))
+
+    def test_kookmin_and_handuk_enter_historical_discovery_under_original_seller_ids(self):
+        rows = {r["insurer_id"]: r for r in self.rows(HISTORICAL_TABLE)}
+        for insurer_id, name_ko in (("dart-1eb5f533", "국민생명보험"), ("dart-471cd8bb", "한덕생명보험")):
+            with self.subTest(insurer_id=insurer_id):
+                row = rows[insurer_id]
+                self.assertEqual(row["name_ko"], name_ko)
+                self.assertEqual(row["historical_product_scope"], "in_scope")
+                self.assertEqual(row["successor_insurer_id"], "life-miraeasset")
+                self.assertEqual(row["successor_evidence_url"],
+                                 "https://www.law.go.kr/LSW/precInfoP.do?precSeq=70247")
+                self.assertEqual(row["product_list_status"], "unqueried")
+                self.assertIn("awaiting_T-DT-04", row["product_list_reason_codes"].split(";"))
 
     def test_historical_successor_evidence_points_to_issuer_filings(self):
         rows = {r["insurer_id"]: r for r in self.rows(HISTORICAL_TABLE)}
@@ -164,6 +177,58 @@ class RegistryCheck(unittest.TestCase):
                 self.write(name, original)
                 self.change(name, "insurer_id", "hist-nonlife-carrot", successor_evidence_url=url)
                 self.assertFinding("successor_evidence_url must be a public HTTPS source")
+
+    def test_historical_successor_chains_allow_multihop_and_reject_cycles(self):
+        name = HISTORICAL_TABLE
+        original = self.rows(name)
+        by_id = {r["insurer_id"]: r for r in original}
+        current = {r["insurer_id"] for r in self.rows("insurers.csv")}
+        for start, expected_hops in (
+            ("dart-592232da", ["dart-592232da", "hist-nonlife-mg", "nonlife-yebyeol"]),
+            ("dart-da28807a", ["dart-da28807a", "dart-a3a75abb", "life-kb"]),
+        ):
+            with self.subTest(valid_chain=start):
+                hops = [start]
+                while hops[-1] in by_id and by_id[hops[-1]]["successor_insurer_id"]:
+                    hops.append(by_id[hops[-1]]["successor_insurer_id"])
+                self.assertEqual(hops, expected_hops)
+                self.assertIn(hops[-1], current)
+        self.assertEqual(rc.check(self.root), [])
+
+        # Acyclic 3-hop chain through historical rows to a current insurer remains valid.
+        self.change(name, "insurer_id", "dart-6da11385", successor_insurer_id="dart-592232da")
+        self.assertEqual(rc.check(self.root), [])
+
+        # 2-hop cycle: MG -> Green while Green -> MG never reaches 예별손보.
+        self.write(name, original)
+        self.change(name, "insurer_id", "hist-nonlife-mg", successor_insurer_id="dart-592232da")
+        before = self.snapshot()
+        problems = rc.check(self.root)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(problems, [
+            "data/registry/excluded_or_historical.csv:2: "
+            "circular successor_insurer_id chain: hist-nonlife-mg -> dart-592232da -> hist-nonlife-mg",
+            "data/registry/excluded_or_historical.csv:12: "
+            "circular successor_insurer_id chain: dart-592232da -> hist-nonlife-mg -> dart-592232da",
+        ])
+
+        # 3-hop cycle: Green -> MG -> Carrot -> Green.
+        self.write(name, original)
+        self.change(name, "insurer_id", "hist-nonlife-mg", successor_insurer_id="hist-nonlife-carrot")
+        self.change(name, "insurer_id", "hist-nonlife-carrot", successor_insurer_id="dart-592232da")
+        self.assertFinding(
+            "circular successor_insurer_id chain: "
+            "dart-592232da -> hist-nonlife-mg -> hist-nonlife-carrot -> dart-592232da"
+        )
+
+        # Tail leading into a 2-hop cycle: Carrot -> MG <-> Green.
+        self.write(name, original)
+        self.change(name, "insurer_id", "hist-nonlife-mg", successor_insurer_id="dart-592232da")
+        self.change(name, "insurer_id", "hist-nonlife-carrot", successor_insurer_id="hist-nonlife-mg")
+        self.assertFinding(
+            "circular successor_insurer_id chain: "
+            "hist-nonlife-carrot -> hist-nonlife-mg -> dart-592232da -> hist-nonlife-mg"
+        )
 
     def test_successor_sector_column_is_required(self):
         for name in rc.ENTITY_TABLES:
@@ -310,14 +375,21 @@ class RegistryCheck(unittest.TestCase):
 
     def test_denominator_cli_rejects_invalid_historical_evidence_without_emitting_ids(self):
         self.copy_scripts()
-        self.change(HISTORICAL_TABLE, "insurer_id", "hist-nonlife-mg", successor_insurer_id="missing-insurer")
-        snapshot = self.snapshot()
-        result = subprocess.run([sys.executable, "-I", "tools/registry_check.py", "--denominator"],
-                                cwd=self.root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("invalid successor_insurer_id 'missing-insurer'", result.stderr)
-        self.assertEqual(self.snapshot(), snapshot)
+        original = self.rows(HISTORICAL_TABLE)
+        for successor, expected in (
+            ("missing-insurer", "invalid successor_insurer_id 'missing-insurer'"),
+            ("dart-592232da", "circular successor_insurer_id chain: hist-nonlife-mg -> dart-592232da -> hist-nonlife-mg"),
+        ):
+            with self.subTest(successor=successor):
+                self.write(HISTORICAL_TABLE, original)
+                self.change(HISTORICAL_TABLE, "insurer_id", "hist-nonlife-mg", successor_insurer_id=successor)
+                snapshot = self.snapshot()
+                result = subprocess.run([sys.executable, "-I", "tools/registry_check.py", "--denominator"],
+                                        cwd=self.root, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(expected, result.stderr)
+                self.assertEqual(self.snapshot(), snapshot)
 
     def test_legacy_status_column_and_values_fail_without_rewriting(self):
         name = "excluded_or_historical.csv"
@@ -504,6 +576,8 @@ class RegistryCheck(unittest.TestCase):
         self.copy_scripts()
         baseline = self.snapshot()
         aia_row = next(row for row in baseline["insurers.csv"].splitlines() if row.startswith(b"life-aia,"))
+        mg_row = next(row for row in baseline[HISTORICAL_TABLE].splitlines()
+                      if row.startswith(b"hist-nonlife-mg,"))
         cases = (
             (None, None, None, "registry check passed"),
             ("insurers.csv", aia_row, aia_row.replace(b",unqueried,", b",archived,", 1),
@@ -517,6 +591,8 @@ class RegistryCheck(unittest.TestCase):
             ("excluded_or_historical.csv", b"entity_evidence,", b"status,", "deprecated field `status`"),
             ("excluded_or_historical.csv", b",historical_product_scope,", b",unknown_scope,",
              "missing required columns: historical_product_scope"),
+            ("excluded_or_historical.csv", mg_row, mg_row.replace(b",nonlife-yebyeol,", b",dart-592232da,", 1),
+             "circular successor_insurer_id chain: hist-nonlife-mg -> dart-592232da -> hist-nonlife-mg"),
             ("cooperatives_and_others.csv", b",in_denominator,scope_adr\r\n", b",scope_adr\r\n",
              "missing required columns: in_denominator"),
             (rc.CROSSCHECK, b",life-hanwha,", b",unmatched-hanwha,",

@@ -120,7 +120,7 @@ flowchart TD
 
 부분 구현의 현재 근거와 남은 관문은 §11을 따른다. V1 표본의 R2 보존·다운로드 대조는 2026-10-09 관측 기록이다. 첫 출시 완료는 09의 완료 증거와 T-OP-08 관문으로 판정한다. [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md) · [Audit 2 계층 상태 검증](blueprint/audits/2026-10-27_blueprint_layer_status.md).
 
-L1 보관 도구의 예산 예외는 HTTP(S) `localhost`·`127.0.0.1` 에뮬레이터에만 적용한다. 원격 저장소는 HTTPS R2와 예산 작업을 요구하며, 호스트 해석이 엇갈릴 수 있는 역슬래시가 주소의 호스트 구간에 있으면 SDK 클라이언트 생성 전에 거부한다. [Audit 8 보관소 제공자 회귀 검증](blueprint/audits/2026-11-28_emulator_provider_bypass.md).
+L1 보관 도구의 예산 예외는 HTTP(S) `localhost`·`127.0.0.1` 에뮬레이터에만 적용한다. 에뮬레이터에는 프록시 없이 직접 연결하고 버킷 이름은 요청 경로에 넣는다. DNS 말미 점은 `localhost`와 R2 호스트에 허용하며, `127.0.0.1`은 IP 리터럴 그대로 지정한다. 원격 저장소는 HTTPS R2만 지원하며 예산 작업을 요구한다. 사용자 지정 원격 호스트와 주소의 호스트 구간에 역슬래시가 있는 URL은 SDK 클라이언트 생성 전에 거부한다. [Audit 8 호스트 분류 검증](blueprint/audits/2026-11-28_emulator_provider_bypass.md) · [Audit 9 예산 예외 검증](blueprint/audits/2026-12-03_emulator_fallback_skips_budget_gate.md).
 
 L1 보관 도구는 마지막 허용 입장에서 월별 마감을 기록하고, 모든 예약·정산 append에 체크포인트 이후 100건 상한을 적용한다. 정상·거부·실패 경로 및 두 경계의 변이 검출은 [Audit 5 비용 통제 검증](blueprint/audits/2026-11-10_r2_budget_admission_cap.md)을 따른다. 지정 환경 하나·동시 1개·수동 운영 범위의 로컬 도구 증거이며 P02·P03의 실제 수집·화면·첫 출시 완료 판정을 바꾸지 않는다.
 

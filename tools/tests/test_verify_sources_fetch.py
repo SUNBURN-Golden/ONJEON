@@ -27,13 +27,17 @@ import verify_sources as vs
 
 PDF = b"%PDF-1.7\nnew disclosure bytes\n%%EOF"
 HTML = ("<html><title>Disclosure</title><a href='/login'>Login</a>"
+        "<h1>상품 공시</h1>"
         "<p>해외에서 발생한 사고에 대한 보장 범위는 상품별로 제한됩니다.</p>"
         "<p>해외 IP 접속을 제한하지 않습니다.</p>"
         "<p>해외 IP 접속 제한이 없습니다.</p>"
-        "<table><tr><td>123</td></tr></table></html>").encode()
+        "<table><tr><td>123</td></tr></table>"
+        "<footer><a href='/notices/maintenance'>시스템 점검 안내</a></footer></html>").encode()
 WAF = b"<html><title>Access Denied</title><p>Your IP has been blocked</p></html>"
 GEO_BLOCK = ("<html><meta charset='cp949'><title>접속 안내</title>"
              "<p>해외&nbsp;<b>IP</b> 접속을 제한하고 있습니다.</p></html>").encode("cp949")
+GEO_BLOCK_SCAN_BOUNDARY = ((GEO_BLOCK.removesuffix(b"</html>") + b"<p>").ljust(64 * 1024 - 1)
+                           + "힣</p></html>".encode("cp949"))
 OUTAGE = "<html><title>안내</title><h1>대국민 서비스 일시 중단 안내</h1></html>".encode()
 
 
@@ -287,16 +291,25 @@ class ResponseAdmission(unittest.TestCase):
             (b"<html><title>Scheduled Maintenance</title></html>", "application/xhtml+xml",
              "service interruption"),
             ("<h1>시스템 점검 안내</h1>".encode("euc-kr"), "text/html", "service interruption"),
+            ("<h1>시스템&nbsp;<b>점검</b> 안내</h1>".encode(), "text/html", "service interruption"),
         ):
             with self.subTest(page=page), self.assertRaisesRegex(vs.FetchRejected, f"block_page: {reason}"):
                 self.fetch_with(Response(page, mime), expected_format="html")
 
-    def test_public_html_navigation_and_binary_pdf_words_are_not_block_pages(self):
+    def test_public_html_with_login_and_maintenance_links_and_pdf_with_markers_are_admitted(self):
         for mime in ("text/html; charset=utf-8", "application/xhtml+xml"):
             with self.subTest(mime=mime):
                 self.assertEqual(self.fetch_with(Response(HTML, mime), expected_format="html")[0], HTML)
         pdf = PDF + b" captcha access denied login required scheduled maintenance" + GEO_BLOCK
         self.assertEqual(self.fetch_with(Response(pdf))[0], pdf)
+
+    def test_maintenance_text_in_body_auxiliary_heading_or_heading_link_is_admitted(self):
+        for notice in ("<p>시스템 점검 안내는 별도의 공지를 참고하십시오.</p>",
+                       "<footer><h1>시스템 점검 안내</h1></footer>",
+                       "<h1><a href='/notices/maintenance'>시스템 점검 안내</a></h1>"):
+            with self.subTest(notice=notice):
+                page = HTML.replace(b"<footer>", notice.encode() + b"<footer>")
+                self.assertEqual(self.fetch_with(Response(page, "text/html"), expected_format="html")[0], page)
 
     def test_unexpected_success_status_and_final_origin_are_refused_unread(self):
         for status, url, reason in ((204, "https://www.kyobo.com/final", "unexpected_status"),
@@ -426,7 +439,8 @@ class DetectLocalHTTPS(unittest.TestCase):
                         self.send_header("Content-Length", str(vs.MAX_FETCH_BYTES + 1))
                     self.end_headers()
                     return
-                html_pages = {"/waf": WAF, "/public": HTML, "/geo-block": GEO_BLOCK, "/outage": OUTAGE}
+                html_pages = {"/waf": WAF, "/public": HTML, "/geo-block": GEO_BLOCK,
+                              "/geo-block-scan-boundary": GEO_BLOCK_SCAN_BOUNDARY, "/outage": OUTAGE}
                 mime = "text/html" if self.path in html_pages else "application/pdf"
                 body = html_pages.get(self.path, WAF if self.path == "/fake-pdf" else PDF)
                 if self.path == "/drip":
@@ -608,6 +622,7 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("/waf", "text_pdf", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/waf", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
+            ("/geo-block-scan-boundary", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
             ("/outage", "html", vs.MAX_FETCH_BYTES, "block_page: service interruption"),
             ("/fake-pdf", "scanned_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/declared-large", "text_pdf", 10, "too_large"),
@@ -626,7 +641,8 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertEqual((code, result["status"]), (1, "fetch_failed"))
                 self.assertTrue(result["detail"].startswith(reason), result)
                 self.assertEqual(result["baseline_sha256"], "0" * 64)
-                if path in ("/waf", "/geo-block", "/outage", "/fake-pdf", "/declared-large", "/streamed-large"):
+                if path in ("/waf", "/geo-block", "/geo-block-scan-boundary", "/outage",
+                            "/fake-pdf", "/declared-large", "/streamed-large"):
                     self.assertEqual(result["final_url"], self.origin + path)
                 for key in ("sha256_now", "archived_object", "observation"):
                     self.assertNotIn(key, result)
@@ -657,7 +673,7 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertEqual((root / "downloads/source/document").read_bytes(), body)
                 self.assertIn("observation", result)
 
-    def test_changed_public_html_is_archived_as_new_candidate(self):
+    def test_changed_public_html_with_maintenance_link_is_archived_as_new_candidate(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             baseline = vs.sa.sha256_bytes(HTML.replace(b"123", b"122"))

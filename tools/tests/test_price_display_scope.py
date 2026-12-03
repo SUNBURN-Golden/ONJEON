@@ -81,7 +81,7 @@ class PriceObservationContract(unittest.TestCase):
         for term in ("§15.2", "value_state=observed", "comparison_eligible=false",
                      "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정", "허용 경로 밖"):
             self.assertIn(term, conflict_row)
-        adr = (ROOT / "docs/decisions/ADR-0023-원시-가격-보존과-비교-자격.md").read_text(encoding="utf-8")
+        adr = (ROOT / "docs/decisions/ADR-0024-원시-가격-보존과-비교-자격.md").read_text(encoding="utf-8")
         for term in ("§1 항목 1", "§15.2", "SYSTEM_CONTRACT.md#81-가격-수집-명세-정정"):
             self.assertIn(term, adr)
         readme_row = next(line for line in README.read_text(encoding="utf-8").splitlines()

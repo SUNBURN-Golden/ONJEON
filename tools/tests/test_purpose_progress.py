@@ -149,6 +149,15 @@ class PurposeProgress(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stderr)  # The other rows stay open.
                 self.assertEqual(expected.lower(), json.loads(result.stdout)["rows"]["P01"]["status"])
 
+    def test_release_fixture_with_all_task_prerequisites_stays_open_in_progress(self):
+        data = self.write_release_record()
+        self.purpose.write_text(self.purpose.read_text().replace("| P07 | T-AA-03 |", "| P07 | T-AA-01, T-AA-02 |"))
+        record = data["rows"].pop("P01")
+        record["acceptance_tests"][0]["name"] = "partial-hold-independent-contract-kept"
+        data["rows"]["P07"] = record
+        self.write_json(self.manifest, data)
+        self.assertIn("| P07 | 2/2 | — | 2/2 | 1/1 | Open |", self.output())
+
     def test_row_evidence_presence_does_not_close_row_without_release_execution(self):
         data = self.write_release_record()
         record = data["rows"]["P01"]

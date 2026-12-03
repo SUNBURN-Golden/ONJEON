@@ -294,6 +294,25 @@ class RegistryCheck(unittest.TestCase):
                 self.change(rc.CROSSCHECK, "registry_id", "life-hanwha", **{column: "", ref: ""})
                 self.assertFinding("insurer 'life-hanwha' requires both FISIS and Fine IDs")
 
+    def test_active_insurer_requires_fisis_reference_from_its_crosscheck(self):
+        for source in ("", "fisis_20261110_life_list", "fss_outage_fisis",
+                       "fine_20261110_nonlife_domestic_p1"):
+            with self.subTest(source=source):
+                refs = ";".join(filter(None, ("knia_partner01", source)))
+                self.change(rc.INSURERS, "insurer_id", "nonlife-mybrown", listed_in=refs)
+                self.assertFinding("listed_in requires supervisory list 'fisis_20261110_nonlife_list'")
+                if source:
+                    self.assertFinding(f"listed_in source {source!r} is not a supported institution list")
+
+    def test_active_insurer_rejects_stale_grade_after_regulator_confirmation(self):
+        self.change(rc.INSURERS, "insurer_id", "nonlife-mybrown", entity_evidence="one_source")
+        self.assertFinding("entity_evidence='one_source', expected 'two_or_more_sources'")
+
+    def test_dart_and_fisis_belong_to_one_publisher(self):
+        self.change(rc.INSURERS, "insurer_id", "life-hanwha",
+                    listed_in="dart_ind_6511;dart_ind_651_p1;fisis_20261110_life_list")
+        self.assertFinding("entity_evidence='two_or_more_sources', expected 'one_source'")
+
     def test_supervisory_rows_reject_broken_registry_joins_and_ids(self):
         snapshot = self.rows(rc.CROSSCHECK)
         cases = (
@@ -386,6 +405,8 @@ class RegistryCheck(unittest.TestCase):
         self.copy_scripts()
         baseline = self.snapshot()
         aia_row = next(row for row in baseline["insurers.csv"].splitlines() if row.startswith(b"life-aia,"))
+        mybrown_row = next(row for row in baseline["insurers.csv"].splitlines()
+                           if row.startswith(b"nonlife-mybrown,"))
         cases = (
             (None, None, None, "registry check passed"),
             ("insurers.csv", aia_row, aia_row.replace(b",unqueried,", b",archived,", 1),
@@ -401,6 +422,10 @@ class RegistryCheck(unittest.TestCase):
              "missing required columns: in_denominator"),
             (rc.CROSSCHECK, b",life-hanwha,", b",unmatched-hanwha,",
              "no supervisory cross-check for 'life-hanwha'"),
+            ("insurers.csv", mybrown_row, mybrown_row.replace(b";fisis_20261110_nonlife_list", b""),
+             "listed_in requires supervisory list 'fisis_20261110_nonlife_list' for 'nonlife-mybrown'"),
+            ("insurers.csv", mybrown_row, mybrown_row.replace(b",two_or_more_sources,", b",one_source,"),
+             "entity_evidence='one_source', expected 'two_or_more_sources' for 'nonlife-mybrown'"),
         )
         for name, old, new, expected in cases:
             with self.subTest(name=name, expected=expected):

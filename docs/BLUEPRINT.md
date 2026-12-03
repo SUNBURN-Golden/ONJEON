@@ -137,6 +137,10 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 최초 요청 전·리다이렉트·최종 URL의 검증과 실패 시 캐시·보관 쓰기 없음은
 [Audit 6 출처 호스트 제한](blueprint/audits/2026-11-16_verify_sources_url_allowlist.md)에 기록한다.
 
+출처 변경 감지는 HTTP 200의 MIME과 본문 시그니처를 표본의 `format`과 대조한다. HTML 응답은
+알려진 해외 접속 제한·서비스 중단 문구도 검사한다. 거부된 응답은 `fetch_failed`로 기록하고
+현재 해시 비교·다운로드 캐시·원본 보관·성공 관측에서 제외한다. [Audit 9 검증 증거](blueprint/audits/2026-12-01_detect_soft_block_saved_as_changed.md).
+
 동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 버전 표기에는 이 기준을 적용한다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. 표본 기준값 갱신과 실측 상태는 [V1 검증 자료](blueprint/validation/README.md#html-본문-해시)를 따르며, 갱신에 필요한 원본 사본 제공은 [위임 결정](decisions/audit7-pipeline-contract-hash-rule.md)으로 기록했다.
 
 출처 하나의 연결·리다이렉트·본문 읽기·재시도에는 120초를 함께 적용한다. 보관본 재현은

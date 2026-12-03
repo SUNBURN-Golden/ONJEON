@@ -36,6 +36,7 @@ rules are not comparable (verify_sources.py only compares equal rule names, so t
 Meaningful changes that MUST change the hash (tools/tests/test_html_content_hash.py): title,
 product name, effective date, price, payout condition, linked document file name, table rows.
 """
+import codecs
 import hashlib
 import re
 import sys
@@ -53,13 +54,21 @@ HOST_VOLATILE_PARAMS = {"kbinsure.co.kr": {"_t"}}
 LINK_ATTRIBUTES = {"a": "href", "iframe": "src", "embed": "src", "object": "data", "form": "action"}
 
 
-def decode(raw):
+def decode(raw, *, final=True):
+    """Decode HTML bytes, allowing an incomplete final character in a bounded prefix."""
     m = re.search(rb"<meta[^>]+charset\s*=\s*['\"]?([A-Za-z0-9_-]+)", raw[:4096], re.I)
     tried = ([m.group(1).decode("ascii", "ignore")] if m else []) + ["utf-8", "euc-kr", "cp949"]
     for enc in tried:
         try:
             return raw.decode(enc), enc
-        except (UnicodeDecodeError, LookupError):
+        except UnicodeDecodeError as error:
+            if final or error.end != len(raw):
+                continue
+            try:
+                return codecs.getincrementaldecoder(enc)().decode(raw, final=False), enc
+            except (UnicodeError, LookupError):
+                continue
+        except LookupError:
             continue
     return raw.decode("utf-8", "replace"), "utf-8-replace"
 

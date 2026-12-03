@@ -47,6 +47,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import ExitStack, contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -468,6 +469,7 @@ SOURCE_MIMES = {
     "pdf": {"application/pdf", "application/octet-stream", "binary/octet-stream"},
     "html": {"text/html", "application/xhtml+xml"},
 }
+HTML_SCAN_BYTES = 64 * 1024
 # Specific denial/challenge phrases, not bare "login" links in ordinary site navigation.
 BLOCK_PAGE_MARKERS = (
     "access denied", "request rejected", "verify you are human", "unusual traffic",
@@ -475,8 +477,58 @@ BLOCK_PAGE_MARKERS = (
     "automated requests", "the requested url was rejected", "enable javascript and cookies to continue",
     "login required", "please log in", "sign in to continue",
     "로그인이 필요", "접근이 차단", "접근 차단", "비정상적인 접근", "자동화된 접근",
-    "서비스 점검", "service unavailable", "internal server error",
 )
+GEO_BLOCK_MARKERS = (
+    "geo-blocked", "geoblocked", "not available in your country", "not available in your region",
+    "access from outside korea is restricted", "access from your location is restricted",
+    "only available in south korea",
+    "국내에서만 접속", "국내 ip에서만 접속",
+)
+# Require wording about access, since restrictions on overseas insurance coverage are ordinary disclosure text.
+GEO_BLOCK_KOREAN = re.compile(
+    r"(?:해외\s*(?:ip|접속|접근)|해외에서(?:의|는)?\s*(?:접속|접근))[^.!?]{0,32}?"
+    r"(?:(?:차단|제한|불가)(?!\s*(?:[이가은는]?\s*없|하지 않|되지 않))"
+    r"|할 수 없|하실 수 없|허용되지 않)"
+)
+OUTAGE_MARKERS = (
+    "서비스 점검", "시스템 점검", "서비스 중단", "서비스 일시 중단", "서비스가 중단",
+    "서비스가 일시 중단", "서비스 장애 안내", "scheduled maintenance", "under maintenance",
+    "service outage", "service unavailable", "service is temporarily unavailable", "internal server error",
+)
+
+
+class _OutageHeadings(HTMLParser):
+    """Collect page headings outside navigation, footer and linked notices."""
+
+    ignored_tags = {"a", "aside", "footer", "nav", "script", "style", "template"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.ignored = []
+        self.heading = None
+        self.headings = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.ignored_tags:
+            self.ignored.append(tag)
+        elif not self.ignored and tag in {"title", "h1"}:
+            self.heading = tag
+            self.headings.append([])
+
+    def handle_endtag(self, tag):
+        if self.ignored:
+            if tag == self.ignored[-1]:
+                self.ignored.pop()
+        elif tag == self.heading:
+            self.heading = None
+
+    def handle_data(self, data):
+        if not self.ignored and self.heading is not None:
+            self.headings[-1].append(data)
+
+    def reports_outage(self):
+        headings = (" ".join(" ".join(parts).lower().split()) for parts in self.headings)
+        return any(marker in heading for heading in headings for marker in OUTAGE_MARKERS)
 
 
 def check_source_body(body, kind):
@@ -488,8 +540,8 @@ def check_source_body(body, kind):
         return
     if not body.lstrip().startswith(b"<"):
         raise FetchRejected("wrong_signature: expected HTML markup")
-    text, _ = hch.decode(body[:64 * 1024])
-    text = text.lower()
+    markup, _ = hch.decode(body[:HTML_SCAN_BYTES], final=len(body) <= HTML_SCAN_BYTES)
+    text = markup.lower()
     # Check challenge markup before removing scripts; visible text catches split tags/entities.
     challenge = any(marker in text for marker in (
         "cf-chl-", "/cdn-cgi/challenge-platform/", "g-recaptcha", "hcaptcha", "_incapsula_resource",
@@ -497,6 +549,13 @@ def check_source_body(body, kind):
     password = re.search(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", text)
     text = re.sub(r"<!--.*?-->|<script\b.*?</script\s*>|<style\b.*?</style\s*>", " ", text, flags=re.S)
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text)))
+    if GEO_BLOCK_KOREAN.search(text) or any(marker in text for marker in GEO_BLOCK_MARKERS):
+        raise FetchRejected("block_page: geographic access restriction HTML")
+    headings = _OutageHeadings()
+    headings.feed(markup)
+    headings.close()
+    if headings.reports_outage():
+        raise FetchRejected("block_page: service interruption HTML")
     if challenge or password or any(marker in text for marker in BLOCK_PAGE_MARKERS):
         raise FetchRejected("block_page: challenge, login or denial HTML")
 

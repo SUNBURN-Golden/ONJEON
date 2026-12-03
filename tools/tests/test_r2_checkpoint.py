@@ -808,9 +808,8 @@ class MeterAndProfiles(LedgerFixture):
     def test_shipped_status_profile_can_pay_for_a_checkpoint_write(self):
         policy = b.load_policy()
         job = b.load_job(str(ROOT / "infra/r2/jobs/initial-119.json#status"), policy)
-        need = (policy["admission"]["limits"]["put_bytes"] + b.settlement_worst_case(policy)["put_bytes"]
-                + b.CHECKPOINT_BYTES)
-        self.assertGreaterEqual(job["per_run"]["put_bytes"], need)
+        self.assertGreaterEqual(policy["admission"]["limits"]["put_bytes"], b.CHECKPOINT_BYTES)
+        self.assertGreaterEqual(job["per_run"]["put_bytes"], b.profile_minimum(policy)["put_bytes"])
         self.assertLessEqual(policy["admission"]["limits"]["class_a"] + 3 + 1, job["per_run"]["class_a"])
 
 
@@ -887,14 +886,15 @@ class EndToEnd(base.Fixture):
         self.assertEqual(s.meter.snapshot()["put_bytes"] - before_put, out["bytes"])
         s.settle("ok")
 
-    def seed_full_ledger(self, runs=50):
+    def seed_full_ledger(self, runs=50, run_month=None):
         """Seed a synthetic history, including backlogs written before the append guard."""
         policy, _ = self.load()
         policy["per_request"]["max_ledger_records"] = 2 * runs
         led = b.Ledger(self.ledger_store, policy)
         prev = None
         for i in range(runs):
-            run, at = f"seed{i:03d}", f"{MONTH}-09T00:{i // 60:02d}:{i % 60:02d}Z"
+            month = run_month(i) if run_month else MONTH
+            run, at = f"seed{i:03d}", f"{month}-09T00:{i // 60:02d}:{i % 60:02d}Z"
             rec, prev = led.append({"kind": "reservation", "job_id": "t", "run_id": run, "at": at,
                                     "amounts": {d: 1 for d in b.DIMENSIONS}}, 2 * i, prev)
             _s, prev = led.append({"kind": "settlement", "job_id": "t", "run_id": run,
@@ -991,6 +991,205 @@ class EndToEnd(base.Fixture):
         ordered.extend(events.index(("put", "ledger", f"{b.LEDGER_PREFIX}{seq:010d}.json")) for seq in (101, 102, 103))
         ordered.append(next(i for i, (_, bucket, _) in enumerate(events) if bucket == "raw"))
         self.assertEqual(ordered, sorted(ordered))
+
+    def large_admission_history(self):
+        # A legacy checkpoint at 960 leaves an 82-record tail on both sides of 1000.
+        def month_for(i):
+            year, month = divmod(i // 100, 12)
+            return f"{2021 + year}-{month + 1:02d}"
+
+        self.write_policy(per_month_global=100, class_a=10**7)
+        self.write_job(admissions_per_month=100, class_a=10**7, put_bytes=10**9)
+        job = json.loads(self.job_path.read_text())
+        job["run_profiles"]["verify"]["put_bytes"] = b.profile_minimum(self.load()[0])["put_bytes"]
+        job["run_profiles"]["status"] = job["run_profiles"]["verify"]
+        job["job_caps"]["seconds"] = 10**6
+        job["job_caps"]["class_b"] = 10**6
+        job["job_caps"]["get_bytes"] = 10**9
+        job["job_caps"]["retries"] = 10**5
+        self.job_path.write_text(json.dumps(job))
+        self.seed_full_ledger(runs=521, run_month=month_for)
+        policy, _ = self.load()
+        ledger = b.Ledger(self.ledger_store, policy)
+        records, _ = ledger.read(full=True)
+        admissions = []
+        for i in range(3000):
+            date = month_for(i)
+            run = f"seed{i:03d}" if i < 521 else f"refused{i}"
+            owner = "t" if i < 1500 else "other"
+            self.stub.objects["ledger", f"{b.ADMISSION_PREFIX}{date}/{owner}/{run}.json"] = b"{}"
+            admissions.append((date, owner, run))
+        cp = b.build_checkpoint(ledger, records[:960], ledger.hashes[960], admissions, records[959]["at"])
+        self.stub.objects["ledger", f"{b.CHECKPOINT_PREFIX}{960:010d}.json"] = json.dumps(cp).encode()
+        self.stub.objects["raw", base.KEY] = base.BODY
+        return policy, admissions
+
+    def check_large_history_rotation(self, manual):
+        policy, original = self.large_admission_history()
+        verify = ["source_archive.py", "--endpoint-url", self.stub.endpoint, "--job", str(self.job_path),
+                  "verify-copy", "--expected", str(self.listing), "--dst", "s3://raw"]
+        with mock.patch.dict(os.environ, {"ONJEON_GATE_DIR": str(self.gate_dir)}), \
+                mock.patch.object(b, "load_policy", return_value=policy), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            if manual:
+                cmd = ["r2_budget.py", "--endpoint-url", self.stub.endpoint, "checkpoint", "--job", str(self.job_path)]
+                with mock.patch.object(sys, "argv", cmd):
+                    self.assertEqual(b.main(), 0)
+                self.assertEqual(json.loads(out.getvalue())["seq"], 1042)
+                out.seek(0)
+                out.truncate()
+            with mock.patch.object(sys, "argv", verify):
+                self.assertEqual(sa.main(), 0)
+            self.assertEqual(json.loads(out.getvalue()), {"byte_identical": 1})
+        index, rotated, workload = [json.loads(line.removeprefix("budget ")) for line in err.getvalue().splitlines()]
+        self.assertTrue(index["indexed_admissions"])
+        self.assertEqual((rotated["settlement"], workload["settlement"]), (1044, 1046))
+        events = [entry[:3] for entry in self.stub.log]
+        admissions = [i for i, (op, _, key) in enumerate(events) if op == "put" and key.startswith(b.ADMISSION_PREFIX)]
+        reserve = [events.index(("put", "ledger", f"{b.LEDGER_PREFIX}{seq:010d}.json")) for seq in (1043, 1045)]
+        self.assertEqual(len(admissions), 3)
+        for start, stop in zip(admissions, [admissions[1], reserve[0] + 1, reserve[1] + 1]):
+            class_a = sum(op in ("put", "list") for op, _, _ in events[start:stop])
+            self.assertLessEqual(class_a, policy["admission"]["limits"]["class_a"])
+        self.assertEqual(events[admissions[-1]:].count(("list", "ledger", b.ADMISSION_PREFIX)), 1)
+        self.assertGreater(next(i for i, (_, bucket, _) in enumerate(events) if bucket == "raw"), reserve[1])
+        # Every refused admission and each successful run remain attributable to their job.
+        ledger = b.Ledger(self.ledger_store, policy)
+        for (bucket, key), raw in self.stub.objects.items():
+            if bucket == "ledger" and not self.ledger_store.exists(key):
+                self.ledger_store.put_new(key, raw, "application/json")
+        rows = ledger.admissions()
+        self.assertEqual(len(rows), len(original) + 3)
+        full, _ = ledger.read(full=True)
+        tail, _ = ledger.read()
+        for job in ("t", "other"):
+            args = (job, MONTH, rows, base.ADMISSION)
+            self.assertEqual(ledger.usage(tail, *args, ledger.base), ledger.usage(full, *args))
+        self.assertEqual(b.audit_checkpoints(ledger)["last_checkpoint_seq"], 1042)
+        job = json.loads(self.job_path.read_text())
+        job["job_caps"]["put_bytes"] = 3_000_000  # fits the current month, not t's old refused admissions
+        self.job_path.write_text(json.dumps(job))
+        denied = b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path,
+                           gate_dir=self.gate_dir, purpose="preflight")
+        with self.assertRaisesRegex(b.BudgetError, "job t put_bytes"):
+            denied.open()
+        self.assertIsNone(denied.reservation)
+
+    def test_manual_rotation_with_3000_historical_admissions(self):
+        self.check_large_history_rotation(manual=True)
+
+    def test_preflight_rotation_with_3000_historical_admissions(self):
+        self.check_large_history_rotation(manual=False)
+
+    def test_metered_retry_stops_at_competitors_pending_checkpoint(self):
+        self.seed_full_ledger(runs=2)
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        policy, _ = self.load()
+        b.write_checkpoint(b.Ledger(self.ledger_store, policy), require_settlement=True)
+        key = f"{b.CHECKPOINT_PREFIX}{4:010d}.json"
+        put = store.put_new
+
+        def race(record, raw, content_type):
+            if record == f"{b.LEDGER_PREFIX}{5:010d}.json":
+                winner = dict(json.loads(raw), checkpoint_seq=4, run_id="other-maintenance")
+                self.stub.objects["ledger", key] = self.ledger_store.get(key)
+                self.stub.objects["ledger", record] = json.dumps(winner).encode()
+            return put(record, raw, content_type)
+
+        def preflight():
+            return b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                             gate_dir=self.gate_dir, purpose="preflight")
+
+        loser = preflight()
+        with mock.patch.object(store, "put_new", side_effect=race), self.assertRaises(b.BudgetError):
+            loser.open()
+        self.assertIsNone(loser.reservation)
+        self.assertFalse(loser.meter.archive_allowed)
+        self.assertEqual(loser.ledger.base_seq, 4)
+        self.assertLessEqual(self.stub.counts()["class_a"], 8)
+        self.assertNotIn(("ledger", f"{b.LEDGER_PREFIX}{6:010d}.json"), self.stub.objects)
+
+        repair = preflight()
+        repair.open()
+        self.assertEqual(repair.reservation["checkpoint_seq"], 5)
+        self.assertFalse(repair.meter.archive_allowed)
+        self.assertEqual(repair.settle("ok")["seq"], 7)
+        workload = preflight()
+        workload.open()
+        self.assertTrue(workload.meter.archive_allowed)
+        self.assertEqual(workload.settle("ok")["seq"], 9)
+
+    def test_index_rebuild_verifies_digest_and_keeps_rollover_month_live(self):
+        self.stub.page_size = 3
+        for n in range(19):
+            self.stub.objects["ledger", f"{b.ADMISSION_PREFIX}2025-11/t/old{n:02}.json"] = b"{}"
+
+        def run():
+            session = b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path, gate_dir=self.gate_dir)
+            session.open()
+            self.addCleanup(session._restore_alarm)
+            self.addCleanup(session.gate.leave)
+            self.assertEqual(session.settle("ok")["kind"], "settlement")
+            return session.ledger
+
+        with mock.patch.object(b, "now_utc", return_value=base.NOW.replace(day=1)), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            ledger = run()
+            # Two bounded admissions built the cold index. The second resumes after the first cursor.
+            self.assertEqual(len(err.getvalue().splitlines()), 2)
+            cache = ledger.admission_cache
+            cached = json.loads(cache.read_bytes())
+            self.assertEqual(len(cached), 19)
+            late = f"{b.ADMISSION_PREFIX}2025-12/t/late.json"
+            self.stub.objects["ledger", late] = b"{}"
+            rows = ledger.run_admissions(MONTH, "2025-12")
+            self.assertIn(("2025-12", "t", "late"), rows)
+            self.assertEqual(sum(m == "2025-11" for m, _, _ in rows), 19)
+
+            cache.write_text(json.dumps(cached[1:]))  # same cursor, a refused run omitted
+            with self.assertRaisesRegex(b.BudgetError, "differs from its ledger digest"):
+                run()
+            cache.unlink()
+            before = len(self.stub.log)
+            run()
+            self.assertEqual(json.loads(cache.read_bytes()), cached)
+            self.assertTrue(any(op == "put" and code == 412 and "_admission-index/" in key
+                                for op, _, key, code, _ in self.stub.log[before:]))
+
+    def test_r2_closure_date_must_match_before_admission_is_written(self):
+        from botocore.exceptions import ClientError
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        store.provider = "r2"
+        for date, allowed in (("Fri, 09 Jan 2026 12:00:00 GMT", True),
+                              ("Thu, 08 Jan 2026 12:00:00 GMT", False), ("invalid", False), ("", False)):
+            metadata = {"HTTPHeaders": {"date": date} if date else {}}
+            missing = ClientError({"Error": {"Code": "404"}, "ResponseMetadata": metadata}, "HeadObject")
+            with self.subTest(date=date), mock.patch.object(store.s3, "head_object", side_effect=missing):
+                session = b.Session(self.job_path, ledger_store=store, policy_path=self.policy_path,
+                                    gate_dir=self.gate_dir)
+                before = len(self.stub.log)
+                if allowed:
+                    session.open()
+                    self.assertEqual(session.settle("ok")["kind"], "settlement")
+                else:
+                    with self.assertRaisesRegex(b.BudgetError, "not admitting"):
+                        session.open()
+                    self.assertFalse(session.admitted)
+                    self.assertEqual(len(self.stub.log), before)
+
+    def test_history_index_admission_respects_monthly_closure(self):
+        self.write_job(admissions_per_month=1)
+        self.stub.page_size = 2
+        for n in range(3):
+            self.stub.objects["ledger", f"{b.ADMISSION_PREFIX}2025-11/t/old{n}.json"] = b"{}"
+        session = b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path, gate_dir=self.gate_dir)
+        with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaisesRegex(b.BudgetError, "closed"):
+            session.open()
+        self.assertIsNone(session.reservation)
+        self.assertIn(("ledger", f"{b.CLOSED_PREFIX}{MONTH}/t.json"), self.stub.objects)
+        admitted = [k for _, k in self.stub.objects if k.startswith(f"{b.ADMISSION_PREFIX}{MONTH}/")]
+        self.assertEqual(len(admitted), 1)
 
     def test_ordinary_sessions_enforce_ledger_cap_before_http_writes(self):
         self.seed_full_ledger()

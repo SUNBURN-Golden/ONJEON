@@ -132,6 +132,60 @@ class ArchivePreflight(fixture.LedgerFixture):
         self.assertEqual(self.verify(), 0)
         self.assertEqual(b.audit_checkpoints(self.fresh())["last_checkpoint_seq"], 100)
 
+    def test_minimum_put_profile_can_rotate_and_verify(self):
+        job = json.loads(self.job_path.read_text())
+        job["run_profiles"]["verify"]["put_bytes"] = 24_576
+        self.job_path.write_text(json.dumps(job))
+        self.runs(41)
+        self.assertEqual(self.verify(), 0)
+        self.assertEqual(b.audit_checkpoints(self.fresh())["last_checkpoint_seq"], 82)
+        self.assertEqual(len(self.ledger.admissions()), 2)
+
+    def test_reservation_race_with_unsettled_checkpoint_repeats_preflight(self):
+        self.runs(2)
+        put = self.ledger_store.put_new
+
+        def compete(key, body, content_type):
+            if key == f"{b.LEDGER_PREFIX}0000000005.json":
+                ledger = self.fresh()
+                records, prev = ledger.read()
+                b.write_checkpoint(ledger, known=(records, prev), require_settlement=True)
+                winner = dict(json.loads(body), run_id="maintenance", checkpoint_seq=4)
+                put(key, json.dumps(winner).encode(), content_type)
+            return put(key, body, content_type)
+
+        verify = sa.cmd_verify_copy
+
+        def after_settlement(args):
+            ledger = self.fresh()
+            records, _ = ledger.read()
+            self.assertFalse(b.pending_checkpoint(ledger.base, records))
+            self.assertEqual(records[-1], b.ACTIVE.reservation)
+            self.assertEqual(records[-2]["outcome"], "ok")
+            return verify(args)
+
+        with mock.patch.object(self.ledger_store, "put_new", side_effect=compete), \
+                mock.patch.object(sa, "cmd_verify_copy", side_effect=after_settlement):
+            self.assertEqual(self.verify(), 0)
+
+    def test_checkpoint_advanced_between_base_and_tail_reads_stops_work(self):
+        self.runs(2)
+        segment = b.Ledger._segment_keys
+        winner = self.fresh()
+        records, prev = winner.read()
+
+        def competing_list(ledger, limit):
+            b.write_checkpoint(winner, known=(records, prev), require_settlement=True)
+            winner.append({"kind": "reservation", "checkpoint_seq": 4, "run_id": "other",
+                           "job_id": "t", "at": b.stamp(), "amounts": base.PER_RUN}, 4, prev)
+            return segment(ledger, limit)
+
+        with mock.patch.object(b.Ledger, "_segment_keys", competing_list):
+            self.assertEqual(self.verify(), 4)
+        self.assertIn("checkpoint advanced", self.err.getvalue())
+        self.assertFalse(self.report.exists())
+        self.assertEqual(len(self.fresh().read()[0]), 1)
+
     def test_unsettled_checkpoint_stops_work_and_a_new_invocation_settles_before_verifying(self):
         self.runs(41)
         self.collide(2)

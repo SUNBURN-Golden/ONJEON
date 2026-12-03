@@ -342,27 +342,44 @@ class S3Store:
         c = h.get("ChecksumSHA256")
         return base64.b64decode(c).hex() if c and "-" not in c else None
 
-    def exists(self, key):
+    def exists(self, key, *, utc_day=None):
         from botocore.exceptions import ClientError
         try:
-            self.s3.head_object(Bucket=self.bucket, Key=self._k(key))
-            return True
+            response = self.s3.head_object(Bucket=self.bucket, Key=self._k(key))
+            found = True
         except ClientError as e:
-            if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
-                return False
-            raise
+            if e.response["Error"]["Code"] not in ("404", "NoSuchKey", "NotFound"):
+                raise
+            found, response = False, e.response
+        if utc_day is not None:
+            from email.utils import parsedate_to_datetime
+            from r2_budget import BudgetError
+            date_header = response.get("ResponseMetadata", {}).get("HTTPHeaders", {}).get("date", "")
+            try:
+                remote = parsedate_to_datetime(date_header)
+            except (TypeError, ValueError, OverflowError):
+                raise BudgetError("ledger service returned an invalid date; not admitting") from None
+            if remote.tzinfo is None or remote.astimezone(dt.timezone.utc).date() != utc_day:
+                raise BudgetError("local UTC date disagrees with the ledger service; not admitting")
+        return found
 
-    def list(self, prefix):
-        out, token = [], None
+    def list_pages(self, prefix, *, start_after=None):
+        token = None
         while True:
             kw = {"Bucket": self.bucket, "Prefix": self._k(prefix)}
             if token:
                 kw["ContinuationToken"] = token
+            elif start_after is not None:
+                kw["StartAfter"] = self._k(start_after)
             r = self.s3.list_objects_v2(**kw)
-            out += [o["Key"][len(self.prefix) + 1:] if self.prefix else o["Key"] for o in r.get("Contents", [])]
-            if not r.get("IsTruncated"):
-                return sorted(out)
+            more = bool(r.get("IsTruncated"))
+            yield [o["Key"][len(self.prefix) + 1:] if self.prefix else o["Key"] for o in r.get("Contents", [])], more
+            if not more:
+                return
             token = r["NextContinuationToken"]
+
+    def list(self, prefix):
+        return sorted(key for page, _ in self.list_pages(prefix) for key in page)
 
 
 def describe(st, target):

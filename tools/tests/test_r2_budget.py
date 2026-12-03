@@ -778,7 +778,7 @@ class EndToEnd(Fixture):
                    for kind, bucket, key, status, _ in self.stub.log[before:]
                    if kind == "get" and status == 200)
 
-    def check_shipped_reservation_races(self, exhaust):
+    def check_shipped_reservation_races(self, exhaust, purpose=None):
         # Use the shipped request/admission limits: the general fixture's larger
         # request allowance must not hide an unreachable reservation attempt.
         shipped = b.load_policy()
@@ -795,7 +795,7 @@ class EndToEnd(Fixture):
         losses = attempts if exhaust else attempts - 1
         store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
         session = b.Session(str(self.job_path), policy_path=self.policy_path,
-                            gate_dir=self.gate_dir, ledger_store=store)
+                            gate_dir=self.gate_dir, ledger_store=store, purpose=purpose)
         put = store.put_new
         raced = 0
 
@@ -842,6 +842,9 @@ class EndToEnd(Fixture):
 
     def test_shipped_policy_reserves_on_final_attempt_within_admission(self):
         self.check_shipped_reservation_races(exhaust=False)
+
+    def test_archive_preflight_reserves_on_final_attempt_within_admission(self):
+        self.check_shipped_reservation_races(exhaust=False, purpose="preflight")
 
     def test_shipped_policy_reports_concurrency_when_all_reservation_attempts_lose(self):
         self.check_shipped_reservation_races(exhaust=True)

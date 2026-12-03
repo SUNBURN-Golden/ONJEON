@@ -16,4 +16,6 @@ python3 -I tools/r2_budget.py daily-admissions --job infra/r2/jobs/initial-119.j
 
 현재 작업은 월 20회라 이 검사는 종료 코드 4를 반환한다. 일일 운영에는 O17에서 기간과 전용 작업의 입장·누적 예산, 같은 달의 다른 작업을 포함한 전역 잔여량을 검토해야 한다. 특히 현재 검증 프로필로 성공 정산 한 건당 780초를 가산하므로 96건은 본문 시간 없이도 74,880초로 전역 월 72,000초를 넘는다. 예약 실행 활성화와 비용 한도 변경은 별도 승인 사항이다.
 
+**3차 보완.** 32회·96회 계산은 작업과 원장 회전에 드는 입장 수다. 오래된 입장 키를 처음 색인하거나 색인을 연장·복구하는 달에는 그 입장을 추가로 계상한다. 색인한 키는 로컬에서 원격 다이제스트와 대조하고 이후 입장만 원격 LIST한다. 루프백 S3에서 기존 입장 3,000건, 마지막 체크포인트 960번, 꼬리 82건으로 수동·자동 회전을 각각 실행했다. 두 경로 모두 24,576바이트 프로필로 입장별 Class A 8회 이내에서 체크포인트 1042번, 유지보수 정산 1044번, 작업 정산 1046번을 기록했다. 순번 경합 후에는 최신 체크포인트의 성공 정산을 확인해야 보관 작업을 열 수 있다. [3차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round3/verification.txt)
+
 **검증 근거.** 합성 원장과 루프백 S3에서 100번 체크포인트의 쓰기·확인, 101번 예약, 102번 정산, 103번 검증 예약 이후 첫 보관소 요청을 확인했다. CLI 경합·실패 우선순위와 월 경계 사용량, 31일간 93회 검증·3회 회전은 회귀 시험에 포함한다. [CLI 회귀 시험](../../tools/tests/test_r2_archive_preflight.py) · [루프백 요청 순서 시험](../../tools/tests/test_r2_checkpoint.py) · [1차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round1/verification.txt) · [2차 검증](../../tools/evidence/audit9-r2-ledger-rotation-before-o17/fix-round2/verification.txt)

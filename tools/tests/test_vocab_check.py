@@ -1,8 +1,10 @@
 """Vocabulary lint fixtures are temporary documents, never canonical contracts."""
 import contextlib
+import copy
 import csv
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,7 +25,7 @@ class Lint(unittest.TestCase):
             patcher = mock.patch.object(vc, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.vocab = dict(axes=[dict(id="state", field_aliases=["old_field"], forbidden_codes=["banned_state"],
+        self.vocab = dict(version="1.0.0", axes=[dict(id="state", field_aliases=["old_field"], forbidden_codes=["banned_state"],
                                     values=[dict(code="current", deprecated_aliases=["old_state", "OLD", "old", "cross_live"])]),
                                dict(id="other", values=[dict(code="cross_live", deprecated_aliases=[])])],
                           timestamps=[dict(field="observed_at", deprecated_aliases=["old_timestamp"])])
@@ -103,6 +105,7 @@ class Lint(unittest.TestCase):
                 output = io.StringIO()
                 with mock.patch.object(vc, "CONTRACT_DOCS", ["docs/BLUEPRINT.md"]), \
                      mock.patch.object(vc, "load", return_value=self.vocab), \
+                     mock.patch.object(vc, "load_baseline", return_value=self.vocab), \
                      mock.patch.object(vc, "validate", return_value=[]), \
                      mock.patch.object(vc, "render", return_value=rendered), \
                      mock.patch.object(sys, "argv", ["vocab_check.py"]), \
@@ -231,6 +234,7 @@ class RegistryLint(unittest.TestCase):
         for args in ([], ["--write"]):
             output = io.StringIO()
             with mock.patch.object(vc, "DOC", doc), \
+                 mock.patch.object(vc, "load_baseline", return_value=self.vocab), \
                  mock.patch.object(sys, "argv", ["vocab_check.py", *args]), \
                  contextlib.redirect_stdout(output):
                 self.assertEqual(vc.main(), 1)
@@ -280,6 +284,7 @@ class GeneratedDoc(unittest.TestCase):
             source_before = source.read_bytes()
             with mock.patch.object(vc, "ROOT", root), \
                  mock.patch.object(vc, "DOC", doc), \
+                 mock.patch.object(vc, "load_baseline", return_value=v), \
                  mock.patch.object(vc, "VOCAB", source):
                 output = io.StringIO()
                 with mock.patch.object(sys, "argv", ["vocab_check.py"]), \
@@ -306,6 +311,103 @@ class GeneratedDoc(unittest.TestCase):
         v = self.vocab(3)
         drifted = vc.render(v).replace("## 축 목록", "## axes")
         self.assertTrue(vc.generated_doc_problems(drifted, vc.render(v), 3))
+
+
+class AdditiveBaseline(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.doc = self.root / "VOCABULARY.md"
+        self.baseline = vc.load_baseline()
+
+    def axis(self, vocab):
+        return next(axis for axis in vocab["axes"] if axis["id"] == "rule_operator")
+
+    def run_check(self, vocabulary, *args):
+        output = io.StringIO()
+        with mock.patch.object(vc, "load", return_value=vocabulary), \
+             mock.patch.object(vc, "DOC", self.doc), \
+             mock.patch.object(vc, "CONTRACT_DOCS", []), \
+             mock.patch.object(sys, "argv", ["vocab_check.py", *args]), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            status = vc.main()
+        return status, output.getvalue()
+
+    def test_default_rejects_deletion_even_after_regenerating_and_with_write(self):
+        broken = copy.deepcopy(self.baseline)
+        broken["version"] = "1.9.1"
+        self.axis(broken)["values"] = [v for v in self.axis(broken)["values"] if v["code"] != "str"]
+        self.assertEqual(vc.validate(broken), [])
+        self.doc.write_text(vc.render(broken), encoding="utf-8")
+        extra = self.root / "additional-baseline.json"
+        extra.write_text(json.dumps(broken), encoding="utf-8")
+        before = self.doc.read_bytes()
+        for args in ([], ["--write"], ["--additive-since", str(extra)]):
+            with self.subTest(args=args):
+                status, output = self.run_check(broken, *args)
+                self.assertEqual(status, 1, output)
+                self.assertIn("rule_operator.str was removed or renamed", output)
+                self.assertEqual(self.doc.read_bytes(), before)
+
+    def test_default_rejects_axis_removal_renaming_and_rewording(self):
+        for change, diagnostic in (
+            ("axis", "axis `rule_operator` was removed or renamed"),
+            ("code", "rule_operator.str was removed or renamed"),
+            ("definition", "rule_operator.str: `concept_ko` changed"),
+        ):
+            with self.subTest(change=change):
+                broken = copy.deepcopy(self.baseline)
+                broken["version"] = "1.9.1"
+                axis = self.axis(broken)
+                value = next(value for value in axis["values"] if value["code"] == "str")
+                if change == "axis":
+                    broken["axes"].remove(axis)
+                elif change == "code":
+                    value["code"] = "renamed_str"
+                else:
+                    value["concept_ko"] += " 변경"
+                self.doc.write_text(vc.render(broken), encoding="utf-8")
+                status, output = self.run_check(broken)
+                self.assertEqual(status, 1, output)
+                self.assertIn(diagnostic, output)
+
+    def test_additions_need_a_version_bump_and_the_newer_baseline_protects_them(self):
+        newer = copy.deepcopy(self.baseline)
+        self.axis(newer)["values"].append(
+            dict(code="new_test_operator", concept_ko="시험용 연산", screen_ko=None, deprecated_aliases=[]),
+        )
+        self.doc.write_text(vc.render(newer), encoding="utf-8")
+        status, output = self.run_check(newer)
+        self.assertEqual(status, 1, output)
+        self.assertIn("content changed but version did not move", output)
+
+        newer["version"] = "1.9.1"
+        self.doc.write_text(vc.render(newer), encoding="utf-8")
+        status, output = self.run_check(newer)
+        self.assertEqual(status, 0, output)
+        self.assertIn("+0 axes, +1 values", output)
+
+        extra = self.root / "additional-baseline.json"
+        extra.write_text(json.dumps(newer), encoding="utf-8")
+        reverted = copy.deepcopy(self.baseline)
+        reverted["version"] = "1.9.2"
+        self.doc.write_text(vc.render(reverted), encoding="utf-8")
+        status, output = self.run_check(reverted, "--additive-since", str(extra))
+        self.assertEqual(status, 1, output)
+        self.assertIn("rule_operator.new_test_operator was removed or renamed", output)
+
+    def test_missing_pinned_or_requested_baseline_fails_closed(self):
+        with mock.patch.object(vc, "load_baseline", side_effect=subprocess.CalledProcessError(128, "git")):
+            status, output = self.run_check(self.baseline, "--write")
+        self.assertEqual(status, 1, output)
+        self.assertIn("use a Git checkout with full history", output)
+        self.assertFalse(self.doc.exists())
+
+        status, output = self.run_check(self.baseline, "--write", "--additive-since", str(self.root / "missing.json"))
+        self.assertEqual(status, 1, output)
+        self.assertIn("Cannot read vocabulary baseline", output)
+        self.assertFalse(self.doc.exists())
 
 
 if __name__ == "__main__":

@@ -3,19 +3,7 @@ name: runner-verify
 on:
   push:
     branches: [main, "claude/**"]
-    paths:
-      - '.github/workflows/runner-verify.yml'
-      - 'tools/daemon/**'
-      - 'docs/blueprint/proposals/설계검토_결과/daemon_rules.json'
-      - 'docs/blueprint/proposals/설계검토_결과/tasks.json'
-      - 'docs/vm_check/**'
   pull_request:
-    paths:
-      - '.github/workflows/runner-verify.yml'
-      - 'tools/daemon/**'
-      - 'docs/blueprint/proposals/설계검토_결과/daemon_rules.json'
-      - 'docs/blueprint/proposals/설계검토_결과/tasks.json'
-      - 'docs/vm_check/**'
 
 permissions:
   contents: read

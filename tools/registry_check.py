@@ -39,6 +39,20 @@ FINE_CATEGORIES = {
     "nonlife_domestic": ("국내손해보험회사", 2),
     "nonlife_foreign": ("외국손해보험회사", 2),
 }
+# Listing sources used by the original survey, grouped by publishing institution.
+# DART and the matched FISIS list both count toward the same FSS publisher.
+LIST_SOURCE_PUBLISHERS = {
+    "klia_member": "KLIA",
+    "klia_pub_mngtdis": "KLIA",
+    "knia_partner01": "KNIA",
+    "knia_kpub_regular": "KNIA",
+    "kidi_sitelink": "KIDI",
+    "dart_ind_6511": "FSS",
+    "dart_ind_6512": "FSS",
+    "dart_ind_652": "FSS",
+    "dart_ind_651_p1": "FSS",
+    "dart_ind_651_p2": "FSS",
+}
 REQUIRED = {
     **{name: {"insurer_id", "name_ko", "sector", "listed_in", "home_access", "disclosure_access"}
        for name in ENTITY_TABLES},
@@ -286,7 +300,7 @@ def check_authority_crosscheck(tables, entities, sources, fail):
             fail(name, line, f"no matching successful access_log observation for {source_id!r}")
 
     seen = {column: set() for column in ("fisis_id", "fine_id", "registry_id")}
-    matched = set()
+    matched = {}
     for line, row in tables[CROSSCHECK]:
         category = row["category"]
         if category not in categories:
@@ -321,11 +335,34 @@ def check_authority_crosscheck(tables, entities, sources, fail):
         if table == "insurers.csv":
             if not row["fisis_id"] or not row["fine_id"]:
                 fail(CROSSCHECK, line, f"insurer {key!r} requires both FISIS and Fine IDs")
-            matched.add(key)
+            matched[key] = categories[category][0]
 
-    for line, row in tables["insurers.csv"]:
-        if row["insurer_id"] not in matched:
-            fail("insurers.csv", line, f"no supervisory cross-check for {row['insurer_id']!r}")
+    for line, row in tables[INSURERS]:
+        key = row["insurer_id"]
+        fisis_source = matched.get(key)
+        if fisis_source is None:
+            fail(INSURERS, line, f"no supervisory cross-check for {key!r}")
+            continue
+        refs = row["listed_in"].split(";") if row["listed_in"] else []
+        if fisis_source not in refs:
+            fail(INSURERS, line, f"listed_in requires supervisory list {fisis_source!r} for {key!r}")
+        publishers = set()
+        for ref in refs:
+            if ref == fisis_source:
+                publishers.add("FSS")
+            elif ref in LIST_SOURCE_PUBLISHERS:
+                publishers.add(LIST_SOURCE_PUBLISHERS[ref])
+            elif ref in sources:
+                fail(INSURERS, line, f"listed_in source {ref!r} is not a supported institution list for {key!r}")
+        if len(publishers) >= 2:
+            expected = "two_or_more_sources"
+        elif publishers:
+            expected = "one_source"
+        else:
+            expected = "seed"
+        grade = row.get("entity_evidence")  # Vocabulary validation reports a missing column.
+        if grade is not None and grade != expected:
+            fail(INSURERS, line, f"entity_evidence={grade!r}, expected {expected!r} for {key!r}")
 
 
 def access_matches(name, line, column, code, raw, fail):

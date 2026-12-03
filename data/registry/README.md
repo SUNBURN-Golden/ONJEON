@@ -4,7 +4,7 @@
 
 `python3 tools/vocab_check.py`가 CI에서 `data/registry/*.csv`의 상태 열을 각 축의 현행 코드와 대조한다. 폐기된 기관 상태 열, 필수 상태 열 누락, 다른 축의 값·빈 값·과거 별칭과 잘못된 CSV 구조는 실패한다. `result`·`*_detail`·메모 등 원문 증거는 상태 코드로 해석하지 않는다.
 
-`python3 -I tools/registry_check.py`도 CI에서 실행한다. 기관·출처 ID의 중복·빈 값, `listed_in`의 출처 참조, 접근 목적과 회사 페이지 출처 ID의 기관 참조를 검사하고 위 상태값 검사를 재사용한다. 접근 결과는 원문 `result`·`*_detail`, 기관별 마지막 홈페이지·리다이렉트/공시 접근 기록과 대조하며 회사 페이지 출처는 URL·관측 시각·원래 결과까지 접근 로그로 추적한다. `source:*.html` 같은 조사 산출물 이름은 출처 ID로 해석하지 않는다. 검사기는 CSV를 수정하지 않으며 메모의 의미나 원문 보관·상품 분모 완성을 증명하지 않는다. [Audit 6 정정·회귀 증거](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md).
+`python3 -I tools/registry_check.py`도 CI에서 실행한다. 기관·출처 ID의 중복·빈 값, `listed_in`의 출처 참조, 접근 목적과 회사 페이지 출처 ID의 기관 참조를 검사하고 위 상태값 검사를 재사용한다. 보험사의 FISIS 출처를 기관별 대조표와 비교하고, `listed_in`의 발행 기관 수로 근거 등급을 검산한다. 접근 결과는 원문 `result`·`*_detail`, 기관별 마지막 홈페이지·리다이렉트/공시 접근 기록과 대조하며 회사 페이지 출처는 URL·관측 시각·원래 결과까지 접근 로그로 추적한다. `source:*.html` 같은 조사 산출물 이름은 출처 ID로 해석하지 않는다. 검사기는 CSV를 수정하지 않으며 메모의 의미나 원문 보관·상품 분모 완성을 증명하지 않는다. [Audit 6 정정·회귀 증거](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md).
 
 조사 시각: 2026-10-09 04:21–04:36 UTC (이 샌드박스 환경, 해외 IP 경유)
 상태: **1차 근거 목록**. 상품·특약 단위 분모는 아직 만들지 않았다(아래 "열거하지 않은 것" 참조).
@@ -62,8 +62,8 @@ T-DT-04는 과거 보험사 원장의 `historical_product_scope`도 읽어 상�
 
 1. 목록 출처를 가져와 회사명을 파싱했다(python3 stdlib, 정규식).
 2. 회사마다 출처별 표기(예: KLIA "iM라이프생명", KIDI "DGB생명", DART "아이엠라이프생명보험")를 수작업 매핑표로 묶었다. 빌드 스크립트는 매핑한 표기가 실제로 파싱된 목록에 있는지 검사하고, 없으면 실패한다. 그래서 출처에 없는 회사가 들어갈 수 없다.
-3. 상태 판정은 **기관 단위**로 했다. 같은 기관의 두 페이지(KLIA 회원사 + KLIA 공시실, KNIA 회원사 + KNIA 공시실)는 하나로 센다.
-   - `two_or_more_sources`: 서로 다른 기관 2곳 이상(KLIA / KNIA / KIDI / DART)에 있음.
+3. 근거 등급은 출처를 발행한 **기관 단위**로 판정한다. KLIA·KNIA의 회원사 목록과 공시실은 각각 협회 1곳으로 센다. 보험사 원장에 연결한 FISIS와 기존 DART 출처는 금융감독원 1곳으로 센다.
+   - `two_or_more_sources`: 서로 다른 기관 2곳 이상에 있음.
    - `one_source`: 1곳에만 있음.
    - `seed`: 가져온 페이지에 없음. 기억에만 근거한 후보이며 `listed_in`이 비어 있다.
 4. 회사 홈페이지에 한 번씩 접속했다(같은 호스트 요청 사이 1초 이상, 일반 User-Agent, 쿠키는 저장만 함). 정적 HTML의 메뉴 링크에서 상품공시 경로를 찾으면 그 URL에 다시 접속해 제목과 본문의 "상품공시/약관" 문구를 확인했다. 우회 헤더, 미러, TLS 검증 해제는 쓰지 않았다.
@@ -76,15 +76,15 @@ T-DT-04는 과거 보험사 원장의 `historical_product_scope`도 읽어 상�
 | sector | two_or_more_sources | one_source | 계 |
 |---|---|---|---|
 | life | 22 | 0 | 22 |
-| non_life | 18 | 4 | 22 |
-| reinsurance | 2 | 6 | 8 |
+| non_life | 22 | 0 | 22 |
+| reinsurance | 8 | 0 | 8 |
 | guarantee | 1 | 0 | 1 |
-| **계** | **43** | **10** | **53** |
+| **계** | **53** | **0** | **53** |
 
 - 외국 지점(`foreign_branch=true`): 11곳. 6곳은 명칭·주소의 "한국지점"/"(지)" 표기로 확정했다(미쓰이스미토모, AGCS, FM Global, Starr, RGA, 스위스리). 5곳은 표기가 없는 외국 재보험사의 추정값이다(뮌헨, 제네럴, SCOR, 퍼시픽라이프리, 하노버). AIA생명과 에이스아메리칸 같은 외국계 회사도 명칭에 지점 표기가 없어 false로 두었고, 확인이 필요하다.
 - 생보 22곳은 KLIA 정회원 20곳과 준회원 생보사 2곳(IBK연금보험, 교보라이프플래닛)이다. KLIA 공시실 경영공시 목록 22곳과 정확히 일치한다. 22곳 모두 KIDI 링크 목록과 DART에도 있다.
 - 손보 22곳은 KNIA 정회원 중 원수 손보사 14곳(코리안리·서울보증 제외), 준회원 1곳(에이스아메리칸화재해상), 비회원 손보 7곳(미쓰이스미토모 한국지점, AGCS 한국지점, FM Global 한국지점, Starr 한국지점, 퍼스트어메리칸권원보험, 예별손해보험, 마이브라운반려동물전문보험)이다.
-- `one_source` 10곳은 모두 KNIA 비회원사 목록에만 있다. 외국 재보험사 6곳, FM Global, Starr, 퍼스트어메리칸권원, 마이브라운이 여기에 해당한다.
+- 1차 조사에서 KNIA 비회원사 목록에만 있던 10곳은 FISIS 확인을 반영해 `two_or_more_sources`로 갱신했다. 외국 재보험사 6곳, FM Global, Starr, 퍼스트어메리칸권원, 마이브라운이 여기에 해당한다.
 - 재보험 8곳: 코리안리(KLIA 준회원·KNIA 정회원), RGA 한국지점(KLIA 준회원·KNIA 비회원), 그리고 KNIA 비회원 6곳(뮌헨, 제네럴, 스위스리, SCOR, 퍼시픽라이프리, 하노버)이다.
 
 ### cooperatives_and_others.csv (16)
@@ -143,8 +143,8 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 - 두 목록은 55곳이 동일하고 서로 한 곳씩 다르다. FISIS에만 젠워스 모기지 인슈어런스 코퍼레이션 한국지점이, 파인에만 동경해상일동화재보험(주)서울지점이 있다.
 - 합집합 57곳 중 `insurers.csv` 53곳은 모두 두 목록에 있다. 나머지 4곳은 MG손해보험·캐롯손해보험(두 목록에 있고 `excluded_or_historical.csv`에 기록), 동경해상일동화재보험(파인에만 있고 `excluded_or_historical.csv`의 DART 영문명 `AioiNissayDowaInsuranceCo.,Ltd.`와 같은 기관으로 추정), 젠워스(두 파일 모두에 없음)다.
 - 대조표의 `comparison=excluded`는 2026-11-10 당시 `insurers.csv` 바깥 행과 대조했다는 뜻이다. 과거 판매본 범위는 `historical_product_scope`로 판정한다.
-- `registry_table=insurers.csv`, `registry_id=insurer_id`로 조인하면 `two_or_more_sources` 43/43곳과 `one_source` 10/10곳에서 두 목록의 기관 ID를 확인할 수 있다. `entity_evidence`는 기존 협회·KIDI·DART 조사 기준으로 계산했다.
-- `fisis_source_id`는 생명·손해보험 조회 1건, `fine_source_ids`는 해당 분류에서 조회한 전체 페이지를 세미콜론으로 연결한다. 파인 근거는 분류 단위이며 개별 기관의 페이지 번호는 미확인이다. 기관 ID가 비면 해당 사이트의 출처 참조도 비운다. 각 참조를 `sources.csv`의 URL·시각·응답 SHA-256과 `access_log.csv`의 정상 조회 기록으로 추적한다. `python3 -I tools/registry_check.py`가 이 연결과 53곳의 양쪽 목록 ID를 검사한다.
+- `registry_table=insurers.csv`, `registry_id=insurer_id`로 조인한 보험사 53/53곳의 `listed_in`에 각 기관의 `fisis_source_id`를 반영했다. FISIS·파인·DART는 금융감독원 1곳에 해당하므로 한 번만 센다. 기존 KNIA 단일 출처 10곳을 포함해 53곳 모두 `two_or_more_sources`다. [Audit 8 원장 반영 증거](../../docs/blueprint/audits/2026-12-03_registry_fisis_recheck.md).
+- `fisis_source_id`는 생명·손해보험 조회 1건, `fine_source_ids`는 해당 분류에서 조회한 전체 페이지를 세미콜론으로 연결한다. 파인 근거는 분류 단위이며 개별 기관의 페이지 번호는 미확인이라 `fine_source_ids`는 대조표에서 추적한다. 기관 ID가 비면 해당 사이트의 출처 참조도 비운다. 각 참조를 `sources.csv`의 URL·시각·응답 SHA-256과 `access_log.csv`의 정상 조회 기록으로 추적한다. `python3 -I tools/registry_check.py`가 이 연결과 53곳의 양쪽 목록 ID를 검사한다.
 - 동경해상일동화재보험은 파인이 현행 외국손해보험회사로 조회하므로 현행 기관 편입 여부가 미확정이다. 젠워스는 FISIS에만 있으므로 기관 편입 근거를 따로 확인해야 한다(공백 10).
 - 이 대조는 기관 목록에 한정된다. 상품 목록은 53곳 모두 `unqueried`다. 상품·특약·판매본 분모 열거는 T-DT-04의 실데이터 관문 D-04·O19를 따른다(공백 7).
 

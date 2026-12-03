@@ -3,7 +3,7 @@
 #  1) 정적 시험(docker 불필요): 자격 증명 비노출, 포트·이미지, 영역 분리 구성, 환경 파일 생성, 신원 파일 생성.
 #  2) 실제 기동 시험(docker compose 필요): 격리된 프로젝트로 두 번 올리고, 영역별 접속·큐·객체 권한과
 #     영역 간 거부를 확인하고, 내린 뒤 컨테이너·볼륨이 남지 않았는지 확인한다.
-#     부정 검사는 "실패했다"로 통과하지 않는다: 거부 사유(denied), 응답 없음(unreachable), 접근 거부 응답(check-objects.sh)을 요구한다.
+#     부정 검사는 거부 사유(denied), 응답 없음(unreachable), S3 접근 거부 또는 전제조건 실패(check-objects.sh)를 요구한다.
 # docker가 없으면 2)를 실행하지 못한 것이므로 실패(종료 코드 1)다. 정적 시험만 돌리려면 ONJEON_SMOKE_STATIC_ONLY=1:
 # 그때는 "LIVE: SKIPPED"를 출력하고 0으로 끝나지만, 이것은 과제 완료의 근거가 아니다(완료는 "LIVE: PASSED").
 set -euo pipefail
@@ -28,22 +28,28 @@ fi
 # 개발용 스택(.env, 볼륨, 포트)을 건드리지 않도록 상태 디렉터리·프로젝트 이름·포트를 따로 쓴다.
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/onjeon-compose-smoke.XXXXXX")"
 export ONJEON_COMPOSE_STATE_DIR="$STATE"
-PROJECT="onjeon-smoke-$$"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
+PROJECT="onjeon-smoke-$(rand_hex 6)"
+legacy_volume="${PROJECT}_s3-data"
+control_volume="${PROJECT}-other_s3-data"
 
 cleanup() {
   status=$?
   bash "$HERE/down.sh" --purge >/dev/null 2>&1 || true
+  docker volume rm "$control_volume" >/dev/null 2>&1 || true
   rm -rf "$STATE"
   exit "$status"
 }
 trap cleanup EXIT
 
-ensure_env
-sed -i -e "s/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=$PROJECT/" \
-       -e 's/^PUBLIC_DB_PORT=.*/PUBLIC_DB_PORT=/' -e 's/^PRIVATE_DB_PORT=.*/PRIVATE_DB_PORT=/' \
-       -e 's/^S3_API_PORT=.*/S3_API_PORT=/' "$ENV_FILE"
+printf 'COMPOSE_PROJECT_NAME=%s\nPUBLIC_DB_PORT=\nPRIVATE_DB_PORT=\n' "$PROJECT" >"$ENV_FILE"
+legacy_dc=(docker compose -p "$PROJECT" -f "$HERE/tests/legacy-compose.yml")
+"${legacy_dc[@]}" up -d
+legacy_endpoint="$("${legacy_dc[@]}" port s3 8333)"
+printf 'S3_API_PORT=%s\n' "${legacy_endpoint##*:}" >>"$ENV_FILE"
+docker volume create --label "com.docker.compose.project=$PROJECT-other" \
+  --label com.docker.compose.volume=s3-data "$control_volume" >/dev/null
 
 fail=0
 check() { # check <label> <command...>
@@ -74,6 +80,8 @@ echo "-- 한 명령으로 기동 (두 번: 멱등)"
 bash "$HERE/up.sh"
 bash "$HERE/up.sh" >/dev/null
 echo "ok   up.sh 두 번 실행"
+check "갱신 뒤 공개 S3가 이전 호스트 포트를 유지한다" test "$(dc port s3-public 8333)" = "$legacy_endpoint"
+check "갱신 뒤 같은 프로젝트의 이전 s3-data가 남는다" docker volume inspect "$legacy_volume"
 
 # 기동 중 .env가 바뀌지 않았는지(두 번째 실행이 자격 증명을 새로 만들지 않는지)
 pub_admin_user="$(env_get PUBLIC_DB_ADMIN_USER)"; pub_admin_pw="$(env_get PUBLIC_DB_ADMIN_PASSWORD)"
@@ -127,13 +135,17 @@ check "공개 DB 컨테이너는 자기 영역 주소에 닿는다(대조)" dc e
 check "개인 DB 컨테이너는 자기 영역 주소에 닿는다(대조)" dc exec -T db-private pg_isready -h "$prv_ip" -t 3
 unreachable "공개 DB 컨테이너에서 개인 DB 서버 주소에 닿지 않는다" dc exec -T db-public pg_isready -h "$prv_ip" -t 3
 unreachable "개인 DB 컨테이너에서 공개 DB 서버 주소에 닿지 않는다" dc exec -T db-private pg_isready -h "$pub_ip" -t 3
-check "객체 저장소는 두 영역 모두에서 풀린다(대조)" dc exec -T db-public getent hosts s3
-check "객체 저장소는 두 영역 모두에서 풀린다(대조, 개인)" dc exec -T db-private getent hosts s3
-
-echo "-- 객체 저장소 신원 파일"
-# 신원 파일은 호스트 파일의 바인드 마운트다. 이미지가 비root로 바뀌거나 rootless Docker여도 읽혀야 하므로 임의의 비root 사용자로 읽어 본다.
-check "신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다" \
-  dc run --rm -T --no-deps --user 65534:65534 --entrypoint sh s3 -c 'grep -q "\"identities\"" /etc/seaweedfs/s3.json'
+echo "-- 영역별 객체 저장소 TCP 격리"
+pub_s3_ip="$(ip_of s3-public)"
+prv_s3_ip="$(ip_of s3-private)"
+for zone in public private; do
+  own="$pub_s3_ip"; peer="$prv_s3_ip"
+  if [[ "$zone" == private ]]; then own="$prv_s3_ip"; peer="$pub_s3_ip"; fi
+  dc --profile check run --rm -T --no-deps --entrypoint python3 "s3-check-$zone" \
+    /scripts/check-storage-ports.py "$zone" "$own" "$peer" || fail=1
+  check "$zone 신원 파일은 컨테이너 사용자가 root가 아니어도 읽힌다" \
+    dc exec -T --user 65534:65534 "s3-$zone" grep -q '"identities"' /etc/seaweedfs/s3.json
+done
 
 echo "-- 개인 DB 서버 로그에 값이 남지 않는다(I11 서버 설정 부분)"
 # 값이 오류 본문(타입 변환 오류)과 DETAIL(제약 위반의 "Failing row contains")에 실리는 두 경우를 일으킨다.
@@ -154,11 +166,24 @@ no_log_match() {
 check "개인 DB 로그에 payload·질의 값이 없다" no_log_match "$marker"
 check "개인 DB 로그에 ERROR·STATEMENT·DETAIL 줄이 없다" no_log_match '^.*(ERROR|STATEMENT|DETAIL):'
 
-echo "-- 객체 저장소 영역 권한"
-if dc --profile check run --rm -T s3-check; then echo "ok   객체 저장소 권한 분리"; else echo "FAIL 객체 저장소 권한 분리"; fail=1; fi
+echo "-- 객체 저장소 영역 권한과 원본 덮어쓰기 방지"
+raw_probe_key="smoke/raw-$(rand_hex 12)"
+raw_bucket="$(env_get S3_PUBLIC_RAW_BUCKET)"
+# 공개 관리 키는 초기화 클라이언트에만 있다. 앱 시험에는 임시 키만 넘긴다.
+raw_probe_admin() {
+  dc run --rm -T --no-deps --entrypoint /bin/sh s3-init-public \
+    /scripts/check-objects.sh "$1" "$raw_bucket" "$raw_probe_key"
+}
+raw_probe_admin raw-admin || fail=1
+dc --profile check run --rm -T -e "ONJEON_RAW_PROBE_KEY=$raw_probe_key" s3-check-public || fail=1
+dc --profile check run --rm -T s3-check-private || fail=1
+check "공개 관리 신원이 원본 시험 객체를 정리한다" raw_probe_admin raw-cleanup
 
 echo "-- 내리기"
+bash "$HERE/down.sh"
+check "일반 종료 뒤 이전 s3-data가 남는다" docker volume inspect "$legacy_volume"
 bash "$HERE/down.sh" --purge
+check "purge 뒤 다른 프로젝트의 s3-data가 남는다" docker volume inspect "$control_volume"
 left="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"
 vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"
 nets="$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | wc -l)"

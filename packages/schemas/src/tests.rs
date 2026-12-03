@@ -21,7 +21,9 @@ mod view_model_tests;
 mod engine_fixtures;
 
 fn schemas_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Cargo runs unit tests from the package directory. A binary reused from a
+    // shared target must read the checkout under test, even if built elsewhere.
+    std::env::current_dir().expect("schema package directory")
 }
 
 /// JSON has one number type: `12` and `12.0` are the same value (display-only 만원 fields are f64).
@@ -235,6 +237,47 @@ fn python_codegen_suite_passes() {
     assert!(status.success(), "packages/schemas/codegen/tests failed");
 }
 
+#[test]
+fn python_codegen_suite_uses_the_runtime_package_directory() {
+    let output = std::process::Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            r#"
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as directory:
+    suite = pathlib.Path(directory, "codegen", "tests")
+    suite.mkdir(parents=True)
+    marker = "runtime schema checkout probe executed"
+    (suite / "test_checkout.py").write_text(
+        "import unittest\n"
+        "class RuntimeCheckout(unittest.TestCase):\n"
+        f"    def test_checkout(self): print({marker!r})\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.argv[1], "--exact", "tests::python_codegen_suite_passes", "--nocapture"],
+        cwd=directory, capture_output=True, text=True,
+    )
+    if result.returncode != 0 or marker not in result.stdout.splitlines():
+        sys.exit(result.stdout + result.stderr)
+"#,
+        ])
+        .arg(std::env::current_exe().expect("Rust test executable"))
+        .output()
+        .expect("python3 is required to probe the codegen suite");
+    assert!(
+        output.status.success(),
+        "codegen suite did not run from the runtime package directory:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A deleted field must fail the compatibility check (structural diff and compile probe).
 #[test]
 fn compat_check_selftest_detects_a_deleted_field() {
@@ -266,7 +309,6 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
     let real_cases = real_cases();
     assert_eq!(real_cases.len(), REAL_CASE_COUNT);
     let manifest: ReleaseManifest = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
-    let mut with_effect = 0;
     let synthetic_inputs = synthetic_cases
         .iter()
         .map(|case| (&synthetic, &case["inputs"]));
@@ -283,29 +325,15 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
             vec![],
             "engine result breaks a contract invariant: {wire}"
         );
-        if let Some(ce) = &typed.contract_effect {
-            assert_eq!(
-                ce.kind, CONTRACT_EFFECT_NONE,
-                "fixture rules are rule-0.1: no effect declared"
-            );
-            with_effect += 1;
-        }
+        let effect = typed
+            .contract_effect
+            .expect("the current engine reports contract_effect for rule-0.1 fixtures");
+        assert_eq!(effect.kind, CONTRACT_EFFECT_NONE, "{wire}");
     }
-    let checked = synthetic_cases.len() + real_cases.len();
-    assert!(
-        with_effect == 0 || with_effect == checked,
-        "an engine build reports contract_effect on every result or on none ({with_effect}/{checked})"
-    );
 }
 
-/// `applies` and `undetermined` effects come only from rule-0.2 rules.
-///
-/// An engine build without rule-0.2 (this branch forked before PR #105 landed on `main`) rejects
-/// the probe rule. The test then checks nothing beyond the reason for the rejection and returns:
-/// it is vacuous on such a build and says so. It runs in full against the engine on `main`, which
-/// CI builds (the PR merged with `main`). `ONJ_REQUIRE_RULE_02=1` turns the skip into a failure.
 #[test]
-fn rule_02_contract_effects_round_trip_when_the_engine_supports_them() {
+fn rule_02_contract_effects_round_trip() {
     use onjeon_rules_engine::Rule;
     let rule = json!({
         "rule_id": "contract-effect-probe", "rule_version": "1", "schema_version": "rule-0.2",
@@ -315,43 +343,34 @@ fn rule_02_contract_effects_round_trip_when_the_engine_supports_them() {
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
-    let rule = match Rule::from_json(&rule) {
-        Ok(rule) => rule,
-        Err(e) => {
-            // A pre-rule-0.2 engine objects to the `contract_effect` key or to the schema
-            // version. Any other rejection means the probe rule itself is broken.
-            assert!(
-                e.message.contains("contract_effect") || e.path == "schema_version",
-                "probe rule rejected for a reason other than missing rule-0.2 support: {e}"
-            );
-            assert!(
-                std::env::var_os("ONJ_REQUIRE_RULE_02").is_none(),
-                "ONJ_REQUIRE_RULE_02 is set but this engine build has no rule-0.2: {e}"
-            );
-            eprintln!(
-                "VACUOUS: engine without rule-0.2 ({e}); contract_effect shapes were checked from fixtures only"
-            );
-            return;
-        }
-    };
+    let rule = Rule::from_json(&rule).expect("the current engine must load the rule-0.2 fixture");
     let shapes = [
         (
             json!({"hit": true, "insured_amount_krw": 100}),
+            Tri::True,
             CONTRACT_EFFECT_APPLIES,
             Some("void_refund_premium"),
             None,
         ),
-        (json!({"hit": false}), CONTRACT_EFFECT_NONE, None, None),
+        (
+            json!({"hit": false}),
+            Tri::False,
+            CONTRACT_EFFECT_NONE,
+            None,
+            None,
+        ),
         (
             json!({"insured_amount_krw": 100}),
+            Tri::Unknown,
             CONTRACT_EFFECT_UNDETERMINED,
             None,
             Some("void_refund_premium"),
         ),
     ];
-    for (inputs, kind, effect, conditional) in shapes {
+    for (inputs, eligibility, kind, effect, conditional) in shapes {
         let wire = serde_json::to_string(&rule.evaluate(&inputs).unwrap()).unwrap();
         let typed = round_trip::<EvaluationResult>(&wire);
+        assert_eq!(typed.eligibility, eligibility, "{wire}");
         assert_eq!(check_evaluation_result(&typed), vec![], "{wire}");
         let ce = typed
             .contract_effect
@@ -818,11 +837,19 @@ fn evaluation_result_invariants_catch_mismatched_kinds() {
             "contract_effect_matches_eligibility"
         ]
     );
+}
 
-    // a result from an engine build before rule-0.2 support carries no contract_effect at all
-    let mut e = payable.clone();
-    e.contract_effect = None;
-    assert!(check_evaluation_result(&e).is_empty());
+#[test]
+fn legacy_evaluation_result_without_contract_effect_round_trips() {
+    let mut wire: Value = serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();
+    assert!(wire
+        .as_object_mut()
+        .unwrap()
+        .remove("contract_effect")
+        .is_some());
+    let result = round_trip::<EvaluationResult>(&wire.to_string());
+    assert_eq!(result.contract_effect, None);
+    assert!(check_evaluation_result(&result).is_empty());
 }
 
 #[test]

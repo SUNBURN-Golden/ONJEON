@@ -105,9 +105,7 @@ def reject_without_envelope(core, d, task_id, event, on_reject):
 
 
 def push_refspec_valid(request, lease):
-    """fenced_write.checks[push_refspec]: a push carries a full 40-hex lowercase object id and the branch of its
-    own lease. A git option (--receive-pack=...), a +force prefix, a truncated sha or a foreign branch is an
-    invalid envelope, not a write. pr_update has no refspec and is not checked here."""
+    """Validate the supplied SHA and recheck the bound branch against the current lease at dispatch."""
     if request.get("kind") != "push":
         return True
     sha, branch = request.get("sha"), request.get("branch")
@@ -145,12 +143,14 @@ def reject_write(core, d, task_id, request, check):
 def fenced_write(core, d, task_id, event, kind, request):
     """Check and claim the request atomically; stage remote writes for after the store commit."""
     spec = core.rules.get("core_contract.operations.fenced_write")
-    request = dict(request)
-    request["kind"] = kind  # request.kind: push or pr_update (the event says which)
+    t = d["tasks"][task_id]
+    # The event and the stored lease define the write's routing metadata.
+    request = dict(request, kind=kind, via="daemon")
+    if kind == "push":
+        request["branch"] = (t["lease_record"] or {}).get("branch")
     failed = check_write(core, d, task_id, event, request)
     if failed:
         return reject_write(core, d, task_id, request, failed)
-    t = d["tasks"][task_id]
     key = ev.dedup_key(core.rules, task_id, event, request)
     t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": request["lease_generation"]}
     state = t["task_state"]["state"]

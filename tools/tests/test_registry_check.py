@@ -196,10 +196,12 @@ class RegistryCheck(unittest.TestCase):
                 elif evidence.startswith("data/registry/sources.csv#"):
                     source = sources[evidence.split("#", 1)[1]]
                     self.assertEqual((row["attempted_at"], row["url"]), (source["retrieved_at"], source["url"]))
+                    self.assertEqual(record["final_url"], rc.expected_source_final_url(source))
                     self.assertEqual(source["sha256"], record["sha256"])
                 else:
                     request = requests[evidence.rsplit(":", 1)[1]]
                     self.assertEqual((row["attempted_at"], row["url"]), (request["started_at"], request["url"]))
+                    self.assertEqual(record["final_url"], request["final_url"])
                     self.assertEqual(request["sha256"], record["sha256"])
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.manifest.read_bytes(), manifest_before)
@@ -209,6 +211,78 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertIn("access_log.csv:2: no matching response SHA-256", result.stderr)
+
+    def test_access_digest_cli_rejects_mismatched_final_url_against_sources_and_manifest(self):
+        self.copy_scripts()
+        command = [sys.executable, "-I", "tools/registry_check.py", "--access-digests"]
+        access_original = (self.reg / "access_log.csv").read_bytes()
+        sources_original = (self.reg / "sources.csv").read_bytes()
+        access_cases = (
+            ("disclosure:life-aia",
+             dict(final_url="https://www.aia.co.kr/ko/disclosure/our-products.html"),
+             "access_log.csv:85: source_id 'disclosure_life-aia' expects final_url "
+             "'https://www.aia.co.kr/ko/disclosure/our-products/disclosing-process.html'"),
+            ("homepage:life-aia",
+             dict(final_url="https://www.aia.co.kr/"),
+             "access_log.csv:57: source_id 'homepage_life-aia' expects final_url 'https://www.aia.co.kr/ko.html'"),
+            ("homepage_redirect:nonlife-db",
+             dict(final_url="https://www.idbins.com/main.do"),
+             "access_log.csv:92: source_id 'homepage_redirect_nonlife-db' expects final_url "
+             "'https://www.idbins.com/FWMAIV0001.do'"),
+            ("disclosure:life-bnpcardif",
+             dict(final_url=""),
+             "access_log.csv:86: source_id 'disclosure_life-bnpcardif' expects final_url "
+             "'https://www.cardif.co.kr/disclosure/product/papag001.do'"),
+            ("disclosure:life-bnpcardif",
+             dict(final_url="https://www.cardif.co.kr/other.do"),
+             "access_log.csv:86: source_id 'disclosure_life-bnpcardif' expects final_url "
+             "'https://www.cardif.co.kr/disclosure/product/papag001.do'"),
+            ("source:klia_home.html",
+             dict(final_url="https://www.klia.or.kr/"),
+             "access_log.csv:2: source_id 'klia_home' expects final_url ''"),
+            ("probe:fisis_home.html",
+             dict(final_url="https://fisis.fss.or.kr/"),
+             f"access_log.csv:100: no matching supervisory request for 'probe:fisis_home.html' "
+             f"(conflicts with {rc.SUPERVISORY_REQUESTS}:2)"),
+            ("disclosure:life-aia",
+             dict(host="example.invalid"),
+             "access_log.csv:85: host='example.invalid' disagrees with url"),
+        )
+        for purpose, changes, expected in access_cases:
+            with self.subTest(table="access_log.csv", purpose=purpose, changes=changes):
+                self.change("access_log.csv", "purpose", purpose, **changes)
+                before = self.snapshot()
+                result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(expected, result.stderr)
+                self.assertEqual(self.snapshot(), before)
+                (self.reg / "access_log.csv").write_bytes(access_original)
+
+        # Non-200 entity pages must also match their recorded final_url.
+        self.change("access_log.csv", "purpose", "homepage:life-abl", final_url="https://www.abllife.co.kr/moved")
+        self.assertFinding("sources.csv:24: no matching access_log observation for 'homepage:life-abl'")
+        (self.reg / "access_log.csv").write_bytes(access_original)
+
+        source_cases = (
+            ("disclosure_life-aia", "",
+             "access_log.csv:85: source_id 'disclosure_life-aia' expects final_url "
+             "'https://www.aia.co.kr/ko/disclosure/our-products.html'"),
+            ("disclosure_life-aia", "final_url=https://www.aia.co.kr/ko/disclosure/other.html",
+             "access_log.csv:85: source_id 'disclosure_life-aia' expects final_url "
+             "'https://www.aia.co.kr/ko/disclosure/other.html'"),
+            ("disclosure_life-aia", "final_url=",
+             "sources.csv:54: invalid final_url note 'final_url=' for source_id 'disclosure_life-aia'"),
+            ("disclosure_life-aia", "redirected without prefix",
+             "sources.csv:54: invalid final_url note 'redirected without prefix' for source_id 'disclosure_life-aia'"),
+            ("klia_home", "[KLIA] final_url=https://www.klia.or.kr/",
+             "sources.csv:12: invalid final_url note '[KLIA] final_url=https://www.klia.or.kr/' for source_id 'klia_home'"),
+        )
+        for source_id, notes, expected in source_cases:
+            with self.subTest(table="sources.csv", source_id=source_id, notes=notes):
+                self.change("sources.csv", "source_id", source_id, notes=notes)
+                self.assertFinding(expected)
+                (self.reg / "sources.csv").write_bytes(sources_original)
 
     def test_access_digest_check_rejects_invalid_source_hashes_and_ambiguous_observations(self):
         original = (self.reg / "sources.csv").read_bytes()
@@ -392,6 +466,65 @@ class RegistryCheck(unittest.TestCase):
         self.assertIn("in_denominator='false' for 'public-epost'", result.stderr)
         self.assertEqual(self.snapshot(), snapshot)
 
+    def test_in_scope_institution_cannot_become_a_seed_without_listed_in(self):
+        self.copy_scripts()
+        command = [sys.executable, "-I", "tools/registry_check.py", "--denominator"]
+        cases = (
+            ("cooperatives_and_others.csv", "public-epost", ":15:",
+             dict(listed_in="", entity_evidence="seed")),
+            ("insurers.csv", "life-hanwha", ":2:",
+             dict(listed_in="", entity_evidence="seed")),
+            ("cooperatives_and_others.csv", "public-epost", ":15:",
+             dict(listed_in="", entity_evidence="seed", in_denominator="false")),
+        )
+        for name, entity, line, changes in cases:
+            with self.subTest(name=name, entity=entity, changes=changes):
+                original = (self.reg / name).read_bytes()
+                self.change(name, "insurer_id", entity, **changes)
+                before = self.snapshot()
+                result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"{name}{line} entity_evidence='seed' cannot be in the denominator for {entity!r}",
+                              result.stderr)
+                if changes.get("in_denominator") == "false":
+                    self.assertIn(f"in_denominator='false' for {entity!r}", result.stderr)
+                self.assertEqual(self.snapshot(), before)
+                (self.reg / name).write_bytes(original)
+
+    def test_entity_evidence_must_match_distinct_list_source_organizations(self):
+        cases = (
+            ("cooperatives_and_others.csv", "seed-coop-nh", dict(listed_in="kidi_sitelink"),
+             "cooperatives_and_others.csv:17: listed_in must be empty for seed 'seed-coop-nh'"),
+            ("cooperatives_and_others.csv", "coop-suhyup", dict(entity_evidence="seed"),
+             "cooperatives_and_others.csv:2: listed_in must be empty for seed 'coop-suhyup'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(listed_in="homepage_life-aia"),
+             "cooperatives_and_others.csv:15: listed_in references non-list source_id 'homepage_life-aia'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(listed_in="klia_home"),
+             "cooperatives_and_others.csv:15: listed_in references non-list source_id 'klia_home'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(listed_in="fss_outage_fine"),
+             "cooperatives_and_others.csv:15: listed_in references non-list source_id 'fss_outage_fine'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(listed_in="klia_member_history"),
+             "cooperatives_and_others.csv:15: listed_in references non-list source_id 'klia_member_history'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(listed_in="kidi_sitelink;kidi_sitelink"),
+             "cooperatives_and_others.csv:15: duplicate source_id 'kidi_sitelink' in listed_in for 'public-epost'"),
+            ("cooperatives_and_others.csv", "public-epost", dict(entity_evidence="two_or_more_sources"),
+             "cooperatives_and_others.csv:15: entity_evidence='two_or_more_sources' disagrees with 1 distinct "
+             "source organization(s) in listed_in for 'public-epost' (expected 'one_source')"),
+            ("insurers.csv", "life-hanwha", dict(listed_in="klia_member;klia_pub_mngtdis"),
+             "insurers.csv:2: entity_evidence='two_or_more_sources' disagrees with 1 distinct "
+             "source organization(s) in listed_in for 'life-hanwha' (expected 'one_source')"),
+            ("insurers.csv", "life-hanwha", dict(entity_evidence="one_source"),
+             "insurers.csv:2: entity_evidence='one_source' disagrees with 3 distinct "
+             "source organization(s) in listed_in for 'life-hanwha' (expected 'two_or_more_sources')"),
+        )
+        for name, entity, changes, expected in cases:
+            with self.subTest(name=name, entity=entity, changes=changes):
+                original = (self.reg / name).read_bytes()
+                self.change(name, "insurer_id", entity, **changes)
+                self.assertFinding(expected)
+                (self.reg / name).write_bytes(original)
+
     def test_legacy_status_column_and_values_fail_without_rewriting(self):
         name = "excluded_or_historical.csv"
         original = (self.reg / name).read_bytes()
@@ -547,9 +680,10 @@ class RegistryCheck(unittest.TestCase):
             (None, "cannot read CSV"), (b"", "missing or duplicate CSV header"),
             (b"source_id,source_id\n", "missing or duplicate CSV header"),
             (b"source_id\n", "missing required columns"),
-            (b"source_id,url,retrieved_at,http_status,sha256\na,b\n", ":2: expected 5 cells, got 2"),
-            (b"source_id,url,retrieved_at,http_status,sha256\na,b,c,d,e,f\n", ":2: expected 5 cells, got 6"),
-            (b'source_id,url,retrieved_at,http_status,sha256\na,"unterminated\n', "invalid CSV"),
+            (b"source_id,url,retrieved_at,http_status,sha256\n", "missing required columns: notes"),
+            (b"source_id,url,retrieved_at,http_status,sha256,notes\na,b\n", ":2: expected 6 cells, got 2"),
+            (b"source_id,url,retrieved_at,http_status,sha256,notes\na,b,c,d,e,f,g\n", ":2: expected 6 cells, got 7"),
+            (b'source_id,url,retrieved_at,http_status,sha256,notes\na,"unterminated\n', "invalid CSV"),
         ):
             with self.subTest(contents=contents):
                 if contents is None:
@@ -579,6 +713,10 @@ class RegistryCheck(unittest.TestCase):
         baseline = self.snapshot()
         aia_row = next(row for row in baseline["insurers.csv"].splitlines() if row.startswith(b"life-aia,"))
         hanwha_row = baseline["insurers.csv"].splitlines()[1]
+        epost_row = next(row for row in baseline["cooperatives_and_others.csv"].splitlines()
+                         if row.startswith(b"public-epost,"))
+        aia_disclosure_access = next(row for row in baseline["access_log.csv"].splitlines()
+                                     if b",disclosure:life-aia," in row)
         cases = (
             (None, None, None, "registry check passed"),
             ("insurers.csv", aia_row, aia_row.replace(b",unqueried,", b",archived,", 1),
@@ -599,6 +737,14 @@ class RegistryCheck(unittest.TestCase):
              "expected acquisition_status code"),
             ("sources.csv", b"2026-10-09T04:21:35Z,dc950", b"2026-10-09T04:21:36Z,dc950",
              "no matching response SHA-256"),
+            ("access_log.csv", aia_disclosure_access,
+             aia_disclosure_access.replace(
+                 b",https://www.aia.co.kr/ko/disclosure/our-products/disclosing-process.html,",
+                 b",https://www.aia.co.kr/ko/disclosure/our-products.html,", 1),
+             "source_id 'disclosure_life-aia' expects final_url"),
+            ("cooperatives_and_others.csv", epost_row,
+             epost_row.replace(b",kidi_sitelink,", b",,", 1).replace(b",one_source,", b",seed,", 1),
+             "entity_evidence='seed' cannot be in the denominator for 'public-epost'"),
             ("excluded_or_historical.csv", b"entity_evidence,", b"status,", "deprecated field `status`"),
             ("cooperatives_and_others.csv", b",in_denominator,scope_adr\r\n", b",scope_adr\r\n",
              "missing required columns: in_denominator"),

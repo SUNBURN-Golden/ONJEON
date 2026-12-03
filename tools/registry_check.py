@@ -36,6 +36,7 @@ CROSSCHECK_DATE = "2026-11-10"
 CROSSCHECK = f"authority_crosscheck_{CROSSCHECK_DATE}.csv"
 SUPERVISORY_REQUESTS = "tools/evidence/audit5-registry-readme-sync/requests.tsv"
 SHA256 = re.compile(r"[0-9a-f]{64}")
+SOURCE_ORG_TAG = re.compile(r"^\[([A-Z]+)\]")
 ENTITY_ROW_COUNTS = {INSURERS: 53, OTHER_INSTITUTIONS: 16, "excluded_or_historical.csv": 49}
 OBSERVATION_ROW_COUNTS = {
     SOURCES: ("retrieved_at", {"2026-10-09": 66, CROSSCHECK_DATE: 9}),
@@ -79,7 +80,7 @@ FINE_CATEGORIES = {
 REQUIRED = {
     **{name: {"insurer_id", "name_ko", "listed_in", "home_access", "disclosure_access"}
        for name in ENTITY_TABLES},
-    SOURCES: {"source_id", "url", "retrieved_at", "http_status", "sha256"},
+    SOURCES: {"source_id", "url", "retrieved_at", "http_status", "sha256", "notes"},
     ACCESS_LOG: {"purpose", "url", "attempted_at", "result", "host_access", "host",
                  "http_code", "curl_exit", "final_url", "detail"},
     CROSSCHECK: {"category", "fisis_id", "fine_id", "registry_table", "registry_id",
@@ -159,16 +160,42 @@ def _inspect(root):
     denominator_ids = check_scope(tables, fail)
     for name in ENTITY_TABLES:
         for line, row in tables[name]:
+            entity_id = row["insurer_id"]
             # These CSVs track access evidence. Archival requires a verified archive record.
             if row.get("disclosure_status") == "archived":
                 fail(name, line, "disclosure_status='archived' is unsupported in the access registry "
-                     f"for {row['insurer_id']!r}")
+                     f"for {entity_id!r}")
+            evidence = row.get("entity_evidence")
             listed_in = row["listed_in"]
-            if not listed_in and row.get("entity_evidence") != "seed":
-                fail(name, line, f"listed_in is empty for non-seed {row['insurer_id']!r}")
-            for source in listed_in.split(";") if listed_in else ():
-                if source not in sources:
-                    fail(name, line, f"listed_in references unknown source_id {source!r}")
+            if evidence == "seed":
+                if listed_in:
+                    fail(name, line, f"listed_in must be empty for seed {entity_id!r}")
+            elif not listed_in:
+                fail(name, line, f"listed_in is empty for non-seed {entity_id!r}")
+            orgs = set()
+            seen_listed = set()
+            valid_refs = True
+            for source_id in listed_in.split(";") if listed_in else ():
+                if source_id not in sources:
+                    fail(name, line, f"listed_in references unknown source_id {source_id!r}")
+                    valid_refs = False
+                    continue
+                if source_id in seen_listed:
+                    fail(name, line, f"duplicate source_id {source_id!r} in listed_in for {entity_id!r}")
+                    valid_refs = False
+                    continue
+                seen_listed.add(source_id)
+                org = list_source_org(sources[source_id][2])
+                if org is None:
+                    fail(name, line, f"listed_in references non-list source_id {source_id!r} for {entity_id!r}")
+                    valid_refs = False
+                    continue
+                orgs.add(org)
+            if valid_refs and listed_in and evidence in ("one_source", "two_or_more_sources"):
+                expected_evidence = "one_source" if len(orgs) == 1 else "two_or_more_sources"
+                if evidence != expected_evidence:
+                    fail(name, line, f"entity_evidence={evidence!r} disagrees with {len(orgs)} distinct "
+                         f"source organization(s) in listed_in for {entity_id!r} (expected {expected_evidence!r})")
             for column in ("home_access", "disclosure_access"):
                 detail = row.get(f"{column}_detail", "")
                 if detail:
@@ -177,6 +204,12 @@ def _inspect(root):
     observations = {}
     for line, row in tables[ACCESS_LOG]:
         access_matches(ACCESS_LOG, line, "host_access", row["host_access"], row["result"], fail)
+        try:
+            url_host = urlsplit(row["url"]).hostname
+        except ValueError:
+            url_host = None
+        if not url_host or row["host"] != url_host:
+            fail(ACCESS_LOG, line, f"host={row['host']!r} disagrees with url {row['url']!r}")
         prefix, _, key = row["purpose"].partition(":")
         if prefix in PREFIXES:
             if key not in entities:
@@ -202,7 +235,12 @@ def _inspect(root):
         entity_id = purpose.split(":", 1)[1]
         if entity_id not in entities:
             fail(name, line, f"source_id references unknown insurer_id {entity_id!r}")
+        expected_final = expected_source_final_url(row)
+        if expected_final is None:
+            fail(name, line, f"invalid final_url note {row['notes']!r} for source_id {key!r}")
+            continue
         if not any(attempt["purpose"] == purpose and attempt["url"] == row["url"]
+                   and attempt["final_url"] == expected_final
                    and attempt["attempted_at"] == row["retrieved_at"]
                    and attempt["result"] == row["http_status"]
                    for _, attempt in tables[ACCESS_LOG]):
@@ -217,6 +255,36 @@ def entity_source_purpose(source_id):
         if source_id.startswith(prefix + "_"):
             return f"{prefix}:{source_id[len(prefix) + 1:]}"
     return None
+
+
+def expected_source_final_url(source):
+    notes = source["notes"]
+    if entity_source_purpose(source["source_id"]) is not None:
+        if not notes:
+            return source["url"]
+        if notes.startswith("final_url="):
+            target = notes[len("final_url="):]
+            try:
+                parts = urlsplit(target)
+            except ValueError:
+                return None
+            if (target == target.strip() and not any(ch.isspace() for ch in target)
+                    and parts.scheme in ("http", "https") and parts.netloc):
+                return target
+        return None
+    if "final_url=" in notes:
+        return None
+    return ""
+
+
+def list_source_org(source):
+    notes = source["notes"]
+    if (source["http_status"] != "200"
+            or entity_source_purpose(source["source_id"]) is not None
+            or "목록 출처 아님" in notes or "파싱 실패" in notes or "사용하지 않음" in notes):
+        return None
+    match = SOURCE_ORG_TAG.match(notes)
+    return match.group(1) if match else None
 
 
 def check_snapshot_counts(tables, fail):
@@ -257,7 +325,7 @@ def check_access_digests(tables, manifest, fail, problems):
             fail(ACCESS_LOG, line, f"duplicate access observation for {key!r}")
         seen.add(key)
 
-        _, source = sources_by_request.get(key, (None, None))
+        source_line, source = sources_by_request.get(key, (None, None))
         manifest_line, request = manifest_by_request.get(key, (None, None))
         if request is not None and not matches_manifest_request(row, request):
             fail(ACCESS_LOG, line, f"no matching supervisory request for {row['purpose']!r} "
@@ -285,9 +353,19 @@ def check_access_digests(tables, manifest, fail, problems):
         elif source is not None:
             source_id = source["source_id"]
             artifact = ORIGINAL_SOURCE_ARTIFACTS.get(source_id, f"{source_id}.html")
-            purpose = entity_source_purpose(source_id) or f"source:{artifact}"
+            entity_purpose = entity_source_purpose(source_id)
+            purpose = entity_purpose or f"source:{artifact}"
             if row["purpose"] != purpose:
                 fail(ACCESS_LOG, line, f"source_id {source_id!r} expects purpose {purpose!r}, got {row['purpose']!r}")
+                continue
+            expected_final = expected_source_final_url(source)
+            if expected_final is None:
+                if entity_purpose is None:
+                    fail(SOURCES, source_line, f"invalid final_url note {source['notes']!r} for source_id {source_id!r}")
+                continue
+            if row["final_url"] != expected_final:
+                fail(ACCESS_LOG, line,
+                     f"source_id {source_id!r} expects final_url {expected_final!r}, got {row['final_url']!r}")
                 continue
             digest = source["sha256"]
             evidence = f"data/registry/{SOURCES}#{source_id}"
@@ -346,7 +424,10 @@ def check_scope(tables, fail):
                 fail(name, line, f"in_denominator={flag!r} for {key!r}, expected {expected!r} under {SCOPE_ADR}")
             if row["scope_adr"] != SCOPE_ADR:
                 fail(name, line, f"scope_adr={row['scope_adr']!r} for {key!r}, expected {SCOPE_ADR!r}")
-            if flag == "true":
+            is_seed = row.get("entity_evidence") == "seed"
+            if is_seed and (flag == "true" or expected == "true"):
+                fail(name, line, f"entity_evidence='seed' cannot be in the denominator for {key!r}")
+            if flag == "true" and not is_seed:
                 included.append(key)
     return included
 

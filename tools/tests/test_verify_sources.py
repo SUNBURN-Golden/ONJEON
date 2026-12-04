@@ -286,6 +286,91 @@ class CliDependencies(unittest.TestCase):
                         self.assertEqual(result["content_hash_rule"], hch.RULE)
                     self.assertEqual((out / row["cache_path"]).read_bytes(), after)
 
+    def test_detect_reuses_last_success_across_runs_and_archives_each_observation(self):
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        first = original.replace(b"147,000", b"149,000")
+        equivalent = first.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            out, report, raw = (Path(d) / name for name in ("downloads", "report.json", "raw"))
+            args = ["detect", "--out", str(out), "--report", str(report), "--raw", raw.as_uri(), "--archive-new"]
+            previous = original
+            for body, status in ((first, "changed"), (None, "fetch_failed"),
+                                 (equivalent, "bytes_changed_content_same"), (equivalent, "unchanged_bytes"),
+                                 (original, "changed")):
+                with self.subTest(status=status), mock.patch.object(vs, "fetch") as fetch:
+                    if body is None:
+                        fetch.side_effect = vs.FetchRejected("block_page: fixture denial")
+                    else:
+                        fetch.return_value = body, "text/html", row["url"]
+                    code, _ = self.run_main(args)
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual(code, int(body is None))
+                    self.assertEqual(result["status"], status)
+                    if body is None:
+                        self.assertEqual((out / row["cache_path"]).read_bytes(), previous)
+                        continue
+                    self.assertEqual(result["baseline_sha256"], sa.sha256_bytes(previous))
+                    self.assertEqual(result["baseline_source"], "samples.csv" if body == first else "last_observation")
+                    self.assertEqual(result["content_sha256_now"], vs.hch.content_sha256(body, "www.kbinsure.co.kr"))
+                    self.assertEqual(result["content_hash_rule"], vs.hch.RULE)
+                    self.assertEqual((out / row["cache_path"]).read_bytes(), body)
+                    observation = json.loads(sa.LocalStore(raw).get(result["observation"]))
+                    self.assertEqual(observation["detect_status"], status)
+                    self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), body)
+                    previous = body
+            self.assertEqual(len(sa.LocalStore(raw).list("observations/")), 4)
+
+    def test_detect_reseeds_changed_source_identity_and_relearns_old_hash_rules(self):
+        original = b'<p>October</p>'
+        versions = [f'<p>December</p><!-- session {n} -->'.encode() for n in range(4)]
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/old", "format": "html",
+               "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            args = ["detect", "--out", str(out), "--report", str(report)]
+            cases = ((row["url"], "html-visible-text-v2", "changed", row["sha256"]),
+                     (row["url"], vs.hch.RULE, "changed", sa.sha256_bytes(versions[0])),
+                     (row["url"], vs.hch.RULE, "bytes_changed_content_same", sa.sha256_bytes(versions[1])),
+                     ("https://www.kbinsure.co.kr/new", vs.hch.RULE, "changed", row["sha256"]))
+            for body, (url, rule, status, baseline) in zip(versions, cases, strict=True):
+                row["url"] = url
+                with self.subTest(rule=rule, status=status, url=url), mock.patch.object(vs.hch, "RULE", rule), \
+                        mock.patch.object(vs, "fetch", return_value=(body, "text/html", url)):
+                    code, _ = self.run_main(args)
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual((code, result["status"], result["baseline_sha256"]), (0, status, baseline))
+
+    def test_detect_does_not_advance_baseline_if_reporting_fails(self):
+        original, current = b"%PDF-1.4 October", b"%PDF-1.4 December"
+        row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
+               "cache_path": "s1/source.pdf", "sha256": sa.sha256_bytes(original)}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch", return_value=(current, "application/pdf", row["url"])):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            with self.assertRaises(IsADirectoryError):
+                self.run_main(["detect", "--out", str(out), "--report", d])
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+            result, = json.loads(report.read_text())["results"]
+            self.assertEqual((code, result["status"], result["baseline_sha256"]), (0, "changed", row["sha256"]))
+
+    def test_detect_reserves_its_state_directory(self):
+        row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
+               "cache_path": f"{vs.DETECT_STATE_DIR}/baselines.sqlite3", "sha256": "0" * 64}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch") as fetch, mock.patch("sys.stderr", new_callable=io.StringIO):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(out / row["cache_path"])])
+            self.assertEqual(code, 1)
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(report.read_text())["summary"], {"unsafe_cache_path": 1})
+            fetch.assert_not_called()
+            self.assertFalse(out.exists())
+
     def test_detect_without_pdfplumber_writes_report_and_preserves_exit_status(self):
         body = b"%PDF-1.4 sample bytes"
         row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",

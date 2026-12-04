@@ -8,7 +8,8 @@ reproduce  보관본 재현 검사 — with the originals preserved at the time:
            Status codes: vocabulary axis `archive_reproduction`.
 
 detect     현재 출처 변경 감지 — fetch permitted recorded URLs and compare with the last observation:
-           a different document is a new version candidate to archive and review. It never
+           reuse --out to carry successful observations forward, seeded from samples.csv.
+           A different document is a new version candidate to archive and review. It never
            replaces the past original and never turns a past reproduction into a failure.
            Status codes: vocabulary axis `source_change`. For HTML the content hash
            (tools/html_content_hash.py, rule html-visible-text-v3) is an auxiliary signal; equal
@@ -28,7 +29,7 @@ Each fetch has one wall-clock deadline across redirects, body reads and retries.
 Usage:
   verify_sources.py reproduce --raw file:///archive/raw [--derived file:///archive/derived] [--ocr] --report r.json
   verify_sources.py reproduce --cache DIR ...
-  verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
+  verify_sources.py detect --out DIR [--raw T] [--archive-new] --report d.json
 """
 import argparse
 import datetime as dt
@@ -39,6 +40,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,7 +48,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -60,10 +62,11 @@ EXTRACT_OF = {"klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
 PAIRED_HTML = {"klia_pub_cancer_compare": "klia_pub_cancer_criteria", "klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
 TOOL_VERSION_TIMEOUT_SECONDS = 10
 EXTRACT_TIMEOUT_SECONDS = 120
+DETECT_STATE_DIR = ".detect-state"
 
 
-def now():
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now(*, timespec="seconds"):
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec=timespec).replace("+00:00", "Z")
 
 
 def norm(s):
@@ -587,10 +590,31 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
             time.sleep(2 * 2**i)
 
 
-def cmd_detect(args):
+@contextmanager
+def detect_baselines(directory):
+    path = sa.confined_path(directory, "baselines.sqlite3")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.row_factory = sqlite3.Row
+        # Serialize comparisons and writes for this output directory. Commit after the report.
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS baselines (
+            sample_id TEXT PRIMARY KEY, url TEXT NOT NULL, format TEXT NOT NULL,
+            sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT
+        )""")
+        yield db
+
+
+def detect_sources(args, stack):
     sample_rows = rows()
     raw = sa.store_from_args(args.raw, args) if args.raw else None
     out = Path(args.out)
+    state_dir = sa.confined_path(out, DETECT_STATE_DIR)
+    if args.report:
+        report_path = Path(args.report).resolve()
+        if report_path == state_dir or state_dir in report_path.parents:
+            raise sa.UnsafeCachePath("detect report path uses the detector state directory")
+    baselines = None
     results = []
     for r in sample_rows:
         sid = r["sample_id"]
@@ -604,6 +628,8 @@ def cmd_detect(args):
             continue
         try:
             dest = sa.confined_path(out, r["cache_path"])
+            if dest == state_dir or state_dir in dest.parents:
+                raise sa.UnsafeCachePath(f"cache_path {r['cache_path']!r} uses the detector state directory")
         except sa.UnsafeCachePath as e:
             res.update(status="unsafe_cache_path", detail=str(e)[:200])  # not fetched, not written; exit 1
             results.append(res)
@@ -630,30 +656,56 @@ def cmd_detect(args):
             res.update(status="fetch_failed", detail=f"{type(e).__name__}: {e}"[:200])
             results.append(res)
             continue
-        res.update(url=final_url, final_url=final_url, content_type=ctype)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(body)
+        if baselines is None:
+            baselines = stack.enter_context(detect_baselines(state_dir))
+        previous = baselines.execute(
+            "SELECT sha256, content_sha256, content_hash_rule FROM baselines "
+            "WHERE sample_id = ? AND url = ? AND format = ?", (sid, r["url"], r["format"]),
+        ).fetchone()
+        baseline = dict(previous) if previous is not None else r
         digest = sa.sha256_bytes(body)
-        res["sha256_now"] = digest
-        if digest == r["sha256"]:
+        content_digest = rule = None
+        if r["format"] == "html":
+            content_digest = hch.content_sha256(body, urllib.parse.urlsplit(final_url).hostname)
+            rule = hch.RULE
+            res.update(content_sha256_now=content_digest, content_hash_rule=rule)
+        res.update(url=final_url, final_url=final_url, content_type=ctype, sha256_now=digest,
+                   baseline_sha256=baseline["sha256"],
+                   baseline_source="last_observation" if previous is not None else "samples.csv")
+        if digest == baseline["sha256"]:
             res["status"] = "unchanged_bytes"
-        elif r["format"] == "html" and r.get("content_sha256") and r.get("content_hash_rule") == hch.RULE:
-            host = urllib.parse.urlsplit(final_url).hostname
-            now_content = hch.content_sha256(body, host)
-            res["content_hash_rule"] = hch.RULE
-            res["status"] = "bytes_changed_content_same" if now_content == r["content_sha256"] else "changed"
+        elif rule and baseline.get("content_hash_rule") == rule and content_digest == baseline.get("content_sha256"):
+            res["status"] = "bytes_changed_content_same"
         else:
             res["status"] = "changed"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
         if raw is not None and args.archive_new:
+            # A repeated byte hash can have a new detect_status within the same second.
+            res["observed_at"] = now(timespec="microseconds")
             _, state = sa.put_raw(raw, body, ctype or "application/octet-stream")
             okey, _ = sa.put_observation(raw, sid, final_url, res["observed_at"], digest, len(body), ctype,
                                          {"detect_status": res["status"], "requested_url": r["url"],
                                           "final_url": final_url})
             res.update(archived_object=state, observation=okey)
+        baselines.execute("""INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sample_id) DO UPDATE SET url = excluded.url, format = excluded.format,
+                sha256 = excluded.sha256, content_sha256 = excluded.content_sha256,
+                content_hash_rule = excluded.content_hash_rule""",
+            (sid, r["url"], r["format"], digest, content_digest, rule),
+        )
         results.append(res)
-    # a source that could not be fetched is a failed collection, not a green run (exit 1); a changed
-    # source is a successful observation of a new version candidate
-    return report("detect", args, results, ok={"unchanged_bytes", "bytes_changed_content_same", "changed"})
+    return results
+
+
+def cmd_detect(args):
+    try:
+        with ExitStack() as stack:
+            results = detect_sources(args, stack)
+            return report("detect", args, results, ok={"unchanged_bytes", "bytes_changed_content_same", "changed"})
+    except sqlite3.Error as e:
+        print(f"detect baseline state: {e}", file=sys.stderr)
+        return 2
 
 
 def target_label(target, args):
@@ -711,7 +763,7 @@ def main():
                    help="exit 0 on ocr_not_rerun / derived_unverified (never on derived_mismatch)")
     s.add_argument("--report")
     s = sub.add_parser("detect")
-    s.add_argument("--out", required=True)
+    s.add_argument("--out", required=True, help="download directory; reuse it to compare with the last successful observation")
     s.add_argument("--raw")
     s.add_argument("--archive-new", action="store_true")
     s.add_argument("--report")

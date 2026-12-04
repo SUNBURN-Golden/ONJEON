@@ -2,7 +2,7 @@ name: sources
 
 # Two separate checks (ADR-0015). Manual only, and only runnable once this file is on the default
 # branch (GitHub runs workflow_dispatch from there).
-#  - detect: fetch every recorded URL now; report unchanged / changed / fetch_failed. A change is a
+#  - detect: fetch every recorded URL and compare with the last cached observation. A change is a
 #    new version candidate; it never replaces the archived original or fails a past reproduction.
 #    Insurer and regulator sites may block foreign datacenter addresses: that is fetch_failed.
 #  - reproduce: re-verify the archived originals (hash, pages, quotes, extraction, pinned derived
@@ -31,6 +31,7 @@ permissions:
 jobs:
   detect:
     runs-on: ubuntu-latest
+    concurrency: { group: "sources-detect-${{ github.ref }}", cancel-in-progress: false }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -42,11 +43,28 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --only-binary=:all: -r tools/ci/requirements-sources-detect.txt
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
+          key: sources-detect-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sources-detect-v1-${{ github.ref }}-
       - name: Detect current source changes
+        id: detect
         # exit 1 if any source could not be fetched: a green run means every source was observed
         run: |
+          status=0
           "$RUNNER_TEMP/venv/bin/python" -I tools/verify_sources.py detect --out "$RUNNER_TEMP/now" \
-            --report "$RUNNER_TEMP/detect.json"
+            --report "$RUNNER_TEMP/detect.json" || status=$?
+          if [[ "$status" -le 1 && -f "$RUNNER_TEMP/detect.json" && -f "$RUNNER_TEMP/now/.detect-state/baselines.sqlite3" ]]; then
+            echo 'state-ready=true' >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      # A partial run still records the observations it successfully fetched.
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' }}
+        with:
+          path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
+          key: sources-detect-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Per-source result
         if: ${{ !cancelled() }}
         run: |

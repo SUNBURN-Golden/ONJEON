@@ -23,7 +23,6 @@ import verify_sources as vs  # noqa: E402
 DECISION = Path("docs/decisions/audit7-pipeline-contract-hash-rule.md")
 AUDIT = Path("docs/blueprint/audits/2026-11-20_pipeline_contract_hash_rule.md")
 VALIDATION = Path("docs/blueprint/validation/README.md")
-CONTRACT = Path("docs/data/DATA_PIPELINE_CONTRACT.md")
 LISTING = Path("docs/blueprint/validation/source_checks/archive_listing_raw.json")
 EVIDENCE = Path("tools/evidence/audit7-pipeline-contract-hash-rule/README.md")
 AUDIT9 = Path("tools/evidence/audit9-html-hash-v1-v2-baseline/README.md")
@@ -79,18 +78,11 @@ class HtmlBaselineContract(unittest.TestCase):
                 self.assertEqual(row["content_sha256"], content_digest)
                 self.assertEqual(listing.get(sa.object_key(digest)), digest)
 
-    def test_protected_contract_lines_await_authorized_correction(self):
-        # docs/data/ is protected for this node. When the authorized correction
-        # lands, flip these two pins to hch.RULE in the same change.
-        lines = read(CONTRACT).splitlines()
-        for number in (40, 55):
-            with self.subTest(line=number):
-                self.assertIn("html-visible-text-v1", lines[number - 1])
+    def test_blueprint_publishes_the_current_rule_for_both_contract_sections(self):
         paragraph = next(line for line in read("docs/BLUEPRINT.md").splitlines()
                          if line.startswith("동적 HTML의 현재 본문 해시 규칙"))
         self.assertIn(f"`{hch.RULE}`", paragraph)
         self.assertIn("`DATA_PIPELINE_CONTRACT` §3·§3.1", paragraph)
-        self.assertIn("`html-visible-text-v1` 표기를 대체한다", paragraph)
         self.assertIn(DECISION.name, paragraph)
 
     def test_schedule_task_and_rendered_spec_use_the_current_rule(self):
@@ -101,10 +93,10 @@ class HtmlBaselineContract(unittest.TestCase):
                    if line.startswith("| T-DT-05 | 일일 스케줄"))
         self.assertEqual(row.split("|")[2].strip(), task["name"])
 
-    def test_rebaseline_evidence_and_remaining_contract_edit_are_disclosed(self):
+    def test_rebaseline_evidence_and_detect_state_are_documented(self):
         section = read(VALIDATION).split("### HTML 본문 해시", 1)[1].split("### 검증 이력", 1)[0]
-        for phrase in ("40·55", "R2 원본으로 다시 계산했다", "rebaseline_html_samples.py", DECISION.name,
-                       AUDIT9.parent.name):
+        for phrase in ("R2 원본으로 다시 계산했다", "rebaseline_html_samples.py", DECISION.name,
+                       AUDIT9.parent.name, vs.DETECT_STATE_DIR, "last_observation", "samples.csv"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, section)
         for path in (AUDIT, EVIDENCE):

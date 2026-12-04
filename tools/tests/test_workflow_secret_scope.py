@@ -89,9 +89,8 @@ class WorkflowSecretScope(unittest.TestCase):
         steps = list(re.finditer(r"(?m)^      - (.+)\n", text))
         nonconsumers = [step for step in steps
                         if step.group(1) not in {f"name: {name}" for name in CONSUMERS}]
-        self.assertEqual(len(nonconsumers), 8)
-        # Exercise both real Extractors steps (apt-get/venv/pip), checkout,
-        # artifact uploads, detection and summary, without touching the file.
+        self.assertEqual(len(nonconsumers), 10)
+        # Exercise every nonconsumer step, including detect cache restore and save.
         for step in nonconsumers:
             for key, secret in BINDINGS.items():
                 with self.subTest(step=step.group(1), line=text.count("\n", 0, step.start()) + 1,

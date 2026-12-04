@@ -50,6 +50,48 @@ class WorkflowSources(unittest.TestCase):
     def test_only_artifact_uploads_run_unconditionally(self):
         self.assert_failure_handling(self.workflow)
 
+    def test_detect_restores_and_saves_only_baseline_state_on_the_same_branch(self):
+        detect = self.workflow.split("  reproduce:\n", 1)[0]
+        restore = detect.split("- uses: actions/cache/restore@", 1)[1].split("      - ", 1)[0]
+        save = detect.split("- uses: actions/cache/save@", 1)[1].split("      - ", 1)[0]
+        cache_path = "path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3"
+        cache_key = "key: sources-detect-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        self.assertIn('group: "sources-detect-${{ github.ref }}", cancel-in-progress: false', detect)
+        for step in (restore, save):
+            self.assertIn(cache_path, step)
+            self.assertIn(cache_key, step)
+        self.assertIn("restore-keys: sources-detect-v1-${{ github.ref }}-", restore)
+        self.assertIn("if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' }}", save)
+        self.assertLess(detect.index(restore), detect.index("id: detect"))
+        self.assertLess(detect.index("id: detect"), detect.index(save))
+
+    def test_partial_detect_marks_baseline_ready_without_masking_exit_status(self):
+        step = self.step(self.workflow, "Detect current source changes")
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            for status, state, expected in ((0, True, True), (1, True, True), (1, False, False), (2, True, False)):
+                with self.subTest(status=status, state=state):
+                    root = Path(d) / f"{status}-{state}"
+                    python = root / "venv/bin/python"
+                    python.parent.mkdir(parents=True)
+                    python.write_text(f"#!/bin/bash\nexit {status}\n", encoding="utf-8")
+                    python.chmod(0o755)
+                    (root / "detect.json").touch()
+                    if state:
+                        baseline = root / "now/.detect-state/baselines.sqlite3"
+                        baseline.parent.mkdir(parents=True)
+                        baseline.touch()
+                    output = root / "output"
+                    result = subprocess.run(
+                        ["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                        env={"RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(output)},
+                        capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual(output.exists(), expected)
+                    if expected:
+                        self.assertEqual(output.read_text(encoding="utf-8"), "state-ready=true\n")
+
     def test_failure_handling_regressions_are_rejected(self):
         self.assert_failure_handling(self.workflow)
         for name, setting in ((REPRODUCE, "if: always()"), (REPRODUCE, "if: failure()"),

@@ -35,7 +35,7 @@ python3 tools/validation_check.py --selftest   # 변조마다 의도한 오류�
 python3 -m unittest discover -s tools/tests    # 본문 해시 규칙, 보관 쓰기 충돌, 재현 판정 시험
 cargo test --manifest-path packages/rules-engine/Cargo.toml --test real_clauses
 python3 -I tools/verify_sources.py reproduce --raw file:///…/raw --derived file:///…/derived --ocr --report r.json
-python3 -I tools/verify_sources.py detect --out NEW_DIR --raw file:///…/raw --archive-new --report d.json
+python3 -I tools/verify_sources.py detect --out DETECT_DIR --raw file:///…/raw --archive-new --report d.json
 ```
 
 원본은 공개 저장소에 넣지 않는다. 보관소는 Cloudflare R2 비공개 버킷이다(ADR-0015·0016, `infra/r2/`). 2026-10-09 원본과 파생 v2를 R2에 보존하고 다시 받아 대조했다(아래 기록). 사용자에게 비공개로 전달한 묶음은 별도 사본이다. `samples.csv`의 `cache_path`는 캐시 기준 상대 경로이고, 보관소 키는 `sha256`에서 정해진다.
@@ -53,6 +53,8 @@ Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문�
 ### HTML 본문 해시
 
 동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. 바이트가 다르고 `content_sha256`이 같으면 `bytes_changed_content_same`으로 기록한다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. Audit 9에서 받은 KB 응답 두 건은 바이트 SHA-256이 달랐고 v3 본문 해시는 같았다.
+
+변경 감지를 이어서 실행할 때는 같은 `--out` 디렉터리를 사용한다. `detect`는 `.detect-state/baselines.sqlite3`에 표본 ID·요청 URL·문서 형식과 마지막 성공 관측의 해시를 기록한다. 처음 실행하거나 일치하는 관측이 없으면 `samples.csv`를 사용한다. 보고서의 `baseline_source`는 각각 `last_observation`과 `samples.csv`다. 일부 출처의 수집 실패로 종료 코드가 1이어도 성공한 출처의 비교 기준은 갱신한다. `--archive-new`를 사용하면 원본과 관측을 저장한 뒤 기준을 갱신한다. 수동 `sources` 워크플로는 이 해시 DB만 같은 브랜치의 후속 실행에 복원하며, 캐시가 없으면 `samples.csv`로 시작한다.
 
 v3는 HTML 파서로 따옴표 없는 링크 속성까지 읽고, 모든 요소의 `onclick` 전체를 보수적으로 보존한다. JavaScript 실행이나 파일명 추정 없이 다운로드 인수·계산식 변경을 감지하며, 핸들러 안의 세션 값·코드 변경도 `changed`가 될 수 있다. HTML 엔티티는 한 번 해제한다. v1·v2 기준선은 v3와 비교하지 않는다. [Audit 2 회귀·변경 감지 검증 증거](../audits/2026-10-27_content_hash_onclick_links.md).
 

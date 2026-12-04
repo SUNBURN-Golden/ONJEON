@@ -1,6 +1,6 @@
 # packages/schemas: 계약 패키지 (`onjeon-contracts`)
 
-앱·API·엔진·릴리스 빌더가 주고받는 형태의 단일 출처. 어휘 정본(`vocabulary.json`)의 enum과 JSON Schema 열두 문서를 정의하고, 거기서 Rust·TypeScript·Dart 타입을 생성한다. 과제 T-CT-01(골격), 어휘 1.6.0 반영은 T-CT-02, 1.7.0은 Audit 1의 기존 규칙 DSL 축 등록, 1.8.0은 Audit 2의 명시적 문자열 리터럴 `str` 추가다. 근거는 02_구현계약 §1·§5·§6(검토용 묶음, 채택 전)과 화면 설계서 §11이다. 공유 Rust 계약은 한 응답에서 판정할 수 있는 교차 필드 규칙과 근거 참조 문법을 검사한다. 릴리스 구성원 조회·해시 재계산과 실제 서비스 경계의 적용은 각 기능이 담당한다.
+앱·API·엔진·릴리스 빌더가 주고받는 형태의 단일 출처. 어휘 정본(`vocabulary.json`)의 enum과 JSON Schema 열네 문서를 정의하고, 거기서 Rust·TypeScript·Dart 타입을 생성한다. 과제 T-CT-01(골격), 어휘 1.6.0 반영은 T-CT-02, 1.7.0은 Audit 1의 기존 규칙 DSL 축 등록, 1.8.0은 Audit 2의 명시적 문자열 리터럴 `str` 추가다. 근거는 02_구현계약 §1·§5·§6(검토용 묶음, 채택 전)과 화면 설계서 §11이다. 공유 Rust 계약은 한 응답에서 판정할 수 있는 교차 필드 규칙과 근거 참조 문법을 검사한다. 릴리스 구성원 조회·해시 재계산과 실제 서비스 경계의 적용은 각 기능이 담당한다.
 
 ## 구성
 
@@ -9,13 +9,15 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 | 경로 | 내용 |
 |---|---|
 | `vocabulary.json` | 상태 어휘 정본(1.9.1). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴 등)만 한다 |
-| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response` |
+| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
 | `codegen/generated/ts/`, `codegen/generated/dart/` | 생성된 TypeScript·Dart 패키지 |
 | `codegen/*.py`, `*.sh` | 생성기, 스키마 lint, 호환 검사, 빌드 확인 |
 | `codegen/tests/` | Python 시험, TypeScript·Dart 픽스처 시험, 시험 전용 픽스처(`*.fixture.json`) |
 | `evidence_ref.md` | evidence_ref 문법(정규식은 `json/common.schema.json`) |
+
+`DiscoveryManifest`와 `ExpectedDocument`는 [공시 목록 열거 파일럿](../../data/manifests/README.md)의 공유 계약이다. 조회 탭별 종료 증거와 공백, 판매본별 기대 문서와 다운로드 참조를 담는다. `schema_version`은 manifest의 형식 판이다.
 
 ## 명령
 

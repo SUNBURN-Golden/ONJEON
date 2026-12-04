@@ -228,7 +228,8 @@ class DomesticEnvironmentGate(unittest.TestCase):
                 self.assertEqual(cells[3:], ["—", "T-DT-04", "—", "—"])
         spec = (BUNDLE / "03_작업명세.md").read_text(encoding="utf-8")
         self.assertIn("| T-DT-04 | 분모 열거 어댑터", spec)
-        self.assertIn("| T-DT-01 | — / O19 / — / — |", spec)
+        prerequisites = ", ".join(self.task["prereq_tasks"])
+        self.assertIn(f"| {prerequisites} | — / O19 / — / — |", spec)
 
     def test_registry_readme_states_counts_and_codes(self):
         text = (REG / "README.md").read_text(encoding="utf-8")

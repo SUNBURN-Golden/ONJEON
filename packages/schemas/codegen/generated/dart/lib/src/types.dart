@@ -1023,6 +1023,207 @@ class CoverageDetail {
       };
 }
 
+/// DiscoveryListing
+class DiscoveryListing {
+  /// 공시실의 탭 분류
+  final SaleStatus saleStatus;
+  final DisclosureRequest request;
+  final String? observedAt;
+  /// 실행 중 관측한 HTTP 상태
+  final int? httpStatus;
+  /// 파서에 전달된 목록 바이트의 해시
+  final String? responseSha256;
+  final ListingTermination? termination;
+  final DiscoveryGap? gap;
+  final List<DisclosedSaleRow> rows;
+
+  const DiscoveryListing({
+    required this.saleStatus,
+    required this.request,
+    this.observedAt,
+    this.httpStatus,
+    this.responseSha256,
+    this.termination,
+    this.gap,
+    required this.rows,
+  });
+
+  factory DiscoveryListing.fromJson(Map<String, dynamic> json) => DiscoveryListing(
+        saleStatus: SaleStatus.fromJson(json['sale_status'] as String),
+        request: DisclosureRequest.fromJson(json['request'] as Map<String, dynamic>),
+        observedAt: json['observed_at'] == null ? null : json['observed_at'] as String,
+        httpStatus: json['http_status'] == null ? null : json['http_status'] as int,
+        responseSha256: json['response_sha256'] == null ? null : json['response_sha256'] as String,
+        termination: json['termination'] == null ? null : ListingTermination.fromJson(json['termination'] as Map<String, dynamic>),
+        gap: json['gap'] == null ? null : DiscoveryGap.fromJson(json['gap'] as Map<String, dynamic>),
+        rows: (json['rows'] as List<dynamic>).map((e) => DisclosedSaleRow.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'sale_status': saleStatus.toJson(),
+        'request': request.toJson(),
+        if (observedAt != null) 'observed_at': observedAt!,
+        if (httpStatus != null) 'http_status': httpStatus!,
+        if (responseSha256 != null) 'response_sha256': responseSha256!,
+        if (termination != null) 'termination': termination!.toJson(),
+        if (gap != null) 'gap': gap!.toJson(),
+        'rows': rows.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// ListingTermination
+class ListingTermination {
+  /// 응답에서 확인한 목록 종료 방식
+  final String basis;
+  final int pageCount;
+  /// 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+  final int rowCount;
+
+  const ListingTermination({
+    required this.basis,
+    required this.pageCount,
+    required this.rowCount,
+  });
+
+  factory ListingTermination.fromJson(Map<String, dynamic> json) => ListingTermination(
+        basis: json['basis'] as String,
+        pageCount: json['page_count'] as int,
+        rowCount: json['row_count'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'basis': basis,
+        'page_count': pageCount,
+        'row_count': rowCount,
+      };
+}
+
+/// DiscoveryGap
+class DiscoveryGap {
+  final AcquisitionStatus acquisitionStatus;
+  final String reason;
+
+  const DiscoveryGap({
+    required this.acquisitionStatus,
+    required this.reason,
+  });
+
+  factory DiscoveryGap.fromJson(Map<String, dynamic> json) => DiscoveryGap(
+        acquisitionStatus: AcquisitionStatus.fromJson(json['acquisition_status'] as String),
+        reason: json['reason'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'acquisition_status': acquisitionStatus.toJson(),
+        'reason': reason,
+      };
+}
+
+/// DisclosedSaleRow
+class DisclosedSaleRow {
+  /// 출처 목록 안에서의 행 식별자
+  final String listingRowId;
+  /// 응답 배열의 1부터 시작하는 위치
+  final int sourceRowNumber;
+  /// 보험사가 게시한 코드
+  final String productCode;
+  final String? referenceProductCode;
+  final String? productGroupCode;
+  final String productName;
+  final String saleStart;
+  /// 출처가 무기한을 표시하면 null
+  final String? saleEnd;
+  final List<ExpectedDocument> expectedDocuments;
+
+  const DisclosedSaleRow({
+    required this.listingRowId,
+    required this.sourceRowNumber,
+    required this.productCode,
+    this.referenceProductCode,
+    this.productGroupCode,
+    required this.productName,
+    required this.saleStart,
+    required this.saleEnd,
+    required this.expectedDocuments,
+  });
+
+  factory DisclosedSaleRow.fromJson(Map<String, dynamic> json) => DisclosedSaleRow(
+        listingRowId: json['listing_row_id'] as String,
+        sourceRowNumber: json['source_row_number'] as int,
+        productCode: json['product_code'] as String,
+        referenceProductCode: json['reference_product_code'] == null ? null : json['reference_product_code'] as String,
+        productGroupCode: json['product_group_code'] == null ? null : json['product_group_code'] as String,
+        productName: json['product_name'] as String,
+        saleStart: json['sale_start'] as String,
+        saleEnd: json['sale_end'] == null ? null : json['sale_end'] as String,
+        expectedDocuments: (json['expected_documents'] as List<dynamic>).map((e) => ExpectedDocument.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'listing_row_id': listingRowId,
+        'source_row_number': sourceRowNumber,
+        'product_code': productCode,
+        if (referenceProductCode != null) 'reference_product_code': referenceProductCode!,
+        if (productGroupCode != null) 'product_group_code': productGroupCode!,
+        'product_name': productName,
+        'sale_start': saleStart,
+        'sale_end': saleEnd == null ? null : saleEnd,
+        'expected_documents': expectedDocuments.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+class DiscoveryManifest {
+  final String schemaVersion;
+  final String adapterVersion;
+  final String sourceId;
+  final String insurerId;
+  /// 공시 조회 채널
+  final String channel;
+  /// 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+  final bool fixtureOnly;
+  final List<DocRole> queriedDocRoles;
+  /// 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+  final bool complete;
+  final List<DiscoveryListing> listings;
+
+  const DiscoveryManifest({
+    required this.schemaVersion,
+    required this.adapterVersion,
+    required this.sourceId,
+    required this.insurerId,
+    required this.channel,
+    required this.fixtureOnly,
+    required this.queriedDocRoles,
+    required this.complete,
+    required this.listings,
+  });
+
+  factory DiscoveryManifest.fromJson(Map<String, dynamic> json) => DiscoveryManifest(
+        schemaVersion: json['schema_version'] as String,
+        adapterVersion: json['adapter_version'] as String,
+        sourceId: json['source_id'] as String,
+        insurerId: json['insurer_id'] as String,
+        channel: json['channel'] as String,
+        fixtureOnly: json['fixture_only'] as bool,
+        queriedDocRoles: (json['queried_doc_roles'] as List<dynamic>).map((e) => DocRole.fromJson(e as String)).toList(),
+        complete: json['complete'] as bool,
+        listings: (json['listings'] as List<dynamic>).map((e) => DiscoveryListing.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'schema_version': schemaVersion,
+        'adapter_version': adapterVersion,
+        'source_id': sourceId,
+        'insurer_id': insurerId,
+        'channel': channel,
+        'fixture_only': fixtureOnly,
+        'queried_doc_roles': queriedDocRoles.map((e) => e.toJson()).toList(),
+        'complete': complete,
+        'listings': listings.map((e) => e.toJson()).toList(),
+      };
+}
+
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
 class ErrorResponse {
   /// 오류 클래스. code의 클래스 글자(V A N S L U X T)와 대응한다(02 §4.2). 대응은 checks.rs가 확인
@@ -1329,6 +1530,75 @@ class EvidenceView {
         'chain': chain.map((e) => e.toJson()).toList(),
         'quote_shown': quoteShown,
         'result_state': resultState.toJson(),
+      };
+}
+
+/// DisclosureRequest
+class DisclosureRequest {
+  final String method;
+  final String url;
+  /// POST 폼 필드
+  final Map<String, String>? form;
+
+  const DisclosureRequest({
+    required this.method,
+    required this.url,
+    this.form,
+  });
+
+  factory DisclosureRequest.fromJson(Map<String, dynamic> json) => DisclosureRequest(
+        method: json['method'] as String,
+        url: json['url'] as String,
+        form: json['form'] == null ? null : (json['form'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'method': method,
+        'url': url,
+        if (form != null) 'form': form!.map((k, v) => MapEntry(k, v)),
+      };
+}
+
+/// 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+class ExpectedDocument {
+  final String expectedDocumentId;
+  final String listingRowId;
+  final DocRole docRole;
+  /// 종류별 기대 근거가 되는 출처 목록의 필드
+  final String sourceField;
+  final AcquisitionStatus acquisitionStatus;
+  /// 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+  final DisclosureRequest? documentRequest;
+  final String? gapReason;
+
+  const ExpectedDocument({
+    required this.expectedDocumentId,
+    required this.listingRowId,
+    required this.docRole,
+    required this.sourceField,
+    required this.acquisitionStatus,
+    this.documentRequest,
+    this.gapReason,
+  });
+
+  factory ExpectedDocument.fromJson(Map<String, dynamic> json) => ExpectedDocument(
+        expectedDocumentId: json['expected_document_id'] as String,
+        listingRowId: json['listing_row_id'] as String,
+        docRole: DocRole.fromJson(json['doc_role'] as String),
+        sourceField: json['source_field'] as String,
+        acquisitionStatus: AcquisitionStatus.fromJson(json['acquisition_status'] as String),
+        documentRequest: json['document_request'] == null ? null : DisclosureRequest.fromJson(json['document_request'] as Map<String, dynamic>),
+        gapReason: json['gap_reason'] == null ? null : json['gap_reason'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'expected_document_id': expectedDocumentId,
+        'listing_row_id': listingRowId,
+        'doc_role': docRole.toJson(),
+        'source_field': sourceField,
+        'acquisition_status': acquisitionStatus.toJson(),
+        if (documentRequest != null) 'document_request': documentRequest!.toJson(),
+        if (gapReason != null) 'gap_reason': gapReason!,
       };
 }
 

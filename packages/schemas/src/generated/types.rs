@@ -385,6 +385,82 @@ pub struct CoverageDetail {
     pub result_state: ResultState,
 }
 
+/// DiscoveryListing
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryListing {
+    /// 공시실의 탭 분류
+    pub sale_status: SaleStatus,
+    pub request: DisclosureRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    /// 실행 중 관측한 HTTP 상태
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<i64>,
+    /// 파서에 전달된 목록 바이트의 해시
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination: Option<ListingTermination>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<DiscoveryGap>,
+    pub rows: Vec<DisclosedSaleRow>,
+}
+
+/// ListingTermination
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListingTermination {
+    /// 응답에서 확인한 목록 종료 방식
+    pub basis: String,
+    pub page_count: i64,
+    /// 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+    pub row_count: i64,
+}
+
+/// DiscoveryGap
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryGap {
+    pub acquisition_status: AcquisitionStatus,
+    pub reason: String,
+}
+
+/// DisclosedSaleRow
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisclosedSaleRow {
+    /// 출처 목록 안에서의 행 식별자
+    pub listing_row_id: String,
+    /// 응답 배열의 1부터 시작하는 위치
+    pub source_row_number: i64,
+    /// 보험사가 게시한 코드
+    pub product_code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_product_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_group_code: Option<String>,
+    pub product_name: String,
+    pub sale_start: String,
+    /// 출처가 무기한을 표시하면 null
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub sale_end: Option<String>,
+    pub expected_documents: Vec<ExpectedDocument>,
+}
+
+/// 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryManifest {
+    pub schema_version: String,
+    pub adapter_version: String,
+    pub source_id: String,
+    pub insurer_id: String,
+    /// 공시 조회 채널
+    pub channel: String,
+    /// 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+    pub fixture_only: bool,
+    pub queried_doc_roles: Vec<DocRole>,
+    /// 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+    pub complete: bool,
+    pub listings: Vec<DiscoveryListing>,
+}
+
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ErrorResponse {
@@ -502,6 +578,32 @@ pub struct EvidenceView {
     /// 인용 표시 여부(D-12 플래그)
     pub quote_shown: bool,
     pub result_state: ResultState,
+}
+
+/// DisclosureRequest
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisclosureRequest {
+    pub method: String,
+    pub url: String,
+    /// POST 폼 필드
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExpectedDocument {
+    pub expected_document_id: String,
+    pub listing_row_id: String,
+    pub doc_role: DocRole,
+    /// 종류별 기대 근거가 되는 출처 목록의 필드
+    pub source_field: String,
+    pub acquisition_status: AcquisitionStatus,
+    /// 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_request: Option<DisclosureRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_reason: Option<String>,
 }
 
 /// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)

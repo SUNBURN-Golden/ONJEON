@@ -54,6 +54,8 @@ fn every_fixture_round_trips_through_its_type() {
     round_trip::<Assertion>(fixture!("Assertion.relation"));
     round_trip::<Assertion>(fixture!("Assertion.value"));
     round_trip::<ReleaseManifest>(fixture!("ReleaseManifest"));
+    round_trip::<DiscoveryManifest>(fixture!("DiscoveryManifest"));
+    round_trip::<ExpectedDocument>(fixture!("ExpectedDocument"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.payable"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.undetermined"));
     round_trip::<ScenarioResult>(fixture!("ScenarioResult.evaluated"));

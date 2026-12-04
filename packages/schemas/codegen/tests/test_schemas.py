@@ -22,6 +22,7 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "DiscoveryManifest", "ExpectedDocument",
 ]
 
 
@@ -348,6 +349,7 @@ class Fixtures(unittest.TestCase):
             self.assertNotEqual(doc["review_status"], "accepted", name)
         for name, doc in self.docs.items():
             self.assertFalse(doc.get("comparison_eligible", False), name)
+        self.assertIs(self.docs["DiscoveryManifest.fixture.json"]["fixture_only"], True)
         full = self.docs["PremiumObservation.full.fixture.json"]
         self.assertTrue(full["comparison_basis_id"].startswith("cb-fixture"))
         for key in (

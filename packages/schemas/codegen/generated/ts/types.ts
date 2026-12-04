@@ -2,6 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 import type {
+  AcquisitionStatus,
   AmountForm,
   AmountKind,
   AssertionOrigin,
@@ -15,6 +16,7 @@ import type {
   DiffGroup,
   DiffType,
   DisplayStatus,
+  DocRole,
   ErrorClass,
   EvidenceRole,
   FactSource,
@@ -28,6 +30,7 @@ import type {
   PriceUnavailableReason,
   ReviewStatus,
   RowLabel,
+  SaleStatus,
   ScopeRelation,
   Sensitivity,
   Tri,
@@ -500,6 +503,103 @@ export interface CoverageDetail {
 }
 
 /**
+ * DiscoveryListing
+ */
+export interface DiscoveryListing {
+  /**
+   * 공시실의 탭 분류
+   */
+  sale_status: SaleStatus;
+  request: DisclosureRequest;
+  observed_at?: string;
+  /**
+   * 실행 중 관측한 HTTP 상태
+   */
+  http_status?: number;
+  /**
+   * 파서에 전달된 목록 바이트의 해시
+   */
+  response_sha256?: string;
+  termination?: ListingTermination;
+  gap?: DiscoveryGap;
+  rows: DisclosedSaleRow[];
+}
+
+/**
+ * ListingTermination
+ */
+export interface ListingTermination {
+  /**
+   * 응답에서 확인한 목록 종료 방식
+   */
+  basis: string;
+  page_count: number;
+  /**
+   * 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+   */
+  row_count: number;
+}
+
+/**
+ * DiscoveryGap
+ */
+export interface DiscoveryGap {
+  acquisition_status: AcquisitionStatus;
+  reason: string;
+}
+
+/**
+ * DisclosedSaleRow
+ */
+export interface DisclosedSaleRow {
+  /**
+   * 출처 목록 안에서의 행 식별자
+   */
+  listing_row_id: string;
+  /**
+   * 응답 배열의 1부터 시작하는 위치
+   */
+  source_row_number: number;
+  /**
+   * 보험사가 게시한 코드
+   */
+  product_code: string;
+  reference_product_code?: string;
+  product_group_code?: string;
+  product_name: string;
+  sale_start: string;
+  /**
+   * 출처가 무기한을 표시하면 null
+   */
+  sale_end: string | null;
+  expected_documents: ExpectedDocument[];
+}
+
+/**
+ * 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+ */
+export interface DiscoveryManifest {
+  schema_version: string;
+  adapter_version: string;
+  source_id: string;
+  insurer_id: string;
+  /**
+   * 공시 조회 채널
+   */
+  channel: string;
+  /**
+   * 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+   */
+  fixture_only: boolean;
+  queried_doc_roles: DocRole[];
+  /**
+   * 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+   */
+  complete: boolean;
+  listings: DiscoveryListing[];
+}
+
+/**
  * 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
  */
 export interface ErrorResponse {
@@ -643,6 +743,37 @@ export interface EvidenceView {
    */
   quote_shown: boolean;
   result_state: ResultState;
+}
+
+/**
+ * DisclosureRequest
+ */
+export interface DisclosureRequest {
+  method: string;
+  url: string;
+  /**
+   * POST 폼 필드
+   */
+  form?: Record<string, string>;
+}
+
+/**
+ * 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+ */
+export interface ExpectedDocument {
+  expected_document_id: string;
+  listing_row_id: string;
+  doc_role: DocRole;
+  /**
+   * 종류별 기대 근거가 되는 출처 목록의 필드
+   */
+  source_field: string;
+  acquisition_status: AcquisitionStatus;
+  /**
+   * 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+   */
+  document_request?: DisclosureRequest;
+  gap_reason?: string;
 }
 
 /**

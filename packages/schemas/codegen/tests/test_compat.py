@@ -151,10 +151,11 @@ class Diff(unittest.TestCase):
         self.assertEqual(compatible, ["enum value added: plan_action.swap"])
 
     def test_enum_axis_removal_is_breaking(self):
+        # Use an axis without schema references so both versions can be loaded.
         def drop(v):
-            v["axes"] = [a for a in v["axes"] if a["id"] != "sale_status"]
+            v["axes"] = [a for a in v["axes"] if a["id"] != "archive_reproduction"]
         breaking, _ = compat.diff(*models(mutate_vocab=drop))
-        self.assertEqual(breaking, ["vocabulary axis removed: sale_status"])
+        self.assertEqual(breaking, ["vocabulary axis removed: archive_reproduction"])
 
 
 class Versions(unittest.TestCase):

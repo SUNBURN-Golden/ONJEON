@@ -1,0 +1,217 @@
+{
+  "schema_version": "1.0.0",
+  "adapter_version": "1.0.0",
+  "source_id": "disclosure_life-kyobo-lifeplanet",
+  "insurer_id": "life-kyobo-lifeplanet",
+  "channel": "insurer_disclosure",
+  "fixture_only": true,
+  "queried_doc_roles": [
+    "terms",
+    "summary",
+    "business_method"
+  ],
+  "complete": true,
+  "listings": [
+    {
+      "sale_status": "on_sale",
+      "request": {
+        "method": "GET",
+        "url": "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev"
+      },
+      "rows": [
+        {
+          "listing_row_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7",
+          "source_row_number": 1,
+          "product_code": "01001",
+          "product_name": "시험용 개정 정기보험",
+          "sale_start": "2026-01-01",
+          "sale_end": null,
+          "expected_documents": [
+            {
+              "expected_document_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7:terms",
+              "listing_row_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7",
+              "doc_role": "terms",
+              "source_field": "insTxtPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260701_0100_03.pdf",
+                  "downloadPathType": "0"
+                }
+              }
+            },
+            {
+              "expected_document_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7:summary",
+              "listing_row_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7",
+              "doc_role": "summary",
+              "source_field": "prdSryPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260101_0100_01.pdf",
+                  "downloadPathType": "1"
+                }
+              }
+            },
+            {
+              "expected_document_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7:business_method",
+              "listing_row_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7",
+              "doc_role": "business_method",
+              "source_field": "prdMdPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260101_0100_02.pdf",
+                  "downloadPathType": "2"
+                }
+              }
+            }
+          ],
+          "reference_product_code": "0100",
+          "product_group_code": "1"
+        },
+        {
+          "listing_row_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd",
+          "source_row_number": 2,
+          "product_code": "01002",
+          "product_name": "시험용 개정 정기보험",
+          "sale_start": "2026-01-01",
+          "sale_end": null,
+          "expected_documents": [
+            {
+              "expected_document_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd:terms",
+              "listing_row_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd",
+              "doc_role": "terms",
+              "source_field": "insTxtPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260701_0100_03.pdf",
+                  "downloadPathType": "0"
+                }
+              }
+            },
+            {
+              "expected_document_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd:summary",
+              "listing_row_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd",
+              "doc_role": "summary",
+              "source_field": "prdSryPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260101_0100_01.pdf",
+                  "downloadPathType": "1"
+                }
+              }
+            },
+            {
+              "expected_document_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd:business_method",
+              "listing_row_id": "1d400a1151c800881768bf9c3b443d9d1fffd8299b477f046a5b81c17226d0fd",
+              "doc_role": "business_method",
+              "source_field": "prdMdPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20260101_0100_02.pdf",
+                  "downloadPathType": "2"
+                }
+              }
+            }
+          ],
+          "reference_product_code": "0100",
+          "product_group_code": "1"
+        }
+      ],
+      "response_sha256": "49ec075631ef115da1f5e9e23c26a7cc86a92269dd83768f08be4dcbd94046cb",
+      "termination": {
+        "basis": "embedded_outData.prdList",
+        "page_count": 1,
+        "row_count": 2
+      }
+    },
+    {
+      "sale_status": "discontinued",
+      "request": {
+        "method": "GET",
+        "url": "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev"
+      },
+      "rows": [
+        {
+          "listing_row_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7",
+          "source_row_number": 1,
+          "product_code": "01001",
+          "product_name": "시험용 정기보험",
+          "sale_start": "2015-09-01",
+          "sale_end": "2025-12-31",
+          "expected_documents": [
+            {
+              "expected_document_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7:terms",
+              "listing_row_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7",
+              "doc_role": "terms",
+              "source_field": "insTxtPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20150901_0100_03.pdf",
+                  "downloadPathType": "0"
+                }
+              }
+            },
+            {
+              "expected_document_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7:summary",
+              "listing_row_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7",
+              "doc_role": "summary",
+              "source_field": "prdSryPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "2015083118534620150901_0100_01.pdf",
+                  "downloadPathType": "1"
+                }
+              }
+            },
+            {
+              "expected_document_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7:business_method",
+              "listing_row_id": "fe902cf87cae2196b946fe847bd7278fcc98d4039385e8cec4d67163222f70a7",
+              "doc_role": "business_method",
+              "source_field": "prdMdPat",
+              "acquisition_status": "unqueried",
+              "document_request": {
+                "method": "POST",
+                "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+                "form": {
+                  "fileName": "20150901_0100_02.pdf",
+                  "downloadPathType": "2"
+                }
+              }
+            }
+          ],
+          "reference_product_code": "0100",
+          "product_group_code": "1"
+        }
+      ],
+      "response_sha256": "66381d0b009492b1e5ffe4c30ce4263661053b75b9792a033f0d0585cc728737",
+      "termination": {
+        "basis": "embedded_outData.prdList",
+        "page_count": 1,
+        "row_count": 1
+      }
+    }
+  ]
+}

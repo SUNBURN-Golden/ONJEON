@@ -1,0 +1,205 @@
+"""Parse the two LifePlanet disclosure listings documented by the 2026-10-10 survey."""
+
+import hashlib
+import json
+import re
+from collections import Counter
+from datetime import date
+from html.parser import HTMLParser
+
+from ..polite import DEFAULT_BLOCK_MARKERS, DEFAULT_GEO_MARKERS
+
+INSURER_ID = "life-kyobo-lifeplanet"
+SOURCE_ID = f"disclosure_{INSURER_ID}"
+ADAPTER_VERSION = "1.0.0"
+ORIGIN = "https://www.lifeplanet.co.kr"
+LISTINGS = {
+    "on_sale": f"{ORIGIN}/disclosure/good/HPDA11S0.dev",
+    "discontinued": f"{ORIGIN}/disclosure/good/HPDA21S0.dev",
+}
+DOWNLOAD_URL = f"{ORIGIN}/common/file/FileDownload.dev"
+DOCUMENT_FIELDS = {
+    "terms": ("insTxtPat", "0"),
+    "summary": ("prdSryPat", "1"),
+    "business_method": ("prdMdPat", "2"),
+}
+
+_RESULT = re.compile(r"(?:^|[;\n])\s*var\s+result\s*=\s*")
+_FILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.pdf", re.IGNORECASE)
+_DATE = re.compile(r"[0-9]{8}")
+
+
+class ListingChanged(ValueError):
+    """The response cannot establish the end of the disclosed inventory."""
+
+
+class ListingBlocked(ValueError):
+    """The listing required login or indicated an access block."""
+
+
+class _ListingScripts(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.results = []
+        self.in_script = False
+        self.login_form = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.in_script = True
+        if tag == "input" and (dict(attrs).get("type") or "").lower() == "password":
+            self.login_form = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data):
+        if self.in_script and len(self.results) < 2:
+            for match in _RESULT.finditer(data):
+                self.results.append((data, match.end()))
+                if len(self.results) >= 2:
+                    return
+
+
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ListingChanged("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_):
+    raise ListingChanged("invalid_listing_json")
+
+
+def _listing_rows(body):
+    try:
+        html = body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            html = body.decode("cp949")
+        except UnicodeDecodeError:
+            raise ListingChanged("invalid_listing_encoding") from None
+
+    scripts = _ListingScripts()
+    scripts.feed(html)
+    scripts.close()
+    if scripts.login_form:
+        raise ListingBlocked("origin_denied")
+    if not scripts.results:
+        text = html.lower()
+        if any(marker in text for marker in DEFAULT_GEO_MARKERS):
+            raise ListingBlocked("geo_blocked")
+        if any(marker in text for marker in DEFAULT_BLOCK_MARKERS):
+            raise ListingBlocked("origin_denied")
+        raise ListingChanged("listing_assignment_missing")
+    if len(scripts.results) != 1:
+        raise ListingChanged("listing_assignment_ambiguous")
+
+    script, start = scripts.results[0]
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_keys, parse_constant=_invalid_constant)
+    try:
+        payload, end = decoder.raw_decode(script, start)
+        tail = script[end:].lstrip()
+        if tail and not tail.startswith(";"):
+            raise ListingChanged("invalid_listing_assignment")
+        rows = payload["outData"]["prdList"]
+    except (KeyError, TypeError, json.JSONDecodeError, RecursionError):
+        raise ListingChanged("invalid_listing_json") from None
+    if not isinstance(rows, list):
+        raise ListingChanged("invalid_listing_array")
+    return rows
+
+
+def _text(row, field, *, optional=False):
+    value = row.get(field)
+    if optional and value in (None, ""):
+        return None
+    if (not isinstance(value, str) or not value.strip()
+            or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in value)):
+        raise ListingChanged(f"invalid_{field}")
+    return value
+
+
+def _code(row, field, *, optional=False):
+    value = row.get(field)
+    if type(value) is int and value >= 0:
+        return str(value)
+    return _text(row, field, optional=optional)
+
+
+def _sale_date(row, field):
+    raw = _text(row, field)
+    if not _DATE.fullmatch(raw):
+        raise ListingChanged(f"invalid_{field}")
+    try:
+        return date(int(raw[:4]), int(raw[4:6]), int(raw[6:])).isoformat()
+    except ValueError:
+        raise ListingChanged(f"invalid_{field}") from None
+
+
+def _expected_documents(row, row_id):
+    documents = []
+    for role, (field, path_type) in DOCUMENT_FIELDS.items():
+        document = {
+            "expected_document_id": f"{row_id}:{role}",
+            "listing_row_id": row_id,
+            "doc_role": role,
+            "source_field": field,
+        }
+        raw = row.get(field)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            document.update(acquisition_status="not_found", gap_reason="filename_missing")
+        elif isinstance(raw, str) and _FILE_NAME.fullmatch(raw):
+            document.update(acquisition_status="unqueried", document_request={
+                "method": "POST",
+                "url": DOWNLOAD_URL,
+                "form": {"fileName": raw, "downloadPathType": path_type},
+            })
+        else:
+            document.update(acquisition_status="failed", gap_reason="invalid_document_reference")
+        documents.append(document)
+    return documents
+
+
+def parse_listing(body, sale_status):
+    """Return all row occurrences only after validating the full embedded array."""
+    if sale_status not in LISTINGS:
+        raise ValueError("unknown LifePlanet sale status")
+    rows = []
+    occurrences = Counter()
+    for number, raw in enumerate(_listing_rows(body), 1):
+        if not isinstance(raw, dict):
+            raise ListingChanged(f"row_{number}: invalid_row")
+        try:
+            code = _code(raw, "prdCd")
+            reference_code = _code(raw, "rrsnPrdCd", optional=True)
+            group = _code(raw, "prdExpGrouNo", optional=True)
+            name = _text(raw, "prdNm")
+            start = _sale_date(raw, "saleStYmd")
+            end = _sale_date(raw, "saleEdYmd")
+        except ListingChanged as error:
+            raise ListingChanged(f"row_{number}: {error}") from None
+
+        identity = (SOURCE_ID, sale_status, code, reference_code, group, name, start, end)
+        occurrences[identity] += 1
+        key = json.dumps((*identity, occurrences[identity]), ensure_ascii=True)
+        row_id = hashlib.sha256(key.encode("ascii")).hexdigest()
+        row = {
+            "listing_row_id": row_id,
+            "source_row_number": number,
+            "product_code": code,
+            "product_name": name,
+            "sale_start": start,
+            "sale_end": None if end == "9999-12-31" else end,
+            "expected_documents": _expected_documents(raw, row_id),
+        }
+        if reference_code is not None:
+            row["reference_product_code"] = reference_code
+        if group is not None:
+            row["product_group_code"] = group
+        rows.append(row)
+    return rows

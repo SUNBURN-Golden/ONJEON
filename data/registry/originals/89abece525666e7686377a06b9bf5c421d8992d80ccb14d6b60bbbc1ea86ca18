@@ -1,0 +1,1964 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta http-equiv="X-UA-compatible" content="IE=edge, chrome=1" />
+<meta name="format-detection" content="telephone=no" />
+
+<!-- 사이트 홈 - new -->
+<title>AIG</title>
+<meta name="keywords" content="AIG, 보험, 보장, 암, 실버, 차티스">
+<meta name="description" content="암보험, 건강보험, 치매, 간병보험, 실버보험, 간편심사보험 등 보험가입 안내, 보상 서비스, 고객센터">
+<meta name="naver-site-verification" content="300491c81e9d8295aa193b036106cd6c09e13222"/>
+
+<script>
+document.write("<script type='text/javascript' src='/js/commoninc.js?v_"+(new Date).getTime()+"'><\/script>");
+</script>
+<script type="text/javascript" src="/js/jquery.validate.js"></script>
+<script type="text/javascript" src="/js/additional-methods.js"></script>
+<script type="text/javascript" src="/js/form2js.js"></script>
+<script type="text/javascript" src="/js/jquery.mobile-1.4.5.js"></script>
+<script type="text/javascript" src="/js/siteoverlay.js"></script>
+<script type="text/javascript" src="/js/ui.main.2019.js?ndate=20221104"></script>
+<!-- <script type="text/javascript" src="/js/dpgtm.js"></script> -->
+
+<script type="text/javascript">
+n_so_pid(1); // 본 스크립트를 다른 페이지도 적용할 경우 ( ) 안의 값을 변경한(순차적으로 증가) 후 삽입하셔야 합니다.
+</script>
+
+<script type="text/javascript">
+
+var menuId = "MMMM0";
+sessionStorage.setItem("mainMenuId", menuId);	//이탈 고객 저장을 위한 depth 세팅
+
+$.validator.setDefaults({
+	 debug		: true
+	,success	: "valid"
+});
+
+$(document).ready(function(){
+	// 기업은 메인 없음 -> 상품 페이지	
+	if( sessionStorage.getItem("siteTypeClcd") == '2' ){
+		$(location).attr("href", "/wp/dpwpt072.html?menuId=MS119&prodCd=GC001");
+	}
+	
+	$("#aigWrap").hide();
+	
+	/*
+	$("header").load("/common/nHeaderP.html"); //개인 - 헤더파일 인클루드
+	$("header").load("/myTest/common/nHeaderC.html",function(){ //기업 - 헤더파일 인클루드
+	$("header").load("/common/nHeaderP.html", function() {
+	*/
+	$("header").load("/common/header.html", function() {
+		$("#aigWrap").show();
+	});	//헤더파일 인클루드
+	$("aside").load("/common/aside.html");		//퀵메뉴파일 인클루드
+	$("footer").load("/common/footer.html");	//풋터파일 인클루드
+	
+	fnMakeProdInfoArr();	//메인히어로배너 상품정보 생성함수
+	fnMakeMainHeroBanner();	//메인히어로배너 생성함수
+	//fnMakeHashTag();		//해쉬태그 생성함수
+	makeHashTag(); // 해시태그 추가 수정 20200626
+	hashTagTitleInit(); // 해시태그 타이틀 20200708
+	hashTagClick(); // 해시태그 click 20200708
+	cmmEventList();			//이벤트
+	fnMakeBbsList("0");		//공지사항
+	fnMakeBbsList("B02");	//보도자료
+	
+	//[성별]값 변경 시 호출
+	$("[name='sexClcd']").change(function(){
+		var thisVal = $(this).val();
+		if( gblProdInfoArr[gblOpenIdx].alias.indexOf("women") > -1 ){ //[여성보험]인 경우
+			if( thisVal == "M" ){
+				alert("여성만 가입할 수 있습니다.");
+				$("input[name=sexClcd] :eq(1)").prop("checked",true);
+				return;
+			}
+		}
+		
+		gblProdInfoArr[gblOpenIdx].userInputSexClcd = ( thisVal == "M" ? 1 : 2 ); //[성별]값변경
+	});
+	
+	//[동의팝업:닫기]버튼 클릭 시 호출
+	$("#agreeClose").click(function(){
+		$("#agree").prop("checked",false);
+		$(".nMain-inputArrayItem.nMain-textCheck a.btnAgreeEp").removeClass("on");
+		$(".nMain-inputArrayItem.nMain-textCheck span.hide").text("(미동의)");
+	});
+	
+	//[동의팝업:동의함]버튼 클릭 시 호출
+	$("#agreeOk").click(function(){
+		$("#agree").prop("checked",true);
+		$(".nMain-inputArrayItem.nMain-textCheck a.btnAgreeEp").addClass("on");
+		$(".nMain-inputArrayItem.nMain-textCheck span.hide").text("(동의)");
+		layerPopClose();
+	});
+	
+	/*
+	if(fncGetCookie("mainLayerPop_event")!="done"){
+		openPopup("layerPop_event");
+	}
+	*/
+	//※.현재 안쓰임 제거예정
+	//[보험료계산]버튼 클릭 시
+	$(".nMain-btnJoin2").on("click",function(e){
+		e.preventDefault();
+		
+		var url=$(this).attr("href");
+		//var mid=getQueryStrCd(url, "menuId");
+		var pcd=getQueryStrCd(url, "prodCd");
+		var pAlias=getQueryStrCd(url,"prodAlias");
+		var urlnew=url.split("?")[0];
+		var prod;
+		if(pcd!=""){
+			prod=getNowProdInfo(pcd);
+		}else if(pAlias!=""){
+			prod=getNowProdAlias(pAlias);
+		}
+		
+		var tmYn=prod.tmYn;
+		
+		if(prod!=null){
+			urlnew=urlnew+"?prodAlias="+prod.alias+"&menuId="+prod.menuId+"&prodCd="+prod.mainProdCd+"&gb=m"
+			pcd=prod.mainProdCd;
+		}else{
+			urlnew=url;
+		}
+		$("input[name=prodCd]").val(pcd);
+		$("input[name=premUrl]").val(urlnew);
+		
+		if($("input[name=prodCd]").val()=="S1214"){
+			goCalPage(); //일반상품 / 여행자보험
+		}else{
+			var gaObj = new Object();	
+			gbl_planName = nullToEmpty( $(this).parents("div").children("dl").children("dt").text() ); //라벨값
+			gaObj.event = 'ga_event';
+			gaObj.event_name = 'virtual_page_view';
+			gaObj.page_title = '내 보험료 계산하기_팝업';
+			gaObj.page_location = 'layer popup';
+			gaObj.page_type = 'quote request form';
+			gfnGa4Event(gaObj);
+			
+			if(tmYn=="Y"){
+				openPopup('layerPop_tmcal');
+				$("#calProdTitle").html(prod.prodNm);
+					
+			}else{
+				openPopup('layerPop_easyPlan_dp');
+			}
+		}
+	});
+	
+	$("#sexClcd1").click(); //[성별]초기설정
+	
+	//고객센터연결 icon 클릭시 pc, mobile 분리
+	if( mobile || gIsMobile ){
+		$("#nMainLink7").attr("href","tel:15442792");
+	}
+}); //ready close
+
+/***************************
+ * 전역변수
+ ***************************/
+//히어로 상품 관련 변수
+var gblProdInfoArr = new Array(); //메인히어로배너 상품정보 생성배열
+var gblOpenIdx = 0; //열려있는 배열 번호
+
+//히어로 상품 초기설정 배열
+//※.변경시 주의사항 : 상품 순서대로 변경
+// var gblArrHB_prodAlias	= [	"cccancer"				,"bojang"				,"womenhealth"			];	//히어로상품 별칭 생성배열
+// var gblArrHB_prodName	= [	"(무) AIG 참기특한암보험"	,"참 쉬운 보장분석 서비스"			,"(무) AIG 참당당한여성보험"	];	//히어로상품 타이명 생성배열
+// var gblArrHB_bgImg		= [	"img_hero_L0335_p.png"	,"img_hero_gas_p.png"	,"img_hero_L0307_p.png"	];	//히어로상품 백그라운드이미지 생성배열
+// var gblArrHB_prodCnts	= [
+// 	 "암의 전조증상부터 암 치료는 물론<br/> 암 이후 관리까지<br/> 모두 한 보험에 토탈케어!"
+// 	,"내가 가입한 보험 충분할까?<br/> 점검부터 리모델링까지 한번에!"
+// 	,"여성에게 꼭 필요한 보장만 담은 보험"
+// ];	//히어로상품 상품내용 생성 배열
+// var gblArrHB_prodAlias	= [	"bojang"				,"cccancer"				,"womenhealth"			];	//히어로상품 별칭 생성배열
+// var gblArrHB_prodName	= [	"참 쉬운 보장분석 서비스 (무료)"	,"(무) AIG 참기특한암보험"			,"(무) AIG 참당당한여성보험"	];	//히어로상품 타이명 생성배열
+// var gblArrHB_bgImg		= [	"img_hero_gas_p.png"	,"img_hero_L0335_p.png"	,"img_hero_L0307_p.png"	];	//히어로상품 백그라운드이미지 생성배열
+// var gblArrHB_prodCnts	= [
+// 	 "내가 가입한 보험 충분할까?<br/> 점검부터 리모델링까지 한번에!"
+// 	,"암의 전조증상부터 암 치료는 물론<br/> 암 이후 관리까지<br/> 모두 한 보험에 토탈케어!"
+// 	,"여성에게 꼭 필요한 보장만 담은 보험"
+// ];	//히어로상품 상품내용 생성 배열
+var gblArrHB_prodAlias;	//히어로상품 별칭 생성배열
+var gblArrHB_prodName;	//히어로상품 타이명 생성배열
+var gblArrHB_bgImg;//히어로상품 백그라운드이미지 생성배열
+// 기준일 적용 후
+// if (directCurrentDate >= directChangeDate) {
+    gblArrHB_prodAlias	= [	"newsi01"				,"allcareci"				,"newpapluspaplan"			];	//히어로상품 별칭 생성배열
+    gblArrHB_prodName	= [	"(무) AIG 올인원 간편보험II"	,"(무) AIG 올케어 암보험" 	    ,"(무) AIG 꼭 필요한 상해보험"	];	//히어로상품 타이명 생성배열
+    gblArrHB_bgImg		= [	"img_hero_L0423_p.png"	,"img_hero_L0335_p.png"  	,"img_hero_L0407_p.png"	];	//히어로상품 백그라운드이미지 생성배열
+// } else { // 기준일 적용 전
+//     gblArrHB_prodAlias	= [	"newsi01"				,"cccancer"			    	,"newpapluspaplan"			];	//히어로상품 별칭 생성배열
+//     gblArrHB_prodName	= [	"(무) AIG 올인원 간편보험II"	,"(무) AIG 참 기특한 암보험" 	,"(무) AIG 꼭 필요한 상해보험"	];	//히어로상품 타이명 생성배열
+//     gblArrHB_bgImg		= [	"img_hero_L0423_p.png"	,"img_hero_L0335_p.png"  	,"img_hero_L0407_p.png"	];	//히어로상품 백그라운드이미지 생성배열
+// }
+
+
+/*
+//해쉬태그 생성 배열 [해쉬태그타이틀명 , 위치번호 : 1(1층) , 2(2층) , data-flag ]
+//※.변경시 주의사항 : 층 순서대로 변경 ex) 안됨(X) →  ["테스트a",1,"f~"]["테스트b",2,"f~"]["테스트c",1,"f~"]... , 안됨(X) → ["테스트b",2,"f~"]["테스트a",1,"f~"]...
+var gblArrHashTagTitle = [
+	 ["AIG추천",1,"f01"]
+	,["암보험",1,"f02"]
+	//,["뇌혈관",1,"f03"]
+	,["다칠때",1,"f04"]
+	//,["질병",1,"f05"]
+	,["30-40대",2,"f06"]
+	//,["입원치료비",2,"f??"]
+	,["50대이상",2,"f07"]
+	,["유병자",2,"f08"]
+	,["인터넷가입",2,"f09"]
+	,["전화가입",2,"f10"]
+	,["골절,상해",2,"f12"]
+	//,["해외여행자보험",2,"f??"]
+	//,["운전자보험",2,"f??"]
+	,["부모님,실버",2,"f15"]
+];
+*/
+
+
+
+/***************************
+ * 온로드 시 생성함수
+ ***************************/
+//메인히어로배너 상품정보배열  생성함수
+function fnMakeProdInfoArr(){
+	for(var i=0; i<gblArrHB_prodAlias.length; i++){
+		var tmpObj = {};
+		tmpObj.premUrl	= "";							//url
+		tmpObj.alias		= gblArrHB_prodAlias[i];	//별칭
+		tmpObj.prodNm		= gblArrHB_prodName[i];		//상품명
+		tmpObj.planNm		= gblArrHB_prodName[i];		//플랜명
+		
+		if( gblArrHB_prodAlias[i] != "bojang" ){ //[상품]인 경우
+			
+			tmpObj = getNowProdAlias( gblArrHB_prodAlias[i] ); //상품정보 취득
+			
+			//url 설정
+			var urlnew = "/wd/dpwdm009c.jsp?prodAlias="+tmpObj.alias+"&menuId="+tmpObj.menuId+"&prodCd="+tmpObj.mainProdCd+"&gb=m";
+			tmpObj.premUrl	= urlnew;
+			
+			//플랜명 설정
+			tmpObj.planNm	= tmpObj.prodNm.replace(/[0-9]/g,'').replace(/\s/gi,''); //숫자제거,공백제거
+		}
+		
+		tmpObj.bgImg		= gblArrHB_bgImg[i]; 		//백그라운드 이미지
+		tmpObj.prodTitleNm	= gblArrHB_prodName[i];		//상품타이틀명
+// 		tmpObj.prodCnts		= gblArrHB_prodCnts[i];		//상품내용
+		
+		if( gblArrHB_prodAlias[i].indexOf("women") > -1 ){ //[여성보험]인 경우
+			tmpObj.userInputSexClcd = 2;	//성별 선택[남(1),여(2)]
+		}else{
+			tmpObj.userInputSexClcd = 1;	//성별 선택[남(1),여(2)]
+		}
+		
+		gblProdInfoArr.push( tmpObj );	//배열에 저장
+		
+	} //for close
+}
+
+//메인히어로배너 생성함수
+function fnMakeMainHeroBanner(){
+	var appData1 = ""; //[히어로 이미지]
+	var appData2 = ""; //[제목,자세히보기]
+	var appData3 = ""; //[보험료계산]
+	var appData4 = ""; //[가입상담예약]
+	var appData5 = ""; //[보장분석 신청하기]
+	var styleDisplay = "display:block;"; //default : 첫번째 화면출력 O
+	
+	for(var i=0; i<gblProdInfoArr.length; i++){
+		if(i > 0){
+			styleDisplay = "display:none;" //화면출력 X
+		}
+		
+		//[히어로이미지]
+		appData1 +=
+			"<div class='nMain-heroItem' style='background: url(/images/main/"+gblProdInfoArr[i].bgImg+") no-repeat center 0;'>"+
+				"<div class='nCommon-inner'>"+
+				"</div>"+
+			"</div>";
+			
+		if( gblProdInfoArr[i].alias == "bojang" ){ //[보장분석]인 경우
+			//[제목]설정
+			appData2 +=
+				'<p id="pProdTitle_'+i+'" style="'+styleDisplay+'">'+gblProdInfoArr[i].prodTitleNm+'</p>';
+				
+			//[상품내용]설정
+// 			appData2 += '<p id="pProdConts_'+i+'" class="subText" style="'+styleDisplay+'">'+gblProdInfoArr[i].prodCnts+'</p>';
+			appData2 += '<a href="/wp/dpwpm100c.jsp" id="aProdDetailView_'+i+'" onclick="javascript:gfnMovePage(this);gfnCtaClick(this);" style="'+styleDisplay+'"><span>자세히보기</span></a>'; //자세히보기			
+
+			//[보장분석 신청하기]설정
+			appData5 +=
+				'<a href="javascript:;" id="aJoinCnslRsvt_'+i+'" onclick="fnJoinCnslRsvt(0,'+i+');" style="'+styleDisplay+'"><span>보장분석 서비스 신청하기</span></a>';
+				
+		}else{ //[상품]인 경우
+			
+			//[제목,상품내용,자세히보기]설정
+			appData2 += '<p id="pProdTitle_'+i+'" style="'+styleDisplay+'">'+gblProdInfoArr[i].prodTitleNm+'</p>'; //제목
+			//appData2 += '<p id="pProdConts_'+i+'" class="subText" style="'+styleDisplay+'">'+gblProdInfoArr[i].prodCnts+'</p>'; //상품내용
+			appData2 += '<a href="/wp/prodInfo.html?prodAlias='+gblProdInfoArr[i].alias+'" id="aProdDetailView_'+i+'" onclick="javascript:gfnMovePage(this);gfnCtaClick(this);" style="'+styleDisplay+'"><span>자세히보기</span></a>'; //자세히보기
+				
+			
+			//[보험료계산]설정
+			appData3 +=
+				'<a href="javascript:;" id="aCalPrem_'+i+'" onclick="fnCalPrem('+i+');" style="'+styleDisplay+'"><span>보험료계산</span></a>';
+				
+			if( gblProdInfoArr[i].prodCd.indexOf("L") > -1 ){ //[장기]인 경우
+				//[가입상담예약]설정
+				appData4 +=
+					'<a href="javascript:;" id="aJoinCnslRsvt_'+i+'" onclick="fnJoinCnslRsvt(1,'+i+');" style="'+styleDisplay+'"><span>가입 상담 예약</span></a>';
+			}
+		}
+		
+		
+	} //for close
+	
+	$(".ui-hero").html( appData1 ); //[히어로이미지]
+	heroResize.init();
+	
+	$("#divTitleDetailView").html( appData2 ); //[제목,자세히보기]
+	$("#divBtnLeft").html( appData3 ); //[보험료계산]
+	$("#divBtnRight").html( appData4 ); //[가입상담예약]
+	$("#divBtnLeftBojang").html( appData5 ); //[보장분석 신청하기]
+}
+
+/*
+//해쉬태그 생성함수
+function fnMakeHashTag(){
+	var appData	= "";
+	var strClassActive = "active";
+	for(var i=0; i<gblArrHashTagTitle.length; i++){
+		if(i == 0){
+			//div 층 열기
+			appData +=
+				'<div class="nMain-hashTagType'+gblArrHashTagTitle[i][1]+'">';
+		}else{
+			strClassActive = "";
+			if( gblArrHashTagTitle[i][1] != gblArrHashTagTitle[i-1][1] ){ //[현재값]과[이전값]이 다른 경우
+				appData +=
+					'<div class="nMain-hashTagType'+gblArrHashTagTitle[i][1]+'">';
+			}
+		}
+		
+		//버튼 설정
+		appData +=
+			'<button type="button" class="'+strClassActive+'" data-flag="'+gblArrHashTagTitle[i][2]+'" title="'+gblArrHashTagTitle[i][0]+'" onclick="javascript:gfnGaEvent(this);">#'+gblArrHashTagTitle[i][0]+'</button>';
+		
+		//div 층 닫기
+		if( gblArrHashTagTitle.length-1 >= (i+1) ){ //[다음값]이 배열범위안에 있는 경우
+			if( gblArrHashTagTitle[i+1][1] != gblArrHashTagTitle[i][1] ){ //[현재값]과[다음값]이 다른 경우
+				appData += '</div>';
+			}
+		}
+		
+	} //for close
+	
+	$(".nMain-hashTagInner").html( appData );
+	goodsList.init();
+	
+	//해쉬태그 이벤트핸들러 생성
+	$('.nMain-hashTagInner div button').on('click', function(){
+		//초기화
+		$('.nMain-hashTagInner div button').each(function(index){
+			var tmpTextArr = $(this).text().split(" 선택됨");
+			$(this).attr("title", tmpTextArr[0]);
+		});
+		
+		$(this).attr("title", $(this).text() + ' 선택됨');
+		$(".nMain-goodsHeader h2").text($(this).text() + ' 상품');
+	});
+}
+*/
+
+function makeHashTag(){
+	var hashTagHtml = "";
+	
+	// 기준일 적용 후
+	if (directCurrentDate >= directChangeDate) {
+		hashTagHtml += "<div class='nMain-hashTagType1'>																			";
+		hashTagHtml += "	<button type='button' data-flag='f01' onclick='javascript:gfnGaEvent(this);' class='active'>#AIG추천</button>";
+		hashTagHtml += "	<button type='button' data-flag='f02' onclick='javascript:gfnGaEvent(this);'>#암보험</button>                ";
+// 		hashTagHtml += "	<button type='button' data-flag='f03' onclick='javascript:gfnGaEvent(this);'>#뇌혈관</button>                ";
+		hashTagHtml += "	<button type='button' data-flag='f04' onclick='javascript:gfnGaEvent(this);'>#다칠때</button>                ";
+// 		hashTagHtml += "	<button type='button' data-flag='f05' onclick='javascript:gfnGaEvent(this);'>#질병</button>                  ";
+		hashTagHtml += "</div>                                                                                                      ";
+		hashTagHtml += "<div class='nMain-hashTagType2'>                                                                            ";
+// 		hashTagHtml += "	<button type='button' data-flag='f11' onclick='javascript:gfnGaEvent(this);'>#입원치료비</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f06' onclick='javascript:gfnGaEvent(this);'>#30-40대</button>               ";
+		hashTagHtml += "	<button type='button' data-flag='f07' onclick='javascript:gfnGaEvent(this);'>#50대이상</button>              ";
+		hashTagHtml += "	<button type='button' data-flag='f08' onclick='javascript:gfnGaEvent(this);'>#유병자</button>                ";
+// 		hashTagHtml += "	<button type='button' data-flag='f09' onclick='javascript:gfnGaEvent(this);'>#인터넷가입</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f10' onclick='javascript:gfnGaEvent(this);'>#전화가입</button>              ";
+		hashTagHtml += "	<button type='button' data-flag='f12' onclick='javascript:gfnGaEvent(this);'>#골절,상해</button>             ";
+// 		hashTagHtml += "	<button type='button' data-flag='f13' onclick='javascript:gfnGaEvent(this);'>#해외여행자보험</button>        ";
+// 		hashTagHtml += "	<button type='button' data-flag='f14' onclick='javascript:gfnGaEvent(this);'>#운전자보험</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f15' onclick='javascript:gfnGaEvent(this);'>#부모님,실버</button>                ";
+		hashTagHtml += "</div>                                                                                                      ";
+	} else {
+		hashTagHtml += "<div class='nMain-hashTagType1'>																			";
+		hashTagHtml += "	<button type='button' data-flag='f01' onclick='javascript:gfnGaEvent(this);' class='active'>#AIG추천</button>";
+		hashTagHtml += "	<button type='button' data-flag='f02' onclick='javascript:gfnGaEvent(this);'>#암보험</button>                ";
+// 		hashTagHtml += "	<button type='button' data-flag='f03' onclick='javascript:gfnGaEvent(this);'>#뇌혈관</button>                ";
+		hashTagHtml += "	<button type='button' data-flag='f04' onclick='javascript:gfnGaEvent(this);'>#다칠때</button>                ";
+// 		hashTagHtml += "	<button type='button' data-flag='f05' onclick='javascript:gfnGaEvent(this);'>#질병</button>                  ";
+		hashTagHtml += "</div>                                                                                                      ";
+		hashTagHtml += "<div class='nMain-hashTagType2'>                                                                            ";
+// 		hashTagHtml += "	<button type='button' data-flag='f11' onclick='javascript:gfnGaEvent(this);'>#입원치료비</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f06' onclick='javascript:gfnGaEvent(this);'>#30-40대</button>               ";
+		hashTagHtml += "	<button type='button' data-flag='f07' onclick='javascript:gfnGaEvent(this);'>#50대이상</button>              ";
+		hashTagHtml += "	<button type='button' data-flag='f08' onclick='javascript:gfnGaEvent(this);'>#유병자</button>                ";
+		hashTagHtml += "	<button type='button' data-flag='f09' onclick='javascript:gfnGaEvent(this);'>#인터넷가입</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f10' onclick='javascript:gfnGaEvent(this);'>#전화가입</button>              ";
+		hashTagHtml += "	<button type='button' data-flag='f12' onclick='javascript:gfnGaEvent(this);'>#골절,상해</button>             ";
+// 		hashTagHtml += "	<button type='button' data-flag='f13' onclick='javascript:gfnGaEvent(this);'>#해외여행자보험</button>        ";
+// 		hashTagHtml += "	<button type='button' data-flag='f14' onclick='javascript:gfnGaEvent(this);'>#운전자보험</button>            ";
+		hashTagHtml += "	<button type='button' data-flag='f15' onclick='javascript:gfnGaEvent(this);'>#부모님,실버</button>                ";
+		hashTagHtml += "</div>                                                                                                      ";
+	}
+	
+	$(".nMain-hashTagInner").html(hashTagHtml);
+	goodsList.init();
+}
+function hashTagTitleInit(){
+	$('.nMain-hashTagInner div button').each(function(index){
+		var htTit = $(this).text();
+		if( index == 0 ){
+		    $(this).attr('title', htTit + ' 선택됨');
+		    $('.nMain-goodsHeader + h2').text(htTit + ' 상품');
+		} else {
+			$(this).attr('title', htTit);
+		}
+	});
+}
+function hashTagTitle(){
+	$('.nMain-hashTagInner div button').each(function(index){
+		var htTit = $(this).text();
+		$(this).attr('title', htTit);
+	});
+}
+function hashTagClick(){
+	$('.nMain-hashTagInner div button').on('click', function(){
+		hashTagTitle();
+		var htTit = $(this).text();
+		$(this).attr('title', htTit + ' 선택됨');
+		$('.nMain-goodsHeader + h2').text(htTit + ' 상품');
+	});
+}
+
+//[공지사항,보도자료] 취득 함수 [bbsId : 공지사항("0"), 보도자료("B02")]
+function fnMakeBbsList(bbsId){
+	var boardDto = {
+		 bbsId			: bbsId
+		,searchField	: "03"
+	};
+	
+	$.fn.ajaxCall("DPWMS004",boardDto,function(data){
+		var boardList	= data.boardList;
+		var totalCount	= data.totalCount;
+		var html		= "";
+		var viewPageUrl	= "";
+		if(totalCount > 0){
+			$.each(boardList,function(i,item){
+				if(i<4){
+					if(bbsId == "0"){ //[공지사항]인 경우
+						viewPageUrl = "/wi/dpwit022.html?menuId=MS505&pstsNo="+ nullToEmpty(boardList[i].pstsNo)+"&cdKndNo="+boardList[i].cdKndNo;
+						
+					}else if(bbsId == "B02"){ //[보도자료]인 경우
+						viewPageUrl = "/wi/dpwim010.html?menuId=MS506&pstsNo="+ nullToEmpty(boardList[i].pstsNo);
+					}
+					html +="<li><a href='"+viewPageUrl+"' onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>"+ fnTextSplit(item.ttl,45) + "</a></li>";
+				}
+			});
+		}else{
+			html +="<li><a href='javascript:;'>해당 게시물이 없습니다.</a></li>";
+		}
+		
+		if(bbsId == "0"){ //[공지사항]인 경우
+			$("#noticeList").html(html);
+			
+		}else if(bbsId == "B02"){ //[보도자료]인 경우
+			$("#pressList").html(html);
+		}
+	});
+}
+
+
+
+/***************************
+ * 이벤트 함수
+ ***************************/
+//※.현재 안쓰임 제거예정
+//레이어팝업 - 이벤트 닫기
+function closeWin() {
+	if ($("#chkck").prop("checked")){
+		setCookie("mainLayerPop_event", "done", 1);
+	}
+	layerPopClose();
+}
+
+//bxSlider[이전,다음] 클릭 시 호출함수 [idx : 번호]
+function fnClickBxSliderPrevNext( idx ){
+	
+	gblOpenIdx = idx; //[전역배열번호 = 넘어온 배열번호] 저장
+	
+	if( gblProdInfoArr[idx].alias == "bojang" ){ //[보장분석] 인경우
+		$("#divBtnProd").hide();	//[보험료계산,가입상담예약]비활성화
+		$("#divBtnBojang").show();	//[보장분석 신청하기]활성화
+		
+		$("#divCustomerInfoSection").addClass("GAService"); // 보장분석 타이틀 영역 css
+		$("#divCustomerInfoFooter").addClass("GAService"); // 보장분석 서비스 신청하기 영역 css
+	}else{ //[상품]인경우
+		$("#divBtnProd").show();	//[보험료계산,가입상담예약]활성화
+		$("#divBtnBojang").hide();	//[보장분석 신청하기]비활성화
+		
+		$("#divCustomerInfoSection").removeClass("GAService"); // 보장분석 타이틀 영역 css
+		$("#divCustomerInfoFooter").removeClass("GAService"); // 보장분석 서비스 신청하기 영역 css
+	}
+	
+	//비활성화 처리
+	for(var i=0; i<gblProdInfoArr.length; i++){
+		$("#pProdTitle_"+i).hide(); 		//[제목]비활성화
+		$("#pProdConts_"+i).hide(); 		//[내용]비활성화
+		$("#aProdDetailView_"+i).hide();	//[자세히보기]비활성화
+		$("#aCalPrem_"+i).hide();			//[보험료계산]비활성화
+		$("#aJoinCnslRsvt_"+i).hide();		//[가입상담예약,보장분석신청하기]비활성화
+	} //for close
+	
+	$("#pProdTitle_"+idx).show();		//[제목]활성화
+	$("#pProdConts_"+idx).show(); 		//[내용]활성화
+	$("#aProdDetailView_"+idx).show();	//[자세히보기]활성화
+	$("#aCalPrem_"+idx).show();			//[보험료계산]활성화
+	$("#aJoinCnslRsvt_"+idx).show();	//[가입상담예약,보장분석신청하기]비활성화
+	
+	//fnResetUserInputInfo(); //사용자 입력항목 초기화 함수
+	
+	$("#sexClcd"+gblProdInfoArr[gblOpenIdx].userInputSexClcd).prop("checked", true); //[성별]선택처리
+}
+
+//[보험료계산] 함수 [idx : 번호]
+function fnCalPrem( idx ){
+	
+	if(!premAlertPop()){ //시스템 점검 팝업..
+		return false;
+	}
+	
+	
+	if( !fnChkVali( idx ) ){ //유효성검증
+		return false;
+	}
+	
+	var brdt	= $.trim( $("#brdt").val() );						//생년월일
+	var sexClcd	= $("input[name=sexClcd]:checked").val();			//성별
+	var age		= getFullAge( $.trim( $("#brdt").val() ) ) + "";	//나이
+	
+	//GA요청정보 설정
+	var gaObj = new Object();
+	gaObj.event					= "ga_event";
+	gaObj.event_name			= "funnel_step_complete";
+	gaObj.form_name				= "내 보험료 계산하기";
+	gaObj.funnel_step_number	= "1";
+	gaObj.funnel_step_name		= "quote start";
+	gaObj.plan_name				= gblProdInfoArr[idx].planNm;
+	gaObj.EP_user_id			= "TBD";
+	gaObj.age					= age;
+	gaObj.gender				= ( sexClcd == "M" ? "남" : "여" );
+	
+	//GA호출
+	gfnGa4Event(gaObj);
+	
+	if( gblProdInfoArr[idx].prodCd.indexOf("S") > 0 ){ //[일반]인 경우
+		var prodPageData = {};
+		prodPageData.birth	= brdt;		//생년월일
+		prodPageData.gender	= sexClcd;	//성별
+		
+		sessionStorage.setItem("birthDate", brdt);
+		sessionStorage.setItem("gender", sexClcd);
+		sessionStorage.setItem("prodPageData", JSON.stringify(prodPageData));
+		
+		var directData = {};
+		directData.birthDay	= brdt;
+		directData.gender	= sexClcd;
+		directData.age		= age;
+		directData.ageGrp	= directData.age.substr(0,1);
+		if(directData.age.length < 2){
+			directData.ageGrp = "0";
+		}
+		sessionStorage.setItem("DirectSessionJsonData", JSON.stringify(directData));
+		
+		location.href = gblProdInfoArr[idx].premUrl;
+	}
+	
+	//요청정보설정
+	var formdata = {};
+	formdata.procType	= "PYMT";
+	formdata.prodCd		= gblProdInfoArr[idx].prodCd;
+	formdata.birth		= brdt;
+	formdata.sexClcd	= sexClcd;
+	
+	//장기상품간편보험료계산[DPWDS206] 요청
+	$.fn.ajaxCall("DPWDS206",formdata , function(data){
+		if(data.respCd=="9999"){
+			alert(data.respMsg);
+			return;
+		}else{
+			fnJoinCnslRsvt("Y" , idx); //가입상담예약 함수호출
+		}
+	});
+}
+
+//가입상담예약 함수 [pCalFlag : 보험료계산(Y) , 보장분석신청(0), 가입상담예약(1)],[idx : 번호]
+function fnJoinCnslRsvt( pCalFlag , idx ){
+//     if( !counselAlertPop() ){ //시스템 점검 팝업
+// 		return false;
+// 	}
+    
+	if( !fnChkVali( idx ) ){ //유효성검증
+		return false;
+	}
+	
+	var brdt		= $.trim( $("#brdt").val() );				//생년월일
+	var sexClcd		= $("input[name=sexClcd]:checked").val();	//성별
+	var memNm		= $.trim( $("#memNm").val() );				//이름
+	var ctplTlno	= $.trim( $("#ctplTlno").val() );			//연락처
+	var age			= getFullAge( brdt ) + "";					//나이
+	
+	//요청정보설정
+	var formdata = {};
+	formdata.chnlClsNm		= getScrId();		//화면ID
+	formdata.gdcTlnoSeqn	= getGdcTlnoSeqn();	//안내전화번호
+	formdata.calYn			= pCalFlag;			//보험료계산
+	formdata.prodCd			= gblProdInfoArr[idx].prodCd;	//상품코드
+	formdata.brdt			= brdt;			//생년월일
+	formdata.memNm			= memNm;		//이름
+	formdata.ctplTlno		= ctplTlno;	//연락처
+	formdata.sexClcd		= ( sexClcd == "M" ? "1" : "2" );	//성별
+	formdata.psnlIfutCsyn	= $("input[name=agreeChk]:checked").val();	//개인정보활용동의여부
+	
+	if( pCalFlag != "Y" ){ //[보험료계산]이 아닌 경우
+		formdata.ctplTlno01	= formdata.ctplTlno.substring(0,3);
+		formdata.ctplTlno02	= encBaseRe(ctplTlno.substring(3,7));
+		formdata.ctplTlno03	= encBaseRe(ctplTlno.substring(7,11));
+	}
+	formdata.ctplTlno = encBaseRe(formdata.ctplTlno);
+	//상담예약구분코드 설정
+	if( pCalFlag == "Y" ){ //[보험료계산]인 경우
+		formdata.cnslRsvtClcd = "09";	//상담예약(TDPUS070).상담예약구분코드(CNSL_RSVT_CLCD){ 일반예약상담(01), 이탈고객(02), 빠른전화상담신청(다이렉트)(06) }
+		
+	}else{ //[보험료계산]이 아닌 경우
+		if( formdata.gdcTlnoSeqn == "7319" ){ //안내전화번호순번
+			formdata.cnslRsvtClcd = "36";	//Info_SNS(페이스북,인스타그램)(특정 매체의 경우 상담신청시 TM 전송 예외 처리 위해 추가 - 2019.05.13)
+			
+		}else if( formdata.gdcTlnoSeqn == "7320" ){ //안내전화번호순번
+			formdata.cnslRsvtClcd = "37";	//Info_SNS (페이스북,인스타그램)_파생 (특정 매체의 경우 상담신청시 TM 전송 예외 처리 위해 추가 - 2019.05.13)
+			
+		}else{
+			formdata.cnslRsvtClcd = "06";
+		}
+	}
+	
+	//상담예약등록[DPWMX001]요청
+	$.fn.ajaxCall("DPWMX001", formdata, function(data) {
+		if(data.respCd !== "9999"){ //정상인경우
+			if( pCalFlag == "Y" ){ //[보험료계산]인 경우
+				//세션스토리지 저장 설정
+				var directData = {};
+				directData.custNm	= memNm
+				directData.gender	= sexClcd;
+				directData.birthDay	= brdt
+				directData.ctplTlno	= ctplTlno
+				directData.age		= age
+				directData.ageGrp	= age.substr(0,1);
+				if(age.length < 2){
+					ageGrp = "0";
+				}
+				
+				//세션스토리지 저장
+				//setDirectSessionJsonData(directData);
+				sessionStorage.setItem("DirectSessionJsonData", JSON.stringify(directData));
+				sessionStorage.setItem("DirectSessionJsonData_useMain", JSON.stringify(directData));
+				
+				//GA 보험료계산 push
+				gfnCtaClickPram('보험료계산', 'body', '');
+				
+				location.href = gblProdInfoArr[idx].premUrl;
+				
+			}else if( pCalFlag == "0" ){ //[보장분석신청]인 경우
+				//GA 무료상담신청 push
+				gfnCtaClickPram('보장분석신청', 'body', '');
+			
+				fnResetUserInputInfo(); //사용자 입력항목 초기화 함수 호출
+				
+				//보장분석신청 완료팝업호출
+				setTimeout(function(){
+					$("#txt_bmemNm").text( memNm );
+					openPopup("layerPop_coverageAnalysis_complete");
+				}, 500);
+				
+			}else if( pCalFlag == "1" ){ //[가입상담예약]인 경우
+				//세션스토리지 저장 설정
+				var directData = {};
+				directData.custNm	= memNm;
+				directData.gender	= sexClcd;
+				directData.birthDay	= brdt;
+				directData.ctplTlno	= ctplTlno;
+				
+				//세션스토리지 저장
+				//setDirectSessionJsonData(directData);
+				sessionStorage.setItem("DirectSessionJsonData", JSON.stringify(directData));
+				sessionStorage.setItem("DirectSessionJsonData_useMain", JSON.stringify(directData));
+				
+				gfnCtaClickPram('무료상담신청', 'body', '');
+				
+				fnResetUserInputInfo(); //사용자 입력항목 초기화 함수 호출
+				
+				//상담예약하기 완료팝업호출
+				setTimeout(function(){
+					$("#txt_bmemNm").text( memNm );
+					openPopup("layerPop_counselAppl_complete");
+				}, 500);
+			}
+			
+		}else{ //정상이 아닌 그외의 경우
+			alert( data.respMsg );
+		}
+	});
+}
+
+//※.현재 안쓰임 제거예정
+//easyPlan [팝업] 보험료계산 
+function easyPlanCalculatePm(){
+	event.preventDefault;
+	
+	// 입력값 체크
+	if (validationChk()) {
+
+		//GA push
+		var gaObj = new Object();	
+		gaObj.event = 'ga_event';
+		gaObj.event_name = 'funnel_step_complete';
+		gaObj.form_name = '내 보험료 계산하기';
+		gaObj.funnel_step_number = '1';
+		gaObj.funnel_step_name = 'quote start';
+		gaObj.plan_name = gbl_planName;
+		gaObj.EP_user_id = 'TBD';
+		gaObj.age = getFullAge($.trim($("#birth").val())) + "";
+		if($("input[name=gender]:checked").val() == "M") {
+			gaObj.gender ='남';
+		} else {
+			gaObj.gender ='여';
+		}
+
+		gfnGa4Event(gaObj);
+		
+		if($("input[name=premUrl]").val().indexOf("dpwdm050.jsp")!=-1){
+			if($(":radio[name=gender]:checked").val()=="M"){
+				alert("여성만 가입할 수 있습니다.");
+				return false;
+			}else{
+				goCalPage();
+			}
+		}else{
+			if($("input[name=prodCd]").val().indexOf("S")!=-1){
+				goCalPage(); //일반상품 / 여행자보험
+			}else{
+			
+				var formdata  ={};
+				formdata.prodCd = $("input[name=prodCd]").val();
+				formdata.birth =$.trim($("#birth").val());	
+				formdata.sexClcd = $(":radio[name=gender]:checked").val();
+				formdata.procType="PYMT";
+				$.fn.ajaxCall("DPWDS206",formdata , function(data){
+		
+					if(data.respCd=="9999"){
+						alert(data.respMsg);
+						return;
+					}else{
+						goCalPage();
+				
+					}
+				});
+			}
+		}
+	}
+	
+}
+
+//※.현재 안쓰임 제거예정
+//easyPlan [팝업] 보험료계산 
+function tmcal_easyPlanCalculatePm(){
+	event.preventDefault;
+	
+	// 입력값 체크
+	if (tmcal_validationChk()) {
+
+		//GA push
+		var gaObj = new Object();	
+		gaObj.event = 'ga_event';
+		gaObj.event_name = 'funnel_step_complete';
+		gaObj.form_name = '내 보험료 계산하기';
+		gaObj.funnel_step_number = '1';
+		gaObj.funnel_step_name = 'quote start';
+		gaObj.plan_name = gbl_planName;
+		gaObj.EP_user_id = 'TBD';
+		gaObj.age = getFullAge($.trim($("#tmcal_birth").val())) + "";
+		if($("input[name=tmcal_gender]:checked").val() == "M") {
+			gaObj.gender ='남';
+		} else {
+			gaObj.gender ='여';
+		}
+
+		gfnGa4Event(gaObj);
+		
+		if($("input[name=premUrl]").val().indexOf("womenhealth")!=-1){
+			if($(":radio[name=tmcal_gender]:checked").val()=="M"){
+				alert("여성만 가입할 수 있습니다.");
+				return false;
+			}
+		}
+		var formdata  ={};
+		formdata.prodCd = $("input[name=prodCd]").val();
+		formdata.birth =$.trim($("#tmcal_birth").val());	
+		formdata.sexClcd = $(":radio[name=tmcal_gender]:checked").val();
+		formdata.procType="PYMT";
+		$.fn.ajaxCall("DPWDS206",formdata , function(data){
+			if(data.respCd=="9999"){
+				alert(data.respMsg);
+				return;
+			}else{
+				goTmCal();
+			}
+		});
+	}
+}
+
+//※.현재 안쓰임 제거예정
+//보험료계산
+function goTmCal() {
+	// 입력값 체크
+	if (tmcal_validationChk()) {
+		var formdata = {};
+		formdata.memNm = $.trim($("#tmcal_memNm").val());	// 이름
+		formdata.ctplTlno = $.trim($("#tmcal_ctplTlno").val());		// 전화번호1
+		formdata.prodCd = $("input[name=prodCd]").val();
+		formdata.cnslRsvtClcd = "09";													// 상담예약구분코드 ( 06 : '빠른전화상담신청(다이렉트))
+		formdata.psnlIfutCsyn = $("#tmcal_agree").is(":checked")?"Y":"N";			// 개인정보활용동의여부
+		formdata.brdt = $.trim($("#tmcal_birth").val());					// 생년월일
+		var sex = $("input[name=tmcal_gender]:checked").val();
+		formdata.sexClcd = (sex == "M" ? "1" :"2") ;		// 성별
+		formdata.gdcTlnoSeqn = getGdcTlnoSeqn();	// 안내전화번호
+		formdata.chnlClsNm = getScrId();						// 화면ID
+		formdata.calYn = "Y";												// 보험료계산
+		// 상담예약등록 
+		$.fn.ajaxCall("DPWMX001", formdata, function(data) {
+			if(data.respCd !== "9999") {
+				var directData = {};
+				directData.custNm = $("#tmcal_memNm").val();
+				directData.gender = $("input[name=tmcal_gender]:checked").val();
+				directData.birthDay = $.trim($("#tmcal_birth").val());
+				directData.ctplTlno = $("#tmcal_ctplTlno").val();
+				directData.age = getFullAge(directData.birthDay) + "";			
+				directData.ageGrp = directData.age.substr(0,1);
+				if(directData.age.length < 2){
+					directData.ageGrp = "0";
+				}
+				//setDirectSessionJsonData(directData);
+				sessionStorage.setItem("DirectSessionJsonData", JSON.stringify(directData));
+				sessionStorage.setItem("DirectSessionJsonData_useMain", JSON.stringify(directData));
+	
+				//ga_send("상품특징", "보험료계산");		// GA 태깅
+				
+				//GA 보험료계산 push
+				gfnCtaClickPram('보험료계산', 'body', '');
+				
+				location.href = $("input[name=premUrl]").val();//"/wd/dpwdm009c.jsp"+getDirectParameter();
+			} else {
+				alert(data.respMsg);
+			}
+		});
+	}
+}
+
+//※.현재 안쓰임 제거예정
+function goCalPage(){
+	var prodPageData = {};
+	prodPageData.birth = $.trim($("#birth").val());							// 생년월일
+	prodPageData.gender = $(":radio[name=gender]:checked").val();	// 성별
+	//prodPageData.gdcTlnoSeqn = gdcTlnoSeqn;   // 외부 매체 유입코드(특정 매체의 경우 보험료계산시 TM 전송 예외 처리 위해 추가 - 2019.05.09)
+	
+	sessionStorage.setItem("birthDate", $("#birth").val());
+	sessionStorage.setItem("gender", $(":radio[name=gender]:checked").val());
+	sessionStorage.setItem("prodPageData", JSON.stringify(prodPageData));
+	
+	///////////////////////////////////////////////////////////////////////////////////////////
+	var directData = {};
+	directData.birthDay = $.trim($("#birth").val());
+	directData.gender = $("input[name=gender]:checked").val();
+	directData.age = getFullAge(directData.birthDay) + "";			
+	directData.ageGrp = directData.age.substr(0,1);
+	if(directData.age.length < 2){
+		directData.ageGrp = "0";
+	}
+	sessionStorage.setItem("DirectSessionJsonData", JSON.stringify(directData));
+///////////////////////////////////////////////////////////////////////////////////////////
+	
+	var url=$("input[name=premUrl]").val();
+	//url=url.replace("dpwdm009c.jsp", "dpwdm009n.html");
+	$(location).attr("href", url);
+}
+
+
+
+/***************************
+ * 기능 함수
+ ***************************/
+//사용자 입력항목 초기화 함수
+function fnResetUserInputInfo(){
+	$("#brdt").val("");	//생년월일
+	//$("input[name=sexClcd]").prop("checked",false);	//성별
+	//$("input[name=sexClcd] :eq(0)").prop("checked",true);
+	$("#memNm").val("");	//이름
+	$("#ctplTlno").val("");	//연락처
+	$("#agree").prop("checked", false);	//동의
+	$("#aAgree").removeClass("on");	//동의 체크 표시 제거
+}
+
+//유효성검증 함수
+function fnChkVali( idx ){
+	//생년월일
+	var brdt = $("#brdt");
+	var brdtVal = $.trim( brdt.val() );
+	if( fncIsNull( brdtVal ) || brdtVal == "생년월일 : 예)19750101"){
+		alert("생년월일을 입력하세요.");
+		brdt.focus();
+		return false;
+	}
+	var pattern4 = /^[0-9]{8}$/;
+	if(!pattern4.test( brdtVal || !fncVaildDate( brdtVal ))) {
+		alert("생년월일 형식에 맞지 않습니다.");
+		brdtVal.focus();
+		return false;
+	}
+	
+	//성별
+	var sexClcd = $("input[name=sexClcd]");
+	if( !sexClcd.is(":checked") ){
+		alert("성별을 체크해 주세요.");
+		sexClcd.eq(0).focus();
+		return false;
+	}
+	//여성보험인 경우
+	if( gblProdInfoArr[idx].alias.indexOf("women") > -1 ){
+		if( $("input[name=sexClcd]:checked").val() == "M" ){
+			alert("여성만 가입할 수 있습니다.");
+			return false;
+		}
+	}
+	
+	//이름
+	//한|영 단일 입력 제어
+	var memNm = $("#memNm");
+	var memNmVal = $.trim( memNm.val() );
+	if( fncIsNull( memNmVal ) ){
+		alert("이름을 입력하세요.");
+		memNm.focus();
+		return false;
+	}
+	var patternKor = /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/gi;//한글
+	var patternEng = /[A-z]/gi;//영문
+	var deny_pattern = /^[ㄱ-ㅎ|가-힣|a-z|A-Z|\*]+$/; //한글,영문
+	if((patternKor.test(memNmVal) && patternEng.test(memNmVal)) || !deny_pattern.test(memNmVal)){
+		alert("한글 또는 영문으로만 성명을 입력하셔야 합니다.");
+		memNm.focus();
+		return false;
+	}
+	
+	//휴대폰번호
+	var ctplTlno = $("#ctplTlno");
+	var ctplTlnoVal = $.trim( ctplTlno.val() );
+	//휴대폰번호 유효성검증 : 빈값
+	if( fncIsNull( ctplTlnoVal ) || ctplTlnoVal == "전화번호 : 예)01012345678"){
+		alert("휴대폰번호를 입력하세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	//휴대폰번호 유효성검증 : 공통유효성검증함수 호출
+	if( !chkphone( ctplTlnoVal,"h" ) ){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	//휴대폰번호 유효성검증 : 자릿수
+	if( ctplTlnoVal.length != 11 ){
+		alert("휴대폰번호 11자리를 정확히 입력하세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	//휴대폰번호 유효성검증 : 휴대폰번호 정규식
+	var chkcelnum1=/^01(0?)?([0-9]{4})?([0-9]{4})$/; //휴대폰번호 정규식 설명 : (01뒤에0만) (숫자 0~9 4자리) (숫자 0~9 4자리)
+	if( !chkcelnum1.test( ctplTlnoVal ) ){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	//휴대폰번호 유효성검증 : 같은번호반복패턴  ex) 010-1111-1111 , 010-2222-2222
+	var chkcelnum2 = /(\w)\1\1\1\1\1\1\1/; //정규식 같은숫자 8자리
+	var tmpPhoneNumber1 = ctplTlnoVal.substring(3,11);
+	if( chkcelnum2.test( tmpPhoneNumber1 ) ){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	//휴대폰번호 유효성검증 : 특정쉬운번호패턴 ex) 010-1234-XXXX , 010-XXXX-1234 , 010-5678-XXXX , 010-XXXX-5678
+	var tmpPhoneNumber2 = ctplTlnoVal.substring(3,7);
+	var tmpPhoneNumber3 = ctplTlnoVal.substring(7,11);
+	if( "1234".indexOf( tmpPhoneNumber2 ) != -1 || "1234".indexOf( tmpPhoneNumber3 ) != -1 ||
+		"5678".indexOf( tmpPhoneNumber2 ) != -1 || "5678".indexOf( tmpPhoneNumber3 ) != -1 )
+	{
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		ctplTlno.focus();
+		return false;
+	}
+	
+	//동의 라디오버튼
+	if( $("input[id=agree]:checked").val() != "Y" ){
+		alert("개인정보 수집 및 이용동의를 하셔야 합니다.");
+		$("#aAgree").focus();
+		return false;
+	}
+	
+	return true;
+}
+
+//※.현재 안쓰임 제거예정
+//필수입력값 체크
+function validationChk() {
+		if($(":radio[name=gender]:checked").length < 0){
+			alert('성별을 체크해 주세요.');
+			$("input[name=gender]").eq(0).focus();
+			return false;
+		}
+		
+		if ($.trim($("#birth").val()) == '' || $.trim($("#birth").val()) == "생년월일 : 예)19750101") {
+			alert('생년월일을 입력하세요.');
+			$("#birth").focus();
+			return false;
+		}
+		
+		var pattern4 = /^[0-9]{8}$/;
+		if (!pattern4.test($.trim($("#birth").val())) || !fncVaildDate($.trim($("#birth").val()))) {
+			//GA push
+			gfnFormError('내 보험료 계산하기', '생년월일', '생년월일 형식에 맞지 않습니다.');
+			
+			alert('생년월일 형식에 맞지 않습니다.');
+			$("#birth").focus();
+			return false;
+		}
+		return true;
+}
+
+//※.현재 안쓰임 제거예정
+function tmcal_validationChk(){
+	// 이름 validation
+	if($.trim($("#tmcal_memNm").val()) == '' || $.trim($("#tmcal_memNm").val()) == "이름") {
+		alert('이름을 입력하세요.');
+		$("#tmcal_memNm").focus();
+		return false;
+	}
+	// 한/영 단일 입력 제어
+	var patternKor = /[ㄱ-ㅎ|ㅏ-ㅣ|가-힣]/gi;//한글
+	var patternEng = /[A-z]/gi;//영문
+	var deny_pattern = /^[ㄱ-ㅎ|가-힣|a-z|A-Z|\*]+$/; //한글,영문
+	var tmpStr = $("#tmcal_memNm").val();
+	if((patternKor.test(tmpStr) && patternEng.test(tmpStr)) || !deny_pattern.test(tmpStr)) {
+		alert("한글 또는 영문으로만 성명을 입력하셔야 합니다.");
+		$("#req_memNm").focus();
+		return false;
+	}
+	
+	// 성별 validation
+	if($("input[name=tmcal_gender]:checked").length < 0) {
+		alert('성별을 체크해 주세요.');
+		$("input[name=tmcal_gender]").eq(0).focus();
+		return false;
+	}
+	var tmProdCd=$("input[name=prodCd]").val();
+	// 가입가능 성별 체크 - 20230118 참당당한여성보험
+	if( !genderValidation(tmProdCd, $("input[name=tmcal_gender]:checked").val()) ){
+		$("input[name=tmcal_gender]").eq(0).focus();
+		return false;
+	}
+	
+	// 생년월일 validation
+	if($.trim($("#tmcal_birth").val()) == '' || $.trim($("#tmcal_birth").val()) == "생년월일 : 예)19750101") {
+		alert('생년월일을 입력하세요.');
+		$("#tmcal_birth").focus();
+		return false;
+	}
+	var pattern4 = /^[0-9]{8}$/;
+	if(!pattern4.test($.trim($("#tmcal_birth").val())) || !fncVaildDate($.trim($("#tmcal_birth").val()))) {
+		alert('생년월일 형식에 맞지 않습니다.');
+		$("#tmcal_birth").focus();
+		return false;
+	}
+	var tmpStr = $.trim($("#tmcal_birth").val());
+	if(tmpStr.length == 8) {
+		var tmpStrYyyy = tmpStr.substring(0, 4);
+		var tmpStrMm = tmpStr.substring(4, 6);
+		var tmpStrDd = tmpStr.substring(6, 8);
+		
+		if(fncIsValidDay(tmpStrYyyy, tmpStrMm, tmpStrDd) == false) {
+			alert("생년월일을 정확히 입력해 주세요");
+			obj.focus();
+			return false;
+		}
+	}
+	
+	// 휴대폰번호 validation
+	// 휴대폰번호 유효성검증 : 빈값
+	if($.trim( $("#tmcal_ctplTlno").val() ) == '' || $.trim( $("#tmcal_ctplTlno").val() ) == "전화번호 : 예)01012345678") {
+		alert('휴대폰번호를 입력하세요.');
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	// 휴대폰번호 유효성검증 : 공통유효성검증함수 호출
+	if(!chkphone($("#tmcal_ctplTlno").val(),"h")){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	// 휴대폰번호 유효성검증 : 자릿수
+	if( $("#tmcal_ctplTlno").val().length != 11 ){
+		alert("휴대폰번호 11자리를 정확히 입력하세요.");
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	// 휴대폰번호 유효성검증 : 휴대폰번호 정규식
+	var chkcelnum1=/^01(0?)?([0-9]{4})?([0-9]{4})$/; //휴대폰번호 정규식 설명 : (01뒤에0만) (숫자 0~9 4자리) (숫자 0~9 4자리)
+	if( !chkcelnum1.test( $("#tmcal_ctplTlno").val() ) ){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	// 휴대폰번호 유효성검증 : 같은번호반복패턴  ex) 010-1111-1111 , 010-2222-2222
+	var chkcelnum2 = /(\w)\1\1\1\1\1\1\1/; //정규식 같은숫자 8자리
+	var tmpPhoneNumber1 = $("#tmcal_ctplTlno").val().substring(3,11);
+	if( chkcelnum2.test( tmpPhoneNumber1 ) ){
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	// 휴대폰번호 유효성검증 : 특정쉬운번호패턴 ex) 010-1234-XXXX , 010-XXXX-1234 , 010-5678-XXXX , 010-XXXX-5678
+	var tmpPhoneNumber2 = $("#tmcal_ctplTlno").val().substring(3,7);
+	var tmpPhoneNumber3 = $("#tmcal_ctplTlno").val().substring(7,11);
+	if( "1234".indexOf( tmpPhoneNumber2 ) != -1 || "1234".indexOf( tmpPhoneNumber3 ) != -1 ||
+		"5678".indexOf( tmpPhoneNumber2 ) != -1 || "5678".indexOf( tmpPhoneNumber3 ) != -1 )
+	{
+		alert("유효한 휴대폰번호를 입력해주세요.");
+		$("#tmcal_ctplTlno").focus();
+		return false;
+	}
+	
+	if($(":radio[name=tmcal_agreeChk]:checked").length == 0) {
+			alert('개인정보 수집 및 이용동의를 하셔야 합니다.');
+			$("#tmcal_agreeChk1").focus();
+			return false;
+		}
+		if($(":radio[name=tmcal_agreeChk]:checked").val()!= "Y") {
+			alert('개인정보 수집 및 이용동의를 하셔야 합니다.');
+			$("#tmcal_agreeChk1").focus();
+			return false;
+		}
+	
+	return true;
+}
+
+//※.현재 안쓰임 제거예정
+function getQueryStrCd(url, key, default_){
+	if (default_== null) {
+		default_ = "";
+	}
+	
+	key = key.replace(/[\[]/,"\\\[").replace(/[\]]/,"\\\]");
+	var regex = new RegExp("[\\?&]"+ key +"=([^&#]*)");
+	var qs = regex.exec(url);
+	if (qs == null) {
+		return default_;
+	} else {
+		if(qs[1]==null || qs[1]==""){
+			return "";
+		}else{
+			if (key == "prodCd"){
+				return getNowProdCd(qs[1]);
+			}else if(key == "menuId") {
+				return getProdMenuId(qs[1]);
+				// return getReturnProdCd(qs[1]);
+			} else {
+				return qs[1];
+			}
+		}
+	}
+}
+
+</script>
+
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script type="text/javascript">
+function gtag(){dataLayer.push(arguments);}
+//메인페이지 클릭 이벤트 - GA이벤트코드(사용안함 G4로 대체)
+function gtagEvent(seq) {
+	var eventCategory = "";
+	switch (seq) {
+		case '1'  : eventCategory = "1.다이렉트운전자_보험료계산,가입"; break;
+		case '2'  : eventCategory = "2.다이렉트큰병_보험료계산,가입"; break;
+		case '3'  : eventCategory = "3.다이렉트참쉬운_보험료계산,가입"; break;
+		case '4'  : eventCategory = "4.여보_보험료계산,가입"; break;
+		case '5'  : eventCategory = "5.보험료계약조회"; break;
+		case '6'  : eventCategory = "6.보험금청구"; break;
+		case '7'  : eventCategory = "7.보험금신청서류"; break;
+		case '8'  : eventCategory = "8.완전판매모니터링"; break;
+		case '9'  : eventCategory = "9.보험료납입"; break;
+		case '10' : eventCategory = "10.증명서발급"; break;
+		case '11' : eventCategory = "11.AIG추천"; break;
+		case '12' : eventCategory = "12.암보험"; break;
+		case '13' : eventCategory = "13.뇌혈관"; break;
+		case '14' : eventCategory = "14.다칠때"; break;
+		case '15' : eventCategory = "15.질병"; break;
+		case '16' : eventCategory = "16.30-40대"; break;
+		case '17' : eventCategory = "17.50대이상"; break;
+		case '18' : eventCategory = "18.유병자"; break;
+		case '19' : eventCategory = "19.인터넷가입"; break;
+		case '20' : eventCategory = "20.전화가입"; break;
+		case '21' : eventCategory = "21.입원치료비"; break;
+		case '22' : eventCategory = "22.골절,상해"; break;
+		case '23' : eventCategory = "23.해외여행자보험"; break;
+		case '24' : eventCategory = "24.운전자보험"; break;
+		case '25' : eventCategory = "25.부모님"; break;
+		case '26' : eventCategory = "26.여보_자세히보기"; break;
+		case '27' : eventCategory = "27.여보_가입하기"; break;
+		case '28' : eventCategory = "28.다이렉트운전자_자세히보기"; break;
+		case '29' : eventCategory = "29.다이렉트운전자_가입하기"; break;
+		case '30' : eventCategory = "30.소문난암_자세히보기"; break;
+		case '31' : eventCategory = "31.다이렉트큰병_자세히보기"; break;
+		case '32' : eventCategory = "32.다이렉트큰병_가입하기"; break;
+		case '33' : eventCategory = "33.New큰병_자세히보기"; break;
+		case '34' : eventCategory = "34.참똑똑한암_자세히보기"; break;
+		case '35' : eventCategory = "35.소문난3대_자세히보기"; break;
+		case '36' : eventCategory = "36.시니어_자세히보기"; break;
+		case '37' : eventCategory = "37.참쉬운건강_자세히보기"; break;
+		case '38' : eventCategory = "38.다이렉트참쉬운_자세히보기"; break;
+		case '39' : eventCategory = "39.다이렉트참쉬운_가입하기"; break;
+		case '40' : eventCategory = "40.참기특한상해_자세히보기"; break;
+		case '41' : eventCategory = "41.하나로간편_자세히보기"; break;
+		case '42' : eventCategory = "42.마음든든입원비_자세히보기"; break;
+		case '43' : eventCategory = "43.동영상1"; break;
+		case '44' : eventCategory = "44.동영상2"; break;
+		case '45' : eventCategory = "45.다이렉트호흡기_보험료계산,가입"; break;
+		case '46' : eventCategory = "46.다이렉트입원비_보험료계산,가입"; break;
+		case '47' : eventCategory = "47.다이렉트호흡기_자세히보기"; break;
+		case '48' : eventCategory = "48.다이렉트호흡기_가입하기"; break;
+		case '49' : eventCategory = "49.다이렉트입원비_자세히보기"; break;
+		case '50' : eventCategory = "50.다이렉트입원비_가입하기"; break;
+		case '51' : eventCategory = "51.호흡기"; break;
+		
+		case '52' : eventCategory = "52.다이렉트임산부_보험료계산,가입"; break;
+		case '53' : eventCategory = "53.다이렉트임산부_자세히보기"; break;
+		case '54' : eventCategory = "54.다이렉트임산부_가입하기"; break;
+		
+		case '55' : eventCategory = "55.보장든든건강_보험료계산"; break;
+		
+		case '56' : eventCategory = "56.New치아보험_자세히보기"; break;
+		
+		case '57' : eventCategory = "57.다이렉트성장어린이_자세히보기"; break;
+		case '58' : eventCategory = "58.다이렉트성장어린이_가입하기"; break;
+		case '59' : eventCategory = "59.올인원암보험_자세히보기"; break;
+		case '60' : eventCategory = "60.올인원간편암보험_자세히보기"; break;
+		case '61' : eventCategory = "61.참기특한상해보험_자세히보기"; break;
+		case '62' : eventCategory = "62.보장든든건강보험_자세히보기"; break;
+		case '63' : eventCategory = "63.올인원간편보험_자세히보기"; break;
+	}
+	
+	//console.log( "eventCategory : " + eventCategory );
+	
+	if( eventCategory != "" ) {
+		gtag('event', '클릭', {
+			'event_category' : eventCategory
+		});
+	}
+}
+</script>
+</head>
+<body>
+
+<!-- Google Tag Manager (noscript) -->
+<!--
+<noscript>
+	<iframe src="https://www.googletagmanager.com/ns.html?id=GTM-WJ6VB64" height="0" width="0" style="display:none;visibility:hidden;"></iframe>
+</noscript>
+-->
+<!-- End Google Tag Manager (noscript) -->
+
+<div id="skipNavi">
+	<!-- <a href="#aigContent">본문 바로가기</a> -->
+	<a href="#aigContentSkip">본문 바로가기</a>
+	<a href="#aigGnb">주메뉴 바로가기</a>
+	
+	<!-- 레이어팝업 - 이벤트 -->
+	<!--
+	<div class="layerPopupWrap mEventWrap" id="layerPop_event">
+		<div class="layerPopupContent">
+			<img src="/images/main/n_img_event_200303_lp.jpg" alt="당신의 선택은? 당신의 안심을 책임질 새로운 암보험!" />
+			<a href="https://aigevent.com/20200224?utm_source=AIG_DP&utm_medium=Survey&utm_campaign=Mini%5FCancer&utm_term=Banner%5F200228" target="_blank" title="새창열림" style="position:absolute; top:314px; left:183px; width:214px; height:55px; text-indent:-10000em;">당신의 선택은? 당신의 안심을 책임질 새로운 암보험!</a>
+		</div>
+		<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+		<div class="todayNoShow">
+			<input type="checkbox" id="chkck" name="chkck" value="checkbox" />
+			<label for="chkck">오늘 하루 열지 않기</label>
+			<button type="button" onclick="javascript:closeWin();" class="btnGrayS">닫기</button>
+		</div>
+	</div>
+	-->
+	<!--// 레이어팝업 - 이벤트 -->
+	
+</div>
+
+<!-- wrap -->
+<div id="aigWrap">
+	<!-- header -->
+	<header></header>
+	<!--// header -->
+
+	<div id="aigContainer">
+		<!-- 대표 상품 롤링 영역 -->
+		<article class="nMain-heroImagesWrap visualWrap">
+			<div id="aigContentSkip"></div>
+			<div class="ui-hero">
+				<!--
+				<div class="nMain-heroItem" style="background: url(/images/main/img_hero_L0126_m.jpg) no-repeat center 0;">
+					<div class="nCommon-inner">
+						<div class="nMain-goodsItem borderStyle">
+							<dl>
+								<dt class="nMain-goodsTitle">(무)AIG다이렉트<em>운전자보험</em></dt>
+								<dd class="nMain-goodsDesc">온라인으로 쉽게 가입하고,<br />보험료는 저렴하게!</dd>
+							</dl>
+							<div class="nMain-btnWrap">
+								<a href="/wp/dpwpt075.html?menuId=MS989&prodCd=L0126"><span>자세히보기</span></a>
+								<a href="/wd/dpwdm009c.jsp?menuId=MS989&prodCd=L0126&gb=m" onclick="javascript:gtagEvent('1');"><span>보험료 계산/가입</span></a>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="nMain-heroItem" style="background: url(/images/main/img_hero_L0128_m.jpg) no-repeat center 0;">
+					<div class="nCommon-inner">
+						<div class="nMain-goodsItem borderStyle">
+							<dl>
+								<dt class="nMain-goodsTitle">(무)다이렉트New<em>큰병이기는보험</em></dt>
+								<dd class="nMain-goodsDesc">암은 물론 급성심근경색증,<br /> 뇌졸중까지 모바일로 간편 가입!</dd>
+							</dl>
+							<div class="nMain-btnWrap">
+								<a href="/wp/dpwpt075.html?menuId=MS986&prodCd=L0128"><span>자세히보기</span></a>
+								<a href="/wd/dpwdm009c.jsp?menuId=MS986&prodCd=L0128&gb=m" onclick="javascript:gtagEvent('2');"><span>보험료 계산/가입</span></a>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="nMain-heroItem" style="background: url(/images/main/img_hero_L0127_m.jpg) no-repeat center 0;">
+					<div class="nCommon-inner">
+						<div class="nMain-goodsItem borderStyle">
+							<dl>
+								<dt class="nMain-goodsTitle">(무)AIG다이렉트<em>참쉬운건강보험</em></dt>
+								<dd class="nMain-goodsDesc">골절, 화상은 기본!<br />중증질환까지 보장되는 종합보험</dd>
+							</dl>
+							<div class="nMain-btnWrap">
+								<a href="/wp/dpwpt075.html?menuId=MS990&prodCd=L0127"><span>자세히보기</span></a>
+								<a href="/wd/dpwdm009c.jsp?menuId=MS990&prodCd=L0127&gb=m" onclick="javascript:gtagEvent('3');"><span>보험료 계산/가입</span></a>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="nMain-heroItem" style="background: url(/images/main/img_hero_S1214_m.jpg) no-repeat center 0;">
+					<div class="nCommon-inner">
+						<div class="nMain-goodsItem borderStyle">borderStyle 추가
+							<dl>
+								<dt class="nMain-goodsTitle">AIG여보 <em>해외여행보험</em></dt>
+								<dd class="nMain-goodsDesc">여행 타입별로 선택하는 합리적인<br />맞춤 보상플랜!</dd>
+							</dl>
+							<div class="nMain-btnWrap">
+								<a href="/wp/dpwpt077.html?menuId=MS950&prodCd=S1214"><span>자세히보기</span></a>
+								<a href="/wd/dpwdm009c.jsp?menuId=MS950&prodCd=S1214&gb=m" onclick="javascript:gtagEvent('4');"><span>보험료 계산/가입</span></a>
+							</div>
+						</div>
+					</div>
+				</div>
+				-->
+			</div>
+			
+			<!-- 보험료계산 및 보장분석서비스 입력폼 추가 20230522 -->
+			<div class="nMain-customerInfo">
+				<div class="nMain-customerInfoInner">
+					<!-- <div class="nMain-webaward"><img src="/images/common/aig_webaward_gray_pc.png" alt="WEB AWARD 손해보험분야 우수상" /></div> -->
+					<div class="nMain-webaward">WEB AWARD 손해보험분야 우수상</div>
+					<div class="nMain-customerInfoSection" id="divCustomerInfoSection">
+						<div class="nMain-customerInfoTitle" id="divTitleDetailView">
+							<p id="pProdTitle">(무)AIG 참기특한암보험</p>
+							<a href="javascript:;" id="aProdDetailView" onclick="javascript:gfnMovePage(this);gfnCtaClick(this);"><span>자세히보기</span></a>
+						</div>
+						<div class="nMain-customerInfoInputArray">
+							<div class="nMain-inputArrayItem nMain-textButton">
+								<div class="nMain-inputItem">
+									<label for="brdt">생년월일</label>
+									<input type="text" id="brdt" maxLength="8" numberOnly placeholder="예)19750101" title="생년월일 입력 예)19750101" />
+								</div>
+								<div class="nMain-inputItem nMain-genderRadio">
+									<strong class="hide">성별</strong>
+									<input type="radio" name="sexClcd" id="sexClcd1" value="M" />
+									<label for="sexClcd1"><span>남</span></label>
+									<input type="radio" name="sexClcd" id="sexClcd2" value="W" />
+									<label for="sexClcd2"><span>여</span></label>
+								</div>
+							</div>
+							<div class="nMain-inputArrayItem nMain-onetext">
+								<div class="nMain-inputItem">
+									<label for="memNm">이름</label>
+									<input type="text" id="memNm" maxlength="30" korEng="true" style="text-transform: uppercase;" placeholder="입력하세요" title="이름 입력" />
+								</div>
+							</div>
+							<div class="nMain-inputArrayItem nMain-onetext">
+								<div class="nMain-inputItem">
+									<label for="ctplTlno">연락처</label>
+									<input type="text" id="ctplTlno" maxLength="11" numberOnly placeholder="예)01012345678" title="전화번호 입력 예)01012345678" />
+								</div>
+							</div>
+							<div class="nMain-inputArrayItem nMain-textCheck">
+								<div class="nMain-inputItem">
+									<a href="#layerPop_agreeEp" class="btnAgreeEp" id="aAgree">[필수] 개인(신용)정보 수집 이용 동의 <span class="hide">(미동의)</span></a>
+									<div class="termsAgreeEp" style="display:none;">
+										<input type="checkbox" name="agreeChk" id="agree" value="Y" />
+										<label for="agree"><span>[필수] 개인(신용)정보 수집 이용 동의</span></label>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+					<div class="nMain-customerInfoFooter" id="divCustomerInfoFooter">
+						<!-- 상품 보험료계산 버튼 -->
+						<div class="nMain-customerInfoButtonArray two" id="divBtnProd">
+							<div class="nMain-buttonBox left" id="divBtnLeft">
+								<a href="javascript:;" id="aCalPrem" onclick="fnCalPrem();"><span>보험료 계산</span></a>
+								<!--<a href="javascript:;" id="btnCalProd" onclick="tmcal_easyPlanCalculatePm()"><span>보험료 계산</span></a>-->
+							</div>
+							<div class="nMain-buttonBox right" id="divBtnRight">
+								<a href="javascript:;" onclick="fnJoinCnslRsvt('0');"><span>가입 상담 예약</span></a>
+							</div>
+						</div>
+						<!--// 상품 보험료계산 버튼 -->
+						<!-- 보장분석 신청하기 버튼 -->
+						<div class="nMain-customerInfoButtonArray" id="divBtnBojang" style="display:none;">
+							<div class="nMain-buttonBox left" id="divBtnLeftBojang">
+								<a href="javascript:;" onclick="fnJoinCnslRsvt('0');"><span>보장분석 신청하기</span></a>
+							</div>
+						</div>
+						<!--// 보장분석 신청하기 버튼 -->
+					</div>
+				</div>
+			</div>
+			<!--// 보험료계산 및 보장분석서비스 입력폼 추가 20230522 -->
+			
+			<!-- 개인정보 수집 및 이용동의 레이어팝업 20230522 -->
+			<div class="layerPopupWrap nMain-agreeEp" id="layerPop_agreeEp">
+				<div class="layerPopupContent">
+					<div class="layerPopupInner">
+						<h1>[필수] 개인(신용)정보 수집&middot;이용 동의</h1>
+						<div class="termsBox">
+							<div class="termScroll" tabindex="0">
+								<strong class="em">당사는 「개인정보보호법」 및 「신용정보의 이용 및 보호에 관한 법률」 에 따라 보험상품 소개 및 홍보 등을 위하여 귀하의 개인(신용)정보를 다음과 같이 수집&middot;이용하고자 합니다.</strong> 이에 대하여 동의하십니까?
+								<p class="listBasic mgNone">귀하는 동의를 거절하실 수 있으나, 거절하실 경우 처리결과 회신을 받지 못하실 수 있습니다.</p>
+								<strong class="blockTit">개인(신용)정보의 수집&middot;이용 목적</strong>
+								<p class="listHyphen">상품 소개 및 상담</p>
+								<strong class="blockTit">수집, 이용할 개인(신용) 정보의 내용</strong>
+								<p class="listHyphen">개인식별정보 : 성명, 생년월일, 성별, 전화번호, 휴대폰번호 등</p>
+								<strong class="blockTit">개인(신용)정보 보유 및 이용기간</strong>
+								<ul class="listHyphen">
+									<li><strong class="em">이용 기간: 동의일로부터 1년</strong></li>
+									<li><strong class="em">보유 기간: 동의일로부터 1년</strong></li>
+									<li><strong class="em">단, 상법 등 법령의 규정에 의하여 보존할 필요성이 있는 경우에는 예외로 합니다.</strong></li>
+								</ul>
+							</div>
+						</div>
+					</div>
+					<div class="btnWrap">
+						<a href="javascript:;" class="btnCoreBlue" id="agreeOk">동의함</a>
+					</div>
+				</div>
+				<a href="javascript:;" id="agreeClose" class="btnLayerClose">레이어팝업 닫기</a>
+			</div>
+			<!-- //개인정보 수집 및 이용동의 레이어팝업 20230522 -->
+			
+			<!-- 보장분석 신청완료 20230602 -->
+			<div class="layerPopupWrap nMain-agreeEp" id="layerPop_coverageAnalysis_complete">
+				<div class="layerPopupContent">
+					<div class="layerPopupInner">
+						<h1>[AIG] 보장분석 상담 신청완료</h1>
+						<div class="finishTxt">
+							<p>
+								<span id="txt_bmemNm"></span> 고객님,<br/>
+								<span>보장분석 상담신청이 정상적으로 접수되었습니다.</span>
+							</p>
+							<small>최대한 빠른 시간 내에 전화 드리겠습니다.감사합니다.</small>
+						</div>
+						<div class="infoBox">
+							<ul class="listDot">
+								<li>AIG손해보험 홈페이지를 이용해 주셔서 감사합니다.</li>
+								<li>항상 고객님께 최선을 다하는 AIG손해보험이 되겠습니다.</li>
+								<li>자세한 분야별 상담을 원하실 경우, <strong>계약조회 및 보상문의 1544-2792 / 상품가입문의 080-0365-119 / 민원신청 02-2260-6939</strong>를 이용해 주시기 바랍니다.</li>
+							</ul>
+						</div>
+					</div>
+				</div>
+				<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+			</div>
+			<!--// 보장분석 신청완료 20230602 -->
+			
+			<!-- 가입상담예약 완료 20230602 -->
+			<div class="layerPopupWrap nMain-agreeEp" id="layerPop_counselAppl_complete">
+				<div class="layerPopupContent">
+					<div class="layerPopupInner">
+						<h1>[AIG] 빠른 전화상담 신청완료</h1>
+						<div class="finishTxt">
+							<p>
+								<span id="txt_memNm"></span> 고객님,<br/>
+								<span>빠른전화 상담신청이 정상적으로 접수되었습니다.</span>
+							</p>
+							<small>최대한 빠른 시간 내에 전화 드리겠습니다.감사합니다.</small>
+						</div>
+						<div class="infoBox">
+							<ul class="listDot">
+								<li>AIG손해보험 홈페이지를 이용해 주셔서 감사합니다.</li>
+								<li>항상 고객님께 최선을 다하는 AIG손해보험이 되겠습니다.</li>
+								<li>자세한 분야별 상담을 원하실 경우, <strong>계약조회 및 보상문의 1544-2792 / 상품가입문의 080-0365-119 / 민원신청 02-2260-6939</strong>를 이용해 주시기 바랍니다.</li>
+							</ul>
+						</div>
+					</div>
+				</div>
+				<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+			</div>
+			<!--// 가입상담예약 완료 20230602 -->
+			
+		</article>
+		<!--// 대표 상품 롤링 영역 -->
+		
+		<div id="aigContent" class="nMain-contentWrap">
+			<section>
+				<!-- Quick Link 영역 -->
+				<nav class="nMain-quickLinkWrap">
+<!-- 					<div><a href="/wc/dpwcm007.html?menuId=MS313" id="nMainLink7" class="nMain-link7" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>고객센터<em>연결</em></a></div> -->
+					<div><a href="/wc/dpwcm004.html?menuId=MS311" class="nMain-link8" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>고객<em>문의</em></a></div>
+					<div><a href="/wt/dpwtm003.html" class="nMain-link1" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>보험계약<em>조회</em></a></div>
+					<div><a href="/wt/dpwtm025.html?menuId=MS216" class="nMain-link2" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>보험금<em>청구</em></a></div>
+					<div><a href="/wm/content.html?contentId=DPWMS404&menuId=MS404" class="nMain-link3" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>보험금<em>신청서류</em></a></div>
+					<div><a href="/wt/dpwtm100.html?menuId=MS243" class="nMain-link4" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>완전판매<em>모니터링</em></a></div>
+					<div><a href="/wt/dpwtm014.html" class="nMain-link5" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>보험료<em>납입</em></a></div>
+					<div><a href="/wt/dpwtm075.html?menuId=MS224" class="nMain-link6" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);'>증명서<em>발급</em></a></div>
+					<!--
+					<div><a href="/wt/dpwtm003.html" class="nMain-link1" onclick="javascript:gtagEvent('5');">보험계약<em>조회</em></a></div>
+					<div><a href="/wt/dpwtm025.html?menuId=MS216" class="nMain-link2" onclick="javascript:gtagEvent('6');">보험금<em>청구</em></a></div>
+					<div><a href="/wm/content.html?contentId=DPWMS404&menuId=MS404" class="nMain-link3" onclick="javascript:gtagEvent('7');">보험금<em>신청서류</em></a></div>
+					<div><a href="/wt/dpwtm100.html?menuId=MS243" class="nMain-link4" onclick="javascript:gtagEvent('8');">완전판매<em>모니터링</em></a></div>
+					<div><a href="/wt/dpwtm014.html" class="nMain-link5" onclick="javascript:gtagEvent('9');">보험료<em>납입</em></a></div>
+					<div><a href="/wt/dpwtm075.html?menuId=MS224" class="nMain-link6" onclick="javascript:gtagEvent('10');">증명서<em>발급</em></a></div>
+					-->
+				</nav>
+				<!--// Quick Link 영역 -->
+				
+				<!-- 추천 상품 영역 -->
+				<article class="nMain-goodsWrap">
+					<div class="nCommon-inner">
+						<h1 class="hide">추천 상품</h1>
+						<div class="nMain-goodsHeader">
+							<p class="nMain-msg">요즘 어떤 <strong>보험이 필요하세요?</strong></p>
+							<div class="nMain-hashTag">
+								<div class="nMain-hashTagInner">
+									<!--
+									<div class="nMain-hashTagType1">
+										<button type="button" data-flag="f01" class="active" onclick="javascript:gtagEvent('11');">#AIG추천</button>
+										<button type="button" data-flag="f02" onclick="javascript:gtagEvent('12');">#암보험</button>
+										<button type="button" data-flag="f03" onclick="javascript:gtagEvent('13');">#뇌혈관</button>
+										<button type="button" data-flag="f04" onclick="javascript:gtagEvent('14');">#다칠때</button>
+										<button type="button" data-flag="f05" onclick="javascript:gtagEvent('15');">#질병</button>
+									</div>
+									<div class="nMain-hashTagType2">
+										<button type="button" data-flag="f06" onclick="javascript:gtagEvent('16');">#30-40대</button>
+										<button type="button" data-flag="f07" onclick="javascript:gtagEvent('17');">#50대이상</button>
+										<button type="button" data-flag="f08" onclick="javascript:gtagEvent('18');">#유병자</button>
+										<button type="button" data-flag="f09" onclick="javascript:gtagEvent('19');">#인터넷가입</button>
+										<button type="button" data-flag="f10" onclick="javascript:gtagEvent('20');">#전화가입</button>
+										<button type="button" data-flag="f11" onclick="javascript:gtagEvent('21');">#입원치료비</button>
+										<button type="button" data-flag="f12" onclick="javascript:gtagEvent('22');">#골절,상해</button>
+										<button type="button" data-flag="f13" onclick="javascript:gtagEvent('23');">#해외여행자보험</button>
+										<button type="button" data-flag="f14" onclick="javascript:gtagEvent('24');">#운전자보험</button>
+										<button type="button" data-flag="f15" onclick="javascript:gtagEvent('25');">#부모님</button>
+									</div>
+									-->
+								</div>
+							</div>
+						</div>
+						
+						<h2 class="hide">#AIG추천 상품</h2>
+						<ul class="nCommon-col4 nMain-goodsList" id="nMain-goodsList">
+						</ul>
+					</div>
+					
+					<!-- 이지플랜 20200701 -->
+					<!--
+					<div class="easyPlan easyPlan_pd" id="easyPlan_dp" style="display:none;">
+						<div class="easyPlanTit">내 보험료 알아보기</div>
+						<div class="inputBirthBox">
+							<div class="gender">
+								<strong class="hide">성별</strong>
+								<span class="on">
+									<input type="radio" id="man" name="gender" value="M" checked="checked" /><label for="man">남</label>
+								</span>
+								<span class="off">
+									<input type="radio" id="woman" name="gender" value="W" /><label for="woman">여</label>
+								</span>
+							</div>
+							<div class="birthDate"><input type="text" name="birth" id="birth" title="생년월일: 예)19750101" placeholder="생년월일: 예)19750101" maxLength="8" numberOnly mTelPad /></div>
+						</div>
+						<div class="btn">
+							<p>
+								<span class="pdrNone"><a href="javascript:;" onclick="easyPlanCalculatePm()" class="btnOrgIn">보험료 계산</a></span>
+							</p>
+						</div>
+						<input type="hidden" name="prodCd" value=""/>
+						<input type="hidden" name="premUrl" value=""/>
+					</div>
+					-->
+					<!-- //이지플랜 20200701 -->
+					
+					<!-- 이지플랜 20200701 - 20210615 백업 -->
+					<!--
+					<div class="layerPopupWrap nMain-easyPlan" id="layerPop_easyPlan_dp">
+						<div class="layerPopupContent">
+							<h1>내 보험료 알아보기</h1>
+							
+							<div class="inputBirthBox">
+								<div class="gender">
+									<strong class="hide">성별</strong>
+									<span class="on">
+										<input type="radio" id="man" name="gender" value="M" checked="checked" /><label for="man">남</label>
+									</span>
+									<span class="off">
+										<input type="radio" id="woman" name="gender" value="W" /><label for="woman">여</label>
+									</span>
+								</div>
+								<div class="birthDate"><input type="text" name="birth" id="birth" title="생년월일: 예)19750101" placeholder="생년월일: 예)19750101" maxLength="8" numberOnly mTelPad /></div>
+							</div>
+							
+							<div class="btnWrap">
+								<a href="javascript:;" onclick="easyPlanCalculatePm()" class="btnOrg">보험료 계산</a>
+							</div>
+							<input type="hidden" name="prodCd" value=""/>
+							<input type="hidden" name="premUrl" value=""/>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					-->
+					<!-- //이지플랜 20200701 -->
+					
+					<!-- 이지플랜 20200701 -->
+					<div class="layerPopupWrap nMain-easyPlan" id="layerPop_easyPlan_dp">
+						<div class="layerPopupContent">
+							<h1>내 보험료 계산하기</h1>
+							<p class="bTxt">보험료계산에 필요한 정보를 입력해 주세요.</p>
+							<div class="inputBirthBox">
+								<div class="birthDate"><input type="text" name="birth" id="birth" title="생년월일: 예)19750101" placeholder="생년월일: 예)19750101" maxLength="8" onkeyup="javascript:fnAge('main', 'birth');" numberOnly mTelPad /></div>
+								<div class="gender">
+									<strong class="hide">성별</strong>
+									<span class="on">
+										<input type="radio" id="man" name="gender" value="M" checked="checked" onclick="javascript:fnGender('남', 'main');" /><label for="man">남</label>
+									</span>
+									<span class="off">
+										<input type="radio" id="woman" name="gender" value="W" onclick="javascript:fnGender('여', 'main');" /><label for="woman">여</label>
+									</span>
+								</div>
+							</div>
+							<div class="btnWrap">
+								<a href="javascript:;" onclick="easyPlanCalculatePm()" class="btnCoreBlue">내 보험료 계산하기</a>
+							</div>
+							<input type="hidden" name="prodCd" value=""/>
+							<input type="hidden" name="premUrl" value=""/>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					<!-- //이지플랜 20200701 -->
+					
+					<!-- 보장분석 20220627 -->
+					<div class="layerPopupWrap nMain-easyPlan" id="layerPop_coverageAnalysis">
+						<div class="layerPopupContent">
+							<h1>보장분석 서비스 신청</h1>
+							<div class="inputCAGroup">
+								<div class="inputCAWrap">
+									<label for="breq_memNm" class="labelBlock">이름</label>
+									<p class="inputBox"><input type="text" id="breq_memNm" placeholder="한글이름, 예)홍길동" title="한글이름, 예)홍길동" maxlength="30" korEng="true" /></p>
+									<div class="gender">
+										<strong class="hide">성별</strong>
+										<span class="on">
+											<input type="radio" id="bman" name="breq_gender" value="M" checked="checked" /><label for="bman">남</label>
+										</span>
+										<span class="off">
+											<input type="radio" id="bwoman" name="breq_gender" value="W" /><label for="bwoman">여</label>
+										</span>
+									</div>
+								</div>
+								<div class="inputCAWrap">
+									<label for="breq_birth">생년월일</label>
+									<p class="inputBox"><input type="text" id="breq_birth" placeholder="예)19711231" title="여덟자리 생년월일" maxlength="8" numberOnly /></p>
+								</div>
+								<div class="inputCAWrap">
+									<label for="breq_ctplTlno">연락처</label>
+									<p class="inputBox"><input type="text" id="breq_ctplTlno" maxLength="11" numberOnly  placeholder="‘-’ 없이 입력" title="연락처 번호 ‘-’ 없이 입력"></p>
+								</div>
+							</div>
+							<h4>개인(신용)정보의 수집&middot;이용 동의</h4>
+							<div class="termsBox">
+								<div class="termScroll" tabindex="0">
+									당사는 「개인정보보호법」 및 「신용정보의 이용 및 보호에 관한 법률」 에 따라 보험상품 소개 및 홍보 등을 위하여 귀하의 개인(신용)정보를 다음과 같이 수집&middot;이용하고자 합니다. 이에 대하여 동의하십니까?
+									<p class="listBasic mgNone">귀하는 동의를 거절하실 수 있으나, 거절하실 경우 처리결과 회신을 받지 못하실 수 있습니다.</p>
+									<strong class="blockTit">개인(신용)정보의 수집&middot;이용 목적</strong>
+									<p class="listHyphen">상품 소개 및 상담</p>
+									<strong class="blockTit">수집, 이용할 개인(신용) 정보의 내용</strong>
+									<p class="listHyphen">개인식별정보 : 성명, 생년월일, 성별, 전화번호, 휴대폰번호, 이메일 등</p>
+									<strong class="blockTit">개인(신용)정보 보유 및 이용기간</strong>
+									<ul class="listHyphen">
+										<li>이용 기간: 동의일로부터 1년</li>
+										<li>보유 기간: 동의일로부터 1년</li>
+										<li>단, 상법 등 법령의 규정에 의하여 보존할 필요성이 있는 경우에는 예외로 합니다.</li>
+									</ul>
+								</div>
+								<div class="termAgr">
+									<input type="radio" id="bagreeChk1" class="" value="Y" name="bagreeChk" class="agrdi" /><label for="bagreeChk1">동의함</label>
+									<input type="radio" id="bagreeChk2" class="" value="N" name="bagreeChk" class="agrdi" /><label for="bagreeChk2">동의안함</label>
+								</div>	
+							</div>
+							
+							<div class="btnWrap">
+								<a href="javascript:;" class="btnCoreBlue" id="btnBojang">보장분석 신청하기</a>
+							</div>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					<!--// 보장분석 20220627 -->
+					
+					<!-- 보장분석 신청완료 20230602 -->
+					<div class="layerPopupWrap nMain-agreeEp" id="layerPop_coverageAnalysis_complete">
+						<div class="layerPopupContent">
+							<div class="layerPopupInner">
+								<h1>[AIG] 보장분석 상담 신청완료</h1>
+								<div class="finishTxt">
+									<p>
+										<span id="txt_bmemNm"></span> 고객님,<br/>
+										<span>보장분석 상담신청이 정상적으로 접수되었습니다.</span>
+									</p>
+									<small>최대한 빠른 시간 내에 전화 드리겠습니다.감사합니다.</small>
+								</div>
+								<div class="infoBox">
+									<ul class="listDot">
+										<li>AIG손해보험 홈페이지를 이용해 주셔서 감사합니다.</li>
+										<li>항상 고객님께 최선을 다하는 AIG손해보험이 되겠습니다.</li>
+										<li>자세한 분야별 상담을 원하실 경우, <strong>계약조회 및 보상문의 1544-2792 / 상품가입문의 080-0365-119 / 민원신청 02-2260-6939</strong>를 이용해 주시기 바랍니다.</li>
+									</ul>
+								</div>
+							</div>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					<!--// 보장분석 신청완료 20230602 -->
+					
+					<!-- 가입상담예약 완료 20230602 -->
+					<div class="layerPopupWrap nMain-agreeEp" id="layerPop_counselAppl_complete">
+						<div class="layerPopupContent">
+							<div class="layerPopupInner">
+								<h1>[AIG] 빠른 전화상담 신청완료</h1>
+								<div class="finishTxt">
+									<p>
+										<span id="txt_memNm"></span> 고객님,<br/>
+										<span>빠른전화 상담신청이 정상적으로 접수되었습니다.</span>
+									</p>
+									<small>최대한 빠른 시간 내에 전화 드리겠습니다.감사합니다.</small>
+								</div>
+								<div class="infoBox">
+									<ul class="listDot">
+										<li>AIG손해보험 홈페이지를 이용해 주셔서 감사합니다.</li>
+										<li>항상 고객님께 최선을 다하는 AIG손해보험이 되겠습니다.</li>
+										<li>자세한 분야별 상담을 원하실 경우, <strong>계약조회 및 보상문의 1544-2792 / 상품가입문의 080-0365-119 / 민원신청 02-2260-6939</strong>를 이용해 주시기 바랍니다.</li>
+									</ul>
+								</div>
+							</div>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					<!--// 가입상담예약 완료 20230602 -->
+					
+					<!-- 보험료계산 20230425 -->
+					<div class="layerPopupWrap nMain-easyPlan" id="layerPop_tmcal">
+						<div class="layerPopupContent">
+							<h1 id="calProdTitle">보험료 계산</h1>
+							<div class="inputCAGroup">
+								<div class="inputCAWrap">
+									<label for="tmcal_memNm" class="labelBlock">이름</label>
+									<p class="inputBox"><input type="text" id="tmcal_memNm" placeholder="한글이름, 예)홍길동" title="한글이름, 예)홍길동" maxlength="30" korEng="true" /></p>
+									<div class="gender">
+										<strong class="hide">성별</strong>
+										<span class="on">
+											<input type="radio" id="tmcal_man" name="tmcal_gender" value="M" checked="checked" /><label for="tmcal_man">남</label>
+										</span>
+										<span class="off">
+											<input type="radio" id="tmcal_woman" name="tmcal_gender" value="W" /><label for="tmcal_woman">여</label>
+										</span>
+									</div>
+								</div>
+								<div class="inputCAWrap">
+									<label for="tmcal_birth">생년월일</label>
+									<p class="inputBox"><input type="text" id="tmcal_birth" placeholder="예)19711231" title="여덟자리 생년월일" maxlength="8" numberOnly /></p>
+								</div>
+								<div class="inputCAWrap">
+									<label for="tmcal_ctplTlno">연락처</label>
+									<p class="inputBox"><input type="text" id="tmcal_ctplTlno" maxLength="11" numberOnly  placeholder="‘-’ 없이 입력" title="‘-’ 없이 입력"></p>
+								</div>
+							</div>
+							<h4>개인(신용)정보의 수집&middot;이용 동의</h4>
+							<div class="termsBox">
+								<div class="termScroll" tabindex="0">
+									당사는 「개인정보보호법」 및 「신용정보의 이용 및 보호에 관한 법률」 에 따라 보험상품 소개 및 홍보 등을 위하여 귀하의 개인(신용)정보를 다음과 같이 수집&middot;이용하고자 합니다. 이에 대하여 동의하십니까?
+									<p class="listBasic mgNone">귀하는 동의를 거절하실 수 있으나, 거절하실 경우 처리결과 회신을 받지 못하실 수 있습니다.</p>
+									<strong class="blockTit">개인(신용)정보의 수집&middot;이용 목적</strong>
+									<p class="listHyphen">상품 소개 및 상담</p>
+									<strong class="blockTit">수집, 이용할 개인(신용) 정보의 내용</strong>
+									<p class="listHyphen">개인식별정보 : 성명, 생년월일, 성별, 전화번호, 휴대폰번호, 이메일 등</p>
+									<strong class="blockTit">개인(신용)정보 보유 및 이용기간</strong>
+									<ul class="listHyphen">
+										<li>이용 기간: 동의일로부터 1년</li>
+										<li>보유 기간: 동의일로부터 1년</li>
+										<li>단, 상법 등 법령의 규정에 의하여 보존할 필요성이 있는 경우에는 예외로 합니다.</li>
+									</ul>
+								</div>
+								<div class="termAgr">
+									<input type="radio" id="tmcal_agreeChk1" class="" value="Y" name="tmcal_agreeChk" class="agrdi" /><label for="tmcal_agreeChk1">동의함</label>
+									<input type="radio" id="tmcal_agreeChk2" class="" value="N" name="tmcal_agreeChk" class="agrdi" /><label for="tmcal_agreeChk2">동의안함</label>
+								</div>	
+							</div>
+							
+							<div class="btnWrap">
+								<a href="javascript:;" class="btnCoreBlue" id="btnCalProd" onclick="tmcal_easyPlanCalculatePm()">보험료계산</a>
+							</div>
+						</div>
+						<a href="javascript:;" class="btnLayerClose">팝업창 닫기</a>
+					</div>
+					<!--// 보험료계산tm 20240425 -->
+				</article>
+				<!--// 추천 상품 영역 -->
+				
+				<!-- 동영상, 이벤트, 안내 영역 -->
+				<!--
+				<article class="nMain-eventWrap">
+					<h1 class="hide">동영상, 이벤트, 안내</h1>
+					<div class="nCommon-col2">
+						<div class="nCommon-col">
+							<div class="nCommon-col2">
+								<div class="nCommon-col nMain-video">
+									<a href="#nCommon-layerPopup" class="ui-videoBtn" data-videoSrc="/images/common/mov_ad_01.mp4" onclick="javascript:gtagEvent('43');"><img src="/images/main/n_img_video1.jpg" alt="시니어보험 영상"></a>
+								</div>
+								<div class="nCommon-col nMain-video">
+									<a href="#nCommon-layerPopup" class="ui-videoBtn" data-videoSrc="/images/common/mov_ad_02.mp4" onclick="javascript:gtagEvent('44');"><img src="/images/main/n_img_video2.jpg" alt="참 유용한 보험 이야기 영상"></a>
+									<a href="#nCommon-layerPopup" class="ui-videoBtn" data-videoSrc="/images/common/mov_ad_02_191216.mp4"><img src="/images/main/n_img_video2_191216.jpg" alt="AIG 짐싸기 챌린지 영상"></a>
+								</div>
+							</div>
+						</div>
+						<div class="nCommon-col">
+							[1] admin 등록 배너 : 외부 링크 배너 등록시 class에 hide 추가
+							<div class="nMain-event" id="nMain-event">
+							</div>
+							//[1] admin 등록 배너
+							
+							[2] 외부 링크 배너
+							<a href="https://aigevent.com/20200224?utm_source=AIG_DP&utm_medium=Survey&utm_campaign=Mini%5FCancer&utm_term=Banner%5F200228" target="_blank" title="새창열림"><img src="/images/main/n_img_event_200303.jpg" alt="당신의 선택은? 당신의 안심을 책임질 새로운 암보험!" /></a>
+							<a href="http://naver.me/FNiJgqwU" target="_blank" title="새창열림"><img src="/images/main/n_img_event_191216.jpg" alt="AIG 짐싸기 챌린지 - 아이와 해외여행 갈 때 짐싸는 노하우 공유하고 선물받자! 지금 참여해 보세요." /></a>
+							<a href="http://naver.me/FeJjvsvA" target="_blank" title="새창열림"><img src="/images/main/n_img_event_200120.jpg" alt="AIG 짐싸기 챌린지 왕중왕전 - 짐싸기 왕중왕 뽑고 선물받자!" /></a>
+							//[2] 외부 링크 배너
+						</div>
+					</div>
+				</article>
+				-->
+				<!--// 동영상, 이벤트, 안내 영역 -->
+				
+				<div class="nMain-bbsWrap">
+					<!-- 공지사항 영역 -->
+					<article class="nMain-bbsType nMain-notice">
+						<h1 class="nMain-title">공지사항</h1>
+						<ul id="noticeList">
+						</ul>
+						<a href="/wi/dpwit021.html" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);' class="nMain-more"><span class="hide">공지사항 더보기</span></a>
+					</article>
+					<!--// 공지사항 영역 -->
+					
+					<!-- 보도자료 영역 -->
+					<article class="nMain-bbsType nMain-report">
+						<h1 class="nMain-title">보도자료</h1>
+						<ul id="pressList">
+						</ul>
+						<a href="/wi/dpwim009.html" onclick='javascript:gfnGaEvent(this);gfnMovePage(this);' class="nMain-more"><span class="hide">보도자료 더보기</span></a>
+					</article>
+					<!--// 보도자료 영역 -->
+					
+					<!-- Short Cut 영역 -->
+					<nav class="nMain-linkType">
+						<a href="/wc/dpwcm004.html?menuId=MS311" onclick='javascript:gfnMovePage(this);gfnCtaClick(this);' class="nMain-link1">고객문의(Q&amp;A)</a>
+						<!-- <a href="/wr/dpwrm024.html?menuId=MS422" class="nMain-link2">자주하는 질문(FAQ)</a> -->
+						<a href="/wc/dpwct015.html?menuId=MS310" onclick='javascript:gfnMovePage(this);gfnCtaClick(this);' class="nMain-link2">자주하는 질문(FAQ)</a>
+<!-- 						<a href="/wc/dpwcm007.html?menuId=MS313" onclick='javascript:gfnMovePage(this);gfnCtaClick(this);' class="nMain-link3">실시간 채팅 상담</a> -->
+<!-- 						<a href="/wc/dpwcm006.html?menuId=MS312" onclick='javascript:gfnMovePage(this);gfnCtaClick(this);' class="nMain-link4">원격 상담 신청</a> -->
+					</nav>
+					<!--// Short Cut 영역 -->
+				</div>
+				
+			</section>
+		</div>
+		
+	</div> <!-- close aigContainer -->
+	
+	<!-- 스마트 퀵메뉴-->	
+	<aside id="nAside"></aside>
+	<!--// 스마트 퀵메뉴 -->
+
+	<!-- footer -->
+	<footer></footer>
+	<!-- footer -->
+</div>
+<!-- //wrap -->
+
+<!-- 동영상 레이어 -->
+<div class="nCommon-layerPopup">
+	<div class="nCommon-layerInner">
+		<div class="nCommon-layerCnt" id="nCommon-layerPopup">
+			<video width="100%" height="100%" controls id="aigMovie">
+				<!--
+				<source src="#" type="video/mp4">
+				Your browser does not support the video tag.
+				-->
+			</video>
+		</div>
+		<div class="nCommon-layerClose"><button type="button"><span class="hide">창 닫기</span></button></div>
+	</div>
+</div>
+<!--// 동영상 레이어 -->
+
+</body>
+</html>

@@ -1,0 +1,19 @@
+<html>
+<head>
+<meta name="naver-site-verification" content="1f22a0486b3f85840c5814e7da85a34d1b2bfc2f"/>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>메리츠화재</title>
+<script>
+(function(a) {
+    var b=document.createElement('script');b.setAttribute('src',a);
+    document.write((function(c){
+        return c.outerHTML || (function(n){
+            var d=document.createElement('div'),h;return d.appendChild(n),h=d.innerHTML,d=null,h;
+        })(c);
+    })(b));
+})('/common/index.js?'+(new Date()).getTime()+(Math.floor(Math.random()*100)+1));
+</script>
+</head>
+<body>
+</body>
+</html>

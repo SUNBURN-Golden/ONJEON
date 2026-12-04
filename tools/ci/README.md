@@ -51,18 +51,20 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 ## CI wiring
 
 `ci.yml` runs `python3 -I tools/registry_check.py` before dependency installation
-and Rust builds. It reuses `vocab_check.lint_registry` and checks entity/source
-ID uniqueness, `listed_in`, entity-bearing access purposes/source IDs and access
-evidence consistency. Artifact filenames in probe/source purposes are preserved.
+and Rust builds. It checks the V0 row counts, entity and source ID uniqueness,
+ADR-0018 scope, HTTPS URLs, `listed_in` tokens and the dated survey mapping.
+It reuses `vocab_check.lint_registry` and verifies access evidence joins,
+including the recorded artifact names in survey access purposes.
 For the dated FISIS/Fine cross-check it also requires both list IDs for each
 insurer, references to the corresponding list sources and matching successful
 retrieval records. [Audit 7 evidence](../../docs/blueprint/audits/2026-11-19_registry_supervisory_crosscheck.md).
 `tools/tests/test_registry_check.py` runs through Python discovery and executes
 the declared CI command against disposable clean and regressed registries.
 It also checks the corrected Hyundai note and rejects legacy excluded-row
-status values. This is a local registry integrity gate, not proof of source
-preservation, product enumeration or release readiness.
-[Audit 6 evidence](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md).
+status values. CI verifies the recovered source IDs and SHA-256 values against
+the pinned baseline and checks the recovered DART listing links against the
+registry. The full 2026-10-09 corpus can be checked with `--verify-originals DIR`.
+[Audit 9 evidence](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md).
 
 `ci.yml` runs `tools/blueprint_counts.py` after the Rust tests. It compares the
 generated §11 inventory with Cargo's registered tests for `onjeon-rules-engine`

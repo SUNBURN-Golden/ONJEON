@@ -1,0 +1,43 @@
+<script type="text/javascript" src="/plugins/jquery/jquery-3.5.1.min.js" charset="utf-8"></script>
+<script type="text/javascript">
+
+
+	var search = cleanXSS(location.search);
+	var queryString = search.substring((search.indexOf('?') >= 0) ? 1 : 0);
+	var action = "";
+
+	if (queryString && queryString.length > 0) {
+		var params = queryString.split('&');
+		for (var idx in params) {
+			if (params[idx].indexOf('action') != -1) {
+				var tmp = params[idx].split('=');
+				if (tmp && tmp.length == 2) {
+					action = params[idx].split('=')[1];
+					break;
+				}
+			}
+		}
+	}
+
+	function cleanXSS(src) {
+		//src = src.replace("&", "&amp;");
+		src = src.replace("<", "&lt;");
+		src = src.replace(">", "&gt;");
+		src = src.replace("\"", "&quot;");
+		return src;
+	}
+
+
+	function go(){
+		if(queryString && queryString.length > 0){
+			location.href = "/serviceAction.do?"+queryString;
+		}else{
+			location.href = "/index.jsp";
+		}
+
+		
+	}
+
+</script>
+<body onload="javascript:go();">
+</body>

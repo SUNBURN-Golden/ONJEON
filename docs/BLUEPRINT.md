@@ -240,7 +240,7 @@ Rust·TypeScript·Dart 공유 계약에서 축과 정본 코드별 `screen_ko`�
 
 "전 상품"은 포함한 기관·상품군 안의 전 상품·전 특약·과거 판매본이다(ADR-0018). 구현자가 임의로 일부 회사나 최신 상품만 수집하지 않는다. 완료는 추적 체계 완성·실제 데이터 확보 수준·검증된 기능 범위·최신성을 따로 평가하며, 미확보 사유 기록은 확보가 아니다.
 
-V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_and_others.csv`에서 `in_denominator=true`인 행을 합쳐 구성한다. `scope_adr=ADR-0018`에 따라 보험사 53곳과 우체국보험 1곳이 포함된다. 기관 분모의 조회 명령과 상품·특약·판매본 열거 현황은 [기관 원장](../data/registry/README.md#범위-adr-0018-2026-10-10)에 기록한다. 수집 계약 §1의 범위 결정 전 우체국보험 표기는 ADR-0018의 포함 결정으로 대체됐다.
+V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_and_others.csv`에서 `scope=included`와 `in_denominator=true`가 일치하는 행으로 구성한다. `scope_adr=ADR-0018`에 따라 보험사 53곳과 우체국보험 1곳이 포함된다. 기관 분모의 조회 명령과 상품·특약·판매본 열거 현황은 [기관 원장](../data/registry/README.md#범위-adr-0018-2026-10-10)에 기록한다. 수집 계약 §1의 범위 결정 전 우체국보험 표기는 ADR-0018의 포함 결정으로 대체됐다.
 
 전 상품을 대상으로 하는 것과 모든 담보를 계산 가능하다고 보증하는 것은 별개다. 계산은 AI 검수를 통과한 담보부터 켜지고 나머지는 원문과 확인된 정보를 보여준다.
 

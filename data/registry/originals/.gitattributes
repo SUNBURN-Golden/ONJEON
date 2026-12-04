@@ -1,0 +1,2 @@
+# Response bodies are addressed by SHA-256 and must retain their exact bytes.
+[0-9a-f]* binary

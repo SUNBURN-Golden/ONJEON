@@ -27,4 +27,4 @@ pub use tri::Tri;
 
 /// Evaluator version recorded in results and release manifests. The suffix identifies
 /// the input snapshot encoding. This version is independent of the Cargo package version.
-pub const ENGINE_VERSION: &str = "0.2.0+snapshot-json-1";
+pub const ENGINE_VERSION: &str = "0.2.1+snapshot-json-1";

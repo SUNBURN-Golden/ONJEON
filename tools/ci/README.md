@@ -117,7 +117,12 @@ installation. The gate checks the entire index for paths under root `var/`,
 The index gate includes files staged with `git add -f`.
 `infra/compose/.env.example` is the tracked template exception. The subtree
 `.gitignore` files cover credentials, Terraform state, and virtual environments
-within their trees. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
+within their trees. Audit 9 adds SQLite ignores to six subtrees. SQLite under
+`packages/schemas/` is covered by the index gate because its ignore file is
+included in the published schema evidence checksum. `tools/tests/test_gitignore.py`
+verifies ordinary staging with the subtree rules. Repository-root outputs can
+still enter the index because the root `.gitignore` is outside the Audit 9 node's
+allowed paths. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
 
 Local verification and environment limits: [Audit 1 product-purpose evidence](evidence/audit1-product-purpose.md).
 

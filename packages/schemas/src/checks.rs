@@ -44,12 +44,47 @@ fn v(rule: &'static str, message: &str) -> Violation {
 
 pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> {
     let mut out = Vec::new();
+    let queried_roles: HashSet<_> = manifest.queried_doc_roles.iter().copied().collect();
+    if queried_roles.len() != manifest.queried_doc_roles.len() {
+        out.push(v(
+            "discovery_queried_document_roles",
+            "queried_doc_roles must not contain duplicate roles",
+        ));
+    }
+
     for (index, listing) in manifest.listings.iter().enumerate() {
+        let path = format!("listings[{index}]");
         if listing.termination.is_some() == listing.gap.is_some() {
             out.push(v(
                 "discovery_listing_evidence",
-                &format!("listings[{index}] requires exactly one of termination and gap"),
+                &format!("{path} requires exactly one of termination and gap"),
             ));
+        }
+        if listing.termination.as_ref().is_some_and(|termination| {
+            i64::try_from(listing.rows.len()) != Ok(termination.row_count)
+        }) {
+            out.push(v(
+                "discovery_listing_row_count",
+                &format!("{path}.termination.row_count must equal the number of rows"),
+            ));
+        }
+        for (row_index, row) in listing.rows.iter().enumerate() {
+            let documents = &row.expected_documents;
+            let roles: HashSet<_> = documents.iter().map(|document| document.doc_role).collect();
+            if documents.len() != queried_roles.len() || roles != queried_roles {
+                out.push(v(
+                    "discovery_row_document_roles",
+                    &format!("{path}.rows[{row_index}].expected_documents requires one document per queried role"),
+                ));
+            }
+            for (doc_index, document) in documents.iter().enumerate() {
+                if document.listing_row_id != row.listing_row_id {
+                    out.push(v(
+                        "discovery_document_row_id",
+                        &format!("{path}.rows[{row_index}].expected_documents[{doc_index}].listing_row_id must match its containing row"),
+                    ));
+                }
+            }
         }
     }
     let all_terminated = manifest

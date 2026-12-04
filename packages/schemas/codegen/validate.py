@@ -36,10 +36,26 @@ class Validator:
 
     @staticmethod
     def _check_discovery_manifest(manifest, errors):
+        queried_roles = set(manifest["queried_doc_roles"])
+        if len(queried_roles) != len(manifest["queried_doc_roles"]):
+            errors.append("$.queried_doc_roles: must not contain duplicate roles")
+
         listings = manifest["listings"]
         for index, listing in enumerate(listings):
+            path = f"$.listings[{index}]"
             if ("termination" in listing) == ("gap" in listing):
-                errors.append(f"$.listings[{index}]: exactly one of termination and gap is required")
+                errors.append(f"{path}: exactly one of termination and gap is required")
+            rows = listing["rows"]
+            if "termination" in listing and listing["termination"]["row_count"] != len(rows):
+                errors.append(f"{path}.termination.row_count: must equal the number of rows")
+            for row_index, row in enumerate(rows):
+                documents = row["expected_documents"]
+                doc_path = f"{path}.rows[{row_index}].expected_documents"
+                if len(documents) != len(queried_roles) or {doc["doc_role"] for doc in documents} != queried_roles:
+                    errors.append(f"{doc_path}: requires one document per queried role")
+                for doc_index, document in enumerate(documents):
+                    if document["listing_row_id"] != row["listing_row_id"]:
+                        errors.append(f"{doc_path}[{doc_index}].listing_row_id: must match its containing row")
         if manifest["complete"] != all("termination" in listing for listing in listings):
             errors.append("$.complete: must agree with termination evidence for all listings")
 

@@ -19,7 +19,11 @@
   },
   "x-onjeon-invariants": [
     "목록마다 termination 또는 gap 중 정확히 하나가 있어야 한다 (discovery_listing_evidence)",
-    "complete는 모든 목록에 termination이 있는 경우에만 true다 (discovery_manifest_completion)"
+    "complete는 모든 목록에 termination이 있는 경우에만 true다 (discovery_manifest_completion)",
+    "termination.row_count는 그 목록의 rows 길이와 일치해야 한다 (discovery_listing_row_count)",
+    "queried_doc_roles에 중복 역할이 없어야 한다 (discovery_queried_document_roles)",
+    "각 판매본은 queried_doc_roles의 역할마다 기대 문서 하나를 가져야 한다 (discovery_row_document_roles)",
+    "각 기대 문서의 listing_row_id는 그 문서가 속한 판매본의 listing_row_id와 일치해야 한다 (discovery_document_row_id)"
   ],
   "$defs": {
     "DiscoveryListing": {

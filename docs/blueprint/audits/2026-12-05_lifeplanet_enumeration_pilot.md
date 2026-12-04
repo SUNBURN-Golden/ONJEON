@@ -12,7 +12,7 @@ T-DT-07은 교보라이프플래닛 판매 중·판매 중지 공시 HTML의 `ou
 | 판매 중지 | 1 | 805 | 805 | 805 | 805 | 0 |
 | 합계 | 2 | 958 | 958 | 958 | 958 | 0 |
 
-총 기대 문서 2,874건을 저장한 파일을 다시 읽어 `fixture_only=true`와 문서별 결과를 대조했다. 모의 전송에는 robots GET 한 건도 있으며 문서 POST는 0건이다. 이름 변경·공용 문서·같은 행의 반복을 각각 보존한다. 정상 빈 배열은 종료 근거를 남긴다. 주석에만 있는 대입문과 이름이 바뀐 문서 필드는 구조 공백을 남기며, 명시적 빈 파일명은 해당 문서를 `not_found`로 기록한다. `Content-Length`보다 짧게 끝나는 HTTP 응답은 파싱 가능한 배열이 들어 있어도 목록 종료를 기록하지 않는다. 회귀에서 검사한 응답은 로컬 HTTP 서버가 보냈다. Python과 Rust의 계약 검사는 종료 근거가 빠진 완료 기록을 거부한다. [집중 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py) · [T-DT-07 과제 증거](../../release-readiness/evidence/T-DT-07/pilot-report.md)
+총 기대 문서 2,874건을 저장한 파일을 다시 읽어 `fixture_only=true`와 문서별 결과를 대조했다. 모의 전송에는 robots GET 한 건도 있으며 문서 POST는 0건이다. 이름 변경·공용 문서·같은 행의 반복을 각각 보존한다. 정상 빈 배열은 종료 근거를 남긴다. 주석에만 있는 대입문과 이름이 바뀐 문서 필드는 구조 공백을 남기며, 명시적 빈 파일명은 해당 문서를 `not_found`로 기록한다. `Content-Length`보다 짧게 끝나는 HTTP 응답은 파싱 가능한 배열이 들어 있어도 목록 종료를 기록하지 않는다. 회귀에서 검사한 응답은 로컬 HTTP 서버가 보냈다. Python과 Rust의 계약 검사는 종료 근거가 빠진 완료 기록을 거부한다. [집중 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
 
 짧은 합성 예시는 두 탭 3행·기대 문서 9건이며, CLI로 생성한 바이트를 회귀 시험에서 다시 대조한다. 상품 판매본 행 수는 공시 탭에 게시된 건수다. 합본 내부의 특약·별표, 가격 조건과 실제 원문 확보는 후속 검증 영역이다. P01·P02는 실제 분모·확보·화면 증거가 필요하다. [합성 manifest](../../../data/manifests/life-kyobo-lifeplanet/a75c595fbd7c0359f9f30e0a81ccde9ce1ed1bc2678f2ebfed1f86b748d7e56f.json) · [09 제품목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md#1-수집관리-철저한-데이터-수집관리)
 
@@ -24,4 +24,18 @@ T-DT-07은 교보라이프플래닛 판매 중·판매 중지 공시 HTML의 `ou
 - 설계 묶음은 기계 검사 47/47·존재 검사 72/72를 통과했다. 기관 원장·09 작업 링크·BLUEPRINT 수치 검사도 통과했다.
 - 실행기 검증 84개, CI 검사기 21개, 별도 규칙 JSON 삽입 순서 시험 2개, 시나리오 API 시험 4개, 온톨로지 실행기 시험 4개가 통과했다.
 - Compose 정적 검사 40개 통과, ShellCheck 부재로 1개 건너뜀. Docker Compose 부재로 실기동 검사는 미실행이다. docproc 호스트 시험 21개 통과, 지원 Poppler 버전이 필요한 시험 묶음 1개를 건너뛰었다.
-- 출시 판정기는 등록된 T-DT-07 과제 증거를 읽을 수 있으며, P01·P02를 포함한 20개 목적 행이 미완료다.
+- 출시 판정에서 P01·P02를 포함한 20개 목적 행이 미완료였다.
+
+## 수정 2차 회귀 증거
+
+- 모의 HTTP 200에서 앞 32 KiB 이후의 로그인 문구와 CP949 지역 차단 문구를 각각 재현했다. 배열이 함께 있어도 첫 탭은 `blocked`, 다음 탭은 `unqueried`로 기록되며 목록 GET은 첫 탭 한 건에서 멈춘다.
+- `text/template`, `application/json`, VBScript, 외부 소스가 지정된 스크립트, 중첩 HTML 템플릿의 빈 배열은 구조 공백을 남긴다. 일반 JavaScript의 빈 배열은 행 수 0으로 종료된다. [파일럿 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
+- Python 검증기와 Rust 검사기는 종료 행 수를 남겨 둔 채 행을 삭제하거나, 판매본에서 문서 역할을 누락·중복·교체하거나, 다른 판매본을 참조하는 문서를 넣거나, 조회 역할을 중복 선언한 기록을 각각 거부한다. 역할 순서를 바꾼 정상 fixture는 통과한다. [Python 계약 시험](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 계약 시험](../../../packages/schemas/src/tests.rs)
+- 합성 응답 두 건에서 판매본 958행과 기대 문서 2,874건을 다시 확인했다. 로컬 재생 CLI는 추적 중인 3행·9건 예시와 같은 SHA-256 파일을 재사용했다. [합성 manifest](../../../data/manifests/life-kyobo-lifeplanet/a75c595fbd7c0359f9f30e0a81ccde9ce1ed1bc2678f2ebfed1f86b748d7e56f.json)
+- 파일럿 18개, 크롤러 301개, 전체 도구 Python 1,921개가 통과했다. 전체 도구 모음에서 6개를 건너뛰었다. 계약 코드 생성과 증거 검증 160개, Rust·TypeScript·Dart 계약 빌드, Rust 작업 공간 시험 572개가 통과했다. Rust 시험 1개는 무시됐다. [갱신한 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
+## 수정 3차 경로 검증
+
+- T-DT-07의 합성 시험 증거를 이 보고서에 모았다. 회귀 시험에서 이 파일이 비어 있지 않고, T-DT-07의 허용·산출·충돌 경로에 등록됐음을 확인했다. 병합 기준점 `a432f9bd`와 비교한 변경 파일은 모두 Audit 9 노드의 허용 범위 안에 있다. [작업 계약](../proposals/설계검토_결과/tasks.json) · [경로 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
+- 파일럿 시험 18개, 과제 증거 경로 시험 8개, 설계 묶음의 기계 검사 47개와 존재 검사 72개가 통과했다. 출시 판정은 목적 행 20개와 기능 64개가 미완료로 남았다.
+- 전체 도구 Python 시험 1,921개가 통과했고 6개를 건너뛰었다. Rust 작업 공간 시험은 572개 통과, 1개 무시였다. 공유 계약 시험 160개와 Rust·TypeScript·Dart 계약 빌드가 통과했다. Docker Compose가 없어 Compose와 docproc는 호스트 시험만 실행했다. [공유 계약 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)

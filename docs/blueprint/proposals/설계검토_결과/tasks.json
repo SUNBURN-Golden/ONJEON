@@ -5704,6 +5704,7 @@
         "tools/tests/fixtures/lifeplanet/**",
         "packages/schemas/**",
         "data/manifests/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
         "docs/release-readiness/evidence/T-DT-07/**"
       ],
       "forbidden_paths": [
@@ -5729,6 +5730,7 @@
         "path:packages/schemas/json/discovery_manifest.schema.json",
         "path:packages/schemas/json/expected_document.schema.json",
         "path:data/manifests/life-kyobo-lifeplanet/**",
+        "path:docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
         "path:docs/release-readiness/evidence/T-DT-07/**"
       ],
       "consumes": [
@@ -5758,11 +5760,12 @@
       "conflict_paths": [
         "packages/schemas/**",
         "data/manifests/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
         "docs/release-readiness/evidence/T-DT-07/**"
       ],
       "immediate_audit": false,
       "blocked_by": null,
-      "notes": "이 과제의 실행은 픽스처/로컬 재생에 한정한다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 파일럿 범위 밖이다."
+      "notes": "이 과제의 실행은 픽스처/로컬 재생에 한정한다. 개발 시험 결과는 Blueprint의 Audit 9 파일럿 보고서에 기록한다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 파일럿 범위 밖이다."
     },
     {
       "id": "T-DT-04",

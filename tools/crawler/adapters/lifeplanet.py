@@ -24,6 +24,15 @@ DOCUMENT_FIELDS = {
     "business_method": ("prdMdPat", "2"),
 }
 
+_JAVASCRIPT_TYPES = {
+    "", "module",
+    "application/ecmascript", "application/javascript", "application/x-ecmascript",
+    "application/x-javascript", "text/ecmascript", "text/javascript",
+    "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+    "text/javascript1.3", "text/javascript1.4", "text/javascript1.5",
+    "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript",
+}
+
 # Skip comments and quoted text before looking for the survey's var assignment.
 _SCRIPT_TOKEN = re.compile(r"""
     /\* .*? (?: \*/ | \Z )
@@ -49,21 +58,30 @@ class _ListingScripts(HTMLParser):
     def __init__(self):
         super().__init__()
         self.results = []
-        self.in_script = False
+        self.in_listing_script = False
+        self.template_depth = 0
         self.login_form = False
 
     def handle_starttag(self, tag, attrs):
-        if tag == "script":
-            self.in_script = True
-        if tag == "input" and (dict(attrs).get("type") or "").lower() == "password":
+        if tag == "template":
+            self.template_depth += 1
+        elif tag == "script" and self.template_depth == 0:
+            attrs = dict(attrs)
+            script_type = attrs.get("type") or ""
+            if "type" not in attrs and attrs.get("language"):
+                script_type = f"text/{attrs['language']}"
+            self.in_listing_script = "src" not in attrs and script_type.strip().lower() in _JAVASCRIPT_TYPES
+        elif tag == "input" and (dict(attrs).get("type") or "").lower() == "password":
             self.login_form = True
 
     def handle_endtag(self, tag):
         if tag == "script":
-            self.in_script = False
+            self.in_listing_script = False
+        elif tag == "template" and self.template_depth:
+            self.template_depth -= 1
 
     def handle_data(self, data):
-        if self.in_script and len(self.results) < 2:
+        if self.in_listing_script and len(self.results) < 2:
             for match in _SCRIPT_TOKEN.finditer(data):
                 if match.lastgroup == "assignment":
                     self.results.append((data, match.end()))
@@ -93,17 +111,19 @@ def _listing_rows(body):
         except UnicodeDecodeError:
             raise ListingChanged("invalid_listing_encoding") from None
 
+    # The fetcher inspects a bounded prefix. Denial anywhere in the full listing takes precedence.
+    text = html.lower()
+    if any(marker in text for marker in DEFAULT_GEO_MARKERS):
+        raise ListingBlocked("geo_blocked")
+    if any(marker in text for marker in DEFAULT_BLOCK_MARKERS):
+        raise ListingBlocked("origin_denied")
+
     scripts = _ListingScripts()
     scripts.feed(html)
     scripts.close()
     if scripts.login_form:
         raise ListingBlocked("origin_denied")
     if not scripts.results:
-        text = html.lower()
-        if any(marker in text for marker in DEFAULT_GEO_MARKERS):
-            raise ListingBlocked("geo_blocked")
-        if any(marker in text for marker in DEFAULT_BLOCK_MARKERS):
-            raise ListingBlocked("origin_denied")
         raise ListingChanged("listing_assignment_missing")
     if len(scripts.results) != 1:
         raise ListingChanged("listing_assignment_ambiguous")

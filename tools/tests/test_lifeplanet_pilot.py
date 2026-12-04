@@ -25,10 +25,10 @@ from crawler import lifeplanet_pilot as pilot  # noqa: E402
 from crawler.adapters import lifeplanet as adapter  # noqa: E402
 from crawler.config import CrawlerConfig  # noqa: E402
 from crawler.hostlimit import HostRateLimiter  # noqa: E402
-from crawler.polite import PoliteFetcher  # noqa: E402
+from crawler.polite import BODY_PREFIX_BYTES, PoliteFetcher  # noqa: E402
 from crawler.robots import RobotsCache  # noqa: E402
 from crawler.transport import ENV_ALLOW_NETWORK, BodyTooLargeError, Response, UrllibTransport  # noqa: E402
-from release_readiness.check import artifact_problem  # noqa: E402
+from daemon.core.gate_evaluator import paths_within_scope  # noqa: E402
 from validate import Validator  # noqa: E402
 
 CURRENT, DISCONTINUED = adapter.LISTINGS.values()
@@ -132,7 +132,9 @@ class LifePlanetPilotTest(unittest.TestCase):
     def test_tracked_example_is_reproducible_and_pilot_uses_registered_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             replayed = pilot.write_manifest(pilot.replay(CAPTURES), Path(tmp))
-            self.assertEqual(replayed.read_bytes(), (pilot.OUTPUT / replayed.name).read_bytes())
+            tracked = (pilot.OUTPUT / replayed.name).read_bytes()
+            self.assertEqual(replayed.read_bytes(), tracked)
+            self.assert_valid(json.loads(tracked))
         tasks_path = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
         registry = {task["id"]: task for task in json.loads(tasks_path.read_text())["tasks"]}
         task = registry["T-DT-04"]
@@ -140,9 +142,12 @@ class LifePlanetPilotTest(unittest.TestCase):
         self.assertIn("data/manifests/**", task["allowed_paths"])
         self.assertIn("path:data/manifests/**", task["produces"])
         self.assertEqual(task["decision_gates"]["real_data"], ["O19"])
-        evidence_dir = ROOT / "docs/release-readiness/evidence"
-        self.assertIn("path:docs/release-readiness/evidence/T-DT-07/**", registry["T-DT-07"]["produces"])
-        self.assertIsNone(artifact_problem(evidence_dir, "T-DT-07/pilot-report.md"))
+        report = "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
+        pilot_task = registry["T-DT-07"]
+        self.assertTrue(paths_within_scope([report], pilot_task))
+        self.assertIn(f"path:{report}", pilot_task["produces"])
+        self.assertIn(report, pilot_task["conflict_paths"])
+        self.assertTrue((ROOT / report).read_text(encoding="utf-8").strip())
 
     def test_blank_or_unsafe_document_refs_stay_in_denominator(self):
         fixture = row(insTxtPat="../contract.pdf", prdMdPat=None, prdSryPat="")
@@ -199,6 +204,31 @@ class LifePlanetPilotTest(unittest.TestCase):
                 body_with_real_rows = page([row()]).replace(b"<script>", b"<script>\n" + decoy)
                 self.assertEqual(len(adapter.parse_listing(body_with_real_rows, "on_sale")), 1)
 
+    def test_inert_script_assignments_cannot_establish_empty_listing(self):
+        empty_script = page([])[len(b"<html>"):-len(b"</html>")]
+        for decoy in (
+            empty_script.replace(b"<script>", b'<script type="text/template">'),
+            empty_script.replace(b"<script>", b'<script type="application/json">'),
+            empty_script.replace(b"<script>", b'<script language="vbscript">'),
+            empty_script.replace(b"<script>", b'<script src="/listing.js">'),
+            b"<template><template>" + empty_script + b"</template></template>",
+        ):
+            with self.subTest(decoy=decoy):
+                fetcher, transport, _, _ = mock_fetcher(
+                    (200, HTML_HEADERS, decoy), (200, HTML_HEADERS, page([])),
+                )
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                self.assert_valid(manifest)
+                self.assertFalse(manifest["complete"])
+                first, second = manifest["listings"]
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": "listing_assignment_missing"})
+                self.assertEqual(second["termination"]["row_count"], 0)
+                self.assertEqual(transport.urls, [ROBOTS, CURRENT, DISCONTINUED])
+
+                active_script = page([row()]).replace(b"<script>", b'<script type=" Text/JavaScript ">')
+                self.assertEqual(len(adapter.parse_listing(decoy + active_script, "on_sale")), 1)
+
     def test_missing_document_fields_invalidate_the_listing(self):
         fields = [field for field, _ in adapter.DOCUMENT_FIELDS.values()]
         for missing in (*[(field,) for field in fields], tuple(fields)):
@@ -248,6 +278,29 @@ class LifePlanetPilotTest(unittest.TestCase):
                 self.assertEqual(second["gap"]["acquisition_status"], "unqueried")
                 self.assertEqual(first["rows"], [])
                 self.assertEqual(second["rows"], [])
+
+    def test_block_markers_after_fetcher_prefix_override_a_listing_and_stop_the_host(self):
+        for rows, marker, reason in (
+            ([], b"Login Required", "origin_denied"),
+            ([row()], "해외에서 접속".encode("cp949"), "geo_blocked"),
+        ):
+            with self.subTest(reason=reason):
+                capture = page(rows).decode().encode("cp949")
+                body = capture + b" " * BODY_PREFIX_BYTES + b"<p>" + marker + b"</p>"
+                fetcher, transport, _, _ = mock_fetcher(
+                    (200, HTML_HEADERS, body), (200, HTML_HEADERS, page([])),
+                )
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                self.assert_valid(manifest)
+                self.assertFalse(manifest["complete"])
+                self.assertEqual(transport.urls, [ROBOTS, CURRENT])
+                first, second = manifest["listings"]
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["rows"], [])
+                self.assertEqual(first["gap"], {"acquisition_status": "blocked", "reason": reason})
+                self.assertEqual(second["gap"], {
+                    "acquisition_status": "unqueried", "reason": "previous_listing_fetch_stopped",
+                })
 
     def test_body_cap_failure_after_prefix_prevents_termination(self):
         def body():

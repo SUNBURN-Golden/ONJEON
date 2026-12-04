@@ -1,6 +1,6 @@
 # 공유 계약 검증 증거
 
-`audit8-schemas-readme-stale`에서 도입한 T-CT-01·T-CT-02 검증을 `audit4-engine-input-hash-canonical`의 엔진 빌드 식별자를 반영한 픽스처에서 다시 실행했다. 코드 생성 시험이 Cargo의 실행 시 패키지 디렉터리에서 스키마와 증거를 읽는지 다른 패키지 디렉터리에서 같은 시험 바이너리를 실행해 검증한다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1로 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
@@ -8,10 +8,10 @@
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `01134e24d53c36af2a7d35dff5292e1b7efa14cb` |
+| 수집 시작 시 HEAD | `1ccaf009f9f1943d8672d4923c5f24d927006c30` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `519be4cafed32a8f82bc6e8807fdd8439720393c503ab151269aba89dd222614` |
-| 로그 묶음 sha256 | `99b0ef8cb3d2ae82b2d6a3954e6be7a28bd48250accf7ba82096178b72157a81` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `174fc2bde75df9d2cd229803b31538cd53dd6959efd2763510d3d11a3b135142` |
+| 로그 묶음 sha256 | `48b631a80aaeac8e53a8563daa33e439ea9f4ac3a758b7da65ee35683f328b22` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-04 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -48,5 +48,7 @@ bash packages/schemas/codegen/refresh_evidence.sh
 `test_evidence.py`는 현재 스키마 트리와 로그 묶음의 SHA-256을 각각 색인과 대조한다. 로그 묶음은 이름순으로 정렬한 여섯 로그의 `sha256sum` 출력에 SHA-256을 적용한다. 로그 하나만 교체된 상태도 검사에 실패한다. 명령, 종료 코드, 호환 검사 요약, boto3 시험 실행, 경로·비밀값 누출도 검사한다. 재생성 회귀 시험은 태그 비교 결과에 따른 요약 갱신, 수집 실패, 가상 환경의 의존성 누락, 임시 증거 검사 실패 및 정상 게시를 재현한다. 첫 출시 완료는 [09 제품목적 대응표](../../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 실제 완료 증거를 따른다.
 
 ## 어휘 회귀 검증
+
+원장 회귀 시험은 정본의 `host_access.reachable.maps_to`가 `unqueried`인지, 모든 호스트 접근 결과에서 `archived`가 배제되는지 확인한다. 호환 검사 회귀 시험은 이전 기준판의 이 매핑만 정정하고, 이후 되돌림과 다른 매핑·정의 변경을 거부하는지 확인한다. [Audit 9 결정](../../../../docs/decisions/audit9-acquisition-status-fetched-not-archived.md) · [공통 검사 로그](generic_checks.log)
 
 도구 시험은 `rule_operator.str`를 삭제하고 버전을 올린 뒤 생성 문서를 맞춰도 일반 검사와 `--write`가 실패하는지 확인한다. 축 삭제, 코드 개명, 정의 변경, 기준판 누락, 버전 상향 없는 추가도 거부한다. 버전을 올린 추가 변경은 통과한다. 고정 기준판 이후에 추가된 값의 삭제는 `--additive-since`로 받은 변경 전 기준판에서 검출한다. [공통 검사 로그](generic_checks.log).

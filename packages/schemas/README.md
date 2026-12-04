@@ -8,7 +8,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 | 경로 | 내용 |
 |---|---|
-| `vocabulary.json` | 상태 어휘 정본(1.9.0). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴 등)만 한다 |
+| `vocabulary.json` | 상태 어휘 정본(1.9.1). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴 등)만 한다 |
 | `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
@@ -77,6 +77,8 @@ const assertion = parseAssertion(document);
 ## 버전과 호환 검사 (02 §5)
 
 `python3 tools/vocab_check.py`는 Git 이력에 고정한 어휘 1.9.0 기준판과 대조한다. 기존 축·값의 삭제·개명·정의 변경을 거부하고 추가 변경에는 버전 상향을 요구한다. `--write`도 대조를 통과한 뒤 생성 문서를 쓴다. 기준 커밋이 없는 얕은 체크아웃에서는 전체 이력이 필요하다. CI는 PR 대상 커밋 또는 푸시 직전 커밋의 어휘를 `--additive-since`로 추가 대조한다. 새 브랜치의 첫 푸시는 `origin/main`과의 공통 조상을 대조한다.
+
+어휘 1.9.1에서 공시 URL 접근을 원문 확보로 잘못 집계하던 `host_access.reachable.maps_to`를 `unqueried`로 정정했다. 이전 기준판과 대조할 때도 이 필드에만 정정을 적용한다. [Audit 9 결정](../../docs/decisions/audit9-acquisition-status-fetched-not-archived.md)
 
 패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제(major, `0.x`에서는 minor를 올려야 한다). 선택 필드·타입·enum 값 추가는 버전을 올리면 된다. 스키마가 바뀌었는데 버전이 그대로면 실패한다.
 

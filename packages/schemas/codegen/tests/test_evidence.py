@@ -101,7 +101,7 @@ class EvidenceFiles(unittest.TestCase):
 
     def test_vocab_check_log_passes(self):
         text = self.read("vocab_check.log")
-        self.assertRegex(text, r"additive since 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
+        self.assertRegex(text, r"compatible with 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
         self.assertRegex(text, r"vocabulary ok: \d+ axes, \d+ values")
         self.assertEqual(exit_codes(text), [0])
 

@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 use serde::{Deserialize, Serialize};
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-pub const VOCABULARY_VERSION: &str = "1.9.0";
+pub const VOCABULARY_VERSION: &str = "1.9.1";
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
 /// Axis `acquisition_status`. Unknown values fail to deserialize (never a default).
@@ -339,7 +339,7 @@ impl HostAccess {
     pub const fn maps_to(self) -> Option<AcquisitionStatus> {
         match self {
             Self::NotChecked => Some(AcquisitionStatus::Unqueried),
-            Self::Reachable => Some(AcquisitionStatus::Archived),
+            Self::Reachable => Some(AcquisitionStatus::Unqueried),
             Self::JsShell => Some(AcquisitionStatus::Failed),
             Self::GeoBlocked => Some(AcquisitionStatus::Blocked),
             Self::ServiceOutage => Some(AcquisitionStatus::Failed),

@@ -32,9 +32,10 @@ Targets: file:///abs/dir or s3://bucket[/prefix]. The s3:// target requires an S
 --endpoint-url or ONJEON_S3_ENDPOINT. Cloudflare R2 (infra/r2/) requires HTTPS, a budget job
 (--job), region "auto", and credentials from R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY. R2 encrypts
 every object at rest. For local testing, HTTP(S) on localhost, localhost., or 127.0.0.1 uses the SDK
-credential chain. Emulator requests connect directly to 127.0.0.1 with path-style bucket addressing.
+credential chain and requires --emulator before the subcommand. Emulator requests connect directly
+to 127.0.0.1 with path-style bucket addressing.
 HTTPS emulator certificates must be valid for 127.0.0.1. AWS S3 and other remote endpoints are
-unsupported. A DNS root dot is also accepted for R2 hosts.
+unsupported. R2 hostnames are normalized to lowercase without the DNS root dot.
 Never pass keys on the command line, never print them.
 
 Usage (pass --job before the subcommand for R2):
@@ -227,51 +228,46 @@ class LocalStore:
 R2_HOST_SUFFIX = ".r2.cloudflarestorage.com"
 
 
-def provider_of(endpoint_url):
+def provider_of(endpoint_url, *, emulator=False):
     """Classify R2 or allowlisted local emulators; refuse missing or other endpoints."""
-    provider, _ = _s3_endpoint(endpoint_url)
+    provider, _ = _s3_endpoint(endpoint_url, emulator=emulator)
     return provider
 
 
-def _s3_endpoint(endpoint_url):
+def _s3_endpoint(endpoint_url, *, emulator=False):
     """Return the provider and the endpoint URL to pass to the SDK."""
     if not endpoint_url:
         raise SystemExit("S3 API endpoint is required for s3:// targets; set --endpoint-url or ONJEON_S3_ENDPOINT")
-    refused = "unsupported S3 endpoint; use HTTPS R2 or a localhost/127.0.0.1 emulator"
+    refused = "unsupported S3 endpoint; use HTTPS R2 or a loopback endpoint with --emulator"
     try:
         u = urlsplit(endpoint_url)
         host = u.hostname or ""
+        port = u.port
     except ValueError:
         raise SystemExit(refused) from None
-    # The SDK can treat a backslash as the end of the authority; urlparse does not.
-    if "\\" in u.netloc:
+    # The SDK can treat a backslash as the end of the authority; urlsplit does not.
+    if "\\" in u.netloc or u.username is not None:
         raise SystemExit(refused)
     # A final dot is a DNS root marker. Require an exact match for the IP literal.
     dns_host = host.removesuffix(".")
+    port_suffix = "" if port is None else f":{port}"
     if dns_host.endswith(R2_HOST_SUFFIX):
         if u.scheme != "https":
             raise SystemExit("R2 endpoint must be https")
-        return "r2", endpoint_url
-    if u.scheme in ("http", "https") and (dns_host == "localhost" or host == "127.0.0.1"):
-        if u.username is not None:
-            raise SystemExit(refused)
-        try:
-            port = u.port
-        except ValueError:
-            raise SystemExit(refused) from None
+        return "r2", u._replace(netloc=dns_host + port_suffix).geturl()
+    if emulator is True and u.scheme in ("http", "https") and (dns_host == "localhost" or host == "127.0.0.1"):
         # Pin the SDK authority so even localhost. never relies on host resolution.
-        authority = "127.0.0.1" if port is None else f"127.0.0.1:{port}"
-        return "emulator", u._replace(netloc=authority).geturl()
+        return "emulator", u._replace(netloc="127.0.0.1" + port_suffix).geturl()
     raise SystemExit(refused)
 
 
 class S3Store:
-    def __init__(self, url, endpoint_url=None, ledger=False, *, budget=None):
+    def __init__(self, url, endpoint_url=None, ledger=False, *, budget=None, emulator=False):
         rest = url[len("s3://"):]
         self.bucket, _, prefix = rest.partition("/")
         self.prefix = prefix.strip("/")
         endpoint_url = endpoint_url or os.environ.get("ONJEON_S3_ENDPOINT") or None
-        self.provider, endpoint_url = _s3_endpoint(endpoint_url)
+        self.provider, endpoint_url = _s3_endpoint(endpoint_url, emulator=emulator)
         import r2_budget
         # The session opens its ledger before ACTIVE is set. Use that session's
         # policy and meter from construction, including the admission requests.
@@ -392,12 +388,16 @@ def describe(st, target):
     return target.split("://")[0]
 
 
-def store(target, endpoint_url=None):
+def store(target, endpoint_url=None, *, emulator=False):
     if target.startswith("file://"):
         return LocalStore(target[len("file://"):])
     if target.startswith("s3://"):
-        return S3Store(target, endpoint_url)
+        return S3Store(target, endpoint_url, emulator=emulator)
     raise SystemExit(f"target must be file:///dir or s3://bucket[/prefix], got {target}")
+
+
+def store_from_args(target, args):
+    return store(target, args.endpoint_url, emulator=getattr(args, "emulator", False))
 
 
 def put_raw(raw, body, content_type):
@@ -442,8 +442,8 @@ def content_type_of(path, fmt):
 
 def cmd_archive_samples(a):
     rows = load_samples()
-    raw = store(a.raw, a.endpoint_url)
-    derived = store(a.derived, a.endpoint_url) if a.derived else None
+    raw = store_from_args(a.raw, a)
+    derived = store_from_args(a.derived, a) if a.derived else None
     results = []
     for r in rows:
         try:
@@ -520,7 +520,7 @@ def put_derived_for(derived, src_dir, digest, row):
 
 def cmd_add_observation(a):
     extra = validate_observation_extra(json.loads(a.extra) if a.extra else {})
-    raw = store(a.raw, a.endpoint_url)
+    raw = store_from_args(a.raw, a)
     body = Path(a.file).read_bytes()
     ctype = a.content_type or content_type_of(Path(a.file), "html" if a.file.endswith(".html") else "")
     digest, state = put_raw(raw, body, ctype)
@@ -531,7 +531,7 @@ def cmd_add_observation(a):
 
 def cmd_fetch(a):
     rows = load_samples()
-    raw = store(a.raw, a.endpoint_url)
+    raw = store_from_args(a.raw, a)
     out = Path(a.out)
     for r in rows:
         dest = confined_path(out, r["cache_path"])  # before any fetch or write; a bad row aborts the restore
@@ -551,7 +551,7 @@ def cmd_fetch(a):
 
 def cmd_verify(a):
     rows = load_samples()
-    raw = store(a.raw, a.endpoint_url)
+    raw = store_from_args(a.raw, a)
     results = []
     for r in rows:
         key = object_key(r["sha256"])
@@ -579,7 +579,7 @@ def cmd_verify(a):
 
 def cmd_copy(a):
     """Copy every key of one store into another without overwriting (local bundle -> S3)."""
-    src, dst = store(a.src, a.endpoint_url), store(a.dst, a.endpoint_url)
+    src, dst = store_from_args(a.src, a), store_from_args(a.dst, a)
     counts = {"stored": 0, "already_present": 0}
     for key in src.list(""):
         body = src.get(key)
@@ -597,7 +597,7 @@ def listing_of(st):
 
 def cmd_listing(a):
     """Write every key of a store with the SHA-256 of its bytes (no content), to pin a store in Git."""
-    src = store(a.src, a.endpoint_url)
+    src = store_from_args(a.src, a)
     keys = listing_of(src)
     doc = {"listing_rule": "key-sha256-v1", "keys": len(keys), "objects": keys}
     Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -610,12 +610,12 @@ def cmd_verify_copy(a):
     Covers what verify does not: extra originals, every observation, derived outputs and manifests.
     The source is a store (--src) or a pinned listing (--expected, from the listing command).
     Keys in the destination that the source does not have (leaked objects) fail the check unless --allow-extra."""
-    dst = store(a.dst, a.endpoint_url)
+    dst = store_from_args(a.dst, a)
     if getattr(a, "expected", None):
         expected = json.loads(Path(a.expected).read_text(encoding="utf-8"))["objects"]
         src_label = "listing"
     else:
-        src = store(a.src, a.endpoint_url)
+        src = store_from_args(a.src, a)
         expected, src_label = listing_of(src), describe(src, a.src)
     src_keys, dst_keys = sorted(expected), set(dst.list(""))
     results, summary = [], {}
@@ -643,10 +643,14 @@ def cmd_verify_copy(a):
     return 0 if identical and (a.allow_extra or not extra) else 1
 
 
+def add_endpoint_args(parser):
+    parser.add_argument("--endpoint-url", help="S3 API endpoint for s3:// targets; defaults to ONJEON_S3_ENDPOINT")
+    parser.add_argument("--emulator", action="store_true", help="allow a localhost/127.0.0.1 S3 test endpoint")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url", help="S3 API endpoint (HTTPS R2 or localhost/127.0.0.1 emulator); "
-                    "required for s3:// targets unless ONJEON_S3_ENDPOINT is set")
+    add_endpoint_args(ap)
     ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2 targets")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("archive-samples")
@@ -680,7 +684,7 @@ def main():
     s.add_argument("--allow-extra", action="store_true",
                    help="report keys only present in the destination but do not fail on them")
     a = ap.parse_args()
-    return with_budget(a.job, a.endpoint_url, lambda: run(a))
+    return with_budget(a.job, a.endpoint_url, lambda: run(a), emulator=a.emulator)
 
 
 def boto_errors():
@@ -692,13 +696,13 @@ def boto_errors():
     return (BotoCoreError, ClientError)
 
 
-def with_budget(job, endpoint_url, fn):
+def with_budget(job, endpoint_url, fn, *, emulator=False):
     """Run fn inside a budget session when a job is given; always settle; print the usage."""
     import r2_budget
     outcome, code = "error", 1
     try:
         if job:
-            r2_budget.start(job, endpoint_url)
+            r2_budget.start(job, endpoint_url, emulator=emulator)
         code = fn()
         outcome = "ok" if code == 0 else f"exit_{code}"
         return code

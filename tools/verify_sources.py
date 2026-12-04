@@ -148,7 +148,7 @@ def materialize(args, sample_rows):
     paths = {}
     with ExitStack() as stack:
         if args.raw:
-            raw = sa.store(args.raw, args.endpoint_url)
+            raw = sa.store_from_args(args.raw, args)
             work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="onjeon-reproduce-")))
             for r in sample_rows:
                 key = sa.object_key(r["sha256"])
@@ -347,7 +347,7 @@ def cmd_reproduce(args):
     sample_rows = rows()
     results = []
     with materialize(args, sample_rows) as paths:
-        derived = sa.store(args.derived, args.endpoint_url) if args.derived else None
+        derived = sa.store_from_args(args.derived, args) if args.derived else None
         for r in sample_rows:
             try:
                 results.append(reproduce_one(r, paths, args, derived))
@@ -589,7 +589,7 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
 
 def cmd_detect(args):
     sample_rows = rows()
-    raw = sa.store(args.raw, args.endpoint_url) if args.raw else None
+    raw = sa.store_from_args(args.raw, args) if args.raw else None
     out = Path(args.out)
     results = []
     for r in sample_rows:
@@ -662,7 +662,8 @@ def target_label(target, args):
         return None
     if target.startswith("s3://"):
         endpoint = getattr(args, "endpoint_url", None) or os.environ.get("ONJEON_S3_ENDPOINT")
-        return f"{sa.provider_of(endpoint)}:{target[len('s3://'):]}"
+        provider = sa.provider_of(endpoint, emulator=getattr(args, "emulator", False))
+        return f"{provider}:{target.removeprefix('s3://')}"
     return target.split("://")[0]
 
 
@@ -697,8 +698,7 @@ def report(kind, args, results, ok):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url", help="S3 API endpoint (HTTPS R2 or localhost/127.0.0.1 emulator); "
-                    "required for s3:// targets unless ONJEON_S3_ENDPOINT is set")
+    sa.add_endpoint_args(ap)
     ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2 targets")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("reproduce")
@@ -726,9 +726,9 @@ def main():
             # a missing extractor must stop reproduction, not turn into a false quote_mismatch
             print("pdfplumber is required (pip install pdfplumber==0.11.10)")
             return 2
-    args.endpoint_url = getattr(args, "endpoint_url", None)
     return sa.with_budget(args.job, args.endpoint_url,
-                          lambda: cmd_reproduce(args) if args.cmd == "reproduce" else cmd_detect(args))
+                          lambda: cmd_reproduce(args) if args.cmd == "reproduce" else cmd_detect(args),
+                          emulator=args.emulator)
 
 
 if __name__ == "__main__":

@@ -25,8 +25,8 @@ Run control, in this order (each step before any later request):
   1. local gate (no network): one run at a time on this machine, a runs-per-hour limit, and a
      remembered closure. Refused runs send nothing.
   2. closure check: two HEADs. Closed -> stop. These two are the only requests a blocked run sends.
-  3. admission: a blind conditional PUT of a unique record. From here until the reservation the
-     meter enforces the policy's admission limits, so the record bounds everything the run spends
+  3. admission: a conditional PUT of a unique record, with a confirming GET on conflict. Until
+     reservation the meter enforces the policy's admission limits, so the record bounds the spend
      before reserving (listing and reading the ledger, the reservation write, retries). An admission
      whose run never settles counts against the caps at those limits, so a refused run that is
      repeated is paid for every time. The last allowed admission for the job (or in total) writes
@@ -403,6 +403,15 @@ class Ledger:
         except Exception as e:
             raise BudgetError(f"{what} {key} unreadable ({type(e).__name__})")
 
+    def _put_record(self, key, body, what):
+        """A committed PUT can return 412 on retry if its original response was lost."""
+        import source_archive as sa
+        try:
+            self.st.put_new(key, body, "application/json")
+        except sa.Exists:
+            if self._get(key, what) != body:
+                raise
+
     def checkpoints(self):
         keys = sorted(self._list(CHECKPOINT_PREFIX))
         for k in keys:
@@ -572,7 +581,8 @@ class Ledger:
                "run_id": run_id, "at": stamp(), "policy_sha256": self.policy["_sha256"],
                "limits": self.policy["admission"]["limits"]}
         body = json.dumps(rec, sort_keys=True).encode()
-        self.st.put_new(f"{ADMISSION_PREFIX}{month}/{job['job_id']}/{run_id}.json", body, "application/json")
+        key = f"{ADMISSION_PREFIX}{month}/{job['job_id']}/{run_id}.json"
+        self._put_record(key, body, "conflicting admission")
 
     def close(self, month, scope, reason):
         import source_archive as sa
@@ -660,11 +670,7 @@ class Ledger:
         if len(body) > RECORD_BYTES:
             raise BudgetError(f"ledger record exceeds {RECORD_BYTES} bytes; refusing to write")
         key = f"{LEDGER_PREFIX}{seq:010d}.json"
-        try:
-            self.st.put_new(key, body, "application/json")
-        except sa.Exists:
-            if self._get(key, "conflicting ledger record") != body:
-                raise
+        self._put_record(key, body, "conflicting ledger record")
         return rec, sa.sha256_bytes(body)
 
 

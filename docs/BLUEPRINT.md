@@ -130,6 +130,8 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 
 기본 정책의 원장 GET은 연속 503 응답 세 번에 두 번의 재시도를 계상하고 예약 전에 중단한다. 세 번째 시도에 성공하면 반환된 본문 바이트도 계상한다. [Audit 7 원장 GET·HTTP 시도 검증](blueprint/audits/2026-11-20_r2_budget_accounting_gaps.md).
 
+입장 PUT의 재시도가 412를 받으면 같은 실행 ID의 입장 객체를 계량하며 읽고, 시도한 기록과 바이트 전체가 일치할 때 입장을 이어 간다. 예약 PUT은 충돌한 순번의 기록을 같은 방식으로 확인한다. [Audit 4 입장·예약 응답 유실 검증](blueprint/audits/2026-12-04_r2_reserve_412_idempotent.md).
+
 정산 순번 경합은 기존 정책 시도 횟수 안에서 새 꼬리·사용량으로 재시도하며, 조건부 PUT의 412는 저장 바이트 전체가 이번 기록과 같을 때 성공으로 확인한다. 확인 GET 비용을 정산 최악값에 포함하고, 시간 초과 후 요약·초기화 원장 계량·`IsTruncated` 페이지 비용을 [Audit 6 정산 안정성 검증](blueprint/audits/2026-11-15_r2_budget_settle_robustness.md)으로 대조한다. P02·P03의 로컬 비용 통제 finding 증거이며 실제 수집·트윈·소비자 UX·첫 출시 완료를 뜻하지 않는다.
 
 출처 변경 감지는 HTTPS와 `data/registry/source_fetch_hosts.json`의 정확한 호스트만 허용하며,

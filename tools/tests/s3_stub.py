@@ -14,7 +14,7 @@ class S3Stub:
         self.objects = {}   # (bucket, key) -> bytes
         self.log = []       # (kind, bucket, key_or_prefix, status, body_bytes); kind: put/get/head/list
         self.faults = []    # [(method, key_prefix, status)] each used once
-        self.committed_put_faults = []  # [(key_prefix, status)] commit, then report an error once
+        self.committed_put_faults = []  # [(key_prefix, status)] commit, then error or drop (None) once
         self.page_size = 1000
         self.lock = threading.Lock()
         stub = self
@@ -96,6 +96,9 @@ class S3Stub:
                     stub.log.append((kind, bucket, logged, result[0], len(body)))
                 code, payload = result
                 if self.command == "PUT":
+                    if code is None:
+                        self.close_connection = True
+                        return
                     if code >= 500:
                         return self._error(code, "ServiceUnavailable")
                     return self._send(200, b"", {"ETag": '"x"'}) if code == 200 else self._error(412, "PreconditionFailed")

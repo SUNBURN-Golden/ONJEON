@@ -61,8 +61,9 @@ retrieval records. [Audit 7 evidence](../../docs/blueprint/audits/2026-11-19_reg
 `tools/tests/test_registry_check.py` runs through Python discovery and executes
 the declared CI command against disposable clean and regressed registries.
 It also checks the corrected Hyundai note and rejects legacy excluded-row
-status values. Verifying the 2026-10-09 response bodies requires supplying those
-bytes to `--verify-originals`. The CI job verifies the checked-in evidence records.
+status values. CI verifies the recovered source IDs and SHA-256 values against
+the pinned baseline and checks the recovered DART listing links against the
+registry. The full 2026-10-09 corpus can be checked with `--verify-originals DIR`.
 [Audit 9 evidence](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md).
 
 `ci.yml` runs `tools/blueprint_counts.py` after the Rust tests. It compares the

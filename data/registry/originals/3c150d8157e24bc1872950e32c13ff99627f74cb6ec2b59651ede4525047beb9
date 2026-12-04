@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ko" style="width:100%;height:100%;">
+    <head>
+        <meta charset="utf-8"/>
+        <meta name="viewport" content="user-scalable=1, initial-scale=1.0, width=device-width"/>
+        <meta http-equiv="X-UA-Compatible" content="IE=edge"/>
+        <meta name="keyword" content="자동차보험, 다이렉트자동차보험, AXA손해보험, 악사손해보험, 마일리지선할인, 긴급출동특약 , 자동차보험비교, 자동차보험료계산, 전기차보험, 운전자보험, 건강보험, 치아보험, 상해보험, 종합보험, 암보험, 해외여행보험, 여행자보험, 화재보험">
+        <meta name="description" content="AXA손해보험 공식사이트, 지금 내 차 보험료 확인해보세요! 자동차/ 운전자/ 상해/ 암/ 여행자보험 등 쉽고 빠르게 알아보기">
+        <meta property="og:title" content="AXA손해보험|AXA 다이렉트자동차보험">
+        <meta property="og:image" content="https://m.axa.co.kr/mobdblcms/images/axa_logo.png">
+        <meta property="og:description" content="자동차보험은 AXA에서 쉽고 빠르게 가입!">
+        <title></title>
+        <link rel="stylesheet" media="all" href="runtime/css/cleopatra.css?v=0.0.1"/>
+        <link rel="stylesheet" media="all" href="theme/cleopatra-theme.css?v=0.0.1"/>
+        <link rel="stylesheet" media="all" href="theme/custom-theme.css?v=0.0.1"/>
+        <script src="runtime/cleopatra.js?v=0.0.1" defer></script>
+        <script src="runtime/conf/defaults.js?v=0.0.1" defer></script>
+        <script src="cpr-lib/language.js?v=0.0.1" defer></script>
+        <script src="cpr-lib/user-modules.js?v=0.0.1" defer></script>
+        <script src="cpr-lib/udc.js?v=0.0.1" defer></script>
+        
+        <script type="text/javascript" src="/cui/thirdparty/jquery/jquery.min.js" defer></script>
+        <!--script type="text/javascript" src="/cmk/thirdparty/yettiesoft/vestweb/VestSubmit.jsp?v=0.0.1" defer></script-->
+        <script type="text/javascript" src="/cui/thirdparty/jquery/jquery.min.js" defer></script>
+<!--         <script src="https://mpl.ahnlab.com/js/mpl_webview_cm.js"></script> -->
+        
+        <script src="cmk/mn/CMKMNH01M01.clx.js?v=0.0.1" defer></script>
+        <script src="cmk/mn/CMKMNH01M04.clx.js?v=0.0.1" defer></script>
+        <script>
+            var app;
+            function doload() {
+                var pli = document.getElementById("pageLoadingImage");
+                if (pli) {
+                    pli.parentNode.removeChild(pli);
+                }
+            	
+           		var util = createCommonUtil();
+            	try {
+            		console.log("isApp]", util.isApp(), ", isIOS]", util.isIOS());
+
+            		if (util.isApp()) {	// 앱 일경우 간편모드 여부 확인 후 이동.
+            			var apiJson = {
+            				"api": "getPref",
+            				"param": {
+            					keys: ["mode"]	
+            				},
+            				"callback": "getPrefResult"
+            			};
+            			
+            			if (util.isIOS()) {	// ios
+            				webkit.messageHandlers.invoke.postMessage(apiJson);
+            				
+            			} else {			// android
+            				if (util.getAppVersion() >= "5.0.2") {
+	            				window.Android.getPref(JSON.stringify(apiJson));
+            					
+            				} else {
+	            				window.Android.bridgeVoke(JSON.stringify(apiJson));
+	            			}
+            			}
+            			
+            			console.log("call getLoginStatus in index.html");
+            			
+            			var user = CmkStorage.getItem(CmkStorage.userKey, CmkStorage.userTtl);
+            			loginStatus = (user && user.auth == true) ? true : false;
+            			apiJson = {
+            				"api": "getLoginStatus",
+            				"param": {
+            					"status": loginStatus
+            				},
+            				"callback": "callbackLoginStatus"
+            			}
+
+            			if (util.isIOS()) {	// ios
+            				webkit.messageHandlers.invoke.postMessage(apiJson);
+            				
+            			} else {			// androis
+            				if (util.getAppVersion() >= "5.0.2") {
+            					window.Android.getLoginStatus(JSON.stringify(apiJson));
+            					
+            				} else {
+            					window.Android.bridgeVoke(JSON.stringify(apiJson));
+            				}
+            			}
+            			
+            		} else {			// 앱이 아닌 경우 기본 페이지
+                		runPage("cmk/mn/CMKMNH01M01");
+            		}
+            		
+            	} catch (e) {			// 오류일 때 기본 페이지
+            		console.log(e);
+            		
+            		runPage("cmk/mn/CMKMNH01M01");
+
+            		// AS-IS app의 경우 getLoginStatus를 호출할 때 오류가 발생하므로, 앱 업데이트를 유도.
+        			if (util.isApp() && isOldApp(window.$app, util)) {
+        				console.log("old app.");
+        				return;
+        			}
+            	}
+            }
+            
+            function runPage(appId) {
+                app = cpr.core.App.peek(appId);
+                window.$app = app.createNewInstance();
+                window.$app.run();
+            }
+            
+            function getPrefResult(result) {
+            	console.log("getPrefResult]", result);
+            	
+            	var appId = "cmk/mn/CMKMNH01M01";
+            	if (result.resultCd == 200) {
+            		if (result.mode == "simple") appId = "cmk/mn/CMKMNH01M04";
+            	}
+            	
+            	runPage(appId);
+            }
+            
+        	function _callback_ahnlab(res_code, res_dtl) {
+        		if(res_code != 200 || res_dtl != 0) {
+        			mpl_googlemarket();
+        		}
+        	}
+        	
+        	function callbackLoginStatus() {
+        		console.log("callbackLoginStatus called.");
+        	}
+
+        	/**
+        	 * 이전 앱 여부를 판단하고, AS-IS app이면 설치.
+        	 */
+        	function isOldApp(app, util) {
+        		var version = util.getAppVersion();
+        		console.log("app version]", version);
+        		
+        		if (util.isIOS() && version < "3.0.1") {
+        			showInstallMsg(app, util, () => {
+        				location.href = "https://itunes.apple.com/kr/app/axadairegteu/id510916749?mt=8";
+        				isOldApp(app, util);
+        			});
+
+        			return true;
+        			
+        		} else if (util.isAndroid() && version < "5.0.1") {
+        			showInstallMsg(app, util, () => {
+        				location.href = "market://details?id=kr.co.deotis.axa";
+        				isOldApp(app, util);
+        			});
+        		
+        			return true;
+        		}
+
+        		return false;
+        	}
+        	
+        	function showInstallMsg(app, util, callback) {
+        		window.setTimeout(() => {
+		        		util.Msg.alertDlg(app, "CMK_CO_0058", null, {
+		        			confirmCallback: callback,
+		        			confirmBtnText: "앱 설치하기"
+		        		}, {
+		        			headerVisible: false,
+		        			isBottom: false
+		        		});
+	        		},
+	        		300
+        		);
+        	}
+        </script>
+    </head>
+    <body onload="javascript:doload();" style="width:100%;height:100%;">
+        <img id="pageLoadingImage" style="position:absolute;top:calc(50% - 75.0px);left:calc(50% - 125.0px);width:250px;height:150px" src="data:image/gif;base64,R0lGODlh+gCWAKIDAISEhMbGxv///wAAAAAAAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFCgADACwAAAAA+gCWAAAD/ii63P4wykmrvTjrzbv/YCiOZGmeaKqubOu+cCzPdG3feK7vfO//wKBwSCwaj8ikcslsOp/QqHRKrVqv2Kx2y+16v+CweEwum8/otHrNbrvf8Lh8Tq/b7/i8fs/v+/+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMGTAcTFxgvGyQHIysXMzcsK0MTC0tPPzdjK2sncx9XT0QLh3s7W0OXU4Nfn2e3b793x38Lk8+bj7Pno9+r1+vb2uRMIj6C8f/wM0gvIUF+whgkhDgz4EKDFiBcHVsTIZXFixoIbPXYsKBFktZMoU6pcybKly5cwY8qcSbOmzZs4c+rcybOnz59AgwodSrSo0aNIkypdyrSp06dQo0qdSrWq1atYs2rdyrWr169gw4odS7as2bNo06pdy7at27dw48qdKyABACH5BAUKAAMALF4ARQAKAAsAAAMKCLrc/jDKSattCQAh+QQFCgADACxeAEUAFwALAAADJRi6LA4wSkaDEzKD2p6O3HJ9YGh5pHli5GaOrQqnL/rJtoazZAIAIfkEBQoAAwAsawBFABcACwAAAyUYuiwOMEpGgxMyg9qejtxyfWBoeaR5YuRmjq0Kpy/6ybaGs2QCACH5BAUKAAMALHgARQAXAAsAAAMlGLosDjBKRoMTMoPano7ccn1gaHmkeWLkZo6tCqcv+sm2hrNkAgAh+QQFCgADACyFAEUAFwALAAADJRi6LA4wSkaDEzKD2p6O3HJ9YGh5pHli5GaOrQqnL/rJtoazZAIAOw==" alt="Loading Image"/>
+    </body>
+</html>

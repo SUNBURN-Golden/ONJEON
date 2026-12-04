@@ -1,0 +1,87 @@
+
+
+
+
+
+
+
+
+
+
+
+<!-- list -->
+<div class="listWrapS">
+	<div class="tbLThBg"></div>
+	<div class="tbLInner">
+		<table class="tb" summary="회사명,업종명 순으로 구성되어 있습니다" id="corpTable">
+			<caption>회사명,업종명 리스트</caption>
+			<thead>	
+				<tr>
+					<th scope="col" width="70%"><div class="thName">회사명</div></th>
+					<th scope="col" width="30%"><div class="thName">종목코드</div></th>
+				</tr>
+			</thead>
+			<tbody>
+			
+				
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00460798');" title="비엔피파리바카디프생명보험 기업개황 " >
+										비엔피파리바카디프생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00461469');" title="임플로이어스리인슈어런스코포레이션한국지점 기업개황 " >
+										임플로이어스리인슈어런스코포레이션한국지점
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00113191');" title="코리안리 기업개황 " >
+										코리안리
+									</a>
+								</span>
+							</td>
+							<td>003690</td>
+						</tr>
+					
+				
+				
+			
+			</tbody>
+		</table>
+	</div>
+</div>
+<!-- psWrap -->
+
+	<div class = "psWrap">
+		<div class="pageInfo">[1/1] [총 3건]</div>
+		
+		<div class="pageSkip">
+			<ul>
+				<li class="on"><a onClick="javascript:void(0);">1</a></li>
+
+			</ul>
+		</div>
+	</div>
+
+<!-- list -->

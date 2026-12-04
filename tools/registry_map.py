@@ -12,6 +12,34 @@ SURVEY = f"survey_{SURVEY_DATE}.csv"
 RECOVERED = f"survey_{SURVEY_DATE}_recovered.csv"
 ORIGINALS = "originals"
 
+# Pin recovered evidence independently of the CSVs so deleting or replacing a
+# manifest row together with its body cannot discard a verified observation.
+RECOVERED_BASELINE = {
+    "dart_corp_form": "b4114bf4588f58639dfe84564a32cd38727db7d24de0153dae4bfa0b0e6c0c05",
+    "dart_corp_tree": "33e05ea8a5d3f623599415aff83cd3de27519fe9834f43728e92b34ca289d1df",
+    "dart_ind_6511": "7778994613bfde72d7dd17b7b67e6bb0c70d52e0ba2b2377208d2cf2f71b0f78",
+    "dart_ind_6512": "a4c9479f8e260637339b6bcdbcdc5757a24402d20d8b0691a8309f5371776304",
+    "dart_ind_651_p1": "15032a0c8bfc60c26e64b58796c225c02c074eb1880790ef5b4c513f76dd6c6c",
+    "dart_ind_651_p2": "0b42fb046cb1fafdcdbd7547842c0ec29df74bef5e103cbe14cd8e735e1d3dc2",
+    "dart_ind_652": "ca9d398608e9b89fcfeb385fb5ca4e626c56a7e74abc07095ebf98f09f2ed438",
+    "homepage_coop-suhyup": "58056ac248eda87c5461e815c2ca7c973b5419ff8c56d946ae5fb06425c827a1",
+    "homepage_life-chubb": "d596ad42eed3bdc34936609a1868f91138503068f8f317d06b1f4acd5157b234",
+    "homepage_life-ibk": "d5edb29715def1e706a0a5d39f8a1a5fedba1eb0f611f35d23e4f9fb3d84e8a2",
+    "homepage_life-miraeasset": "ee3ba9411dec7c52dbf516dc58cf5b0bcc3aa6c661a8772cbfc4c037d4c794bf",
+    "homepage_life-samsung": "0e07488ef5775ad2aeebc54f3fa07323f3eda9457cfd9b6cfc38f2807569588d",
+    "homepage_nonlife-axa": "3c150d8157e24bc1872950e32c13ff99627f74cb6ec2b59651ede4525047beb9",
+    "homepage_nonlife-db": "5e5041df5b91d2aee6ba467e90b7886c21976d79bc79ceeceb19093e4c95cf15",
+    "homepage_nonlife-hyundai": "b09db1d290f5f6f74472bb37d8482365e7983d4b230b91101c556ce857e5633c",
+    "homepage_nonlife-kb": "5e48f75529d57b3fb32d9bad3ac8192af42317f41fb0bfd3b58ee53d8b7e5a49",
+    "homepage_nonlife-shinhanez": "f1e99e4dd600ce22281a7a98a899c2ee7bc9e069855b32332cfd03050fb3b6ac",
+    "homepage_redirect_coop-suhyup": "c9083b0bce4f2ba07c4449a133f46026dc20ed472025c71544c885717a4aa861",
+    "homepage_redirect_life-chubb": "f49a3f3eb8602012e6a8b1f169973c5b107c05393581b77ba59c00f6a592bb43",
+    "homepage_redirect_nonlife-aig": "89abece525666e7686377a06b9bf5c421d8992d80ccb14d6b60bbbc1ea86ca18",
+    "klia_home": "dc950b8edf7f24f9a22969ddb951f9e6137b2f52bbe1a8460df9590cb5a31309",
+    "klia_pub_home": "33d73971f7579d3ef6cf22e9af68c236e5012b5c9b82287930a0044a874d0888",
+    "knia_kpub_main": "3f45994708e9fde4eb4c2e7731cafb737c7ef8b6843d7e55a571a25aec1ae8fc",
+}
+
 # DART and FISIS are both published by FSS.
 LISTINGS = {
     "klia_member": ("KLIA", {"h5"}),
@@ -19,7 +47,7 @@ LISTINGS = {
     "knia_partner01": ("KNIA", {"strong"}),
     "knia_kpub_regular": ("KNIA", {"option", "th"}),
     "kidi_sitelink": ("KIDI", {"p"}),
-    **{key: ("FSS", {"a", "td"}) for key in
+    **{key: ("FSS", {"a"}) for key in
        ("dart_ind_6511", "dart_ind_6512", "dart_ind_652", "dart_ind_651_p1", "dart_ind_651_p2")},
 }
 NON_LISTING_TAGS = frozenset({"header", "nav", "footer", "script", "style", "template"})
@@ -29,7 +57,23 @@ PUBLISHER_ALIASES = {
              "에이스손해보험": "nonlife-ace-chubb"},
     "KNIA": {"미쓰이스미토모": "nonlife-mitsuisumitomo-kr", "삼성화재": "nonlife-samsung",
              "서울보증": "guarantee-sgi"},
-    "FSS": {"아이엠라이프생명보험": "life-im"},
+    "FSS": {
+        "농협생명": "life-nh",
+        "비엔피파리바카디프생명보험": "life-bnpcardif",
+        "신한이지손해보험": "nonlife-shinhanez",
+        "아이비케이연금보험": "life-ibk",
+        "아이엠라이프생명보험": "life-im",
+        "악사손해보험": "nonlife-axa",
+        "에이비엘생명": "life-abl",
+        "에이아이지손해보험": "nonlife-aig",
+        "에이아이에이생명": "life-aia",
+        "엠지손해보험": "hist-nonlife-mg",
+        "케이디비생명": "life-kdb",
+        "케이비라이프생명": "life-kb",
+        "코리안리": "re-koreanre",
+        "현대해상": "nonlife-hyundai",
+        "흥국화재": "nonlife-heungkuk",
+    },
 }
 
 

@@ -1,0 +1,633 @@
+
+
+
+
+
+
+
+
+
+
+
+<!-- list -->
+<div class="listWrapS">
+	<div class="tbLThBg"></div>
+	<div class="tbLInner">
+		<table class="tb" summary="회사명,업종명 순으로 구성되어 있습니다" id="corpTable">
+			<caption>회사명,업종명 리스트</caption>
+			<thead>	
+				<tr>
+					<th scope="col" width="70%"><div class="thName">회사명</div></th>
+					<th scope="col" width="30%"><div class="thName">종목코드</div></th>
+				</tr>
+			</thead>
+			<tbody>
+			
+				
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00693615');" title="AioiNissayDowaInsuranceCo.,Ltd. 기업개황 " >
+										AioiNissayDowaInsuranceCo.,Ltd.
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00698072');" title="CARMIGNACINNOVATION 기업개황 " >
+										CARMIGNACINNOVATION
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00168933');" title="DB생명보험 기업개황 " >
+										DB생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00159102');" title="DB손해보험 기업개황 " >
+										DB손해보험
+									</a>
+								</span>
+							</td>
+							<td>005830</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('01068083');" title="DajiaLifeInsuranceCo.,Ltd. 기업개황 " >
+										DajiaLifeInsuranceCo.,Ltd.
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00885146');" title="FIDELITYSELECTTECHNOLOGYPORTFOLIO 기업개황 " >
+										FIDELITYSELECTTECHNOLOGYPORTFOLIO
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00120216');" title="KB손해보험 기업개황 " >
+										KB손해보험
+									</a>
+								</span>
+							</td>
+							<td>002550</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00908155');" title="NH농협손해보험 기업개황 " >
+										NH농협손해보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00141352');" title="PCA생명보험 기업개황 " >
+										PCA생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00998732');" title="PYRAMISGROUPTRUSTFOREMPLOYEEBENEFITPLANS 기업개황 " >
+										PYRAMISGROUPTRUSTFOREMPLOYEEBENEFITPLANS
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00988920');" title="TheManufacturersLifeInsuranceCompany 기업개황 " >
+										TheManufacturersLifeInsuranceCompany
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00992622');" title="교보라이프플래닛생명보험 기업개황 " >
+										교보라이프플래닛생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00112882');" title="교보생명보험 기업개황 " >
+										교보생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00104449');" title="국민생명보험 기업개황 " >
+										국민생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00104971');" title="그린손해보험 기업개황 " >
+										그린손해보험
+									</a>
+								</span>
+							</td>
+							<td>000470</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('01015540');" title="금호산업개발 기업개황 " >
+										금호산업개발
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00174563');" title="기술보증기금 기업개황 " >
+										기술보증기금
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00909349');" title="농협생명보험 기업개황 " >
+										농협생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00774044');" title="다스법률비용보험 기업개황 " >
+										다스법률비용보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00110839');" title="대신생명보험 기업개황 " >
+										대신생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00117267');" title="동양생명보험 기업개황 " >
+										동양생명보험
+									</a>
+								</span>
+							</td>
+							<td>082640</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('01252628');" title="드림라이프플랜보험대리점 기업개황 " >
+										드림라이프플랜보험대리점
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00504232');" title="라이나생명보험 기업개황 " >
+										라이나생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00113562');" title="롯데손해보험 기업개황 " >
+										롯데손해보험
+									</a>
+								</span>
+							</td>
+							<td>000400</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00164104');" title="리젠트화재보험 기업개황 " >
+										리젠트화재보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('01560989');" title="마이금융파트너 기업개황 " >
+										마이금융파트너
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00117744');" title="메리츠화재해상보험 기업개황 " >
+										메리츠화재해상보험
+									</a>
+								</span>
+							</td>
+							<td>000060</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00171104');" title="메트라이프생명보험 기업개황 " >
+										메트라이프생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00112332');" title="미래에셋생명 기업개황 " >
+										미래에셋생명
+									</a>
+								</span>
+							</td>
+							<td>085620</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00126256');" title="삼성생명 기업개황 " >
+										삼성생명
+									</a>
+								</span>
+							</td>
+							<td>032830</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00139214');" title="삼성화재해상보험 기업개황 " >
+										삼성화재해상보험
+									</a>
+								</span>
+							</td>
+							<td>000810</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00126706');" title="삼신올스테이트생명보험 기업개황 " >
+										삼신올스테이트생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_kospi" title="유가증권시장" style="cursor:default">유</span>
+									<a href="javascript:select('00112998');" title="서울보증보험 기업개황 " >
+										서울보증보험
+									</a>
+								</span>
+							</td>
+							<td>031210</td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00776167');" title="스벤스카한델스방켄에이비 기업개황 " >
+										스벤스카한델스방켄에이비
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00832579');" title="스탠다드챠타드프라이빗에쿼티리미티드 기업개황 " >
+										스탠다드챠타드프라이빗에쿼티리미티드
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('01129904');" title="신보2016제3차유동화전문유한회사 기업개황 " >
+										신보2016제3차유동화전문유한회사
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00174572');" title="신용보증기금 기업개황 " >
+										신용보증기금
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00137517');" title="신한라이프생명보험 기업개황 " >
+										신한라이프생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00499426');" title="신한이지손해보험 기업개황 " >
+										신한이지손해보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00472322');" title="아메리카인터내셔날어슈어런스컴퍼니한국지사 기업개황 " >
+										아메리카인터내셔날어슈어런스컴퍼니한국지사
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00844635');" title="아이비케이연금보험 기업개황 " >
+										아이비케이연금보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00124063');" title="아이엠라이프생명보험 기업개황 " >
+										아이엠라이프생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00383198');" title="악사손해보험 기업개황 " >
+										악사손해보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00676177');" title="에스비아이글로벌실렉션펀드 기업개황 " >
+										에스비아이글로벌실렉션펀드
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+						
+						<tr>
+							<td class="tL ellipsis">
+								<span class="nobr1">
+							    	<span class="tagCom_etc"  title="기타법인" style="cursor:default">기</span>
+									<a href="javascript:select('00148391');" title="에이비엘생명보험 기업개황 " >
+										에이비엘생명보험
+									</a>
+								</span>
+							</td>
+							<td> </td>
+						</tr>
+					
+				
+				
+			
+			</tbody>
+		</table>
+	</div>
+</div>
+<!-- psWrap -->
+
+	<div class = "psWrap">
+		<div class="pageInfo">[1/2] [총 80건]</div>
+		
+		<div class="pageSkip">
+			<ul>
+				<li class="on"><a onClick="javascript:void(0);">1</a></li><li><a href="javascript:search(2);">2</a></li>
+
+			</ul>
+		</div>
+	</div>
+
+<!-- list -->

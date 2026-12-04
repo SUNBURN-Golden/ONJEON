@@ -56,7 +56,7 @@ for name in SCOPE_TABLES:
 for name in ENTITY_TABLES:
     REQUIRED[name].update({"scope", "home_url", "disclosure_url"})
 REQUIRED[rm.SURVEY] = {"source_id", "sha256", "access_purpose", "institution_ids"}
-REQUIRED[rm.RECOVERED] = {"source_id", "archive_url"}
+REQUIRED[rm.RECOVERED] = {"source_id", "recovery_url"}
 
 # Counts for the checked-in V0 registry and its dated observations.
 EXPECTED_ROWS = {
@@ -218,28 +218,47 @@ def _inspect(root, originals=None, *, derive_mapping=False):
 
     if not problems:
         survey = {row["source_id"]: (line, row) for line, row in tables[rm.SURVEY]}
+        manifest = index((rm.RECOVERED,), "source_id")
+        for key in sorted(rm.RECOVERED_BASELINE.keys() - manifest.keys()):
+            fail(rm.RECOVERED, 1, f"missing required recovered survey source_id {key!r}")
         recovered = []
-        for key, (name, line, row) in index((rm.RECOVERED,), "source_id").items():
-            require_https(name, line, "archive_url", row["archive_url"], fail)
+        for key, (name, line, row) in manifest.items():
+            require_https(name, line, "recovery_url", row["recovery_url"], fail)
             if key not in survey:
                 fail(name, line, f"unknown recovered survey source_id {key!r}")
-            else:
-                recovered.append(survey[key])
-        rm.verify_originals(recovered, root / "data/registry" / rm.ORIGINALS, fail)
+                continue
+            survey_line, observation = survey[key]
+            expected = rm.RECOVERED_BASELINE.get(key)
+            if expected is not None and observation["sha256"] != expected:
+                fail(rm.SURVEY, survey_line, f"SHA-256 disagrees with recovered baseline for {key!r}")
+            recovered.append((survey_line, observation))
+        recovered_dir = root / "data/registry" / rm.ORIGINALS
+        rm.verify_originals(recovered, recovered_dir, fail)
+        if not problems:
+            check_original_mapping(recovered, entities, recovered_dir, mapped, fail)
     if originals is not None and not problems:
         rm.verify_originals(tables[rm.SURVEY], originals, fail)
         if derive_mapping and not problems:
-            derived = rm.derive_from_originals(tables[rm.SURVEY], entities, originals, fail)
+            derived = check_original_mapping(tables[rm.SURVEY], entities, originals, mapped, fail)
             for key, source in matched.items():
                 derived[key].append(source)
-            for key, (name, line, _) in entities.items():
-                missing = sorted(set(mapped[key]) - set(derived[key]))
-                extra = sorted(set(derived[key]) - set(mapped[key]))
-                if missing or extra:
-                    fail(name, line, f"original HTML mapping disagrees for {key!r} "
-                         f"(missing listings: {missing}, extra listings: {extra})")
             mapped = derived
     return problems, denominator_ids, mapped
+
+
+def check_original_mapping(survey, entities, directory, mapped, fail):
+    """Compare the recorded links for the listing bodies that were verified."""
+    listings = rm.LISTINGS.keys() & {row["source_id"] for _, row in survey}
+    derived = rm.derive_from_originals(survey, entities, directory, fail)
+    for key, (name, line, _) in entities.items():
+        expected = set(mapped[key]) & listings
+        actual = set(derived[key])
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        if missing or extra:
+            fail(name, line, f"original HTML mapping disagrees for {key!r} "
+                 f"(missing listings: {missing}, extra listings: {extra})")
+    return derived
 
 
 def require_https(name, line, column, url, fail):
@@ -419,7 +438,7 @@ def main():
         print(f"registry check passed ({EXPECTED_ROWS[rm.SURVEY]} survey source bodies verified)")
     else:
         print("registry check passed (counts, IDs, ADR-0018 scope, vocabulary, HTTPS, "
-              "survey mapping, access and supervisory evidence)")
+              "survey mapping, recovered bodies, access and supervisory evidence)")
     return 0
 
 

@@ -64,10 +64,18 @@ class RegistryCheck(unittest.TestCase):
 
     def synthetic_originals_directory(self):
         self.copy_scripts()
-        (self.reg / rc.rm.RECOVERED).write_text("source_id,archive_url\n", encoding="utf-8")
         originals = self.root / "originals"
         originals.mkdir()
         return originals
+
+    def copy_recovered_bodies(self, originals):
+        # Keep the verified survey claims intact when substituting missing bodies.
+        digests = set()
+        for body in (self.reg / rc.rm.ORIGINALS).iterdir():
+            if body.name != ".gitattributes":
+                shutil.copy2(body, originals)
+                digests.add(body.name)
+        return digests
 
     def test_repository_passes_without_writing_and_historical_rows_stay_excluded(self):
         before = self.snapshot()
@@ -164,7 +172,7 @@ class RegistryCheck(unittest.TestCase):
             ("access_log.csv", "purpose", "homepage:public-epost", "final_url"),
             ("insurers.csv", "insurer_id", "life-aia", "disclosure_url"),
             ("cooperatives_and_others.csv", "insurer_id", "public-epost", "home_url"),
-            (rc.rm.RECOVERED, "source_id", "klia_home", "archive_url"),
+            (rc.rm.RECOVERED, "source_id", "klia_home", "recovery_url"),
         )
         for name, key, value, column in cases:
             with self.subTest(table=name, column=column):
@@ -283,9 +291,12 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
         # A disposable corpus keeps the production manifests and original byte claims intact.
+        recovered = self.copy_recovered_bodies(originals)
         survey = self.rows(rc.rm.SURVEY)
         replacements = {}
         for row in survey:
+            if row["sha256"] in recovered:
+                continue
             body = f"synthetic test body for {row['sha256']}".encode()
             digest = hashlib.sha256(body).hexdigest()
             (originals / digest).write_bytes(body)
@@ -299,7 +310,8 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("66 survey source bodies verified", result.stdout)
 
-        (originals / replacements["fss_outage_www"]).write_bytes(b"altered")
+        outage_digest = next(row["sha256"] for row in survey if row["source_id"] == "fss_outage_www")
+        (originals / outage_digest).write_bytes(b"altered")
         result = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
@@ -308,6 +320,7 @@ class RegistryCheck(unittest.TestCase):
 
     def test_mapping_from_originals_uses_visible_names_and_checks_for_missing_and_extra_links(self):
         originals = self.synthetic_originals_directory()
+        recovered = self.copy_recovered_bodies(originals)
         entities = {row["insurer_id"]: row["name_ko"]
                     for name in rc.ENTITY_TABLES for row in self.rows(name)}
         labels = {
@@ -330,6 +343,8 @@ class RegistryCheck(unittest.TestCase):
         survey = self.rows(rc.rm.SURVEY)
         for row in survey:
             source = row["source_id"]
+            if row["sha256"] in recovered:
+                continue
             ids = row["institution_ids"].split(";") if row["institution_ids"] else []
             tag = listing_tags.get(source, "td")
             attrs = {
@@ -387,14 +402,8 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_ci_verifies_recovered_bodies_against_the_survey(self):
-        manifest = self.rows(rc.rm.RECOVERED)
-        self.assertTrue(manifest)
-        recorded = {row["source_id"]: row["sha256"] for row in self.rows(rc.rm.SURVEY)}
-        body_dir = self.reg / rc.rm.ORIGINALS
-        self.assertEqual({p.name for p in body_dir.iterdir() if p.name != ".gitattributes"},
-                         {recorded[row["source_id"]] for row in manifest})
-        key = manifest[0]["source_id"]
-        body = body_dir / recorded[key]
+        key = "klia_home"
+        body = self.reg / rc.rm.ORIGINALS / rc.rm.RECOVERED_BASELINE[key]
         original = body.read_bytes()
         body.write_bytes(original + b"changed")
         self.assertFinding(f"SHA-256 mismatch for {key!r}")
@@ -404,6 +413,45 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(rc.check(self.root), [])
         self.change(rc.rm.RECOVERED, "source_id", key, source_id="absent")
         self.assertFinding("unknown recovered survey source_id 'absent'")
+
+    def test_ci_rejects_deleting_recovered_manifest_row_and_body_together(self):
+        self.copy_scripts()
+        key = "klia_home"
+        self.write(rc.rm.RECOVERED, [row for row in self.rows(rc.rm.RECOVERED) if row["source_id"] != key])
+        (self.reg / rc.rm.ORIGINALS / rc.rm.RECOVERED_BASELINE[key]).unlink()
+
+        result = subprocess.run([sys.executable, "-I", "tools/registry_check.py"], cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing required recovered survey source_id 'klia_home'", result.stdout)
+
+    def test_ci_rejects_replacing_recovered_bytes_and_both_recorded_hashes(self):
+        key = "klia_home"
+        directory = self.reg / rc.rm.ORIGINALS
+        (directory / rc.rm.RECOVERED_BASELINE[key]).unlink()
+        body = b"different observation"
+        digest = hashlib.sha256(body).hexdigest()
+        (directory / digest).write_bytes(body)
+        for name in (rc.rm.SURVEY, "sources.csv"):
+            self.change(name, "source_id", key, sha256=digest)
+
+        self.assertFinding("SHA-256 disagrees with recovered baseline for 'klia_home'")
+
+    def test_ci_derives_links_from_the_recovered_dart_listings(self):
+        source = "dart_ind_652"
+        institution = "re-koreanre"
+        observation = next(row for row in self.rows(rc.rm.SURVEY) if row["source_id"] == source)
+        korean_re = next(row for row in self.rows(rc.INSURERS) if row["insurer_id"] == institution)
+
+        ids = observation["institution_ids"].split(";")
+        ids.remove(institution)
+        self.change(rc.rm.SURVEY, "source_id", source, institution_ids=";".join(ids))
+        links = korean_re["listed_in"].split(";")
+        links.remove(source)
+        self.change(rc.INSURERS, "insurer_id", institution, listed_in=";".join(links))
+
+        self.assertFinding(f"original HTML mapping disagrees for {institution!r} "
+                           f"(missing listings: [], extra listings: [{source!r}])")
 
     def test_empty_untrimmed_and_duplicate_ids_fail_in_each_namespace(self):
         for name, field in (("insurers.csv", "insurer_id"), ("sources.csv", "source_id")):

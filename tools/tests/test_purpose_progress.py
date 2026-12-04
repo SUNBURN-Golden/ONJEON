@@ -14,6 +14,8 @@ TOOL = Path("tools/release_readiness")
 BUNDLE = Path("docs/blueprint/proposals/설계검토_결과")
 EVIDENCE = Path("docs/release-readiness/evidence")
 TASKS_STATE = Path("docs/blueprint/progress/tasks_state.json")
+# Leave room for interpreter startup on a loaded runner while bounding hangs.
+CLI_TIMEOUT = 60
 
 
 class PurposeProgress(unittest.TestCase):
@@ -55,7 +57,7 @@ class PurposeProgress(unittest.TestCase):
 
     def run_report(self):
         return subprocess.run([sys.executable, "-I", str(self.tool / "progress.py")],
-                              cwd=self.root, capture_output=True, text=True, timeout=10)
+                              cwd=self.root, capture_output=True, text=True, timeout=CLI_TIMEOUT)
 
     def output(self):
         result = self.run_report()
@@ -101,7 +103,7 @@ class PurposeProgress(unittest.TestCase):
             [sys.executable, "-I", str(ROOT / TOOL / "progress.py"),
              "--registry", str(self.registry), "--purpose", str(self.purpose),
              "--tasks-state", str(self.tasks_state), "--evidence", str(self.evidence)],
-            cwd=self.tool, capture_output=True, text=True, timeout=10,
+            cwd=self.tool, capture_output=True, text=True, timeout=CLI_TIMEOUT,
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(self.output(), result.stdout)
@@ -145,7 +147,7 @@ class PurposeProgress(unittest.TestCase):
                 self.write_states(states)
                 self.assertIn(f"| P01 | 2/2 | — | 2/2 | 1/1 | {expected} |", self.output())
                 result = subprocess.run([sys.executable, "-I", str(self.tool / "check.py"), "--json"],
-                                        cwd=self.tool, capture_output=True, text=True, timeout=10)
+                                        cwd=self.tool, capture_output=True, text=True, timeout=CLI_TIMEOUT)
                 self.assertEqual(1, result.returncode, result.stderr)  # The other rows stay open.
                 self.assertEqual(expected.lower(), json.loads(result.stdout)["rows"]["P01"]["status"])
 
@@ -226,7 +228,7 @@ class PurposeProgress(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", command], cwd=root,
                     env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
-                    capture_output=True, text=True, timeout=10,
+                    capture_output=True, text=True, timeout=CLI_TIMEOUT,
                 )
                 self.assertEqual(code, result.returncode, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)

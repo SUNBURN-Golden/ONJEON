@@ -166,7 +166,7 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 
 ## 재현
 
-첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 66개 응답 중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 공개 보관소에서 같은 바이트의 응답 13건을 복원했다. 기관 목록 HTML 10건을 포함한 나머지 53건의 본문은 미확보다. CI 기본 명령은 복원 목록의 파일을 최초 조사 SHA-256과 대조한다. 조사 기록에는 서비스 중단 안내와 DART 업종 트리의 타임아웃 부분 응답도 포함된다. 현재 URL을 다시 조회하면 새 관측이며 판정 시점은 각 `retrieved_at`으로 구분한다.
+첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 66개 응답 중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 공개 보관소와 발행기관에서 최초 SHA-256과 일치하는 응답 23건을 [복원](survey_2026-10-09_recovered.csv)했다. DART 목록 5건과 업종 트리의 타임아웃 부분 응답이 포함된다. 기관 목록 HTML 5건을 포함해 43건의 본문은 미확보다. 최초 관측 시각은 `sources.csv`의 `retrieved_at`을 따른다.
 
 ```sh
 python3 -I tools/registry_check.py
@@ -176,9 +176,9 @@ python3 -I tools/registry_check.py --verify-originals data/registry/originals
 python3 -I tools/registry_check.py --mapping-from-originals data/registry/originals
 ```
 
-`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다.
+`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다. [검사 코드](../../tools/registry_map.py)의 복원 기준에 출처 ID와 해시를 고정해 복원 목록 행과 파일을 함께 지워도 실패한다. CI는 복원한 DART 목록의 기관 연결도 HTML에서 다시 산출해 원장과 대조한다.
 
-원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 이 실행 경로는 합성 픽스처에서 검증했다. 실제 2026-10-09 본문에 대한 재현은 원본 확보 뒤 검증할 수 있다.
+원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 저장소에 있는 원본만 전달하면 두 명령 모두 미확보 43건을 보고하며 종료 코드 1을 반환한다. [복원 검증 기록](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md#2차-재검토)
 
 ## 전체 대상 추적 열 (정규화 후 추가)
 

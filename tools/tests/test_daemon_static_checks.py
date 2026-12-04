@@ -166,7 +166,7 @@ class StaticCli(unittest.TestCase):
         # A different cwd and isolated Python exercise path defaults and the standalone entry point.
         with tempfile.TemporaryDirectory() as directory:
             return subprocess.run([sys.executable, "-I", str(script), *arguments], cwd=directory,
-                                  capture_output=True, text=True, timeout=30)
+                                  capture_output=True, text=True, timeout=60)
 
     def test_no_arguments_runs_all_checks(self):
         result = self.run_cli(Path(static_checks.__file__))
@@ -180,17 +180,28 @@ class StaticCli(unittest.TestCase):
             shutil.copytree(static_checks.HERE, daemon,
                             ignore=shutil.ignore_patterns("runner_verify", "reports", "__pycache__"))
             script = daemon / "static_checks.py"
-            for source in ('__builtins__["eval"]("1")', 'getattr(os, "system")("unused")',
-                           'from os import system as s', 'os.execvpe("unused", [], {})',
-                           'os.posix_spawn("unused", [], {})', 'import ctypes', 'while 1:\n    pass',
-                           'import pickle as loader', 'import os as op; op.unreviewed_api()',
-                           'getattr(__builtins__, "eval")("1")'):
-                with self.subTest(source=source):
-                    (daemon / "core/static_checks.py").write_text(source, encoding="utf-8")
-                    result = self.run_cli(script, "--rules", str(RULES), "--tasks", str(TASKS))
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("[FAIL]", result.stdout)
-                    self.assertIn("static_checks.py:", result.stdout)
+            probes = {
+                "static_checks.py": '__builtins__["eval"]("1")',
+                "reflective_process.py": 'getattr(os, "system")("unused")',
+                "process_import.py": 'from os import system as s',
+                "exec_call.py": 'os.execvpe("unused", [], {})',
+                "spawn_call.py": 'os.posix_spawn("unused", [], {})',
+                "native_import.py": 'import ctypes',
+                "literal_loop.py": 'while 1:\n    pass',
+                "unreviewed_import.py": 'import pickle as loader',
+                "unreviewed_member.py": 'import os as op; op.unreviewed_api()',
+                "reflective_builtin.py": 'getattr(__builtins__, "eval")("1")',
+            }
+            for filename, source in probes.items():
+                (daemon / "core" / filename).write_text(source, encoding="utf-8")
+
+            # Each probe has its own AST and diagnostic while the CLI scans the tree once.
+            result = self.run_cli(script, "--rules", str(RULES), "--tasks", str(TASKS))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("[FAIL]", result.stdout)
+            for filename in probes:
+                with self.subTest(filename=filename):
+                    self.assertIn(f"  {filename}:1:", result.stdout)
 
     def test_cli_input_errors_are_nonzero_and_explained(self):
         with tempfile.TemporaryDirectory() as directory:

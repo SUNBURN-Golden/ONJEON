@@ -110,12 +110,14 @@ The product-purpose guard runs through `tools/tests/test_product_purpose.py`, di
 
 Audit 6 adds P06's `profile-historical-vs-service` on T-KN-04 and P17's `no-composite-score` on T-AP-09 to the ownership guard. Removing either task from its purpose row also fails even if its ID remains registered. The existing first-view and non-hidden-condition registrations remain covered. [Audit 6 evidence](../../docs/blueprint/audits/2026-11-17_purpose_table_test_id_mapping.md).
 
-`ci.yml` also runs `python3 -I tools/check_tracked_secrets.py` immediately after
-checkout. The gate checks the entire index for `.env*`, `*.pem`, `*.key`,
+`ci.yml` runs `python3 -I tools/check_tracked_secrets.py` before dependency
+installation. The gate checks the entire index for paths under root `var/`,
+`raw/`, and `derived/`, plus `*.sqlite3`, `.env*`, `*.pem`, `*.key`,
 `credentials*`, paths inside `.aws/`, `*.tfstate`, and `.venv` components.
+The index gate includes files staged with `git add -f`.
 `infra/compose/.env.example` is the tracked template exception. The subtree
-`.gitignore` files keep matching local paths out of ordinary staging within
-their trees. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
+`.gitignore` files cover credentials, Terraform state, and virtual environments
+within their trees. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
 
 Local verification and environment limits: [Audit 1 product-purpose evidence](evidence/audit1-product-purpose.md).
 

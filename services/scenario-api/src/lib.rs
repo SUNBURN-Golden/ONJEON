@@ -4,7 +4,8 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    BlockedBy, DisplayStatus, Explain, InputJudgement, ResultState, ScenarioResult,
+    BlockedBy, DisplayStatus, Explain, InputJudgement, PublicScenarioResult, ResultState,
+    ScenarioResult,
 };
 use onjeon_rules_engine::confirmed_empty_class_money_list;
 use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
@@ -39,14 +40,25 @@ pub enum ScenarioError {
 pub fn create_scenario(
     ctx: &ScenarioContext<'_>,
     req: &ScenarioRequest,
-) -> Result<ScenarioResult, ScenarioError> {
+) -> Result<PublicScenarioResult, ScenarioError> {
     let facts = prepare_facts(
         &req.facts,
         req.assumptions.as_ref(),
         None,
         ctx.verified_facts,
     );
-    evaluate(ctx, &req.cov_id, &facts)
+    let result = evaluate(ctx, &req.cov_id, &facts)?;
+    Ok(PublicScenarioResult {
+        release_id: result.release_id,
+        cov_id: result.cov_id,
+        evaluation: result.evaluation,
+        judgements: result.judgements,
+        blocked_by: result.blocked_by,
+        remaining_gaps: result.remaining_gaps,
+        explain: result.explain,
+        display_status: result.display_status,
+        result_state: result.result_state,
+    })
 }
 
 /// Calculation for one selected coverage in `POST /v1/me/evaluations`.

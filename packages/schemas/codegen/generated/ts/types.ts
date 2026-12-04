@@ -36,6 +36,12 @@ import type {
   ValueState,
 } from "./vocabulary";
 
+declare const criteriaReleaseIdBrand: unique symbol;
+export type CriteriaReleaseId = string & { readonly [criteriaReleaseIdBrand]: true };
+
+declare const publicIdentifierBrand: unique symbol;
+export type PublicIdentifier = string & { readonly [publicIdentifierBrand]: true };
+
 /**
  * 속성 값 주장의 값 (02 §1.2)
  */
@@ -979,23 +985,125 @@ export interface PremiumObservation {
 }
 
 /**
+ * 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+ */
+export interface PublicNeedReason {
+  /**
+   * fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+   */
+  statement_kind: string;
+  text_template_id: PublicIdentifier;
+  /**
+   * criteria_eval 이유의 근거
+   */
+  criterion_version_ref?: string;
+  evidence: string[];
+  /**
+   * fact 이유의 근거(릴리스 안 accepted 주장)
+   */
+  assertion_refs: string[];
+  /**
+   * calc_result 이유의 근거
+   */
+  eval_ref?: string;
+  /**
+   * unknown 이유의 근거
+   */
+  unknown_overlap?: PublicUnknownOverlap[];
+  user_assumption_ref?: never;
+}
+
+/**
+ * 결론이 기대는 미확인 항목 (02 §1.6)
+ */
+export interface PublicUnknownOverlap {
+  ref: PublicIdentifier;
+  /**
+   * not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+   */
+  state: string;
+}
+
+/**
+ * 공개 필요성 판단의 보류 상태와 미확인 근거
+ */
+export interface PublicNeedDependency {
+  /**
+   * kept, held, partial. 어휘 축 승격 대기
+   */
+  dependency_state: string;
+  unknown_overlap: PublicUnknownOverlap[];
+  excluded_contracts?: never;
+}
+
+/**
+ * 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+ */
+export interface PublicNeedResult {
+  /**
+   * need_result id. 형식이 02 §1.1에 아직 없다
+   */
+  id: PublicIdentifier;
+  release_id: string;
+  /**
+   * 적용 승인된 기준 릴리스가 있을 때만
+   */
+  criteria_release_id?: string;
+  input_hash: string;
+  /**
+   * keep, no_add, hold, review_add. 종합 점수·순위는 없다
+   */
+  verdict: NeedVerdict;
+  reasons: PublicNeedReason[];
+  decisive_inputs: DecisiveInput[];
+  dependency?: PublicNeedDependency;
+  result_state: ResultState;
+  deps?: never;
+}
+
+/**
+ * 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+ */
+export interface PublicScenarioResult {
+  /**
+   * 모든 응답은 release_id를 echo한다
+   */
+  release_id: string;
+  cov_id: string;
+  /**
+   * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+   */
+  evaluation?: EvaluationResult;
+  judgements: InputJudgement[];
+  blocked_by: BlockedBy[];
+  remaining_gaps: string[];
+  explain?: Explain;
+  /**
+   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+   */
+  display_status: DisplayStatus;
+  result_state: ResultState;
+  dependency?: never;
+}
+
+/**
  * 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
  */
 export interface ReleaseMembers {
-  raw_assets: string[];
-  segments: string[];
-  terms_editions: string[];
-  terms_lineages: string[];
-  clauses: string[];
-  nodes: string[];
-  assertions: string[];
-  conflicts: string[];
-  gaps: string[];
-  premium_observations: string[];
+  readonly raw_assets: readonly PublicIdentifier[];
+  readonly segments: readonly PublicIdentifier[];
+  readonly terms_editions: readonly PublicIdentifier[];
+  readonly terms_lineages: readonly PublicIdentifier[];
+  readonly clauses: readonly PublicIdentifier[];
+  readonly nodes: readonly PublicIdentifier[];
+  readonly assertions: readonly PublicIdentifier[];
+  readonly conflicts: readonly PublicIdentifier[];
+  readonly gaps: readonly PublicIdentifier[];
+  readonly premium_observations: readonly PublicIdentifier[];
   /**
    * 판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다
    */
-  criteria_release_ref?: string;
+  readonly criteria_release_ref?: CriteriaReleaseId;
 }
 
 /**
@@ -1017,7 +1125,7 @@ export interface ReleaseManifest {
   release_id: string;
   created_at: string;
   frozen_at: string;
-  members: ReleaseMembers;
+  readonly members: ReleaseMembers;
   /**
    * 규칙 파일 경로 -> 바이트 해시
    */

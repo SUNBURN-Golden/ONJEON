@@ -49,6 +49,7 @@ class Operation:
     roles: tuple
     summary: str
     path_params: tuple = ()
+    rust_response_label: str | None = None
 
 
 @dataclass
@@ -229,6 +230,12 @@ def build(docs: dict | None = None, json_dir: Path = sm.JSON_DIR, vocab_path: Pa
             resp = _type_name(rewrite_refs(resp_schema, where, am.errors)["$ref"], files) if "$ref" in resp_schema else None
             if resp is None:
                 am.errors.append(f"{where}: 200 body must be a $ref to a named type")
+            rust_response_label = o.get("x-onjeon-rust-response-label")
+            if rust_response_label is not None and (
+                not isinstance(rust_response_label, str) or surface != "public"
+                or resp != f"Public{rust_response_label}" or rust_response_label not in model.structs
+            ):
+                am.errors.append(f"{where}: Rust response label must name the family of a public response")
             cache_hdr = o["responses"]["200"].get("headers", {}).get("Cache-Control", {}).get("$ref", "")
             cache_name = cache_hdr.rsplit("/", 1)[-1]
             if surface == "public":
@@ -242,7 +249,7 @@ def build(docs: dict | None = None, json_dir: Path = sm.JSON_DIR, vocab_path: Pa
                 response=resp or "", query=(pascal_op(op_id) + "Query") if qparams else None, multipart=multi,
                 skeleton=o.get("x-onjeon-skeleton") is True, flag=o.get("x-onjeon-flag"),
                 cache_key=tuple(o.get("x-onjeon-cache-key", ())), roles=tuple(o.get("x-onjeon-roles", ())),
-                summary=o.get("summary", ""), path_params=pparams))
+                summary=o.get("summary", ""), path_params=pparams, rust_response_label=rust_response_label))
     am.skeleton_only = _skeleton_only(am, api_names)
     am.errors += lint(am)
     return am

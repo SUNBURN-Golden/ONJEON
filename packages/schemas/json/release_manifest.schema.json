@@ -178,6 +178,7 @@
         },
         "criteria_release_ref": {
           "$ref": "common.schema.json#/$defs/CriteriaReleaseId",
+          "format": "onjeon-criteria-release-identifier",
           "description": "판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다"
         }
       },

@@ -37,6 +37,34 @@ impl TryFrom<String> for PublicIdentifier {
     }
 }
 
+
+/// Checked criteria release reference in a manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct CriteriaReleaseId(String);
+
+impl CriteriaReleaseId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CriteriaReleaseId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let (date, sequence) = value.strip_prefix("crel:")
+            .and_then(|suffix| suffix.split_once('-'))
+            .ok_or("expected a criteria release ID")?;
+        if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())
+            && !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Ok(Self(value));
+        }
+        Err("expected a criteria release ID")
+    }
+}
+
 /// 속성 값 주장의 값 (02 §1.2)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionValue {
@@ -822,6 +850,81 @@ pub struct PremiumObservation {
     pub origin: AssertionOrigin,
 }
 
+/// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedReason {
+    /// fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+    pub statement_kind: String,
+    pub text_template_id: PublicIdentifier,
+    /// criteria_eval 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterion_version_ref: Option<String>,
+    pub evidence: Vec<String>,
+    /// fact 이유의 근거(릴리스 안 accepted 주장)
+    pub assertion_refs: Vec<String>,
+    /// calc_result 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eval_ref: Option<String>,
+    /// unknown 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_overlap: Option<Vec<PublicUnknownOverlap>>,
+}
+
+/// 결론이 기대는 미확인 항목 (02 §1.6)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicUnknownOverlap {
+    #[serde(rename = "ref")]
+    pub ref_: PublicIdentifier,
+    /// not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+    pub state: String,
+}
+
+/// 공개 필요성 판단의 보류 상태와 미확인 근거
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedDependency {
+    /// kept, held, partial. 어휘 축 승격 대기
+    pub dependency_state: String,
+    pub unknown_overlap: Vec<PublicUnknownOverlap>,
+}
+
+/// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedResult {
+    /// need_result id. 형식이 02 §1.1에 아직 없다
+    pub id: PublicIdentifier,
+    pub release_id: String,
+    /// 적용 승인된 기준 릴리스가 있을 때만
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criteria_release_id: Option<String>,
+    pub input_hash: String,
+    /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
+    pub verdict: NeedVerdict,
+    pub reasons: Vec<PublicNeedReason>,
+    pub decisive_inputs: Vec<DecisiveInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency: Option<PublicNeedDependency>,
+    pub result_state: ResultState,
+}
+
+/// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicScenarioResult {
+    /// 모든 응답은 release_id를 echo한다
+    pub release_id: String,
+    pub cov_id: String,
+    /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation: Option<EvaluationResult>,
+    pub judgements: Vec<InputJudgement>,
+    pub blocked_by: Vec<BlockedBy>,
+    pub remaining_gaps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Explain>,
+    /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+    pub display_status: DisplayStatus,
+    pub result_state: ResultState,
+}
+
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseMembers {
@@ -837,7 +940,7 @@ pub struct ReleaseMembers {
     pub premium_observations: Vec<PublicIdentifier>,
     /// 판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub criteria_release_ref: Option<String>,
+    pub criteria_release_ref: Option<CriteriaReleaseId>,
 }
 
 /// 사용한 모델. 식별자 원문은 싣지 않고 해시만 싣는다

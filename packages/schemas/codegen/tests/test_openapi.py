@@ -19,6 +19,7 @@ import schema_model as sm  # noqa: E402
 import validate  # noqa: E402
 
 API_FIXTURES = HERE / "api_fixtures"
+CONTRACT_FIXTURES = HERE / "fixtures"
 # model-vendor names are assembled from pieces so this file does not itself contain them
 MODEL_ID = re.compile("|".join(["cl" + "aude-", "gp" + "t-", "gem" + "ini-", "anthr" + "opic", "open" + "ai"]), re.I)
 LEAK = re.compile("|".join(["/work" + "space", "/ho" + "me/", "/Users/", "AKIA[0-9A-Z]{12}", "sk-[A-Za-z0-9]{16}", "BEGIN [A-Z ]*PRIVATE KEY"]))
@@ -87,6 +88,54 @@ class Spec(unittest.TestCase):
         for surface, doc in self.docs.items():
             for _, _, o in om.iter_operations(doc):
                 self.assertIn("X-Onjeon-Release-Id", o["responses"]["200"]["headers"], o["operationId"])
+
+    def test_public_result_responses_exclude_personal_dependencies(self):
+        validator = validate.Validator()
+
+        def fixture(name):
+            return json.loads((CONTRACT_FIXTURES / f"{name}.fixture.json").read_text(encoding="utf-8"))
+
+        def validate_response(surface, path, body):
+            operation = self.docs[surface]["paths"][path]["post"]
+            ref = om.ok_schema(operation)["$ref"]
+            self.assertTrue(ref.startswith("../json/"), ref)
+            return validator.validate_reference(body, ref.removeprefix("../json/"))
+
+        personal_scenario = fixture("ScenarioResult.blocked")
+        dependency = personal_scenario["dependency"]
+        self.assertTrue(dependency["excluded_contracts"])
+        scenario_path = "/v1/scenarios"
+        for state in ("blocked", "evaluated"):
+            public_scenario = fixture(f"PublicScenarioResult.{state}")
+            self.assertEqual(validate_response("public", scenario_path, public_scenario), [])
+            self.assertEqual(validate_response("public", scenario_path, dict(public_scenario, dependency=dependency)),
+                             ["$: unknown field 'dependency'"])
+
+        need_path = "/v1/need-assessments"
+        public_need = fixture("PublicNeedResult")
+        self.assertEqual(validate_response("public", need_path, public_need), [])
+        self.assertEqual(validate_response("public", need_path, dict(public_need, dependency=dependency)),
+                         ["$.dependency: unknown field 'excluded_contracts'"])
+        bad_overlap = copy.deepcopy(public_need)
+        bad_overlap["dependency"]["unknown_overlap"][0]["ref"] = dependency["excluded_contracts"][0]
+        self.assertTrue(any("$.dependency.unknown_overlap[0].ref" in error
+                            for error in validate_response("public", need_path, bad_overlap)))
+
+        personal_need = fixture("NeedResult")
+        personal_need["dependency"] = dependency
+        personal_need["reasons"][0]["user_assumption_ref"] = "assume:01ARZ3NDEKTSV4RRFFQ69G5FAV@1"
+        self.assertEqual(validate_response("personal", "/v1/me/need-assessments", personal_need), [])
+        errors = validate_response("public", need_path, personal_need)
+        self.assertIn("$: unknown field 'deps'", errors)
+        self.assertIn("$.reasons[0]: unknown field 'user_assumption_ref'", errors)
+
+    def test_rust_response_family_labels_keep_public_schema_selection(self):
+        for id, family in (("create_scenario", "ScenarioResult"), ("create_need_assessment", "NeedResult")):
+            with self.subTest(operation=id):
+                operation = next(op for op in self.am.ops if op.id == id)
+                self.assertEqual(operation.response, f"Public{family}")
+                self.assertEqual(operation.rust_response_label, family)
+                self.assertIn(f'response: "{family}"', emit_api.rust_op(operation))
 
     def test_personal_and_console_responses_forbid_a_public_cache(self):
         for surface in ("personal", "console"):
@@ -161,6 +210,12 @@ class Mutations(unittest.TestCase):
         docs = copy.deepcopy(self.docs)
         mutate(docs)
         return om.build(docs).errors
+
+    def test_rust_response_label_must_describe_the_public_schema_family(self):
+        def mutate(docs):
+            docs["public"]["paths"]["/v1/scenarios"]["post"]["x-onjeon-rust-response-label"] = "NeedResult"
+
+        self.assertTrue(any("Rust response label" in error for error in self.errors(mutate)))
 
     def test_a_body_without_release_id_fails(self):
         def m(d):

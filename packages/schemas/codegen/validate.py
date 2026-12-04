@@ -26,9 +26,12 @@ class Validator:
         raise KeyError(type_name)
 
     def validate(self, instance, type_name: str) -> list:
-        file = self.root_file(type_name)
+        return self.validate_reference(instance, self.root_file(type_name))
+
+    def validate_reference(self, instance, ref: str) -> list:
+        schema, file = self._resolve(ref, "")
         errors: list = []
-        self._check(instance, self.files[file], file, "$", errors)
+        self._check(instance, schema, file, "$", errors)
         return errors
 
     def _resolve(self, ref: str, cur: str):

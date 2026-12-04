@@ -268,6 +268,7 @@
     "/v1/scenarios": {
       "post": {
         "operationId": "create_scenario",
+        "x-onjeon-rust-response-label": "ScenarioResult",
         "summary": "시나리오 계산",
         "tags": [
           "scenarios"
@@ -297,7 +298,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../json/scenario_result.schema.json"
+                  "$ref": "../json/public_scenario_result.schema.json"
                 }
               }
             }
@@ -383,6 +384,7 @@
     "/v1/need-assessments": {
       "post": {
         "operationId": "create_need_assessment",
+        "x-onjeon-rust-response-label": "NeedResult",
         "summary": "필요성 판단(공개 모드)",
         "tags": [
           "need"
@@ -411,7 +413,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../json/need_result.schema.json"
+                  "$ref": "../json/public_need_result.schema.json"
                 }
               }
             }

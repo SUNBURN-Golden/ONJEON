@@ -16,4 +16,11 @@
 
 공유 계약의 Rust·TypeScript·Dart 빌드 및 픽스처 검사와 코드 생성 Python 시험 162개가 통과했다. 갱신된 증거에 대해 `cargo test --all --locked --offline`을 다시 실행해 575개가 통과하고 기존 픽스처 재생성 시험 1개가 제외됐다. 도구 Python 시험은 1,908개를 실행해 1,902개가 통과하고 기존 선택 시험 6개를 건너뛰었다. 실행기 Python 시험 84개, 순서 보존 Cargo 시험 2개, 시나리오 API 4개, 온톨로지 실행기 4개, Compose 정적 시험 41개도 통과했다. Docker Compose가 없어 실제 기동 시험은 건너뛰었다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md).
 
+## 재검토 1차
+
+- 기준 커밋 `00fd73f1`의 공개 OpenAPI 두 응답을 Draft 2020-12 검증기로 읽었을 때 합성 `contract:` 제외 목록이 통과했다. 변경 후에는 각 200 응답의 참조를 따라가면 해당 입력을 거부하고 정상 응답을 받는다. `PublicScenarioResult`는 개인 의존 정보 없이 평가와 보류를 표현한다. `PublicNeedResult`는 공개 보류 상태와 미확인 근거를 유지하며 개인 사실 의존 기록과 저장된 가정 참조를 제외한다. 개인 결과의 제외 계약은 왕복된다. 시나리오 어댑터의 공개 반환 타입도 갱신했다. 지정 경로 밖의 Rust 연산 표는 기존 응답 계열 이름을 사용하며, 실제 공개 본문 타입은 OpenAPI의 응답 참조에서 확인한다. [OpenAPI 회귀 시험](../../../packages/schemas/codegen/tests/test_openapi.py) · [시나리오 어댑터 시험](../../../services/scenario-api/tests/scenario.rs)
+- 같은 기준의 TypeScript 클라이언트에서는 합성 `person:` 기준 릴리스 참조와 파싱 뒤 배열에 넣은 ID가 모두 직렬화됐다. 생성된 클라이언트는 정상·생략 참조를 왕복하고, 형식에 맞지 않는 참조를 거부한다. TypeScript는 검증된 식별자 타입을 사용하며 파싱한 구성원 배열과 객체를 동결한다. 매니페스트에서 구성원 객체를 교체하거나 배열 항목을 쓰려는 시도와 원본 입력 배열을 변경한 뒤의 직렬화 결과를 검사했다. Dart는 수동 생성한 참조도 직렬화할 때 검증한다. [TypeScript 회귀 시험](../../../packages/schemas/codegen/tests/ts_roundtrip.cjs) · [Dart 회귀 시험](../../../packages/schemas/codegen/tests/dart_roundtrip.dart) · [Rust 회귀 시험](../../../packages/schemas/src/tests.rs)
+
+재검토의 공유 계약 빌드와 Python 코드 생성 시험 166개가 통과했다. 증거 갱신 뒤 작업 공간 Cargo 시험은 577개 통과, 기존 픽스처 재생성 시험 1개 제외였다. 도구 Python은 1,902개 통과와 기존 선택 시험 6개 제외, 실행기 검증은 84개 통과였다. 시나리오 어댑터 4개, 순서 보존 2개, 온톨로지 실행기 4개, 스켈레톤 기능을 켠 API 계약 17개, Compose 정적 검사 41개와 원장 검사도 통과했다. Docker Compose 실행 환경이 없어 실제 기동은 확인하지 못했다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
 공유 계약의 합성 자료 검증은 I11·I12와 P20에 대한 부분 증거다. 서비스의 공개·개인 경로 연결, 로그·분석·외부 AI 누출 검증과 실제 자료의 동의·삭제 시험은 09 대응표의 출시 증거를 따른다. [BLUEPRINT §8](../../BLUEPRINT.md#8-설계-불변식) · [09 제품목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md).

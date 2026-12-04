@@ -1,7 +1,7 @@
 """Rust emitter: vocabulary enums and wire structs (serde)."""
 from __future__ import annotations
 
-from schema_model import Axis, Model, PUBLIC_ID_FORMAT, Type, pascal
+from schema_model import Axis, Model, Type, pascal
 
 KEYWORDS = {
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
@@ -51,6 +51,36 @@ impl TryFrom<String> for PublicIdentifier {
 
 """
 
+CRITERIA_RELEASE_ID = """
+/// Checked criteria release reference in a manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct CriteriaReleaseId(String);
+
+impl CriteriaReleaseId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CriteriaReleaseId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let (date, sequence) = value.strip_prefix("crel:")
+            .and_then(|suffix| suffix.split_once('-'))
+            .ok_or("expected a criteria release ID")?;
+        if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())
+            && !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Ok(Self(value));
+        }
+        Err("expected a criteria release ID")
+    }
+}
+
+"""
+
 
 def doc(text: str, indent: str = "") -> str:
     out = []
@@ -62,7 +92,7 @@ def doc(text: str, indent: str = "") -> str:
 
 def rust_type(t: Type) -> str:
     if t.kind == "string":
-        base = "PublicIdentifier" if dict(t.constraints).get("format") == PUBLIC_ID_FORMAT else "String"
+        base = t.identifier_type or "String"
     elif t.kind == "integer":
         base = "i64"
     elif t.kind == "number":
@@ -185,8 +215,11 @@ def emit_types(model: Model, structs=None, preamble: str | None = None, header: 
     if preamble is None:
         preamble = "use super::vocabulary::*;\nuse serde::{Deserialize, Serialize};\n\n"
     out = [header, preamble]
-    if structs is None and model.public_identifier_pattern is not None:
-        out.append(PUBLIC_IDENTIFIER)
+    if structs is None:
+        if "PublicIdentifier" in model.identifier_patterns:
+            out.append(PUBLIC_IDENTIFIER)
+        if "CriteriaReleaseId" in model.identifier_patterns:
+            out.append(CRITERIA_RELEASE_ID)
     for st in (model.structs.values() if structs is None else structs):
         out.append(doc(st.description or st.name))
         if cfg and st.name in cfg:

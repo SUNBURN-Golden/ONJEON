@@ -11,10 +11,11 @@ use crate::evidence_ref::{
     is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
 };
 use crate::{
-    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Tri, ValueState,
+    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, BlockedBy, CompareView,
+    ConfirmParty, ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
+    PremiumObservation, PublicScenarioResult, ReleaseManifest, ReviewStatus, ScenarioResult, Tri,
+    ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -722,19 +723,43 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
+    check_scenario_outcome(
+        &s.blocked_by,
+        s.evaluation.as_ref(),
+        s.explain.is_some(),
+        s.display_status,
+    )
+}
+
+/// Applies the scenario outcome rules to the public response.
+pub fn check_public_scenario_result(s: &PublicScenarioResult) -> Vec<Violation> {
+    check_scenario_outcome(
+        &s.blocked_by,
+        s.evaluation.as_ref(),
+        s.explain.is_some(),
+        s.display_status,
+    )
+}
+
+fn check_scenario_outcome(
+    blocked_by: &[BlockedBy],
+    evaluation: Option<&EvaluationResult>,
+    has_explanation: bool,
+    display_status: DisplayStatus,
+) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
+    if !blocked_by.is_empty() && (evaluation.is_some() || has_explanation) {
         out.push(v(
             "blocked_means_no_engine_call",
             "blocked_by is set but evaluation or explain is present",
         ));
     }
-    if let Some(e) = &s.evaluation {
+    if let Some(e) = evaluation {
         out.extend(check_evaluation_result(e));
         if e.amount_issues
             .as_ref()
             .is_some_and(|issues| !issues.is_empty())
-            && s.display_status != DisplayStatus::Hold
+            && display_status != DisplayStatus::Hold
         {
             out.push(v(
                 "calculation_issue_means_hold",

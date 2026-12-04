@@ -8,10 +8,10 @@ Audit 9의 공개·개인 계약 경계 변경을 반영해 T-CT-01·T-CT-02 검
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `a432f9bd188897a62f74deec10d26c6eb2e829d4` |
+| 수집 시작 시 HEAD | `00fd73f1c3a5b755f2de2e5c618e805257bbf3ec` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `7086158e92a594b8837225bb2662cba4f4151951e5b615ee4ef6a2b017a966a4` |
-| 로그 묶음 sha256 | `d94f3d0cc0d30ba3069096c3d556619c6155e0851e185978847973c77157834f` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `c4ce9e96e1be5ff20c452553c68727b540d3577b6ea9736214988957c6bebd10` |
+| 로그 묶음 sha256 | `8be18000afbaedeb126bf0b9d9d0cc10bfa3adbd958087a528dd6a01b03837fc` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-05 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

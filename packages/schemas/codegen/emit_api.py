@@ -82,7 +82,7 @@ def rust_op(o: Operation) -> str:
         f"        roles: &[{roles}],\n"
         f"        path_params: &[{params}],\n"
         f"        request: {opt(o.request)},\n"
-        f"        response: {lit(o.response)},\n"
+        f"        response: {lit(o.rust_response_label or o.response)},\n"
         f"        query: {opt(o.query)},\n"
         f"        multipart: {str(o.multipart).lower()},\n"
         f"        skeleton: {str(o.skeleton).lower()},\n"

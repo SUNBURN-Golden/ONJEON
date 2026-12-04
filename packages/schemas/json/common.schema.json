@@ -48,7 +48,7 @@
     },
     "CriteriaReleaseId": {
       "type": "string",
-      "pattern": "^crel:[0-9]{8}-[0-9]+$",
+      "pattern": "^crel:[0-9]{8}-[0-9]+(?![\\s\\S])",
       "description": "판단 기준 릴리스 ID crel:<yyyymmdd>-<n> (02 §1.1)"
     },
     "AssertionId": {

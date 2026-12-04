@@ -3,11 +3,20 @@
 
 import 'vocabulary.dart';
 
+final _criteriaReleaseIdPattern = RegExp("^crel:[0-9]{8}-[0-9]+(?![\\s\\S])");
+
+String _criteriaReleaseId(String value) {
+  if (!_criteriaReleaseIdPattern.hasMatch(value)) {
+    throw const FormatException('invalid CriteriaReleaseId');
+  }
+  return value;
+}
+
 final _publicIdentifierPattern = RegExp("^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])");
 
 String _publicIdentifier(String value) {
   if (!_publicIdentifierPattern.hasMatch(value)) {
-    throw const FormatException('expected a public identifier');
+    throw const FormatException('invalid PublicIdentifier');
   }
   return value;
 }
@@ -2075,6 +2084,200 @@ class PremiumObservation {
       };
 }
 
+/// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+class PublicNeedReason {
+  /// fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+  final String statementKind;
+  final String textTemplateId;
+  /// criteria_eval 이유의 근거
+  final String? criterionVersionRef;
+  final List<String> evidence;
+  /// fact 이유의 근거(릴리스 안 accepted 주장)
+  final List<String> assertionRefs;
+  /// calc_result 이유의 근거
+  final String? evalRef;
+  /// unknown 이유의 근거
+  final List<PublicUnknownOverlap>? unknownOverlap;
+
+  const PublicNeedReason({
+    required this.statementKind,
+    required this.textTemplateId,
+    this.criterionVersionRef,
+    required this.evidence,
+    required this.assertionRefs,
+    this.evalRef,
+    this.unknownOverlap,
+  });
+
+  factory PublicNeedReason.fromJson(Map<String, dynamic> json) => PublicNeedReason(
+        statementKind: json['statement_kind'] as String,
+        textTemplateId: _publicIdentifier(json['text_template_id'] as String),
+        criterionVersionRef: json['criterion_version_ref'] == null ? null : json['criterion_version_ref'] as String,
+        evidence: (json['evidence'] as List<dynamic>).map((e) => e as String).toList(),
+        assertionRefs: (json['assertion_refs'] as List<dynamic>).map((e) => e as String).toList(),
+        evalRef: json['eval_ref'] == null ? null : json['eval_ref'] as String,
+        unknownOverlap: json['unknown_overlap'] == null ? null : (json['unknown_overlap'] as List<dynamic>).map((e) => PublicUnknownOverlap.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'statement_kind': statementKind,
+        'text_template_id': _publicIdentifier(textTemplateId),
+        if (criterionVersionRef != null) 'criterion_version_ref': criterionVersionRef!,
+        'evidence': evidence.map((e) => e).toList(),
+        'assertion_refs': assertionRefs.map((e) => e).toList(),
+        if (evalRef != null) 'eval_ref': evalRef!,
+        if (unknownOverlap != null) 'unknown_overlap': unknownOverlap!.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 결론이 기대는 미확인 항목 (02 §1.6)
+class PublicUnknownOverlap {
+  final String ref;
+  /// not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+  final String state;
+
+  const PublicUnknownOverlap({
+    required this.ref,
+    required this.state,
+  });
+
+  factory PublicUnknownOverlap.fromJson(Map<String, dynamic> json) => PublicUnknownOverlap(
+        ref: _publicIdentifier(json['ref'] as String),
+        state: json['state'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'ref': _publicIdentifier(ref),
+        'state': state,
+      };
+}
+
+/// 공개 필요성 판단의 보류 상태와 미확인 근거
+class PublicNeedDependency {
+  /// kept, held, partial. 어휘 축 승격 대기
+  final String dependencyState;
+  final List<PublicUnknownOverlap> unknownOverlap;
+
+  const PublicNeedDependency({
+    required this.dependencyState,
+    required this.unknownOverlap,
+  });
+
+  factory PublicNeedDependency.fromJson(Map<String, dynamic> json) => PublicNeedDependency(
+        dependencyState: json['dependency_state'] as String,
+        unknownOverlap: (json['unknown_overlap'] as List<dynamic>).map((e) => PublicUnknownOverlap.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'dependency_state': dependencyState,
+        'unknown_overlap': unknownOverlap.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+class PublicNeedResult {
+  /// need_result id. 형식이 02 §1.1에 아직 없다
+  final String id;
+  final String releaseId;
+  /// 적용 승인된 기준 릴리스가 있을 때만
+  final String? criteriaReleaseId;
+  final String inputHash;
+  /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
+  final NeedVerdict verdict;
+  final List<PublicNeedReason> reasons;
+  final List<DecisiveInput> decisiveInputs;
+  final PublicNeedDependency? dependency;
+  final ResultState resultState;
+
+  const PublicNeedResult({
+    required this.id,
+    required this.releaseId,
+    this.criteriaReleaseId,
+    required this.inputHash,
+    required this.verdict,
+    required this.reasons,
+    required this.decisiveInputs,
+    this.dependency,
+    required this.resultState,
+  });
+
+  factory PublicNeedResult.fromJson(Map<String, dynamic> json) => PublicNeedResult(
+        id: _publicIdentifier(json['id'] as String),
+        releaseId: json['release_id'] as String,
+        criteriaReleaseId: json['criteria_release_id'] == null ? null : json['criteria_release_id'] as String,
+        inputHash: json['input_hash'] as String,
+        verdict: NeedVerdict.fromJson(json['verdict'] as String),
+        reasons: (json['reasons'] as List<dynamic>).map((e) => PublicNeedReason.fromJson(e as Map<String, dynamic>)).toList(),
+        decisiveInputs: (json['decisive_inputs'] as List<dynamic>).map((e) => DecisiveInput.fromJson(e as Map<String, dynamic>)).toList(),
+        dependency: json['dependency'] == null ? null : PublicNeedDependency.fromJson(json['dependency'] as Map<String, dynamic>),
+        resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': _publicIdentifier(id),
+        'release_id': releaseId,
+        if (criteriaReleaseId != null) 'criteria_release_id': criteriaReleaseId!,
+        'input_hash': inputHash,
+        'verdict': verdict.toJson(),
+        'reasons': reasons.map((e) => e.toJson()).toList(),
+        'decisive_inputs': decisiveInputs.map((e) => e.toJson()).toList(),
+        if (dependency != null) 'dependency': dependency!.toJson(),
+        'result_state': resultState.toJson(),
+      };
+}
+
+/// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+class PublicScenarioResult {
+  /// 모든 응답은 release_id를 echo한다
+  final String releaseId;
+  final String covId;
+  /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+  final EvaluationResult? evaluation;
+  final List<InputJudgement> judgements;
+  final List<BlockedBy> blockedBy;
+  final List<String> remainingGaps;
+  final Explain? explain;
+  /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+  final DisplayStatus displayStatus;
+  final ResultState resultState;
+
+  const PublicScenarioResult({
+    required this.releaseId,
+    required this.covId,
+    this.evaluation,
+    required this.judgements,
+    required this.blockedBy,
+    required this.remainingGaps,
+    this.explain,
+    required this.displayStatus,
+    required this.resultState,
+  });
+
+  factory PublicScenarioResult.fromJson(Map<String, dynamic> json) => PublicScenarioResult(
+        releaseId: json['release_id'] as String,
+        covId: json['cov_id'] as String,
+        evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
+        judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
+        blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
+        remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
+        explain: json['explain'] == null ? null : Explain.fromJson(json['explain'] as Map<String, dynamic>),
+        displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+        resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'release_id': releaseId,
+        'cov_id': covId,
+        if (evaluation != null) 'evaluation': evaluation!.toJson(),
+        'judgements': judgements.map((e) => e.toJson()).toList(),
+        'blocked_by': blockedBy.map((e) => e.toJson()).toList(),
+        'remaining_gaps': remainingGaps.map((e) => e).toList(),
+        if (explain != null) 'explain': explain!.toJson(),
+        'display_status': displayStatus.toJson(),
+        'result_state': resultState.toJson(),
+      };
+}
+
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 class ReleaseMembers {
   final List<String> rawAssets;
@@ -2115,7 +2318,7 @@ class ReleaseMembers {
         conflicts: (json['conflicts'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
         gaps: (json['gaps'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
         premiumObservations: (json['premium_observations'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
-        criteriaReleaseRef: json['criteria_release_ref'] == null ? null : json['criteria_release_ref'] as String,
+        criteriaReleaseRef: json['criteria_release_ref'] == null ? null : _criteriaReleaseId(json['criteria_release_ref'] as String),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2129,7 +2332,7 @@ class ReleaseMembers {
         'conflicts': conflicts.map((e) => _publicIdentifier(e)).toList(),
         'gaps': gaps.map((e) => _publicIdentifier(e)).toList(),
         'premium_observations': premiumObservations.map((e) => _publicIdentifier(e)).toList(),
-        if (criteriaReleaseRef != null) 'criteria_release_ref': criteriaReleaseRef!,
+        if (criteriaReleaseRef != null) 'criteria_release_ref': _criteriaReleaseId(criteriaReleaseRef!),
       };
 }
 

@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import schema_model as sm  # noqa: E402
+from ts_fixtures import ts_value  # noqa: E402
 
 
 PROBE_VERSION = "0.0.0"
@@ -278,22 +279,27 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
         encoding="utf-8",
     )
     if all_clients:
-        write_ts_probe(out, prev_dir, arms)
+        write_ts_probe(out, prev_dir, prev, arms)
         write_dart_probe(out, prev_dir, arms)
     return arms
 
 
-def write_ts_probe(out: Path, prev_dir: Path, names: list[str]) -> None:
+def write_ts_probe(out: Path, prev_dir: Path, prev: sm.Model, names: list[str]) -> None:
     dest = out / "ts"
     shutil.copytree(prev_dir / "codegen" / "generated" / "ts", dest)
     lines = [
-        'import type * as client from "./index";',
+        'import * as client from "./index";',
         # Use inferred variables to permit new optional properties. Preserve string
         # literals for enum checks while allowing assignment to the client's arrays.
-        "type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
+        "type Mutable<T> = T extends string ? T : T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
     ]
+    parser_source = dest / "parsers.ts"
+    exports = parser_source.read_text(encoding="utf-8") if parser_source.exists() else ""
+    parsers = {name: f"client.parse{name}" for name in prev.identifier_patterns
+               if f"export function parse{name}(" in exports}
     for name in names:
-        doc = (out / "docs" / f"{name}.json").read_text(encoding="utf-8")
+        value = json.loads((out / "docs" / f"{name}.json").read_text(encoding="utf-8"))
+        doc = ts_value(value, sm.Type("ref", name=name), prev, parsers)
         lines.extend([
             f"const sample{name} = {doc} as const;",
             f"declare const doc{name}: Mutable<typeof sample{name}>;",

@@ -133,6 +133,51 @@ fn release_members_reject_private_namespaces_when_decoded_or_constructed() {
 }
 
 #[test]
+fn release_criteria_member_is_checked_on_decode_and_construction() {
+    let mut input: Value = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
+    let reference = CriteriaReleaseId::try_from("crel:20261001-1".to_owned()).unwrap();
+    assert_eq!(reference.as_str(), input["members"]["criteria_release_ref"]);
+    for bad in [
+        "person:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "crel:20261001-",
+        "crel:20261001-1\n",
+    ] {
+        input["members"]["criteria_release_ref"] = json!(bad);
+        assert!(serde_json::from_value::<ReleaseManifest>(input.clone()).is_err());
+        assert!(CriteriaReleaseId::try_from(bad.to_owned()).is_err());
+    }
+    input["members"]
+        .as_object_mut()
+        .unwrap()
+        .remove("criteria_release_ref");
+    let mut manifest: ReleaseManifest = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&manifest).unwrap(), input);
+    manifest.members.criteria_release_ref = Some(reference);
+    assert_eq!(
+        serde_json::to_value(&manifest).unwrap()["members"]["criteria_release_ref"],
+        "crel:20261001-1"
+    );
+}
+
+#[test]
+fn public_calculations_serialize_without_personal_dependencies() {
+    let scenario = round_trip::<PublicScenarioResult>(fixture!("PublicScenarioResult.blocked"));
+    assert!(check_public_scenario_result(&scenario).is_empty());
+    let personal: Value = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    let converted: PublicScenarioResult = serde_json::from_value(personal.clone()).unwrap();
+    assert_eq!(scenario, converted);
+    let scenario_with_evaluation =
+        round_trip::<PublicScenarioResult>(fixture!("PublicScenarioResult.evaluated"));
+    assert!(check_public_scenario_result(&scenario_with_evaluation).is_empty());
+
+    let mut need: Value = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    let public_need = round_trip::<PublicNeedResult>(fixture!("PublicNeedResult"));
+    need["dependency"]["excluded_contracts"] = personal["dependency"]["excluded_contracts"].clone();
+    let decoded: PublicNeedResult = serde_json::from_value(need).unwrap();
+    assert_eq!(public_need, decoded);
+}
+
+#[test]
 fn private_snapshot_sensitivity_and_public_price_basis_are_distinct_types() {
     let mut snapshot: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
     for sensitivity in ContractSnapshotSensitivity::ALL {

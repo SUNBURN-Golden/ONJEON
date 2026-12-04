@@ -1,4 +1,6 @@
 // Run by build_check.sh against the compiled public entry point.
+"use strict";
+
 const assert = require("node:assert/strict");
 const { readdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -90,6 +92,11 @@ test("public coverage strips personal dependencies and personal results keep the
   const input = structuredClone(coverage);
   input.layers[0].lines[0].dependency = scenario.dependency;
   assert.deepStrictEqual(contracts.parseCoverageDetail(input), coverage);
+  assert.deepStrictEqual(contracts.parsePublicScenarioResult(scenario), readFixture("PublicScenarioResult.blocked"));
+  const need = readFixture("PublicNeedResult");
+  const withExcludedContracts = structuredClone(need);
+  withExcludedContracts.dependency.excluded_contracts = scenario.dependency.excluded_contracts;
+  assert.deepStrictEqual(contracts.parsePublicNeedResult(withExcludedContracts), need);
 });
 
 test("release member IDs exclude private namespaces", () => {
@@ -103,6 +110,31 @@ test("release member IDs exclude private namespaces", () => {
   }
   doc.members.nodes = ["model:v1"];
   assert.deepStrictEqual(contracts.parseReleaseManifest(doc), doc);
+});
+
+test("release manifest validates the optional criteria reference on parse", () => {
+  const doc = readFixture("ReleaseManifest");
+  const valid = doc.members.criteria_release_ref;
+  for (const invalid of ["person:01ARZ3NDEKTSV4RRFFQ69G5FAV", "crel:20261001-", valid + "\n"]) {
+    doc.members.criteria_release_ref = invalid;
+    rejects(contracts.parseReleaseManifest, doc, "ReleaseManifest.members.criteria_release_ref: invalid identifier");
+  }
+  doc.members.criteria_release_ref = valid;
+  assert.equal(contracts.parseReleaseManifest(doc).members.criteria_release_ref, valid);
+  delete doc.members.criteria_release_ref;
+  assert.deepStrictEqual(contracts.parseReleaseManifest(doc), doc);
+});
+
+test("parsed release members cannot gain private IDs before serialization", () => {
+  const input = readFixture("ReleaseManifest");
+  const manifest = contracts.parseReleaseManifest(input);
+  const invalid = "person:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  assert.throws(() => { manifest.members.nodes[0] = invalid; }, TypeError);
+  assert.throws(() => { manifest.members.nodes = [invalid]; }, TypeError);
+  assert.throws(() => { manifest.members.criteria_release_ref = invalid; }, TypeError);
+  assert.throws(() => { manifest.members = { ...manifest.members, nodes: [invalid] }; }, TypeError);
+  input.members.nodes.push(invalid);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(manifest)), readFixture("ReleaseManifest"));
 });
 
 test("public price basis and snapshot sensitivity are scoped", () => {

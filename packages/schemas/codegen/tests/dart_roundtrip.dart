@@ -16,6 +16,8 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => EvaluationResult.fromJson(j).toJson();
     case 'ScenarioResult':
       return (j) => ScenarioResult.fromJson(j).toJson();
+    case 'PublicScenarioResult':
+      return (j) => PublicScenarioResult.fromJson(j).toJson();
     case 'CoverageDetail':
       return (j) => CoverageDetail.fromJson(j).toJson();
     case 'CompareView':
@@ -26,6 +28,8 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => EvidenceView.fromJson(j).toJson();
     case 'NeedResult':
       return (j) => NeedResult.fromJson(j).toJson();
+    case 'PublicNeedResult':
+      return (j) => PublicNeedResult.fromJson(j).toJson();
     case 'PremiumObservation':
       return (j) => PremiumObservation.fromJson(j).toJson();
     case 'ContractSnapshot':
@@ -73,6 +77,15 @@ void checkPublicAndPersonalBoundaries(String dir) {
       (privateResult['dependency']['excluded_contracts'] as List).isEmpty) {
     throw StateError('personal dependency did not round trip');
   }
+  if (!same(PublicScenarioResult.fromJson(scenario).toJson(),
+      readFixture('PublicScenarioResult.blocked'))) {
+    throw StateError('public scenario retained the personal dependency');
+  }
+  final need = readFixture('PublicNeedResult');
+  need['dependency']['excluded_contracts'] = scenario['dependency']['excluded_contracts'];
+  if (!same(PublicNeedResult.fromJson(need).toJson(), readFixture('PublicNeedResult'))) {
+    throw StateError('public need assessment retained excluded contracts');
+  }
   final coverage = readFixture('CoverageDetail');
   final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
   line['dependency'] = scenario['dependency'];
@@ -94,6 +107,29 @@ void checkPublicAndPersonalBoundaries(String dir) {
   final decodedManifest = ReleaseManifest.fromJson(manifest);
   decodedManifest.members.nodes.add('person:01ARZ3NDEKTSV4RRFFQ69G5FAV');
   rejects(decodedManifest.toJson, 'private member at serialization');
+  final validCriteria = members['criteria_release_ref'] as String;
+  for (final invalid in ['person:01ARZ3NDEKTSV4RRFFQ69G5FAV', 'crel:20261001-', '$validCriteria\n']) {
+    members['criteria_release_ref'] = invalid;
+    rejects(() => ReleaseManifest.fromJson(manifest), 'invalid criteria release reference');
+    final unchecked = ReleaseMembers(
+      rawAssets: [],
+      segments: [],
+      termsEditions: [],
+      termsLineages: [],
+      clauses: [],
+      nodes: [],
+      assertions: [],
+      conflicts: [],
+      gaps: [],
+      premiumObservations: [],
+      criteriaReleaseRef: invalid,
+    );
+    rejects(unchecked.toJson, 'invalid criteria release reference at serialization');
+  }
+  members.remove('criteria_release_ref');
+  if (!same(ReleaseManifest.fromJson(manifest).toJson(), manifest)) {
+    throw StateError('manifest without a criteria reference did not round trip');
+  }
 
   final premium = readFixture('PremiumObservation.raw');
   for (final basis in ['contract_observed', 'quoted']) {

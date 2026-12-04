@@ -27,6 +27,11 @@ VOCAB_PATH = SCHEMAS_DIR / "vocabulary.json"
 VOCAB_FILE = "vocabulary.schema.json"
 PENDING_KEY = "x-onjeon-pending-axis"
 PUBLIC_ID_FORMAT = "onjeon-public-identifier"
+CRITERIA_RELEASE_ID_FORMAT = "onjeon-criteria-release-identifier"
+IDENTIFIER_TYPES = {
+    PUBLIC_ID_FORMAT: "PublicIdentifier",
+    CRITERIA_RELEASE_ID_FORMAT: "CriteriaReleaseId",
+}
 
 STRUCT_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -51,6 +56,10 @@ class Type:
     nullable: bool = False
     constraints: tuple = ()  # sorted (key, value) pairs
     pending_axis: str | None = None
+
+    @property
+    def identifier_type(self) -> str | None:
+        return IDENTIFIER_TYPES.get(dict(self.constraints).get("format"))
 
     def signature(self) -> str:
         """Stable description used by the compatibility check. Excludes docs."""
@@ -102,7 +111,7 @@ class Model:
     vocabulary_version: str = ""
     errors: list = field(default_factory=list)
     enum_subsets: dict = field(default_factory=dict)  # type name in snake_case -> Axis projection
-    public_identifier_pattern: str | None = None
+    identifier_patterns: dict = field(default_factory=dict)
 
     def enums(self):
         return self.axes | self.enum_subsets
@@ -191,7 +200,17 @@ class _Loader:
                 and STRUCT_NAME_RE.fullmatch(definition)
                 and self.files[file].get("$defs", {}).get(definition) is s
             )
-            extra = set(s) - {"$ref", "description"} - ({"pattern"} if is_subset else set())
+            # The manifest criteria reference uses the existing criteria ID grammar
+            # with a checked representation at the serialization boundary.
+            criteria_id = (
+                s.get("format") == CRITERIA_RELEASE_ID_FORMAT
+                and rfile == "common.schema.json" and rname == "CriteriaReleaseId"
+            )
+            extra = set(s) - {"$ref", "description"}
+            if is_subset:
+                extra.discard("pattern")
+            if criteria_id:
+                extra.discard("format")
             if extra:
                 self.err(where, f"$ref has unsupported sibling keywords {sorted(extra)}")
             if target is None:
@@ -202,6 +221,8 @@ class _Loader:
                 return Type("enum", name=rname)
             if target.get("type") == "object" and "properties" in target:
                 return Type("ref", name=rname)
+            if criteria_id:
+                return self.parse_type(dict(target, format=CRITERIA_RELEASE_ID_FORMAT), rfile, f"{rfile}#{rname}")
             return self.parse_type(target, rfile, f"{rfile}#{rname}")
         pending = s.get(PENDING_KEY)
         if pending is not None:
@@ -224,12 +245,12 @@ class _Loader:
                 re.compile(s["pattern"])
             except re.error as e:
                 self.err(where, f"bad pattern: {e}")
-        if s.get("format") == PUBLIC_ID_FORMAT:
-            public_id = self.files["common.schema.json"].get("$defs", {}).get("PublicIdentifier")
-            if t != "string" or nullable or s is not public_id or "pattern" not in s:
-                self.err(where, f"{PUBLIC_ID_FORMAT} requires the non-null PublicIdentifier definition with a pattern")
+        identifier_name = IDENTIFIER_TYPES.get(s.get("format"))
+        if identifier_name:
+            if t != "string" or nullable or where != f"common.schema.json#{identifier_name}" or "pattern" not in s:
+                self.err(where, f"{s['format']} requires the non-null {identifier_name} definition with a pattern")
             else:
-                self.model.public_identifier_pattern = s["pattern"]
+                self.model.identifier_patterns[identifier_name] = s["pattern"]
         if t is None and "type" not in s:
             return Type("any", nullable=True)
         if t in ("string", "integer", "number", "boolean"):

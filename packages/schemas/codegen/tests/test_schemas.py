@@ -22,6 +22,7 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "PublicScenarioResult", "PublicNeedResult",
 ]
 
 
@@ -339,6 +340,14 @@ class Fixtures(unittest.TestCase):
         for bad in ("", "node:x\n", "node:one two", "node:x\u0085", "node:x\ufeff"):
             self.assertTrue(self.broken(name, lambda d: d["members"].update(nodes=[bad])), bad)
         self.assertFalse(self.broken(name, lambda d: d["members"].update(nodes=["model:v1"])))
+
+    def test_release_member_criteria_reference_is_optional_and_uses_criteria_ids(self):
+        name = "ReleaseManifest.fixture.json"
+        for bad in ("person:01ARZ3NDEKTSV4RRFFQ69G5FAV", "crel:20261001-", "crel:20261001-1\n"):
+            with self.subTest(bad=bad):
+                errors = self.broken(name, lambda d: d["members"].update(criteria_release_ref=bad))
+                self.assertTrue(any("$.members.criteria_release_ref" in error for error in errors), errors)
+        self.assertEqual(self.broken(name, lambda d: d["members"].pop("criteria_release_ref")), [])
 
     def test_wire_types_use_only_their_vocabulary_subset(self):
         cases = [

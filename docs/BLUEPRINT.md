@@ -297,7 +297,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | 정적 검사 | 미구현 |
 | I11 | private_health·genetic_private는 로그·분석에 나가지 않는다. 외부 AI는 별도 동의·최소화·처리 조건 게이트, DNA의 보험사·설계사 전달은 금지 | 누출 테스트, [Audit 9 공유 계약 회귀](blueprint/audits/2026-12-05_public_private_type_leaks.md) | 로그·분석·외부 전달 경계의 전체 구현은 미완료다. 공유 계약에서 개인 계약 스냅샷의 민감도와 항목 구조를 제한한다 |
-| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크, [Audit 9 공유 계약 회귀](blueprint/audits/2026-12-05_public_private_type_leaks.md) | 부분 구현. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 공유 계약은 공개 담보 상세·릴리스 구성원·공개 가격 관측의 개인 필드·식별자·가격 근거를 제한한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |
+| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크, [Audit 9 공유 계약 회귀](blueprint/audits/2026-12-05_public_private_type_leaks.md) | 부분 구현. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 공유 계약은 공개 담보 상세·시나리오·필요성 판단·릴리스 구성원·공개 가격 관측의 개인 필드·식별자·가격 근거를 제한한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |
 | I13 | 원문 속 지시문은 실행되지 않는다(추출 워커에 권한 없음) | 워커 권한 설정, 테스트 | 미구현 |
 | I14 | 에이전트 불일치는 다수결이 아니라 보류다 | 검수 정책 테스트 | 미구현 |
 | I15 | 출시 문구에 "전문가 검수"가 없다 | 문구 린트 | 미구현 |

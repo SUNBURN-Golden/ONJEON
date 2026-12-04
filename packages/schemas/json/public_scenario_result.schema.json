@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "public_scenario_result.schema.json",
+  "title": "PublicScenarioResult",
+  "type": "object",
+  "description": "공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류",
+  "properties": {
+    "release_id": {
+      "$ref": "common.schema.json#/$defs/ReleaseId",
+      "description": "모든 응답은 release_id를 echo한다"
+    },
+    "cov_id": {
+      "$ref": "common.schema.json#/$defs/CoverageId"
+    },
+    "evaluation": {
+      "$ref": "evaluation_result.schema.json",
+      "description": "엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다"
+    },
+    "judgements": {
+      "type": "array",
+      "items": {
+        "$ref": "scenario_result.schema.json#/$defs/InputJudgement"
+      }
+    },
+    "blocked_by": {
+      "type": "array",
+      "items": {
+        "$ref": "scenario_result.schema.json#/$defs/BlockedBy"
+      }
+    },
+    "remaining_gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/GapId"
+      }
+    },
+    "explain": {
+      "$ref": "scenario_result.schema.json#/$defs/Explain"
+    },
+    "display_status": {
+      "$ref": "vocabulary.schema.json#/$defs/display_status",
+      "description": "금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing"
+    },
+    "result_state": {
+      "$ref": "common.schema.json#/$defs/ResultState"
+    }
+  },
+  "required": [
+    "release_id",
+    "cov_id",
+    "judgements",
+    "blocked_by",
+    "remaining_gaps",
+    "display_status",
+    "result_state"
+  ],
+  "additionalProperties": false,
+  "x-onjeon-invariants": [
+    "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
+    "evaluation.amount_issues가 있으면 display_status=hold"
+  ]
+}

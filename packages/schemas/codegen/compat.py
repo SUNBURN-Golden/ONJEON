@@ -44,8 +44,10 @@ def model_of(schemas_dir: Path) -> sm.Model:
 
 def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
     breaking, compatible = [], []
-    for axis_id, pa in prev.axes.items():
-        na = new.axes.get(axis_id)
+    prev_enums = prev.enums()
+    new_enums = new.enums()
+    for axis_id, pa in prev_enums.items():
+        na = new_enums.get(axis_id)
         if na is None:
             breaking.append(f"vocabulary axis removed: {axis_id}")
             continue
@@ -57,8 +59,8 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
         for code in new_codes:
             if code not in old_codes:
                 compatible.append(f"enum value added: {axis_id}.{code}")
-    for axis_id in new.axes:
-        if axis_id not in prev.axes:
+    for axis_id in new_enums:
+        if axis_id not in prev_enums:
             compatible.append(f"vocabulary axis added: {axis_id}")
     for name, ps in prev.structs.items():
         ns = new.structs.get(name)
@@ -152,9 +154,9 @@ def enum_sample(new: sm.Model, prev: sm.Model | None, axis_id: str) -> str:
     reachable through a field the previous client ignores), uses the first code of the new axis; an
     axis whose every previous value was removed also falls back to the first new code, because that
     removal is a breaking change the structural diff already reports before any probe runs."""
-    new_codes = [v["code"] for v in new.axes[axis_id].values]
-    if prev is not None and axis_id in prev.axes:
-        old_codes = {v["code"] for v in prev.axes[axis_id].values}
+    new_codes = [v["code"] for v in new.enums()[axis_id].values]
+    if prev is not None and axis_id in prev.enums():
+        old_codes = {v["code"] for v in prev.enums()[axis_id].values}
         for code in new_codes:
             if code in old_codes:
                 return code

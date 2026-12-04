@@ -3,6 +3,40 @@
 use super::vocabulary::*;
 use serde::{Deserialize, Serialize};
 
+
+/// Public identifier checked against the K8 private namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PublicIdentifier(String);
+
+impl PublicIdentifier {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PublicIdentifier {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
+        let has_private_id = value.match_indices(':').any(|(end, _)| {
+            let namespace = value[..end]
+                .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .next()
+                .unwrap_or("");
+            PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
+        });
+        if has_private_id
+            || value.is_empty()
+            || value.chars().any(|ch| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}' | '\u{feff}'))
+        {
+            return Err("expected a public identifier");
+        }
+        Ok(Self(value))
+    }
+}
+
 /// 속성 값 주장의 값 (02 §1.2)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionValue {
@@ -179,7 +213,7 @@ pub struct ViewValue {
     pub unit_path: Option<String>,
 }
 
-/// 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
+/// 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewLine {
     /// 화면 문구
@@ -196,8 +230,6 @@ pub struct ViewLine {
     pub values: Option<Vec<ViewValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gaps: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency: Option<DependencyInfo>,
 }
 
 /// 결론이 의존하는 집합 (02 §1.6)
@@ -304,6 +336,29 @@ pub struct CompareView {
     pub result_state: ResultState,
 }
 
+/// 계약에 적용된 조건의 분류 코드와 확인 근거
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotSpecialCondition {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cov_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_evidence: Option<String>,
+}
+
+/// 계약 사용 횟수. 계산에 쓰려면 기준일·기간 산정 기준·근거를 함께 확인해야 한다(DEC-O12 S2)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotUsageCounter {
+    pub kind: String,
+    pub count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_evidence: Option<String>,
+}
+
 /// 판매 구성 연결과 버전 일치 상태
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SalesConfigRef {
@@ -345,11 +400,11 @@ pub struct ContractSnapshot {
     pub sales_config_ref: SalesConfigRef,
     pub applied_editions: Vec<AppliedEdition>,
     pub components: Vec<SnapshotComponent>,
-    /// 특약 조건. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-    pub special_conditions: Vec<serde_json::Value>,
-    /// 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-    pub usage_counters: Vec<serde_json::Value>,
-    pub sensitivity: Sensitivity,
+    /// 보험 계약에 적용되는 개별 조건
+    pub special_conditions: Vec<SnapshotSpecialCondition>,
+    /// 계약에서 확인한 사용 횟수. 빈 목록은 확인된 사용 이력이 없음을 뜻한다
+    pub usage_counters: Vec<SnapshotUsageCounter>,
+    pub sensitivity: ContractSnapshotSensitivity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_confirmed_at: Option<String>,
 }
@@ -369,7 +424,7 @@ pub struct DetailLayer {
     pub lines: Vec<ViewLine>,
 }
 
-/// 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
+/// 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoverageDetail {
     pub release_id: String,
@@ -698,7 +753,7 @@ pub struct PremiumComponent {
     pub insured_amount_krw: Option<i64>,
 }
 
-/// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
+/// 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PremiumObservation {
     pub id: String,
@@ -722,7 +777,7 @@ pub struct PremiumObservation {
     /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_amount: Option<i64>,
-    pub price_basis: PriceBasis,
+    pub price_basis: PublicPriceBasis,
     pub observed_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_published_at: Option<String>,
@@ -770,16 +825,16 @@ pub struct PremiumObservation {
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseMembers {
-    pub raw_assets: Vec<String>,
-    pub segments: Vec<String>,
-    pub terms_editions: Vec<String>,
-    pub terms_lineages: Vec<String>,
-    pub clauses: Vec<String>,
-    pub nodes: Vec<String>,
-    pub assertions: Vec<String>,
-    pub conflicts: Vec<String>,
-    pub gaps: Vec<String>,
-    pub premium_observations: Vec<String>,
+    pub raw_assets: Vec<PublicIdentifier>,
+    pub segments: Vec<PublicIdentifier>,
+    pub terms_editions: Vec<PublicIdentifier>,
+    pub terms_lineages: Vec<PublicIdentifier>,
+    pub clauses: Vec<PublicIdentifier>,
+    pub nodes: Vec<PublicIdentifier>,
+    pub assertions: Vec<PublicIdentifier>,
+    pub conflicts: Vec<PublicIdentifier>,
+    pub gaps: Vec<PublicIdentifier>,
+    pub premium_observations: Vec<PublicIdentifier>,
     /// 판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criteria_release_ref: Option<String>,

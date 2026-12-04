@@ -119,61 +119,61 @@
         "raw_assets": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "segments": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "terms_editions": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "terms_lineages": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "clauses": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "nodes": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "assertions": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "conflicts": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "gaps": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "premium_observations": {
           "type": "array",
           "items": {
-            "$ref": "common.schema.json#/$defs/Identifier"
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
           }
         },
         "criteria_release_ref": {

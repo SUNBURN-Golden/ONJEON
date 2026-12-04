@@ -60,6 +60,8 @@ import type {
   ScenarioResult,
   ScopeRelationEntry,
   SnapshotComponent,
+  SnapshotSpecialCondition,
+  SnapshotUsageCounter,
   TraceEntry,
   UnknownOverlap,
   UnpricedColumn,
@@ -75,6 +77,7 @@ import {
   parseCapability,
   parseCapabilityState,
   parseConfirmParty,
+  parseContractSnapshotSensitivity,
   parseContractVersionMatch,
   parseCorrectionReason,
   parseCriticality,
@@ -92,10 +95,10 @@ import {
   parsePlanAction,
   parsePriceBasis,
   parsePriceUnavailableReason,
+  parsePublicPriceBasis,
   parseReviewStatus,
   parseRowLabel,
   parseScopeRelation,
-  parseSensitivity,
   parseTri,
   parseUsageRestriction,
   parseValueState,
@@ -187,6 +190,14 @@ function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
       throw new TypeError(`${path}: unknown vocabulary value`);
     }
   };
+}
+
+const publicIdentifierPattern = new RegExp("^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])");
+
+function readPublicIdentifier(value: unknown, path: string): string {
+  const text = readString(value, path);
+  if (!publicIdentifierPattern.test(text)) throw new TypeError(`${path}: invalid identifier`);
+  return text;
 }
 
 /** Decode a JSON value as AssertionValue. Throws on invalid field types or enum values. */
@@ -412,9 +423,6 @@ export function parseViewLine(value: unknown, path = "ViewLine"): ViewLine {
   if (hasField(fields, "gaps")) {
     result.gaps = arrayOf(readString)(fields.gaps, `${path}.gaps`);
   }
-  if (hasField(fields, "dependency")) {
-    result.dependency = parseDependencyInfo(fields.dependency, `${path}.dependency`);
-  }
   return result;
 }
 
@@ -538,6 +546,40 @@ export function parseCompareView(value: unknown, path = "CompareView"): CompareV
   return result;
 }
 
+/** Decode a JSON value as SnapshotSpecialCondition. Throws on invalid field types or enum values. */
+export function parseSnapshotSpecialCondition(value: unknown, path = "SnapshotSpecialCondition"): SnapshotSpecialCondition {
+  const fields = readObject(value, path);
+  const result: SnapshotSpecialCondition = {
+    kind: readField(fields, "kind", path, readString),
+  };
+  if (hasField(fields, "cov_ref")) {
+    result.cov_ref = readString(fields.cov_ref, `${path}.cov_ref`);
+  }
+  if (hasField(fields, "basis_evidence")) {
+    result.basis_evidence = readString(fields.basis_evidence, `${path}.basis_evidence`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as SnapshotUsageCounter. Throws on invalid field types or enum values. */
+export function parseSnapshotUsageCounter(value: unknown, path = "SnapshotUsageCounter"): SnapshotUsageCounter {
+  const fields = readObject(value, path);
+  const result: SnapshotUsageCounter = {
+    kind: readField(fields, "kind", path, readString),
+    count: readField(fields, "count", path, readInteger),
+  };
+  if (hasField(fields, "as_of")) {
+    result.as_of = readString(fields.as_of, `${path}.as_of`);
+  }
+  if (hasField(fields, "period_basis")) {
+    result.period_basis = readString(fields.period_basis, `${path}.period_basis`);
+  }
+  if (hasField(fields, "basis_evidence")) {
+    result.basis_evidence = readString(fields.basis_evidence, `${path}.basis_evidence`);
+  }
+  return result;
+}
+
 /** Decode a JSON value as SalesConfigRef. Throws on invalid field types or enum values. */
 export function parseSalesConfigRef(value: unknown, path = "SalesConfigRef"): SalesConfigRef {
   const fields = readObject(value, path);
@@ -583,9 +625,9 @@ export function parseContractSnapshot(value: unknown, path = "ContractSnapshot")
     sales_config_ref: readField(fields, "sales_config_ref", path, parseSalesConfigRef),
     applied_editions: readField(fields, "applied_editions", path, arrayOf(parseAppliedEdition)),
     components: readField(fields, "components", path, arrayOf(parseSnapshotComponent)),
-    special_conditions: readField(fields, "special_conditions", path, arrayOf(readAny)),
-    usage_counters: readField(fields, "usage_counters", path, arrayOf(readAny)),
-    sensitivity: readField(fields, "sensitivity", path, vocabulary(parseSensitivity)),
+    special_conditions: readField(fields, "special_conditions", path, arrayOf(parseSnapshotSpecialCondition)),
+    usage_counters: readField(fields, "usage_counters", path, arrayOf(parseSnapshotUsageCounter)),
+    sensitivity: readField(fields, "sensitivity", path, vocabulary(parseContractSnapshotSensitivity)),
   };
   if (hasField(fields, "upload_id")) {
     result.upload_id = readString(fields.upload_id, `${path}.upload_id`);
@@ -1008,7 +1050,7 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
   const result: PremiumObservation = {
     id: readField(fields, "id", path, readString),
     evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink)),
-    price_basis: readField(fields, "price_basis", path, vocabulary(parsePriceBasis)),
+    price_basis: readField(fields, "price_basis", path, vocabulary(parsePublicPriceBasis)),
     observed_at: readField(fields, "observed_at", path, readString),
     missing_dimensions: readField(fields, "missing_dimensions", path, arrayOf(readString)),
     comparison_eligible: readField(fields, "comparison_eligible", path, readBoolean),
@@ -1077,16 +1119,16 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
 export function parseReleaseMembers(value: unknown, path = "ReleaseMembers"): ReleaseMembers {
   const fields = readObject(value, path);
   const result: ReleaseMembers = {
-    raw_assets: readField(fields, "raw_assets", path, arrayOf(readString)),
-    segments: readField(fields, "segments", path, arrayOf(readString)),
-    terms_editions: readField(fields, "terms_editions", path, arrayOf(readString)),
-    terms_lineages: readField(fields, "terms_lineages", path, arrayOf(readString)),
-    clauses: readField(fields, "clauses", path, arrayOf(readString)),
-    nodes: readField(fields, "nodes", path, arrayOf(readString)),
-    assertions: readField(fields, "assertions", path, arrayOf(readString)),
-    conflicts: readField(fields, "conflicts", path, arrayOf(readString)),
-    gaps: readField(fields, "gaps", path, arrayOf(readString)),
-    premium_observations: readField(fields, "premium_observations", path, arrayOf(readString)),
+    raw_assets: readField(fields, "raw_assets", path, arrayOf(readPublicIdentifier)),
+    segments: readField(fields, "segments", path, arrayOf(readPublicIdentifier)),
+    terms_editions: readField(fields, "terms_editions", path, arrayOf(readPublicIdentifier)),
+    terms_lineages: readField(fields, "terms_lineages", path, arrayOf(readPublicIdentifier)),
+    clauses: readField(fields, "clauses", path, arrayOf(readPublicIdentifier)),
+    nodes: readField(fields, "nodes", path, arrayOf(readPublicIdentifier)),
+    assertions: readField(fields, "assertions", path, arrayOf(readPublicIdentifier)),
+    conflicts: readField(fields, "conflicts", path, arrayOf(readPublicIdentifier)),
+    gaps: readField(fields, "gaps", path, arrayOf(readPublicIdentifier)),
+    premium_observations: readField(fields, "premium_observations", path, arrayOf(readPublicIdentifier)),
   };
   if (hasField(fields, "criteria_release_ref")) {
     result.criteria_release_ref = readString(fields.criteria_release_ref, `${path}.criteria_release_ref`);

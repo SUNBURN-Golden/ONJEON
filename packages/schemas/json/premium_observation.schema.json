@@ -3,7 +3,7 @@
   "$id": "premium_observation.schema.json",
   "title": "PremiumObservation",
   "type": "object",
-  "description": "가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)",
+  "description": "공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)",
   "properties": {
     "id": {
       "$ref": "common.schema.json#/$defs/PremiumId"
@@ -45,7 +45,7 @@
       "description": "관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지"
     },
     "price_basis": {
-      "$ref": "vocabulary.schema.json#/$defs/price_basis"
+      "$ref": "#/$defs/PublicPriceBasis"
     },
     "observed_at": {
       "$ref": "common.schema.json#/$defs/Timestamp"
@@ -141,6 +141,10 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "PublicPriceBasis": {
+      "$ref": "vocabulary.schema.json#/$defs/price_basis",
+      "pattern": "^(?:illustrative|table_derived)$"
+    },
     "PremiumComponent": {
       "type": "object",
       "description": "가격에 포함된 담보 한 건. 묶음 금액을 담보 단가로 배분하지 않는다",

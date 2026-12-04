@@ -23,7 +23,13 @@
       "as_of": "2026-10-01"
     }
   ],
-  "special_conditions": [],
+  "special_conditions": [
+    {
+      "kind": "exclusion",
+      "cov_ref": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+      "basis_evidence": "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+    }
+  ],
   "usage_counters": [
     {
       "kind": "fixture",

@@ -9,8 +9,10 @@ Supported JSON Schema subset (anything else is a lint error, never ignored):
   properties/required/additionalProperties (false for structs, a schema for
   maps), items, pattern, format, minimum, minLength, minItems, $ref, {} (any).
   `enum` exists only in vocabulary.schema.json, which is generated from
-  packages/schemas/vocabulary.json. `const`, oneOf/anyOf/allOf/if/not are not
-  supported. Objects are named: inline objects must live in $defs.
+  packages/schemas/vocabulary.json. A named definition can restrict a
+  vocabulary reference with a pattern to generate a narrower enum.
+  `const`, oneOf/anyOf/allOf/if/not are not supported. Objects are named:
+  inline objects must live in $defs.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ JSON_DIR = SCHEMAS_DIR / "json"
 VOCAB_PATH = SCHEMAS_DIR / "vocabulary.json"
 VOCAB_FILE = "vocabulary.schema.json"
 PENDING_KEY = "x-onjeon-pending-axis"
+PUBLIC_ID_FORMAT = "onjeon-public-identifier"
 
 STRUCT_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -98,6 +101,11 @@ class Model:
     axes: dict = field(default_factory=dict)  # id -> Axis, vocabulary order
     vocabulary_version: str = ""
     errors: list = field(default_factory=list)
+    enum_subsets: dict = field(default_factory=dict)  # type name in snake_case -> Axis projection
+    public_identifier_pattern: str | None = None
+
+    def enums(self):
+        return self.axes | self.enum_subsets
 
     def struct_names(self):
         return list(self.structs)
@@ -176,12 +184,20 @@ class _Loader:
         if "enum" in s and file != VOCAB_FILE:
             self.err(where, "enum outside vocabulary.schema.json (enums come only from the vocabulary)")
         if "$ref" in s:
-            extra = set(s) - {"$ref", "description"}
-            if extra:
-                self.err(where, f"$ref may only carry description, found {sorted(extra)}")
             rfile, rname, target = self.resolve(s["$ref"], file, where)
+            definition = where.removeprefix(f"{file}#")
+            is_subset = (
+                rfile == VOCAB_FILE and "pattern" in s
+                and STRUCT_NAME_RE.fullmatch(definition)
+                and self.files[file].get("$defs", {}).get(definition) is s
+            )
+            extra = set(s) - {"$ref", "description"} - ({"pattern"} if is_subset else set())
+            if extra:
+                self.err(where, f"$ref has unsupported sibling keywords {sorted(extra)}")
             if target is None:
                 return Type("any")
+            if is_subset:
+                return self.parse_enum_subset(definition, rname, s["pattern"], where)
             if rfile == VOCAB_FILE:
                 return Type("enum", name=rname)
             if target.get("type") == "object" and "properties" in target:
@@ -208,6 +224,12 @@ class _Loader:
                 re.compile(s["pattern"])
             except re.error as e:
                 self.err(where, f"bad pattern: {e}")
+        if s.get("format") == PUBLIC_ID_FORMAT:
+            public_id = self.files["common.schema.json"].get("$defs", {}).get("PublicIdentifier")
+            if t != "string" or nullable or s is not public_id or "pattern" not in s:
+                self.err(where, f"{PUBLIC_ID_FORMAT} requires the non-null PublicIdentifier definition with a pattern")
+            else:
+                self.model.public_identifier_pattern = s["pattern"]
         if t is None and "type" not in s:
             return Type("any", nullable=True)
         if t in ("string", "integer", "number", "boolean"):
@@ -225,6 +247,21 @@ class _Loader:
             return Type("any")
         self.err(where, f"unsupported type {t!r}")
         return Type("any")
+
+    def parse_enum_subset(self, name: str, axis_id: str, pattern: str, where: str) -> Type:
+        subset_id = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        axis = self.model.axes[axis_id]
+        try:
+            values = [v for v in axis.values if re.search(pattern, v["code"])]
+        except re.error as error:
+            self.err(where, f"bad pattern: {error}")
+            return Type("any")
+        if not values or len(values) == len(axis.values):
+            self.err(where, "the pattern must select a non-empty proper subset of the vocabulary axis")
+        if subset_id in self.model.axes:
+            self.err(where, f"subset {name!r} collides with vocabulary axis {subset_id!r}")
+        self.model.enum_subsets[subset_id] = Axis(subset_id, values, axis.concept_ko, axis.name_ko)
+        return Type("enum", name=subset_id)
 
     # ---- structs ----------------------------------------------------------
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
@@ -279,7 +316,7 @@ class _Loader:
                 else:
                     self.parse_struct(title, doc, file, True)
         names = set(self.model.structs)
-        for axis_id in self.model.axes:
+        for axis_id in self.model.enums():
             if pascal(axis_id) in names:
                 self.err("model", f"type name {pascal(axis_id)!r} collides with vocabulary axis {axis_id!r}")
         return self.model

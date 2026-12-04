@@ -51,6 +51,73 @@ bool same(Object? a, Object? b) {
   return a == b;
 }
 
+void checkPublicAndPersonalBoundaries(String dir) {
+  Map<String, dynamic> readFixture(String name) =>
+      jsonDecode(File('$dir/$name.fixture.json').readAsStringSync())
+          as Map<String, dynamic>;
+
+  void rejects(void Function() decode, String label) {
+    try {
+      decode();
+    } on FormatException {
+      return;
+    } on TypeError {
+      return;
+    }
+    throw StateError('accepted $label');
+  }
+
+  final scenario = readFixture('ScenarioResult.blocked');
+  final privateResult = ScenarioResult.fromJson(scenario).toJson();
+  if (!same(scenario, privateResult) ||
+      (privateResult['dependency']['excluded_contracts'] as List).isEmpty) {
+    throw StateError('personal dependency did not round trip');
+  }
+  final coverage = readFixture('CoverageDetail');
+  final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
+  line['dependency'] = scenario['dependency'];
+  final publicDetail = CoverageDetail.fromJson(coverage).toJson();
+  if (!same(publicDetail, readFixture('CoverageDetail'))) {
+    throw StateError('public coverage retained the personal dependency');
+  }
+
+  final manifest = readFixture('ReleaseManifest');
+  final members = manifest['members'] as Map<String, dynamic>;
+  for (final entry in members.entries.toList()) {
+    if (entry.value is! List) continue;
+    for (final namespace in ['CONTRACT', 'PERSON', 'UPLOAD', 'DEL', 'CONSENT', 'ASSUME']) {
+      members[entry.key] = ['raw:$namespace:01ARZ3NDEKTSV4RRFFQ69G5FAV'];
+      rejects(() => ReleaseManifest.fromJson(manifest), 'private ${entry.key} ID');
+    }
+    members[entry.key] = entry.value;
+  }
+  final decodedManifest = ReleaseManifest.fromJson(manifest);
+  decodedManifest.members.nodes.add('person:01ARZ3NDEKTSV4RRFFQ69G5FAV');
+  rejects(decodedManifest.toJson, 'private member at serialization');
+
+  final premium = readFixture('PremiumObservation.raw');
+  for (final basis in ['contract_observed', 'quoted']) {
+    premium['price_basis'] = basis;
+    rejects(() => PremiumObservation.fromJson(premium), basis);
+    if (PriceBasis.fromJson(basis).code != basis) {
+      throw StateError('general price basis changed');
+    }
+  }
+  final snapshot = readFixture('ContractSnapshot');
+  for (final sensitivity in ['public_product', 'genetic_private']) {
+    snapshot['sensitivity'] = sensitivity;
+    rejects(() => ContractSnapshot.fromJson(snapshot), sensitivity);
+    if (Sensitivity.fromJson(sensitivity).code != sensitivity) {
+      throw StateError('general sensitivity changed');
+    }
+  }
+  snapshot['sensitivity'] = 'private_health';
+  ContractSnapshot.fromJson(snapshot);
+  rejects(() => ContractSnapshot.fromJson({...snapshot, 'special_conditions': ['memo']}), 'unstructured condition');
+  rejects(() => ContractSnapshot.fromJson({...snapshot, 'usage_counters': [{'kind': 'claim'}]}), 'counter without count');
+  print('ok   public and personal wire boundaries');
+}
+
 void checkVocabulary(String path) {
   final vocab = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
   final axes = (vocab['axes'] as List).cast<Map<String, dynamic>>();
@@ -97,6 +164,7 @@ void checkVocabulary(String path) {
 
 void main(List<String> args) {
   checkVocabulary(args[1]);
+  checkPublicAndPersonalBoundaries(args.first);
   final dir = Directory(args.first);
   final files = dir
       .listSync()

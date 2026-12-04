@@ -1132,3 +1132,41 @@ export function parseRuleOperator(value: unknown): RuleOperator {
   }
   throw new Error(`unknown rule_operator: ${JSON.stringify(value)}`);
 }
+
+/**
+ * 민감도: 저장·권한·로그 경계. 파생물로 상속된다
+ *
+ * Axis `contract_snapshot_sensitivity`.
+ */
+export const ContractSnapshotSensitivity = ["private_policy", "private_health"] as const;
+export type ContractSnapshotSensitivity = (typeof ContractSnapshotSensitivity)[number];
+export const ContractSnapshotSensitivityMetadata = {
+  "private_policy": { screenKo: null, deprecatedAliases: [] },
+  "private_health": { screenKo: null, deprecatedAliases: [] },
+} as const satisfies Readonly<Record<ContractSnapshotSensitivity, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseContractSnapshotSensitivity(value: unknown): ContractSnapshotSensitivity {
+  if (typeof value === "string" && (ContractSnapshotSensitivity as readonly string[]).includes(value)) {
+    return value as ContractSnapshotSensitivity;
+  }
+  throw new Error(`unknown contract_snapshot_sensitivity: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+ *
+ * Axis `public_price_basis`.
+ */
+export const PublicPriceBasis = ["illustrative", "table_derived"] as const;
+export type PublicPriceBasis = (typeof PublicPriceBasis)[number];
+export const PublicPriceBasisMetadata = {
+  "illustrative": { screenKo: "공시 예시", deprecatedAliases: ["public_disclosed"] },
+  "table_derived": { screenKo: "요율표 재현", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<PublicPriceBasis, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parsePublicPriceBasis(value: unknown): PublicPriceBasis {
+  if (typeof value === "string" && (PublicPriceBasis as readonly string[]).includes(value)) {
+    return value as PublicPriceBasis;
+  }
+  throw new Error(`unknown public_price_basis: ${JSON.stringify(value)}`);
+}

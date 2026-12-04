@@ -30,6 +30,12 @@
       "pattern": "^\\S+$",
       "description": "공백 없는 비어 있지 않은 식별자. 형식이 02_구현계약 §1.1에 아직 고정되지 않은 ID에 쓴다"
     },
+    "PublicIdentifier": {
+      "type": "string",
+      "format": "onjeon-public-identifier",
+      "pattern": "^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])",
+      "description": "K8 공개 식별자. 개인 네임스페이스는 대소문자와 중첩 접두어를 포함해 금지"
+    },
     "Krw": {
       "type": "integer",
       "minimum": 0,
@@ -367,7 +373,7 @@
     },
     "ViewLine": {
       "type": "object",
-      "description": "뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)",
+      "description": "공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)",
       "properties": {
         "line": {
           "type": "string",
@@ -407,9 +413,6 @@
           "items": {
             "$ref": "common.schema.json#/$defs/GapId"
           }
-        },
-        "dependency": {
-          "$ref": "common.schema.json#/$defs/DependencyInfo"
         }
       },
       "required": [

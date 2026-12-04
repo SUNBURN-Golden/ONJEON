@@ -83,6 +83,49 @@ test("check present optional enum fields", () => {
   rejects(parseAssertion, assertion, "Assertion.value.amount_form: unknown vocabulary value");
 });
 
+test("public coverage strips personal dependencies and personal results keep them", () => {
+  const coverage = readFixture("CoverageDetail");
+  const scenario = readFixture("ScenarioResult.blocked");
+  assert.ok(parseScenarioResult(scenario).dependency.excluded_contracts.length);
+  const input = structuredClone(coverage);
+  input.layers[0].lines[0].dependency = scenario.dependency;
+  assert.deepStrictEqual(contracts.parseCoverageDetail(input), coverage);
+});
+
+test("release member IDs exclude private namespaces", () => {
+  const doc = readFixture("ReleaseManifest");
+  for (const field of Object.keys(doc.members).filter(key => Array.isArray(doc.members[key]))) {
+    for (const namespace of ["contract", "person", "upload", "del", "consent", "assume"]) {
+      const input = structuredClone(doc);
+      input.members[field] = [`raw:${namespace.toUpperCase()}:01ARZ3NDEKTSV4RRFFQ69G5FAV`];
+      rejects(contracts.parseReleaseManifest, input, `ReleaseManifest.members.${field}[0]: invalid identifier`);
+    }
+  }
+  doc.members.nodes = ["model:v1"];
+  assert.deepStrictEqual(contracts.parseReleaseManifest(doc), doc);
+});
+
+test("public price basis and snapshot sensitivity are scoped", () => {
+  const premium = readFixture("PremiumObservation.raw");
+  for (const basis of ["contract_observed", "quoted"]) {
+    rejects(parsePremiumObservation, { ...premium, price_basis: basis },
+      "PremiumObservation.price_basis: unknown vocabulary value");
+    assert.equal(contracts.parsePriceBasis(basis), basis);
+  }
+  const snapshot = readFixture("ContractSnapshot");
+  const { parseContractSnapshot } = contracts;
+  for (const sensitivity of ["public_product", "genetic_private"]) {
+    rejects(parseContractSnapshot, { ...snapshot, sensitivity },
+      "ContractSnapshot.sensitivity: unknown vocabulary value");
+    assert.equal(contracts.parseSensitivity(sensitivity), sensitivity);
+  }
+  assert.equal(parseContractSnapshot({ ...snapshot, sensitivity: "private_health" }).sensitivity, "private_health");
+  rejects(parseContractSnapshot, { ...snapshot, special_conditions: ["memo"] },
+    "ContractSnapshot.special_conditions[0]: expected an object");
+  rejects(parseContractSnapshot, { ...snapshot, usage_counters: [{ kind: "claim" }] },
+    "ContractSnapshot.usage_counters[0].count: missing required field");
+});
+
 test("require keys even for nullable fields and preserve explicit null where allowed", () => {
   const scenario = readFixture("ScenarioResult.evaluated");
   assert.equal(parseScenarioResult(scenario).evaluation.release_id, null);

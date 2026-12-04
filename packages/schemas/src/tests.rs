@@ -87,6 +87,104 @@ fn unknown_enum_values_are_errors_not_defaults() {
 }
 
 #[test]
+fn public_coverage_cannot_round_trip_a_personal_dependency() {
+    let scenario: ScenarioResult = round_trip(fixture!("ScenarioResult.blocked"));
+    let dependency = scenario.dependency.unwrap();
+    assert!(!dependency.excluded_contracts.is_empty());
+    let fixture: Value = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let mut input = fixture.clone();
+    input["layers"][0]["lines"][0]["dependency"] = json!(dependency);
+    let decoded: CoverageDetail = serde_json::from_value(input).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), fixture);
+}
+
+#[test]
+fn release_members_reject_private_namespaces_when_decoded_or_constructed() {
+    let manifest: Value = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
+    let members = manifest["members"].as_object().unwrap();
+    assert_eq!(members.values().filter(|v| v.is_array()).count(), 10);
+    for (field, _) in members.iter().filter(|(_, v)| v.is_array()) {
+        let mut input = manifest.clone();
+        for namespace in ["contract", "person", "upload", "del", "consent", "assume"] {
+            for id in [
+                format!("{namespace}:01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+                format!("ref/{}:malformed", namespace.to_ascii_uppercase()),
+            ] {
+                input["members"][field] = json!([id]);
+                assert!(
+                    serde_json::from_value::<ReleaseManifest>(input.clone()).is_err(),
+                    "{field}: {id}"
+                );
+                assert!(PublicIdentifier::try_from(id).is_err());
+            }
+        }
+    }
+    for id in [
+        "",
+        "node:two words",
+        "node:x\n",
+        "node:x\u{85}",
+        "node:x\u{feff}",
+    ] {
+        assert!(PublicIdentifier::try_from(id.to_owned()).is_err(), "{id:?}");
+    }
+    let public_id = PublicIdentifier::try_from("model:v1".to_owned()).unwrap();
+    assert_eq!(public_id.as_str(), "model:v1");
+}
+
+#[test]
+fn private_snapshot_sensitivity_and_public_price_basis_are_distinct_types() {
+    let mut snapshot: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    for sensitivity in ContractSnapshotSensitivity::ALL {
+        snapshot["sensitivity"] = json!(sensitivity);
+        let decoded: ContractSnapshot = serde_json::from_value(snapshot.clone()).unwrap();
+        assert_eq!(&decoded.sensitivity, sensitivity);
+    }
+    for sensitivity in [Sensitivity::PublicProduct, Sensitivity::GeneticPrivate] {
+        snapshot["sensitivity"] = json!(sensitivity);
+        assert!(serde_json::from_value::<ContractSnapshot>(snapshot.clone()).is_err());
+    }
+    let mut premium: Value = serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    for basis in PublicPriceBasis::ALL {
+        premium["price_basis"] = json!(basis);
+        let decoded: PremiumObservation = serde_json::from_value(premium.clone()).unwrap();
+        assert_eq!(&decoded.price_basis, basis);
+    }
+    for basis in [PriceBasis::ContractObserved, PriceBasis::Quoted] {
+        premium["price_basis"] = json!(basis);
+        assert!(serde_json::from_value::<PremiumObservation>(premium.clone()).is_err());
+    }
+}
+
+#[test]
+fn snapshot_lists_decode_only_structured_conditions_and_counters() {
+    let fixture: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    for (field, invalid) in [
+        (
+            "special_conditions",
+            vec![json!("memo"), json!({"kind": ["exclusion"]}), json!({})],
+        ),
+        (
+            "usage_counters",
+            vec![
+                json!(null),
+                json!({"kind": "claims"}),
+                json!({"kind": "claims", "count": 1.5}),
+            ],
+        ),
+    ] {
+        for item in invalid {
+            let mut input = fixture.clone();
+            input[field] = json!([item]);
+            assert!(
+                serde_json::from_value::<ContractSnapshot>(input).is_err(),
+                "{field}: {item:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_required_field_is_an_error() {
     let mut a: Value = serde_json::from_str(fixture!("Assertion.relation")).unwrap();
     a.as_object_mut().unwrap().remove("evidence");

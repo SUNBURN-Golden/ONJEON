@@ -1801,3 +1801,61 @@ enum RuleOperator {
 
   String toJson() => code;
 }
+
+/// 민감도: 저장·권한·로그 경계. 파생물로 상속된다
+///
+/// Axis `contract_snapshot_sensitivity`. Unknown values throw (never a default).
+enum ContractSnapshotSensitivity {
+  /// 사용자 계약 정보
+  privatePolicy('private_policy', screenKo: null, deprecatedAliases: []),
+  /// 건강·가족력
+  privateHealth('private_health', screenKo: null, deprecatedAliases: []);
+
+  const ContractSnapshotSensitivity(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static ContractSnapshotSensitivity fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown contract_snapshot_sensitivity: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+///
+/// Axis `public_price_basis`. Unknown values throw (never a default).
+enum PublicPriceBasis {
+  /// 공시된 명시 조건의 예시 보험료
+  illustrative('illustrative', screenKo: "공시 예시", deprecatedAliases: ["public_disclosed"]),
+  /// 공개 요율·산식을 모두 확보해 재현
+  tableDerived('table_derived', screenKo: "요율표 재현", deprecatedAliases: []);
+
+  const PublicPriceBasis(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static PublicPriceBasis fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown public_price_basis: $code');
+  }
+
+  String toJson() => code;
+}

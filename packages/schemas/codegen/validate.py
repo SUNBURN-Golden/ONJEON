@@ -44,6 +44,8 @@ class Validator:
         if "$ref" in schema:
             target, tfile = self._resolve(schema["$ref"], file)
             self._check(inst, target, tfile, path, errors)
+            if "pattern" in schema and isinstance(inst, str) and not re.search(schema["pattern"], inst):
+                errors.append(f"{path}: value is outside the allowed vocabulary subset")
             return
         if "enum" in schema and inst not in schema["enum"]:
             errors.append(f"{path}: {inst!r} is not one of the vocabulary values")

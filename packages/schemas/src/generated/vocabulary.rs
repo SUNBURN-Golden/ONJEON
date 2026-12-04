@@ -3044,6 +3044,88 @@ impl RuleOperator {
     }
 }
 
+/// 민감도: 저장·권한·로그 경계. 파생물로 상속된다
+///
+/// Axis `contract_snapshot_sensitivity`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ContractSnapshotSensitivity {
+    /// 사용자 계약 정보
+    #[serde(rename = "private_policy")]
+    PrivatePolicy,
+    /// 건강·가족력
+    #[serde(rename = "private_health")]
+    PrivateHealth,
+}
+
+impl ContractSnapshotSensitivity {
+    pub const AXIS: &'static str = "contract_snapshot_sensitivity";
+    pub const ALL: &'static [ContractSnapshotSensitivity] = &[
+        ContractSnapshotSensitivity::PrivatePolicy,
+        ContractSnapshotSensitivity::PrivateHealth,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContractSnapshotSensitivity::PrivatePolicy => "private_policy",
+            ContractSnapshotSensitivity::PrivateHealth => "private_health",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        None
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+///
+/// Axis `public_price_basis`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PublicPriceBasis {
+    /// 공시된 명시 조건의 예시 보험료
+    #[serde(rename = "illustrative")]
+    Illustrative,
+    /// 공개 요율·산식을 모두 확보해 재현
+    #[serde(rename = "table_derived")]
+    TableDerived,
+}
+
+impl PublicPriceBasis {
+    pub const AXIS: &'static str = "public_price_basis";
+    pub const ALL: &'static [PublicPriceBasis] = &[
+        PublicPriceBasis::Illustrative,
+        PublicPriceBasis::TableDerived,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PublicPriceBasis::Illustrative => "illustrative",
+            PublicPriceBasis::TableDerived => "table_derived",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Illustrative => Some("공시 예시"),
+            Self::TableDerived => Some("요율표 재현"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::Illustrative => &["public_disclosed"],
+            _ => &[],
+        }
+    }
+}
+
 /// Every axis with its codes, in vocabulary order. Used by tests to compare with vocabulary.json.
 pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![

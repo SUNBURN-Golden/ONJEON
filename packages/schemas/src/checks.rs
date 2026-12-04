@@ -14,7 +14,7 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
     EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ReleaseManifest, ReviewStatus, ScenarioResult, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -566,7 +566,7 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
         ("gaps", &members.gaps),
         ("premium_observations", &members.premium_observations),
     ] {
-        if !ids.iter().all(|id| no_ws(id)) || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !ids.windows(2).all(|pair| pair[0] < pair[1]) {
             out.push(v(
                 "release_members_sorted_unique",
                 &format!("{name} must contain sorted, unique IDs"),
@@ -621,18 +621,15 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
     out
 }
 
-/// Checks the private snapshot's edition evidence and component confirmation metadata.
+fn is_kind_code(kind: &str) -> bool {
+    let mut bytes = kind.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Checks the private snapshot's evidence, conditions, usage counters and confirmation metadata.
 pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !matches!(
-        snapshot.sensitivity,
-        Sensitivity::PrivatePolicy | Sensitivity::PrivateHealth
-    ) {
-        out.push(v(
-            "contract_snapshot_sensitivity_private",
-            "a contract snapshot requires private policy or health sensitivity",
-        ));
-    }
     for edition in &snapshot.applied_editions {
         if validate(&edition.basis_evidence).is_err() {
             out.push(v(
@@ -668,6 +665,45 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
             out.push(v(
                 "contract_component_confirmed_by_user",
                 "user_confirmed_extract requires confirm_party=user",
+            ));
+        }
+    }
+    for condition in &snapshot.special_conditions {
+        if !is_kind_code(&condition.kind)
+            || condition
+                .cov_ref
+                .as_deref()
+                .is_some_and(|id| !is_coverage_ref(id))
+            || condition
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_special_condition_valid",
+                "a special condition needs a kind code and valid coverage and evidence references when supplied",
+            ));
+        }
+    }
+    for counter in &snapshot.usage_counters {
+        if !is_kind_code(&counter.kind)
+            || counter.count < 0
+            || counter
+                .as_of
+                .as_deref()
+                .is_some_and(|date| !is_iso_date(date))
+            || counter
+                .period_basis
+                .as_deref()
+                .is_some_and(|basis| !no_ws(basis))
+            || counter
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_usage_counter_valid",
+                "a usage counter needs a kind code, a non-negative count and valid period and evidence metadata when supplied",
             ));
         }
     }

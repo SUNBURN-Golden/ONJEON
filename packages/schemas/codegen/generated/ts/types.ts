@@ -9,6 +9,7 @@ import type {
   Capability,
   CapabilityState,
   ConfirmParty,
+  ContractSnapshotSensitivity,
   ContractVersionMatch,
   CorrectionReason,
   Criticality,
@@ -26,10 +27,10 @@ import type {
   PlanAction,
   PriceBasis,
   PriceUnavailableReason,
+  PublicPriceBasis,
   ReviewStatus,
   RowLabel,
   ScopeRelation,
-  Sensitivity,
   Tri,
   UsageRestriction,
   ValueState,
@@ -250,7 +251,7 @@ export interface ViewValue {
 }
 
 /**
- * 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
+ * 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
  */
 export interface ViewLine {
   /**
@@ -269,7 +270,6 @@ export interface ViewLine {
   amounts?: Amount[];
   values?: ViewValue[];
   gaps?: string[];
-  dependency?: DependencyInfo;
 }
 
 /**
@@ -403,6 +403,26 @@ export interface CompareView {
 }
 
 /**
+ * 계약에 적용된 조건의 분류 코드와 확인 근거
+ */
+export interface SnapshotSpecialCondition {
+  kind: string;
+  cov_ref?: string;
+  basis_evidence?: string;
+}
+
+/**
+ * 계약 사용 횟수. 계산에 쓰려면 기준일·기간 산정 기준·근거를 함께 확인해야 한다(DEC-O12 S2)
+ */
+export interface SnapshotUsageCounter {
+  kind: string;
+  count: number;
+  as_of?: string;
+  period_basis?: string;
+  basis_evidence?: string;
+}
+
+/**
  * 판매 구성 연결과 버전 일치 상태
  */
 export interface SalesConfigRef {
@@ -449,14 +469,14 @@ export interface ContractSnapshot {
   applied_editions: AppliedEdition[];
   components: SnapshotComponent[];
   /**
-   * 특약 조건. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
+   * 보험 계약에 적용되는 개별 조건
    */
-  special_conditions: unknown[];
+  special_conditions: SnapshotSpecialCondition[];
   /**
-   * 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
+   * 계약에서 확인한 사용 횟수. 빈 목록은 확인된 사용 이력이 없음을 뜻한다
    */
-  usage_counters: unknown[];
-  sensitivity: Sensitivity;
+  usage_counters: SnapshotUsageCounter[];
+  sensitivity: ContractSnapshotSensitivity;
   user_confirmed_at?: string;
 }
 
@@ -480,7 +500,7 @@ export interface DetailLayer {
 }
 
 /**
- * 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
+ * 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
  */
 export interface CoverageDetail {
   release_id: string;
@@ -869,7 +889,7 @@ export interface PremiumComponent {
 }
 
 /**
- * 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
+ * 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
 export interface PremiumObservation {
   id: string;
@@ -901,7 +921,7 @@ export interface PremiumObservation {
    * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
    */
   raw_amount?: number;
-  price_basis: PriceBasis;
+  price_basis: PublicPriceBasis;
   observed_at: string;
   source_published_at?: string;
   /**

@@ -55,7 +55,7 @@ class WorkflowSources(unittest.TestCase):
         restore = detect.split("- uses: actions/cache/restore@", 1)[1].split("      - ", 1)[0]
         save = detect.split("- uses: actions/cache/save@", 1)[1].split("      - ", 1)[0]
         cache_path = "path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3"
-        prefix = "sources-detect-v2-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-"
+        prefix = "sources-detect-v3-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-"
         cache_key = f"key: {prefix}" + "${{ github.run_id }}-${{ github.run_attempt }}"
         self.assertIn('group: "sources-detect-${{ github.ref }}", cancel-in-progress: false', detect)
         for step in (restore, save):
@@ -63,6 +63,7 @@ class WorkflowSources(unittest.TestCase):
             self.assertIn(cache_key, step)
         self.assertIn(f"restore-keys: {prefix}\n", restore)
         self.assertNotIn("sources-detect-v1-", detect)
+        self.assertNotIn("sources-detect-v2-", detect)
         self.assertLess(detect.index(restore), detect.index("id: detect"))
 
     def test_cache_save_requires_summary_and_report_publication(self):

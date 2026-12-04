@@ -15,11 +15,13 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -354,6 +356,105 @@ class CliDependencies(unittest.TestCase):
                                      (0, status, sa.sha256_bytes(baseline)))
                     self.assertEqual(result.get("detail"), "pending_private_archive" if status == "changed" else None)
                     previous_state = state
+
+    def run_kb_detect(self, out, row, body, *options):
+        report = out.parent / "report.json"
+        with mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch", return_value=(body, "text/html", row["url"])):
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report), *options])
+        self.assertEqual(code, 0)
+        result, = json.loads(report.read_text())["results"]
+        return result
+
+    def test_detect_uses_refreshed_csv_hashes_over_saved_observation(self):
+        approved = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        variant = approved.replace(b"_t=A", b"_t=B")
+        previous = approved.replace(b"147,000", b"145,000")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(approved),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(approved, "www.kbinsure.co.kr")}
+        for field, old_value in (("sha256", sa.sha256_bytes(previous)),
+                                 ("content_sha256", vs.hch.content_sha256(previous, "www.kbinsure.co.kr")),
+                                 ("content_hash_rule", "html-visible-text-v1")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                out = root / "out"
+                old_row = {**row, field: old_value}
+                self.run_kb_detect(out, old_row, previous, "--raw", (root / "raw").as_uri(), "--archive-new")
+                result = self.run_kb_detect(out, row, variant, "--keep-unarchived-changes-pending")
+                self.assertEqual(result["status"], "bytes_changed_content_same")
+                self.assertEqual(result["baseline_source"], "samples.csv")
+                self.assertEqual(result["baseline_sha256"], row["sha256"])
+                self.assertNotIn("detail", result)
+
+    def test_plain_detect_cannot_hide_an_unarchived_price_change(self):
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        archived = original.replace(b"147,000", b"149,000")
+        changed = archived.replace(b"149,000", b"151,000")
+        variant = changed.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        pending = "--keep-unarchived-changes-pending"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            out, raw = root / "out", root / "raw"
+            archive = ("--raw", raw.as_uri(), "--archive-new")
+            result = self.run_kb_detect(out, row, changed)
+            self.assertEqual(result["status"], "changed")
+            result = self.run_kb_detect(out, row, variant, pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_source"]),
+                             ("changed", "pending_private_archive", "samples.csv"))
+
+            result = self.run_kb_detect(out, row, archived, *archive)
+            self.assertEqual((result["status"], result["baseline_sha256"]), ("changed", row["sha256"]))
+            self.assertIn("observation", result)
+            self.run_kb_detect(out, row, changed)
+            result = self.run_kb_detect(out, row, variant)
+            self.assertEqual(result["status"], "bytes_changed_content_same")
+            result = self.run_kb_detect(out, row, variant, pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_sha256"]),
+                             ("changed", "pending_private_archive", sa.sha256_bytes(archived)))
+
+            with mock.patch.object(sa, "put_observation", side_effect=OSError("archive observation failed")):
+                with self.assertRaisesRegex(OSError, "archive observation failed"):
+                    self.run_kb_detect(out, row, variant, *archive)
+            result = self.run_kb_detect(out, row, variant, pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_sha256"]),
+                             ("changed", "pending_private_archive", sa.sha256_bytes(archived)))
+
+            result = self.run_kb_detect(out, row, variant, *archive)
+            self.assertEqual((result["status"], result["baseline_sha256"]), ("changed", sa.sha256_bytes(archived)))
+            observation = json.loads(sa.LocalStore(raw).get(result["observation"]))
+            self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), variant)
+            result = self.run_kb_detect(out, row, changed, pending)
+            self.assertEqual((result["status"], result["baseline_sha256"]),
+                             ("bytes_changed_content_same", sa.sha256_bytes(variant)))
+            self.assertNotIn("detail", result)
+
+    def test_detect_reseeds_legacy_state_without_seed_or_archive_provenance(self):
+        original = b'<p>147,000</p>'
+        changed = b'<p>149,000</p>'
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            state = out / vs.DETECT_STATE_DIR / "baselines.sqlite3"
+            state.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(state)) as db, db:
+                db.execute("""CREATE TABLE baselines (
+                    sample_id TEXT PRIMARY KEY, url TEXT NOT NULL, format TEXT NOT NULL,
+                    sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT
+                )""")
+                db.execute("INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?)",
+                           (row["sample_id"], row["url"], "html", sa.sha256_bytes(changed),
+                            vs.hch.content_sha256(changed, "www.kbinsure.co.kr"), vs.hch.RULE))
+            result = self.run_kb_detect(out, row, changed, "--keep-unarchived-changes-pending")
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_source"]),
+                             ("changed", "pending_private_archive", "samples.csv"))
+            result = self.run_kb_detect(out, row, original)
+            self.assertEqual((result["status"], result["baseline_source"]), ("unchanged_bytes", "samples.csv"))
 
     def test_detect_reseeds_changed_source_identity_and_relearns_old_hash_rules(self):
         original = b'<p>October</p>'

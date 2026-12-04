@@ -28,7 +28,7 @@
 
 ## 검증
 
-[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 고정 키 3건, v3 기준값, 보호 계약에 대한 설계도 우선 적용, T-DT-05 작업 명세를 대조한다. 로컬 원본 사본을 지정하면 기준값 재계산과 KB 판정도 검증한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. [Audit 7 당시 검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md).
+[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 고정 키 3건, v3 기준값, 설계도와 T-DT-05 작업 명세를 대조한다. 보호 계약 두 절의 직접 검사는 v1 표기 두 곳이 경로 편집 권한을 기다리는 동안 건너뛴다. 로컬 원본 사본을 지정하면 기준값 재계산과 KB 판정도 검증한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. [Audit 7 당시 검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md).
 
 ## 재검토 조건
 

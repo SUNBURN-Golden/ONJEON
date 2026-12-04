@@ -8,11 +8,11 @@ reproduce  보관본 재현 검사 — with the originals preserved at the time:
            Status codes: vocabulary axis `archive_reproduction`.
 
 detect     현재 출처 변경 감지 — fetch permitted recorded URLs and compare with the last observation:
-           reuse --out to carry successful observations forward, seeded from samples.csv.
+           reuse --out to carry observations forward while the sample's CSV baseline is current.
            A different document is a new version candidate to archive and review. It never
            replaces the past original and never turns a past reproduction into a failure.
-           Report-only environments can keep unarchived changes pending without advancing
-           the comparison baseline for those samples.
+           Archive runs and runs keeping unarchived changes pending share a comparison baseline
+           that advances only after archiving or observing equivalent content.
            Status codes: vocabulary axis `source_change`. For HTML the content hash
            (tools/html_content_hash.py, rule html-visible-text-v3) is an auxiliary signal; equal
            content with different bytes is `bytes_changed_content_same`, never byte identity.
@@ -600,9 +600,15 @@ def detect_baselines(directory):
         db.row_factory = sqlite3.Row
         # Serialize comparisons and writes for this output directory. Commit after the report.
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            # Old rows have neither the CSV seed nor the archive provenance.
+            db.execute("DROP TABLE IF EXISTS baselines")
+            db.execute("PRAGMA user_version = 1")
         db.execute("""CREATE TABLE IF NOT EXISTS baselines (
-            sample_id TEXT PRIMARY KEY, url TEXT NOT NULL, format TEXT NOT NULL,
-            sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT
+            sample_id TEXT NOT NULL, archive_safe INTEGER NOT NULL, url TEXT NOT NULL, format TEXT NOT NULL,
+            seed_sha256 TEXT NOT NULL, seed_content_sha256 TEXT, seed_content_hash_rule TEXT,
+            sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT,
+            PRIMARY KEY (sample_id, archive_safe)
         )""")
         yield db
 
@@ -612,6 +618,7 @@ def detect_sources(args, stack):
     raw = sa.store_from_args(args.raw, args) if args.raw else None
     archive_new = raw is not None and args.archive_new
     keep_pending = getattr(args, "keep_unarchived_changes_pending", False)
+    archive_safe = archive_new or keep_pending
     out = Path(args.out)
     state_dir = sa.confined_path(out, DETECT_STATE_DIR)
     if args.report:
@@ -662,9 +669,13 @@ def detect_sources(args, stack):
             continue
         if baselines is None:
             baselines = stack.enter_context(detect_baselines(state_dir))
+        seed = (r["url"], r["format"], r["sha256"], r.get("content_sha256") or None,
+                r.get("content_hash_rule") or None)
         previous = baselines.execute(
             "SELECT sha256, content_sha256, content_hash_rule FROM baselines "
-            "WHERE sample_id = ? AND url = ? AND format = ?", (sid, r["url"], r["format"]),
+            "WHERE sample_id = ? AND archive_safe = ? AND url = ? AND format = ? "
+            "AND seed_sha256 = ? AND seed_content_sha256 IS ? AND seed_content_hash_rule IS ?",
+            (sid, archive_safe, *seed),
         ).fetchone()
         baseline = dict(previous) if previous is not None else r
         digest = sa.sha256_bytes(body)
@@ -696,11 +707,19 @@ def detect_sources(args, stack):
         if keep_pending and not archive_new and res["status"] == "changed":
             res["detail"] = "pending_private_archive"
             continue
-        baselines.execute("""INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(sample_id) DO UPDATE SET url = excluded.url, format = excluded.format,
+        # A plain detect may accept a change for future reports in the same mode.
+        # Only archive-aware runs can advance the baseline used for archive decisions.
+        scopes = (False, True) if archive_safe else (False,)
+        baselines.executemany("""INSERT INTO baselines (
+                sample_id, archive_safe, url, format, seed_sha256, seed_content_sha256,
+                seed_content_hash_rule, sha256, content_sha256, content_hash_rule
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sample_id, archive_safe) DO UPDATE SET url = excluded.url, format = excluded.format,
+                seed_sha256 = excluded.seed_sha256, seed_content_sha256 = excluded.seed_content_sha256,
+                seed_content_hash_rule = excluded.seed_content_hash_rule,
                 sha256 = excluded.sha256, content_sha256 = excluded.content_sha256,
                 content_hash_rule = excluded.content_hash_rule""",
-            (sid, r["url"], r["format"], digest, content_digest, rule),
+            [(sid, safe, *seed, digest, content_digest, rule) for safe in scopes],
         )
     return results
 
@@ -770,7 +789,8 @@ def main():
                    help="exit 0 on ocr_not_rerun / derived_unverified (never on derived_mismatch)")
     s.add_argument("--report")
     s = sub.add_parser("detect")
-    s.add_argument("--out", required=True, help="download directory; reuse it to compare with the last successful observation")
+    s.add_argument("--out", required=True,
+                   help="download directory; reuse it to carry forward observations tied to the current CSV baseline")
     s.add_argument("--raw")
     s.add_argument("--archive-new", action="store_true")
     s.add_argument("--keep-unarchived-changes-pending", action="store_true",

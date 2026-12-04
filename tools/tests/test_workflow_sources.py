@@ -50,12 +50,14 @@ class WorkflowSources(unittest.TestCase):
     def test_only_artifact_uploads_run_unconditionally(self):
         self.assert_failure_handling(self.workflow)
 
-    def test_detect_caches_only_baseline_state_by_branch_and_sample_snapshot(self):
+    def test_detect_imports_archived_baselines_and_caches_by_branch_and_snapshot(self):
         detect = self.workflow.split("  reproduce:\n", 1)[0]
         restore = detect.split("- uses: actions/cache/restore@", 1)[1].split("      - ", 1)[0]
         save = detect.split("- uses: actions/cache/save@", 1)[1].split("      - ", 1)[0]
         cache_path = "path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3"
-        prefix = "sources-detect-v3-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-"
+        published = "docs/blueprint/validation/source_checks/archived_baselines.json"
+        prefix = ("sources-detect-v4-${{ github.ref }}-"
+                  "${{ hashFiles('docs/blueprint/validation/samples.csv', '" + published + "') }}-")
         cache_key = f"key: {prefix}" + "${{ github.run_id }}-${{ github.run_attempt }}"
         self.assertIn('group: "sources-detect-${{ github.ref }}", cancel-in-progress: false', detect)
         for step in (restore, save):
@@ -64,7 +66,11 @@ class WorkflowSources(unittest.TestCase):
         self.assertIn(f"restore-keys: {prefix}\n", restore)
         self.assertNotIn("sources-detect-v1-", detect)
         self.assertNotIn("sources-detect-v2-", detect)
+        self.assertNotIn("sources-detect-v3-", detect)
         self.assertLess(detect.index(restore), detect.index("id: detect"))
+        step = self.step(detect, "Detect current source changes")
+        self.assertIn(f"--archived-baselines {published}", step)
+        self.assertTrue((ROOT / published).is_file())
 
     def test_cache_save_requires_summary_and_report_publication(self):
         detect = self.workflow.split("  reproduce:\n", 1)[0]

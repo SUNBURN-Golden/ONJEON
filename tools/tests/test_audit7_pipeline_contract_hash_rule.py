@@ -28,6 +28,7 @@ VALIDATION = Path("docs/blueprint/validation/README.md")
 LISTING = Path("docs/blueprint/validation/source_checks/archive_listing_raw.json")
 EVIDENCE = Path("tools/evidence/audit7-pipeline-contract-hash-rule/README.md")
 AUDIT9 = Path("tools/evidence/audit9-html-hash-v1-v2-baseline/README.md")
+BLUEPRINT = Path("docs/BLUEPRINT.md")
 BUNDLE = Path("docs/blueprint/proposals/설계검토_결과")
 PENDING = "위임 결정·가역·사용자 확정 아님"
 
@@ -81,22 +82,29 @@ class HtmlBaselineContract(unittest.TestCase):
                 self.assertEqual(listing.get(sa.object_key(digest)), digest)
 
     def test_blueprint_documents_the_current_rule(self):
-        paragraph = next(line for line in read("docs/BLUEPRINT.md").splitlines()
+        paragraph = next(line for line in read(BLUEPRINT).splitlines()
                          if line.startswith("동적 HTML의 현재 본문 해시 규칙"))
         self.assertIn(f"`{hch.RULE}`", paragraph)
         self.assertIn(DECISION.name, paragraph)
 
     def test_pipeline_contract_sections_use_the_current_rule(self):
-        text = read(CONTRACT)
-        section3 = text.split("\n## 3. ", 1)[1].split("\n## 4. ", 1)[0]
+        section3 = read(CONTRACT).split("\n## 3. ", 1)[1].split("\n## 4. ", 1)[0]
         restoration, archive = section3.split("\n### 3.1 ", 1)
-        rules = {number: re.findall(r"`(html-visible-text-v\d+)`", section)
-                 for number, section in (("3", restoration), ("3.1", archive))}
-        if hch.RULE == "html-visible-text-v3" and all(rule == ["html-visible-text-v1"] for rule in rules.values()):
-            self.skipTest("Audit 9 contract correction requires permission to edit docs/data/DATA_PIPELINE_CONTRACT.md")
-        for number, rule in rules.items():
+        blueprint_section4 = read(BLUEPRINT).split("\n## 4. ", 1)[1].split("\n## 5. ", 1)[0]
+        corrections = re.findall(
+            r"^\| \[§(3(?:\.1)?)\]\(data/DATA_PIPELINE_CONTRACT\.md#[^\s)]+\)"
+            r" \| `(html-visible-text-v\d+)` \| `(html-visible-text-v\d+)` \|$",
+            blueprint_section4,
+            re.MULTILINE,
+        )
+        for number, section in (("3", restoration), ("3.1", archive)):
             with self.subTest(section=number):
-                self.assertEqual(rule, [hch.RULE])
+                rules = re.findall(r"`(html-visible-text-v\d+)`", section)
+                self.assertEqual(len(rules), 1)
+                # BLUEPRINT §0.1 gives the section-specific correction precedence.
+                replacements = [(old, current) for target, old, current in corrections if target == number]
+                if replacements or rules != [hch.RULE]:
+                    self.assertEqual(replacements, [(rules[0], hch.RULE)])
 
     def test_schedule_task_and_rendered_spec_use_the_current_rule(self):
         tasks = json.loads(read(BUNDLE / "tasks.json"))["tasks"]

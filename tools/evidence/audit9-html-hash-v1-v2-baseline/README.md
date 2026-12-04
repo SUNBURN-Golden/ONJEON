@@ -70,4 +70,34 @@ CSV의 14행을 필드별로 대조해 HTML 3행의 `content_sha256`과 `content
 
 프로젝트 재실행에서 Python `tools/tests` 1,912건, 실행기 검증 시험 84건, CI 검사 시험 21건, Compose 정책 시험 40건이 통과했다. `tools/tests`에서 보호 계약 직접 검사 1건과 환경이 필요한 8건을, Compose 정책 시험에서 1건을 건너뛰었다. Rust 워크스페이스 570건과 독립 시험 10건이 통과했고 워크스페이스 시험 1건은 무시됐다. 설계 명세 검사 119건, 검증 자료 변조 시험 40건, 온톨로지·기관 원장·어휘·BLUEPRINT 수치 및 결정 색인 검사도 통과했다.
 
+## 4차 수정 검증
+
+기록한 KB 실응답 두 건을 `detect` CLI로 재생했다. 로컬 스테이징과 비공개 보관소는 다운로드 디렉터리와 DB를 공유했다. 워크플로 모드는 별도 디렉터리에서 실행했고, 이전 워크플로 DB와 비공개 보관 실행의 해시 JSON만 전달했다.
+
+| 실행 | KB 비교 기준 | KB 결과 |
+|---|---|---|
+| 보관 전 워크플로 모드 | `samples.csv` | `changed`, `pending_private_archive` |
+| 스테이징 보관 | `samples.csv` | `changed` |
+| 비공개 보관 | `samples.csv` | `changed` |
+| 보관 해시를 반영한 워크플로 모드 | `archived_baselines` | `bytes_changed_content_same` |
+
+두 보관소에서 각각의 관측과 보관한 원본을 대조했다. 비공개 보관과 마지막 워크플로 재생의 바이트 SHA-256은 1차 기록 표의 두 값이었으며, 마지막 실행은 비공개 보관의 바이트 SHA-256을 기준으로 사용했다. 두 KLIA 출처의 robots 제한으로 각 실행은 종료 코드 1을 유지했다. 저장소의 보관 기준 JSON은 후속 보관값이 게시되기 전의 빈 상태로 시작한다. 이번 재생은 로컬 보관소에서 실행했으며 R2와 GitHub Actions 실행은 확인 범위에 포함하지 않았다. [보관 기준 전달 절차](../../../docs/blueprint/validation/README.md#html-본문-해시) · [감지 회귀 시험](../../tests/test_verify_sources.py) · [워크플로 회귀 시험](../../tests/test_workflow_sources.py).
+
+직접 계약 검사의 건너뛰기를 제거했다. 현재 보호된 문서에서 §3과 §3.1의 두 검사가 모두 실패한다. 메모리에 읽은 문구를 한 절씩 바꾸면 나머지 한 절의 검사가 실패하고, 두 절을 v3로 바꾸면 모두 통과한다. [계약 회귀 시험](../../tests/test_audit7_pipeline_contract_hash_rule.py).
+
+Python `tools/tests` 1,927건에서 위 계약 시험의 두 절 단언만 실패했고 8건을 건너뛰었다. 실행기 검증 시험 84건, CI 검사 시험 21건, Compose 정책 시험 40건이 통과했고 Compose의 ShellCheck 시험 1건을 건너뛰었다. Rust 워크스페이스 570건과 독립 시험 10건이 통과했고 워크스페이스 시험 1건은 무시됐다. 검증 자료 변조 시험 40건, 설계 명세 검사 119건, 온톨로지·기관 원장·어휘·BLUEPRINT 수치·결정 색인 및 워크플로 정적 검사도 통과했다.
+
+## 5차 수정 검증
+
+문서 위계에 따라 `DATA_PIPELINE_CONTRACT` §3과 §3.1의 적용 규칙을 [BLUEPRINT §4](../../../docs/BLUEPRINT.md#4-시스템-계층)에 각각 명시했다. 보호 계약 원문에는 v1이 남아 있다. 회귀 시험은 두 절의 원문과 정정표를 대조해 적용 규칙이 코드의 `html-visible-text-v3`인지 확인한다. 각 절의 정정 행을 메모리에서 제거하거나 기존·적용 규칙을 바꾸는 여섯 변형은 모두 해당 절의 단언에서 실패했다. [계약 회귀 시험](../../tests/test_audit7_pipeline_contract_hash_rule.py).
+
+1차 수정에서 저장한 KB 응답을 `detect` CLI로 다시 재생했다. 첫 응답은 보관 전 `changed` 및 `pending_private_archive`였고, 로컬 보관소에 저장한 원본 바이트와 관측의 해시가 일치했다. 내보낸 보관 기준을 읽은 다음 응답은 `archived_baselines`를 기준으로 `bytes_changed_content_same`이었다. 각 실행에서 KLIA 두 곳은 robots 제한으로 `fetch_failed`였고 종료 코드는 1이었다. 세 표본의 v3 기준값은 기존 R2 대조 증거를 사용했다.
+
+| 프로젝트 검사 | 결과 |
+|---|---|
+| Python `tools/tests` 전체 | 1,927건 중 1,919건 통과, 8건 건너뜀. 두 계약 절 검사는 모두 통과했다. 건너뛴 시험에는 R2 로컬 사본이 필요한 2건이 포함된다. |
+| Python 실행기·CI·Compose 정책 | 각각 84건·21건·40건 통과, Compose의 ShellCheck 시험 1건 건너뜀 |
+| Rust 워크스페이스 및 독립 시험 | 워크스페이스 570건 통과, 1건 무시. 독립 시험 10건 통과 |
+| 문서·데이터 정합성 | 설계 명세 119건, 검증 자료 변조 시험 40건, 온톨로지·기관 원장·어휘·BLUEPRINT 수치·결정 색인·워크플로 정적 검사 통과 |
+
 P02·P03 완료 판정은 문서 종류별 실제 확보율, R2 관측 목록 대조, 변경 감지부터 영향 재처리까지의 실행 기록과 공개 화면 증거를 요구한다. [09 제품목적 대응표](../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md).

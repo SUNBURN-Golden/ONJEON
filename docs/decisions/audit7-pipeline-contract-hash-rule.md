@@ -24,11 +24,11 @@
 
 ## Audit 9 실행 결과
 
-승인된 경로에서 원본 3건을 조회해 고정 바이트 SHA-256을 대조했고 `samples.csv`의 HTML 본문 해시와 규칙을 v3로 갱신했다. 보호 계약의 두 행에는 BLUEPRINT §4의 v3 기준이 우선한다. [Audit 9 실행 증거](../../tools/evidence/audit9-html-hash-v1-v2-baseline/README.md).
+승인된 경로에서 원본 3건을 조회해 고정 바이트 SHA-256을 대조했고 `samples.csv`의 HTML 본문 해시와 규칙을 v3로 갱신했다. 보호 계약 §3과 §3.1의 적용 규칙은 [BLUEPRINT §4](../BLUEPRINT.md#4-시스템-계층)의 절별 정정표에 명시한다. [Audit 9 실행 증거](../../tools/evidence/audit9-html-hash-v1-v2-baseline/README.md).
 
 ## 검증
 
-[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 고정 키 3건, v3 기준값, 설계도와 T-DT-05 작업 명세를 대조한다. 보호 계약 두 절의 직접 검사는 v1 표기 두 곳이 경로 편집 권한을 기다리는 동안 건너뛴다. 로컬 원본 사본을 지정하면 기준값 재계산과 KB 판정도 검증한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. [Audit 7 당시 검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md).
+[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 고정 키 3건, v3 기준값, 설계도와 T-DT-05 작업 명세를 대조한다. 보호 계약 두 절의 원문을 읽고 각 절에 대응하는 설계도의 정정표를 적용해 코드의 현행 규칙과 일치하는지 확인한다. 로컬 원본 사본을 지정하면 기준값 재계산과 KB 판정도 검증한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. [Audit 7 당시 검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md).
 
 ## 재검토 조건
 

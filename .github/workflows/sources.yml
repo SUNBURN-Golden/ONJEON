@@ -2,9 +2,9 @@ name: sources
 
 # Two separate checks (ADR-0015). Manual only, and only runnable once this file is on the default
 # branch (GitHub runs workflow_dispatch from there).
-#  - detect: fetch every permitted URL and report new version candidates. Only comparisons that
-#    preserve the archived content baseline are cached after publication. The report flags
-#    candidates that still need collection into the private archive (ADR-0015).
+#  - detect: fetch every permitted URL and report new version candidates. Import the checked-in
+#    hashes exported by the private archiver. Cache equivalent comparisons after publication.
+#    The report flags candidates that still need collection into the private archive (ADR-0015).
 #    Insurer and regulator sites may block foreign datacenter addresses: that is fetch_failed.
 #  - reproduce: re-verify the archived originals (hash, pages, quotes, extraction, pinned derived
 #    manifests) from the private Cloudflare R2 buckets (ADR-0016, infra/r2/). Runs only when the
@@ -47,15 +47,17 @@ jobs:
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
-          key: sources-detect-v3-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sources-detect-v3-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-
+          key: sources-detect-v4-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv', 'docs/blueprint/validation/source_checks/archived_baselines.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sources-detect-v4-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv', 'docs/blueprint/validation/source_checks/archived_baselines.json') }}-
       - name: Detect current source changes
         id: detect
         # exit 1 if any source could not be fetched: a green run means every source was observed
         run: |
           status=0
           "$RUNNER_TEMP/venv/bin/python" -I tools/verify_sources.py detect --out "$RUNNER_TEMP/now" \
-            --keep-unarchived-changes-pending --report "$RUNNER_TEMP/detect.json" || status=$?
+            --keep-unarchived-changes-pending \
+            --archived-baselines docs/blueprint/validation/source_checks/archived_baselines.json \
+            --report "$RUNNER_TEMP/detect.json" || status=$?
           if [[ -s "$RUNNER_TEMP/detect.json" ]]; then
             echo 'report-ready=true' >> "$GITHUB_OUTPUT"
             if [[ "$status" -le 1 && -f "$RUNNER_TEMP/now/.detect-state/baselines.sqlite3" ]]; then
@@ -92,7 +94,7 @@ jobs:
         if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' && steps.detect_summary.outcome == 'success' && steps.detect_report.outcome == 'success' }}
         with:
           path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
-          key: sources-detect-v3-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: sources-detect-v4-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv', 'docs/blueprint/validation/source_checks/archived_baselines.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   reproduce:
     if: ${{ vars.ONJEON_RAW_BUCKET != '' && vars.ONJEON_DERIVED_BUCKET != '' }}

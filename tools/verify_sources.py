@@ -11,6 +11,8 @@ detect     현재 출처 변경 감지 — fetch permitted recorded URLs and com
            reuse --out to carry successful observations forward, seeded from samples.csv.
            A different document is a new version candidate to archive and review. It never
            replaces the past original and never turns a past reproduction into a failure.
+           Report-only environments can keep unarchived changes pending without advancing
+           the comparison baseline for those samples.
            Status codes: vocabulary axis `source_change`. For HTML the content hash
            (tools/html_content_hash.py, rule html-visible-text-v3) is an auxiliary signal; equal
            content with different bytes is `bytes_changed_content_same`, never byte identity.
@@ -29,7 +31,7 @@ Each fetch has one wall-clock deadline across redirects, body reads and retries.
 Usage:
   verify_sources.py reproduce --raw file:///archive/raw [--derived file:///archive/derived] [--ocr] --report r.json
   verify_sources.py reproduce --cache DIR ...
-  verify_sources.py detect --out DIR [--raw T] [--archive-new] --report d.json
+  verify_sources.py detect --out DIR [--raw T] [--archive-new] [--keep-unarchived-changes-pending] --report d.json
 """
 import argparse
 import datetime as dt
@@ -608,6 +610,8 @@ def detect_baselines(directory):
 def detect_sources(args, stack):
     sample_rows = rows()
     raw = sa.store_from_args(args.raw, args) if args.raw else None
+    archive_new = raw is not None and args.archive_new
+    keep_pending = getattr(args, "keep_unarchived_changes_pending", False)
     out = Path(args.out)
     state_dir = sa.confined_path(out, DETECT_STATE_DIR)
     if args.report:
@@ -680,7 +684,7 @@ def detect_sources(args, stack):
             res["status"] = "changed"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(body)
-        if raw is not None and args.archive_new:
+        if archive_new:
             # A repeated byte hash can have a new detect_status within the same second.
             res["observed_at"] = now(timespec="microseconds")
             _, state = sa.put_raw(raw, body, ctype or "application/octet-stream")
@@ -688,13 +692,16 @@ def detect_sources(args, stack):
                                          {"detect_status": res["status"], "requested_url": r["url"],
                                           "final_url": final_url})
             res.update(archived_object=state, observation=okey)
+        results.append(res)
+        if keep_pending and not archive_new and res["status"] == "changed":
+            res["detail"] = "pending_private_archive"
+            continue
         baselines.execute("""INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(sample_id) DO UPDATE SET url = excluded.url, format = excluded.format,
                 sha256 = excluded.sha256, content_sha256 = excluded.content_sha256,
                 content_hash_rule = excluded.content_hash_rule""",
             (sid, r["url"], r["format"], digest, content_digest, rule),
         )
-        results.append(res)
     return results
 
 
@@ -766,6 +773,8 @@ def main():
     s.add_argument("--out", required=True, help="download directory; reuse it to compare with the last successful observation")
     s.add_argument("--raw")
     s.add_argument("--archive-new", action="store_true")
+    s.add_argument("--keep-unarchived-changes-pending", action="store_true",
+                   help="report changed responses without advancing their baselines unless archived with --raw and --archive-new")
     s.add_argument("--report")
     args = ap.parse_args()
     if not shutil.which("pdftotext"):

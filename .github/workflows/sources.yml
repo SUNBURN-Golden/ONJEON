@@ -2,8 +2,9 @@ name: sources
 
 # Two separate checks (ADR-0015). Manual only, and only runnable once this file is on the default
 # branch (GitHub runs workflow_dispatch from there).
-#  - detect: fetch every recorded URL and compare with the last cached observation. A change is a
-#    new version candidate; it never replaces the archived original or fails a past reproduction.
+#  - detect: fetch every permitted URL and report new version candidates. Only comparisons that
+#    preserve the archived content baseline are cached after publication. The report flags
+#    candidates that still need collection into the private archive (ADR-0015).
 #    Insurer and regulator sites may block foreign datacenter addresses: that is fetch_failed.
 #  - reproduce: re-verify the archived originals (hash, pages, quotes, extraction, pinned derived
 #    manifests) from the private Cloudflare R2 buckets (ADR-0016, infra/r2/). Runs only when the
@@ -46,26 +47,24 @@ jobs:
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
-          key: sources-detect-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sources-detect-v1-${{ github.ref }}-
+          key: sources-detect-v2-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sources-detect-v2-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-
       - name: Detect current source changes
         id: detect
         # exit 1 if any source could not be fetched: a green run means every source was observed
         run: |
           status=0
           "$RUNNER_TEMP/venv/bin/python" -I tools/verify_sources.py detect --out "$RUNNER_TEMP/now" \
-            --report "$RUNNER_TEMP/detect.json" || status=$?
-          if [[ "$status" -le 1 && -f "$RUNNER_TEMP/detect.json" && -f "$RUNNER_TEMP/now/.detect-state/baselines.sqlite3" ]]; then
-            echo 'state-ready=true' >> "$GITHUB_OUTPUT"
+            --keep-unarchived-changes-pending --report "$RUNNER_TEMP/detect.json" || status=$?
+          if [[ -s "$RUNNER_TEMP/detect.json" ]]; then
+            echo 'report-ready=true' >> "$GITHUB_OUTPUT"
+            if [[ "$status" -le 1 && -f "$RUNNER_TEMP/now/.detect-state/baselines.sqlite3" ]]; then
+              echo 'state-ready=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           exit "$status"
-      # A partial run still records the observations it successfully fetched.
-      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' }}
-        with:
-          path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
-          key: sources-detect-v1-${{ github.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Per-source result
+        id: detect_summary
         if: ${{ !cancelled() }}
         run: |
           python3 - "$RUNNER_TEMP/detect.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
@@ -82,8 +81,18 @@ jobs:
               print(f"| {r['sample_id']} | {r['status']} | {r.get('detail', '')} |")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with: { name: detect-report, path: "${{ runner.temp }}/detect.json" }
+        id: detect_report
+        if: ${{ !cancelled() && steps.detect.outputs.report-ready == 'true' }}
+        with:
+          name: detect-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/detect.json
+          if-no-files-found: error
+      # Published partial runs can still carry forward successful comparisons.
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' && steps.detect_summary.outcome == 'success' && steps.detect_report.outcome == 'success' }}
+        with:
+          path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3
+          key: sources-detect-v2-${{ github.ref }}-${{ hashFiles('docs/blueprint/validation/samples.csv') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   reproduce:
     if: ${{ vars.ONJEON_RAW_BUCKET != '' && vars.ONJEON_DERIVED_BUCKET != '' }}

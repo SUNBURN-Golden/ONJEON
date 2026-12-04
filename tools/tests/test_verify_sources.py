@@ -295,7 +295,8 @@ class CliDependencies(unittest.TestCase):
                "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
             out, report, raw = (Path(d) / name for name in ("downloads", "report.json", "raw"))
-            args = ["detect", "--out", str(out), "--report", str(report), "--raw", raw.as_uri(), "--archive-new"]
+            args = ["detect", "--out", str(out), "--report", str(report), "--raw", raw.as_uri(),
+                    "--archive-new", "--keep-unarchived-changes-pending"]
             previous = original
             for body, status in ((first, "changed"), (None, "fetch_failed"),
                                  (equivalent, "bytes_changed_content_same"), (equivalent, "unchanged_bytes"),
@@ -322,6 +323,37 @@ class CliDependencies(unittest.TestCase):
                     self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), body)
                     previous = body
             self.assertEqual(len(sa.LocalStore(raw).list("observations/")), 4)
+
+    def test_unarchived_price_change_stays_pending_when_later_fetch_only_changes_session(self):
+        url = "https://www.kbinsure.co.kr/CG802130001.ec"
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        same = original.replace(b"_t=A", b"_t=B")
+        changed = same.replace(b"147,000", b"149,000")
+        refetched = changed.replace(b"_t=B", b"_t=C")
+        row = {"sample_id": "kb", "url": url, "format": "html", "cache_path": "kb/page.html",
+               "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            report = Path(d) / "report.json"
+            previous_state = None
+            for run, (body, status, baseline) in enumerate((
+                (same, "bytes_changed_content_same", original),
+                (changed, "changed", same),
+                (refetched, "changed", same),
+            )):
+                with self.subTest(run=run), mock.patch.object(vs, "fetch", return_value=(body, "text/html", url)):
+                    out = Path(d) / str(run)
+                    state = out / vs.DETECT_STATE_DIR / "baselines.sqlite3"
+                    if previous_state is not None:
+                        state.parent.mkdir(parents=True)
+                        shutil.copyfile(previous_state, state)
+                    code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report),
+                                             "--keep-unarchived-changes-pending"])
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual((code, result["status"], result["baseline_sha256"]),
+                                     (0, status, sa.sha256_bytes(baseline)))
+                    self.assertEqual(result.get("detail"), "pending_private_archive" if status == "changed" else None)
+                    previous_state = state
 
     def test_detect_reseeds_changed_source_identity_and_relearns_old_hash_rules(self):
         original = b'<p>October</p>'

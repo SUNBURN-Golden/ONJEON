@@ -54,7 +54,9 @@ Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문�
 
 동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. 바이트가 다르고 `content_sha256`이 같으면 `bytes_changed_content_same`으로 기록한다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. Audit 9에서 받은 KB 응답 두 건은 바이트 SHA-256이 달랐고 v3 본문 해시는 같았다.
 
-변경 감지를 이어서 실행할 때는 같은 `--out` 디렉터리를 사용한다. `detect`는 `.detect-state/baselines.sqlite3`에 표본 ID·요청 URL·문서 형식과 마지막 성공 관측의 해시를 기록한다. 처음 실행하거나 일치하는 관측이 없으면 `samples.csv`를 사용한다. 보고서의 `baseline_source`는 각각 `last_observation`과 `samples.csv`다. 일부 출처의 수집 실패로 종료 코드가 1이어도 성공한 출처의 비교 기준은 갱신한다. `--archive-new`를 사용하면 원본과 관측을 저장한 뒤 기준을 갱신한다. 수동 `sources` 워크플로는 이 해시 DB만 같은 브랜치의 후속 실행에 복원하며, 캐시가 없으면 `samples.csv`로 시작한다.
+변경 감지를 이어서 실행할 때는 같은 `--out` 디렉터리를 사용한다. `detect`는 `.detect-state/baselines.sqlite3`에 표본 ID·요청 URL·문서 형식과 비교 기준 해시를 기록한다. 처음 실행하거나 일치하는 관측이 없으면 `samples.csv`를 사용한다. 보고서의 `baseline_source`는 각각 `last_observation`과 `samples.csv`다. 비공개 실행에서 `--raw`와 `--archive-new`를 사용하면 원본과 관측을 저장한 뒤 기준을 갱신한다.
+
+수동 `sources` 워크플로는 `--keep-unarchived-changes-pending`으로 실행한다. 새 문서 후보는 `changed` 및 `pending_private_archive`로 보고하고 이전 비교 기준을 유지한다. 같은 변경의 다음 응답에서 세션 값만 바뀌어도 검수 대상으로 계속 보고한다. 바이트가 같거나 같은 규칙의 본문 해시가 일치하는 관측은 비교 기준을 갱신할 수 있다. 일부 출처가 실패해 종료 코드 1이더라도 작업 요약과 JSON 보고서 업로드 단계가 모두 성공한 뒤에만 해시 DB를 캐시에 저장한다. 캐시는 브랜치와 `samples.csv`의 해시로 구분한다. 검수 뒤 `samples.csv`의 기준값을 갱신하면 다음 실행은 새 기준값을 사용한다. 원본은 비공개 보관 경로에서 수집하며, 공개 저장소의 보고서에는 감지 메타데이터만 담는다. [원본 보관 결정](../../decisions/ADR-0015-원본-보관소-S3.md).
 
 v3는 HTML 파서로 따옴표 없는 링크 속성까지 읽고, 모든 요소의 `onclick` 전체를 보수적으로 보존한다. JavaScript 실행이나 파일명 추정 없이 다운로드 인수·계산식 변경을 감지하며, 핸들러 안의 세션 값·코드 변경도 `changed`가 될 수 있다. HTML 엔티티는 한 번 해제한다. v1·v2 기준선은 v3와 비교하지 않는다. [Audit 2 회귀·변경 감지 검증 증거](../audits/2026-10-27_content_hash_onclick_links.md).
 

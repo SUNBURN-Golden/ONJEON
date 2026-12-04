@@ -922,7 +922,7 @@ class Session:
     they add records without shrinking the backlog and must leave checkpoint admission headroom intact."""
 
     def __init__(self, job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None,
-                 purpose=None):
+                 purpose=None, *, emulator=False):
         self.policy = load_policy(policy_path) if policy_path else load_policy()
         self.job = load_job(job_path, self.policy)
         self.run_id = f"{now_utc().strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
@@ -930,6 +930,7 @@ class Session:
         self.meter = Meter(self.policy, self.job, adm, adm["seconds"])  # admission limits until reserved
         self.meter.archive_allowed = False
         self.endpoint_url = endpoint_url
+        self.emulator = emulator
         self._ledger_store = ledger_store
         self.gate = LocalGate(self.policy, self.job["job_id"], gate_dir)
         self.reservation = None
@@ -969,7 +970,7 @@ class Session:
             st = self._ledger_store
             if st is None:
                 st = sa.S3Store(f"s3://{self.policy['ledger_bucket']}", self.endpoint_url,
-                                ledger=True, budget=self)
+                                ledger=True, budget=self, emulator=self.emulator)
             if isinstance(st, sa.S3Store):
                 # The ledger is opened before ACTIVE exists, and is also read after finish clears it.
                 # Bind GET body accounting as well as the request hooks before any ledger access.
@@ -1068,11 +1069,12 @@ class Session:
 ACTIVE = None  # the Session of this process; source_archive.store() refuses R2 without it
 
 
-def start(job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None, purpose=None):
+def start(job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None, purpose=None, *,
+          emulator=False):
     global ACTIVE
     if ACTIVE is not None:
         raise BudgetError("a budget session is already open in this process")
-    s = Session(job_path, endpoint_url, ledger_store, policy_path, gate_dir, purpose)
+    s = Session(job_path, endpoint_url, ledger_store, policy_path, gate_dir, purpose, emulator=emulator)
     s.open()
     ACTIVE = s
     return s
@@ -1094,7 +1096,7 @@ def _cli():
     sys.path.insert(0, str(ROOT / "tools"))
     import source_archive as sa
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url")
+    sa.add_endpoint_args(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status")
     s.add_argument("--job", required=True)
@@ -1121,7 +1123,7 @@ def _cli():
                 + (CHECKPOINT_BYTES if a.cmd == "checkpoint" else 0))
         if load_job(f"{path}#{profile}", policy)["per_run"]["put_bytes"] < need:
             raise BudgetError(f"profile {profile!r} cannot pay for a checkpoint write ({need} bytes needed)")
-        s = start(f"{path}#{profile}", a.endpoint_url, purpose=a.cmd)
+        s = start(f"{path}#{profile}", a.endpoint_url, purpose=a.cmd, emulator=a.emulator)
         try:
             out = s.checkpoint_result if a.cmd == "checkpoint" else audit_checkpoints(s.ledger)
             print(json.dumps(out, indent=1))
@@ -1130,7 +1132,7 @@ def _cli():
         return 0
     if a.cmd == "status":  # reading the ledger costs requests too, so status is an admitted, reserved run
         path = a.job.partition("#")[0]
-        s = start(f"{path}#status", a.endpoint_url)
+        s = start(f"{path}#status", a.endpoint_url, emulator=a.emulator)
         try:
             month = now_utc().strftime("%Y-%m")
             records, _ = s.ledger.read()
@@ -1157,7 +1159,7 @@ def _cli():
     meter = Meter(policy, job, policy["admission"]["limits"], policy["admission"]["limits"]["seconds"])
     from types import SimpleNamespace
     st = sa.S3Store(f"s3://{policy['ledger_bucket']}", a.endpoint_url, ledger=True,
-                    budget=SimpleNamespace(policy=policy, meter=meter))
+                    budget=SimpleNamespace(policy=policy, meter=meter), emulator=a.emulator)
     meter.attach(st.s3, "ledger")
     ledger = Ledger(st, policy)
     records, prev = ledger.read()

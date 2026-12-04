@@ -32,7 +32,7 @@ class SettlementRobustness(fixture.Fixture):
         self.write_job(admissions_per_month=5, class_a=1000)
 
     def session(self):
-        s = b.start(self.job_path, self.stub.endpoint, policy_path=self.policy_path,
+        s = b.start(self.job_path, self.stub.endpoint, emulator=True, policy_path=self.policy_path,
                     gate_dir=self.gate_dir)
         self.addCleanup(s._restore_alarm)
         self.addCleanup(s.gate.leave)
@@ -52,7 +52,7 @@ class SettlementRobustness(fixture.Fixture):
             self.assertGreaterEqual(rec["amounts"][dim], actual, dim)
         for dim in b.DIMENSIONS:
             self.assertLessEqual(rec["amounts"][dim], session.reservation["amounts"][dim], dim)
-        records, _ = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True), session.policy).read()
+        records, _ = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True), session.policy).read()
         self.assertEqual(records, self.records())  # includes chain, policy and sequence verification
         self.assertIsNone(session.gate._lock)
         self.assertIsNone(b.ACTIVE)
@@ -207,7 +207,7 @@ class SettlementRobustness(fixture.Fixture):
         policy, job = self.load()
         meter = b.Meter(policy, job, job["per_run"], 600)
         budget = mock.Mock(policy=policy, meter=meter)
-        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, budget=budget)
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, budget=budget, emulator=True)
         meter.attach(store.s3, "ledger")
         ledger = b.Ledger(store, policy)
         first = f"{b.LEDGER_PREFIX}0000000001.json"
@@ -253,7 +253,7 @@ class SettlementRobustness(fixture.Fixture):
             stores.append(store)
             return store
 
-        argv = ["r2_budget.py", "--endpoint-url", self.stub.endpoint, "init-pre-ledger",
+        argv = ["r2_budget.py", "--emulator", "--endpoint-url", self.stub.endpoint, "init-pre-ledger",
                 "--job", str(self.job_path), "--amounts", str(self.root / "unused.json")]
         with mock.patch.object(fixture.sys, "argv", argv), \
                 mock.patch.object(b, "load_policy", return_value=policy), \

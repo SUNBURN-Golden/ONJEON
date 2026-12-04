@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /** Version of packages/schemas/vocabulary.json these unions were generated from. */
-export const VOCABULARY_VERSION = "1.9.0";
+export const VOCABULARY_VERSION = "1.9.1";
 
 export interface VocabularyValueMetadata {
   /** Canonical Korean screen text. Null means no direct display. */
@@ -110,7 +110,7 @@ export type HostAccess = (typeof HostAccess)[number];
 /** Vocabulary mapping to acquisition status. Archival requires separate evidence. */
 export const HostAccessMetadata = {
   "not_checked": { screenKo: null, deprecatedAliases: [], mapsTo: "unqueried" },
-  "reachable": { screenKo: null, deprecatedAliases: [], mapsTo: "archived" },
+  "reachable": { screenKo: null, deprecatedAliases: [], mapsTo: "unqueried" },
   "js_shell": { screenKo: null, deprecatedAliases: ["200_js_shell"], mapsTo: "failed" },
   "geo_blocked": { screenKo: null, deprecatedAliases: ["200_geoblock_notice"], mapsTo: "blocked" },
   "service_outage": { screenKo: null, deprecatedAliases: ["200_service_outage_notice"], mapsTo: "failed" },

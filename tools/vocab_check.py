@@ -12,9 +12,7 @@ Usage:
   python3 tools/vocab_check.py          # check (CI)
   python3 tools/vocab_check.py --write  # regenerate VOCABULARY.md
   python3 tools/vocab_check.py --additive-since <baseline vocabulary.json>
-      # also compare against this baseline; every axis and value must still exist
-      # with the same definition, screen text and aliases (no delete/rename/
-      # rewording), and the version must have moved if anything was added.
+      # also check this baseline for additions and the 1.9.1 reachable mapping correction
 
 Background documents (masterplan v0.3, part 3, review, ADR history) are not
 linted: they are historical records. Contract documents are.
@@ -193,9 +191,10 @@ def _version(s):
 
 
 def additive_since(base, v):
-    """Errors if `v` is not a pure extension of `base` (the canon rule for vocabulary changes:
-    existing axes and values are never deleted, renamed or reworded; only additions, with a version bump)."""
+    """Check versioned additions and the Audit 9 correction to host_access.reachable."""
     errors = []
+    bv, nv = _version(base.get("version")), _version(v.get("version"))
+    crosses_reachable_fix = bv is not None and nv is not None and bv < (1, 9, 1) <= nv
     axes = {a["id"]: a for a in v["axes"]}
     for ba in base["axes"]:
         a = axes.get(ba["id"])
@@ -211,6 +210,10 @@ def additive_since(base, v):
             if x is None:
                 errors.append(f"{ba['id']}.{bx['code']} was removed or renamed")
                 continue
+            if (crosses_reachable_fix and ba["id"] == "host_access" and bx["code"] == "reachable"
+                    and bx.get("maps_to") == "archived"):
+                # Compare legacy baselines with the mapping required since 1.9.1.
+                bx = dict(bx, maps_to="unqueried")
             for k in VALUE_KEYS:
                 if bx.get(k) != x.get(k):
                     errors.append(f"{ba['id']}.{bx['code']}: `{k}` changed")
@@ -222,7 +225,6 @@ def additive_since(base, v):
     if v.get("rules", [])[: len(base_rules)] != base_rules:
         errors.append("an existing rule line was removed or reworded")
     changed = json.dumps(base, sort_keys=True) != json.dumps(v, sort_keys=True)
-    bv, nv = _version(base.get("version")), _version(v.get("version"))
     if bv is None or nv is None:
         errors.append("version must be MAJOR.MINOR.PATCH")
     elif changed and not nv > bv:
@@ -369,11 +371,11 @@ def main():
     for label, base in baselines:
         errors = additive_since(base, v)
         if errors:
-            print(f"vocabulary.json is not a pure extension of {label}:\n  " + "\n  ".join(errors))
+            print(f"vocabulary.json is incompatible with {label}:\n  " + "\n  ".join(errors))
             return 1
         added_axes = len(v["axes"]) - len(base["axes"])
         added_values = sum(len(a["values"]) for a in v["axes"]) - sum(len(a["values"]) for a in base["axes"])
-        print(f"additive since {base.get('version')} ({label}): +{added_axes} axes, +{added_values} values")
+        print(f"compatible with {base.get('version')} ({label}): +{added_axes} axes, +{added_values} values")
     rendered = render(v)
     if args.write:
         DOC.write_text(rendered, encoding="utf-8")

@@ -1,4 +1,4 @@
 $ python3 tools/vocab_check.py
-additive since 1.9.0 (9220fa02e20c0209052840d58a707ae3a27a5d16): +0 axes, +0 values
+compatible with 1.9.0 (9220fa02e20c0209052840d58a707ae3a27a5d16): +0 axes, +0 values
 vocabulary ok: 50 axes, 271 values
 exit code: 0

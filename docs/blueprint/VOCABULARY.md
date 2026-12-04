@@ -1,6 +1,6 @@
 # 상태 어휘 (생성 문서)
 
-버전 1.9.0 | 2026-11-18 | 정본: `packages/schemas/vocabulary.json`
+버전 1.9.1 | 2026-12-04 | 정본: `packages/schemas/vocabulary.json`
 
 > 이 문서는 `python3 tools/vocab_check.py --write`로 생성한다. 직접 고치지 않는다.
 
@@ -125,7 +125,7 @@
 | 저장값 | 개념 | 화면 문구 | 폐기된 표기 | 수집 상태로 |
 |---|---|---|---|---|
 | `not_checked` | 요청하지 않음 | (화면에 직접 표시 안 함) | - | `unqueried` |
-| `reachable` | 정상 응답, 내용 확인 | (화면에 직접 표시 안 함) | - | `archived` |
+| `reachable` | 정상 응답, 내용 확인 | (화면에 직접 표시 안 함) | - | `unqueried` |
 | `js_shell` | 정상 응답이지만 JS 로더뿐이라 정적 수집 불가 | (화면에 직접 표시 안 함) | 200_js_shell | `failed` |
 | `geo_blocked` | 해외 IP 차단 안내 | (화면에 직접 표시 안 함) | 200_geoblock_notice | `blocked` |
 | `service_outage` | 점검·장애 안내 | (화면에 직접 표시 안 함) | 200_service_outage_notice | `failed` |

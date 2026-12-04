@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-const String vocabularyVersion = '1.9.0';
+const String vocabularyVersion = '1.9.1';
 
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
@@ -153,7 +153,7 @@ enum HostAccess {
   /// 요청하지 않음
   notChecked('not_checked', screenKo: null, deprecatedAliases: [], mapsTo: AcquisitionStatus.unqueried),
   /// 정상 응답, 내용 확인
-  reachable('reachable', screenKo: null, deprecatedAliases: [], mapsTo: AcquisitionStatus.archived),
+  reachable('reachable', screenKo: null, deprecatedAliases: [], mapsTo: AcquisitionStatus.unqueried),
   /// 정상 응답이지만 JS 로더뿐이라 정적 수집 불가
   jsShell('js_shell', screenKo: null, deprecatedAliases: ["200_js_shell"], mapsTo: AcquisitionStatus.failed),
   /// 해외 IP 차단 안내

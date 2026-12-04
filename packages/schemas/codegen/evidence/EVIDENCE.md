@@ -8,10 +8,10 @@ Audit 9 교보라이프플래닛 열거 파일럿에서 `DiscoveryManifest`와 `
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `a432f9bd188897a62f74deec10d26c6eb2e829d4` |
+| 수집 시작 시 HEAD | `3222fc0c49a34adafe6faab2cd794f33f8876404` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `ec75d5b36d172bff27dd4951a90a9103233d7a2ad44394f03df4407ac902d8e8` |
-| 로그 묶음 sha256 | `1bbaf13edf812f3190c8daefb4f78c7c40d14f012650f75f21319f464ae5266b` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `907dce97955410ee1272adbcb367b85bfc3cdd13a593afc548d013b038994526` |
+| 로그 묶음 sha256 | `2fdbb077abda0ec5314686f57ce64e05a0ad398953dafe0c9949e2b861d6e68e` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-05 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

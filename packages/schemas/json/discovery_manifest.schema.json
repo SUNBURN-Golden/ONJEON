@@ -17,6 +17,10 @@
     "complete": {"type": "boolean", "description": "요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다."},
     "listings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/DiscoveryListing"}}
   },
+  "x-onjeon-invariants": [
+    "목록마다 termination 또는 gap 중 정확히 하나가 있어야 한다 (discovery_listing_evidence)",
+    "complete는 모든 목록에 termination이 있는 경우에만 true다 (discovery_manifest_completion)"
+  ],
   "$defs": {
     "DiscoveryListing": {
       "type": "object",

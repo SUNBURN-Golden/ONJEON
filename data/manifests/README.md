@@ -17,7 +17,7 @@ python3 -m unittest discover -s tools/tests -p test_lifeplanet_pilot.py -v
 
 ## 읽는 법
 
-- `complete`는 요청한 두 탭의 배열 끝을 확인했다는 뜻이다. `termination.row_count=0`도 종료 근거가 있는 관측이다. 구조 변경·차단·미탐색에는 탭별 `gap`이 있다.
+- 탭마다 `termination`과 `gap` 중 하나를 기록한다. `complete=true`는 두 탭의 배열 끝을 확인했다는 뜻이다. 명시적인 빈 배열은 `termination.row_count=0`으로 기록한다. 잘린 HTTP 응답, 주석 안의 목록 대입, 기대 문서 필드가 빠진 행, 차단·미탐색에는 탭별 `gap`이 있다.
 - `source_row_number`는 입력 배열에서 1부터 시작한다. 행 식별자는 출처·탭·원상품 코드·이름·판매기간 등과 같은 행의 발생 순서를 반영한다. 동일한 상품명·기간이나 같은 문서 파일을 공유하는 행도 유지한다. 표에 게시된 판매기간이 `99991231`로 끝나면 `sale_end=null`로 저장한다.
 - `document_request`는 목록에 게시된 다운로드 호출 정보다. 발견 시 확보 상태는 `unqueried`다. 조회한 목록의 파일명 공백은 `not_found`, 목록 안의 잘못된 참조는 `failed`로 남는다. 세 경우 모두 기대 문서 분모에 남는다. 확보 판정에는 원본 보존·구획 추출·승인된 판 연결이 필요하다.
 - `replay` 출력은 항상 `fixture_only=true`다. 판매본 행·기대 문서 수는 해당 탭과 지원 문서 역할에 한정된다. 문서 안에 합본된 특약·별표와 가격 조건은 별도 확인이 필요하다. 제품 증거 기준은 [09 P01·P02](../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md#1-수집관리-철저한-데이터-수집관리)를 따른다.

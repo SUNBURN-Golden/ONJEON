@@ -363,6 +363,37 @@ class Fixtures(unittest.TestCase):
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
 
+    def test_discovery_manifest_completion_requires_termination_evidence(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        finished, listing = manifest["listings"]
+        gap = listing.pop("gap")
+        manifest["complete"] = True
+        manifest["listings"] = [listing]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[0]: exactly one of termination and gap is required",
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
+        listing["gap"] = gap
+        manifest["listings"] = [finished, listing]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        listing["termination"] = {**finished["termination"], "row_count": 0}
+        manifest["complete"] = True
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[1]: exactly one of termination and gap is required",
+        ])
+        del listing["gap"]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"
         line = lambda doc: doc["layers"][0]["lines"][0]

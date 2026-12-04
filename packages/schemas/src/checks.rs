@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DiscoveryManifest, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
+    PremiumObservation, ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri,
+    ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -39,6 +40,29 @@ fn v(rule: &'static str, message: &str) -> Violation {
         rule,
         message: message.to_string(),
     }
+}
+
+pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (index, listing) in manifest.listings.iter().enumerate() {
+        if listing.termination.is_some() == listing.gap.is_some() {
+            out.push(v(
+                "discovery_listing_evidence",
+                &format!("listings[{index}] requires exactly one of termination and gap"),
+            ));
+        }
+    }
+    let all_terminated = manifest
+        .listings
+        .iter()
+        .all(|listing| listing.termination.is_some());
+    if manifest.complete != all_terminated {
+        out.push(v(
+            "discovery_manifest_completion",
+            "complete must agree with termination evidence for all listings",
+        ));
+    }
+    out
 }
 
 pub fn check_assertion(a: &Assertion) -> Vec<Violation> {

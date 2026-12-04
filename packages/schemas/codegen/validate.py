@@ -3,7 +3,8 @@
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
 items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root).
+enum, and $ref (same file, other file, file root). Discovery manifests also
+check the cross-field invariants recorded in their schema.
 """
 from __future__ import annotations
 
@@ -29,7 +30,18 @@ class Validator:
         file = self.root_file(type_name)
         errors: list = []
         self._check(instance, self.files[file], file, "$", errors)
+        if not errors and type_name == "DiscoveryManifest":
+            self._check_discovery_manifest(instance, errors)
         return errors
+
+    @staticmethod
+    def _check_discovery_manifest(manifest, errors):
+        listings = manifest["listings"]
+        for index, listing in enumerate(listings):
+            if ("termination" in listing) == ("gap" in listing):
+                errors.append(f"$.listings[{index}]: exactly one of termination and gap is required")
+        if manifest["complete"] != all("termination" in listing for listing in listings):
+            errors.append("$.complete: must agree with termination evidence for all listings")
 
     def _resolve(self, ref: str, cur: str):
         file, _, frag = ref.partition("#")

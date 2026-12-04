@@ -24,7 +24,15 @@ DOCUMENT_FIELDS = {
     "business_method": ("prdMdPat", "2"),
 }
 
-_RESULT = re.compile(r"(?:^|[;\n])\s*var\s+result\s*=\s*")
+# Skip comments and quoted text before looking for the survey's var assignment.
+_SCRIPT_TOKEN = re.compile(r"""
+    /\* .*? (?: \*/ | \Z )
+    | (?: // | <!-- | ^[ \t]*--> ) [^\r\n]*
+    | " (?: \\. | [^"\\\r\n] )* "
+    | ' (?: \\. | [^'\\\r\n] )* '
+    | ` (?: \\. | [^`\\] )* (?: ` | \Z )
+    | (?P<assignment> (?: ^ | (?<=;) ) [^\S\r\n]* var\s+result\s*=\s* )
+""", re.VERBOSE | re.MULTILINE | re.DOTALL)
 _FILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.pdf", re.IGNORECASE)
 _DATE = re.compile(r"[0-9]{8}")
 
@@ -56,10 +64,11 @@ class _ListingScripts(HTMLParser):
 
     def handle_data(self, data):
         if self.in_script and len(self.results) < 2:
-            for match in _RESULT.finditer(data):
-                self.results.append((data, match.end()))
-                if len(self.results) >= 2:
-                    return
+            for match in _SCRIPT_TOKEN.finditer(data):
+                if match.lastgroup == "assignment":
+                    self.results.append((data, match.end()))
+                    if len(self.results) >= 2:
+                        return
 
 
 def _unique_keys(pairs):
@@ -150,7 +159,7 @@ def _expected_documents(row, row_id):
             "doc_role": role,
             "source_field": field,
         }
-        raw = row.get(field)
+        raw = row[field]
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             document.update(acquisition_status="not_found", gap_reason="filename_missing")
         elif isinstance(raw, str) and _FILE_NAME.fullmatch(raw):
@@ -181,6 +190,9 @@ def parse_listing(body, sale_status):
             name = _text(raw, "prdNm")
             start = _sale_date(raw, "saleStYmd")
             end = _sale_date(raw, "saleEdYmd")
+            for field, _ in DOCUMENT_FIELDS.values():
+                if field not in raw:
+                    raise ListingChanged(f"missing_{field}")
         except ListingChanged as error:
             raise ListingChanged(f"row_{number}: {error}") from None
 

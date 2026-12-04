@@ -1,4 +1,4 @@
-"""T-DT-07 fixture acceptance. All requests use the existing fake transport."""
+"""T-DT-07 fixture acceptance using fake transport or loopback HTTP."""
 
 import hashlib
 import io
@@ -6,9 +6,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,7 +25,10 @@ from crawler import lifeplanet_pilot as pilot  # noqa: E402
 from crawler.adapters import lifeplanet as adapter  # noqa: E402
 from crawler.config import CrawlerConfig  # noqa: E402
 from crawler.hostlimit import HostRateLimiter  # noqa: E402
-from crawler.transport import ENV_ALLOW_NETWORK, BodyTooLargeError, Response  # noqa: E402
+from crawler.polite import PoliteFetcher  # noqa: E402
+from crawler.robots import RobotsCache  # noqa: E402
+from crawler.transport import ENV_ALLOW_NETWORK, BodyTooLargeError, Response, UrllibTransport  # noqa: E402
+from release_readiness.check import artifact_problem  # noqa: E402
 from validate import Validator  # noqa: E402
 
 CURRENT, DISCONTINUED = adapter.LISTINGS.values()
@@ -65,7 +70,9 @@ class LifePlanetPilotTest(unittest.TestCase):
         self.assert_valid(manifest)
         with tempfile.TemporaryDirectory() as tmp:
             persisted = pilot.write_manifest(manifest, Path(tmp))
-            self.assertEqual(json.loads(persisted.read_bytes()), manifest)
+            saved = json.loads(persisted.read_bytes())
+            self.assertEqual(saved, manifest)
+            self.assertIs(saved["fixture_only"], True)
         self.assertTrue(manifest["complete"])
         self.assertEqual(transport.urls, [ROBOTS, CURRENT, DISCONTINUED])
         self.assertEqual(sleep.sleeps, [5.0, 5.0])
@@ -133,10 +140,12 @@ class LifePlanetPilotTest(unittest.TestCase):
         self.assertIn("data/manifests/**", task["allowed_paths"])
         self.assertIn("path:data/manifests/**", task["produces"])
         self.assertEqual(task["decision_gates"]["real_data"], ["O19"])
+        evidence_dir = ROOT / "docs/release-readiness/evidence"
+        self.assertIn("path:docs/release-readiness/evidence/T-DT-07/**", registry["T-DT-07"]["produces"])
+        self.assertIsNone(artifact_problem(evidence_dir, "T-DT-07/pilot-report.md"))
 
-    def test_missing_or_unsafe_document_refs_stay_in_denominator(self):
-        fixture = row(insTxtPat="../contract.pdf", prdMdPat=None)
-        del fixture["prdSryPat"]
+    def test_blank_or_unsafe_document_refs_stay_in_denominator(self):
+        fixture = row(insTxtPat="../contract.pdf", prdMdPat=None, prdSryPat="")
         sale, = adapter.parse_listing(page([fixture]), "on_sale")
         self.assertEqual([doc["acquisition_status"] for doc in sale["expected_documents"]], ["failed", "not_found", "not_found"])
         self.assertEqual([doc["gap_reason"] for doc in sale["expected_documents"]],
@@ -161,7 +170,7 @@ class LifePlanetPilotTest(unittest.TestCase):
         ):
             with self.subTest(body=body[:100]):
                 fetcher, _, _, _ = mock_fetcher((200, HTML_HEADERS, body), (200, HTML_HEADERS, page([])))
-                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
                 self.assert_valid(manifest)
                 self.assertFalse(manifest["complete"])
                 bad, good = manifest["listings"]
@@ -170,11 +179,47 @@ class LifePlanetPilotTest(unittest.TestCase):
                 self.assertTrue(bad["gap"]["reason"])
                 self.assertEqual(good["termination"]["row_count"], 0)
 
+    def test_comment_and_string_assignments_cannot_establish_empty_listing(self):
+        empty_assignment = page([]).split(b"\n")[1]
+        for decoy in (
+            b"/*\n" + empty_assignment + b"\n*/",
+            b"// ;" + empty_assignment,
+            b"const example = `\n" + empty_assignment + b"\n`;",
+        ):
+            with self.subTest(decoy=decoy):
+                commented = b"<script>\n" + decoy + b"\n</script>"
+                fetcher, _, _, _ = mock_fetcher((200, HTML_HEADERS, commented), (200, HTML_HEADERS, page([])))
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
+                self.assert_valid(manifest)
+                first, second = manifest["listings"]
+                self.assertFalse(manifest["complete"])
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": "listing_assignment_missing"})
+                self.assertEqual(second["termination"]["row_count"], 0)
+                body_with_real_rows = page([row()]).replace(b"<script>", b"<script>\n" + decoy)
+                self.assertEqual(len(adapter.parse_listing(body_with_real_rows, "on_sale")), 1)
+
+    def test_missing_document_fields_invalidate_the_listing(self):
+        fields = [field for field, _ in adapter.DOCUMENT_FIELDS.values()]
+        for missing in (*[(field,) for field in fields], tuple(fields)):
+            with self.subTest(missing=missing):
+                changed = row()
+                for field in missing:
+                    changed[f"new_{field}"] = changed.pop(field)
+                fetcher, _, _, _ = mock_fetcher((200, HTML_HEADERS, page([row(), changed])), (200, HTML_HEADERS, page([])))
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
+                self.assert_valid(manifest)
+                self.assertFalse(manifest["complete"])
+                first = manifest["listings"][0]
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["rows"], [])
+                self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": f"row_2: missing_{missing[0]}"})
+
     def test_korean_cp949_and_explicit_empty_are_supported(self):
         body = page([row()]).decode().encode("cp949")
         self.assertEqual(adapter.parse_listing(body, "on_sale")[0]["product_name"], "시험용 상품")
         fetcher, _, _, _ = mock_fetcher((200, HTML_HEADERS, page([])), (200, HTML_HEADERS, page([])))
-        manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+        manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
         self.assert_valid(manifest)
         self.assertTrue(manifest["complete"])
         self.assertEqual([listing["termination"]["row_count"] for listing in manifest["listings"]], [0, 0])
@@ -194,7 +239,7 @@ class LifePlanetPilotTest(unittest.TestCase):
         for robots, response, urls in cases:
             with self.subTest(robots=robots, response=response):
                 fetcher, transport, _, _ = mock_fetcher(response, None, robots=robots)
-                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
                 self.assert_valid(manifest)
                 self.assertEqual(transport.urls, urls)
                 self.assertFalse(manifest["complete"])
@@ -204,16 +249,73 @@ class LifePlanetPilotTest(unittest.TestCase):
                 self.assertEqual(first["rows"], [])
                 self.assertEqual(second["rows"], [])
 
-    def test_truncated_body_preserves_no_false_termination(self):
+    def test_body_cap_failure_after_prefix_prevents_termination(self):
         def body():
             yield page([row()]).ljust(65536)
             raise BodyTooLargeError("body exceeds cap")
         fetcher, transport, _, _ = mock_fetcher(Response(200, HTML_HEADERS, body()), None)
-        manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+        manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
         self.assert_valid(manifest)
         self.assertEqual(transport.urls, [ROBOTS, CURRENT])
         self.assertEqual(manifest["listings"][0]["gap"]["reason"], "listing_body_unreadable")
         self.assertFalse(manifest["complete"])
+
+    def test_parseable_body_with_early_http_eof_prevents_termination(self):
+        listing = page([row()])
+        responses = {
+            "/robots.txt": (b"User-agent: *\nAllow: /\n", None),
+            "/short": (listing, 4096),
+            "/long": (listing.ljust(65536), 65537),
+            "/complete": (listing, len(listing)),
+        }
+        visited = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                visited.append(self.path)
+                body, declared = responses[self.path]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=UTF-8")
+                self.send_header("Content-Length", str(len(body) if declared is None else declared))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for route, reason in (("/short", "connection_reset"), ("/long", "listing_body_unreadable"), ("/complete", None)):
+                    with self.subTest(route=route):
+                        visited.clear()
+                        origin = f"http://127.0.0.1:{server.server_port}"
+                        urls = {"on_sale": origin + route, "discontinued": origin + "/complete"}
+                        config = CrawlerConfig(contact="ops@example.org", max_attempts=1)
+                        transport = UrllibTransport(config)
+                        clock = FakeClock()
+                        limiter = HostRateLimiter(config, clock=clock, sleep=FakeSleeper(clock))
+                        fetcher = PoliteFetcher(transport, RobotsCache.from_config(transport, config), limiter, config)
+                        with patch.object(pilot, "LISTINGS", urls):
+                            manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
+                        self.assert_valid(manifest)
+                        first, second = manifest["listings"]
+                        self.assertEqual(first["http_status"], 200)
+                        if reason is None:
+                            self.assertEqual(visited, ["/robots.txt", route, "/complete"])
+                            self.assertTrue(manifest["complete"])
+                            self.assertEqual(first["termination"]["row_count"], 1)
+                        else:
+                            self.assertEqual(visited, ["/robots.txt", route])
+                            self.assertFalse(manifest["complete"])
+                            self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": reason})
+                            self.assertEqual(first["rows"], [])
+                            self.assertNotIn("termination", first)
+                            self.assertEqual(second["gap"]["acquisition_status"], "unqueried")
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_replay_unavailable_oversize_and_malformed_captures(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -276,7 +378,7 @@ class LifePlanetPilotTest(unittest.TestCase):
                         pilot.main(live + ["--o19-approved"])
                 network.assert_not_called()
 
-    def test_live_cli_writes_observed_manifest_with_crawler_budget(self):
+    def test_live_cli_uses_observed_mode_and_crawler_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             output = root / "data" / "manifests" / adapter.INSURER_ID
@@ -285,8 +387,15 @@ class LifePlanetPilotTest(unittest.TestCase):
             response = (200, HTML_HEADERS, page([row()]))
             _, transport, _, _ = mock_fetcher(response, response)
             clock = FakeClock()
+            enumerate_live = pilot.enumerate_live
+
+            def enumerate_fixture(fetcher, page_limit, *, fixture_only):
+                self.assertIs(fixture_only, False)
+                return enumerate_live(fetcher, page_limit, fixture_only=True)
+
             with (patch.object(pilot, "ROOT", root), patch.object(pilot, "OUTPUT", output),
                   patch.object(pilot, "UrllibTransport", return_value=transport) as network,
+                  patch.object(pilot, "enumerate_live", side_effect=enumerate_fixture),
                   patch.object(pilot, "HostRateLimiter", side_effect=lambda cfg: HostRateLimiter(
                       cfg, clock=clock, sleep=FakeSleeper(clock))),
                   patch.dict(os.environ, {ENV_ALLOW_NETWORK: "1"}), redirect_stdout(io.StringIO())):
@@ -297,7 +406,7 @@ class LifePlanetPilotTest(unittest.TestCase):
             manifest_path, = output.glob("*.json")
             manifest = json.loads(manifest_path.read_text())
             self.assert_valid(manifest)
-            self.assertFalse(manifest["fixture_only"])
+            self.assertTrue(manifest["fixture_only"])
 
 
 if __name__ == "__main__":

@@ -73,6 +73,36 @@ fn every_fixture_round_trips_through_its_type() {
 }
 
 #[test]
+fn discovery_manifest_completion_requires_termination_evidence() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+    manifest.complete = true;
+    let gap = manifest.listings[1].gap.take();
+    let violations = check_discovery_manifest(&manifest);
+    assert_eq!(violations.len(), 2);
+    assert_eq!(violations[0].rule, "discovery_listing_evidence");
+    assert_eq!(violations[1].rule, "discovery_manifest_completion");
+
+    manifest.listings[1].gap = gap;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_manifest_completion"
+    );
+    manifest.complete = false;
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut termination = manifest.listings[0].termination.clone().unwrap();
+    termination.row_count = 0;
+    manifest.listings[1].termination = Some(termination);
+    manifest.complete = true;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_listing_evidence"
+    );
+}
+
+#[test]
 fn unknown_enum_values_are_errors_not_defaults() {
     let mut a: Value = serde_json::from_str(fixture!("Assertion.relation")).unwrap();
     a["criticality"] = json!("c9");

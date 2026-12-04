@@ -11,6 +11,7 @@ UrllibTransport (stdlib) rules:
   Non-2xx statuses are returned as responses, not raised.
 - environment proxies are ignored (an explicit empty proxy handler); there is no proxy support.
 - the body is streamed in bounded chunks and never exceeds max_bytes (BodyTooLargeError).
+- a body that ends before its framing Content-Length is a TransportError.
 """
 import abc
 import http.client
@@ -158,7 +159,10 @@ class UrllibTransport(Transport):
         for k, v in resp.headers.items():
             k = k.lower()
             hdrs[k] = f"{hdrs[k]}, {v}" if k in hdrs else v
-        return Response(resp.status, hdrs, _stream(resp, hdrs.get("content-length"), max_bytes), resp.close)
+        content_length = None
+        if resp.status >= 200 and resp.status not in (204, 304) and not getattr(resp, "chunked", False):
+            content_length = resp.headers.get("Content-Length")
+        return Response(resp.status, hdrs, _stream(resp, content_length, max_bytes), resp.close)
 
 
 def _declared_length(value: Optional[str]) -> Optional[int]:
@@ -183,6 +187,9 @@ def _stream(resp, content_length: Optional[str], max_bytes: int) -> Iterator[byt
             except (OSError, http.client.HTTPException) as e:
                 raise TransportError(f"read failed: {type(e).__name__}") from None
             if not chunk:
+                # HTTPResponse.read(n) may return EOF silently on a short fixed-length body.
+                if declared is not None and total < declared:
+                    raise TransportError("response ended before Content-Length")
                 return
             total += len(chunk)
             if total > max_bytes:

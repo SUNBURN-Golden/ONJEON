@@ -85,7 +85,8 @@ def replay(captures):
     return _manifest(listings, fixture_only=True)
 
 
-def enumerate_live(fetcher, page_limit):
+def enumerate_live(fetcher, page_limit, *, fixture_only=True):
+    """Enumerate the listings through a fetcher. The live CLI explicitly marks observations."""
     listings = []
     stop = False
     for status, url in LISTINGS.items():
@@ -114,7 +115,7 @@ def enumerate_live(fetcher, page_limit):
             stop = True
         finally:
             outcome.close()
-    return _manifest(listings, fixture_only=False)
+    return _manifest(listings, fixture_only=fixture_only)
 
 
 def write_manifest(manifest, output):
@@ -163,7 +164,7 @@ def main(argv=None):
             config = replace(config, max_attempts=1, daily_request_cap_default=min(3, config.daily_request_cap_default))
             transport = UrllibTransport(config)
             fetcher = PoliteFetcher(transport, RobotsCache.from_config(transport, config), HostRateLimiter(config), config)
-            manifest = enumerate_live(fetcher, min(PAGE_LIMIT, config.object_cap_bytes))
+            manifest = enumerate_live(fetcher, min(PAGE_LIMIT, config.object_cap_bytes), fixture_only=False)
         destination = write_manifest(manifest, OUTPUT)
     except (ConfigError, OSError, ValueError) as error:
         print(f"pilot failed: {error}", file=sys.stderr)

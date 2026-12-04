@@ -17,7 +17,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 | `codegen/tests/` | Python 시험, TypeScript·Dart 픽스처 시험, 시험 전용 픽스처(`*.fixture.json`) |
 | `evidence_ref.md` | evidence_ref 문법(정규식은 `json/common.schema.json`) |
 
-`DiscoveryManifest`와 `ExpectedDocument`는 [공시 목록 열거 파일럿](../../data/manifests/README.md)의 공유 계약이다. 조회 탭별 종료 증거와 공백, 판매본별 기대 문서와 다운로드 참조를 담는다. `schema_version`은 manifest의 형식 판이다.
+`DiscoveryManifest`와 `ExpectedDocument`는 공시 목록 열거 파일럿의 공유 계약이다. 조회 탭별 종료 증거와 공백, 판매본별 기대 문서와 다운로드 참조를 담는다. `schema_version`은 manifest의 형식 판이다. Python 계약 검증기와 Rust의 `checks::check_discovery_manifest`는 각 탭에 `termination`과 `gap` 중 하나가 있는지, `complete`가 모든 탭의 종료 근거와 일치하는지 검사한다. [공시 목록 열거 파일럿](../../data/manifests/README.md)
 
 ## 명령
 

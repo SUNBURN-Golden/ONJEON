@@ -236,6 +236,8 @@ def _inspect(root, originals=None, *, derive_mapping=False):
         rm.verify_originals(recovered, recovered_dir, fail)
         if not problems:
             check_original_mapping(recovered, entities, recovered_dir, mapped, fail)
+    if not problems:
+        rm.verify_history(tables[rm.SURVEY], sources, fail)
     if originals is not None and not problems:
         rm.verify_originals(tables[rm.SURVEY], originals, fail)
         if derive_mapping and not problems:
@@ -438,7 +440,7 @@ def main():
         print(f"registry check passed ({EXPECTED_ROWS[rm.SURVEY]} survey source bodies verified)")
     else:
         print("registry check passed (counts, IDs, ADR-0018 scope, vocabulary, HTTPS, "
-              "survey mapping, recovered bodies, access and supervisory evidence)")
+              "historical survey baseline, recovered bodies, access and supervisory evidence)")
     return 0
 
 

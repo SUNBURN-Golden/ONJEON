@@ -20,7 +20,7 @@
 | `excluded_or_historical.csv` | 가져온 페이지에는 있으나 현행 협회 목록에 없는 49행: 과거·합병 추정 보험사, DART 업종 목록의 비보험 법인, KIDI '공영보험'의 사회보험 기관. 제외 사유를 남기려고 둔 파일이며 분모가 아니다 |
 | `sources.csv` | 사용한 모든 페이지(목록 출처, 탐색용 페이지, 회사 홈페이지·공시 페이지) 75건과 응답 본문 sha256. 2026-11-10 감독당국 재조회 9건 포함 |
 | `survey_2026-10-09.csv` | V0 응답 기록 66건의 원래 SHA-256, 접근 목적과 기관 ID 매핑. 첫 조사에서 기록된 연결을 재생하는 목록 |
-| `survey_2026-10-09_recovered.csv`, `originals/` | 공개 보관소에서 찾은 동일 바이트 응답의 출처와 SHA-256 이름을 가진 본문 |
+| `survey_2026-10-09_recovered.csv`, `originals/` | 공개 보관소와 발행기관에서 찾은 동일 바이트 응답 29건의 출처와 SHA-256 이름을 가진 본문 |
 | `source_fetch_hosts.json` | `verify_sources.py detect`의 명시적 호스트 허용 목록. HTTPS·같은 출처 리다이렉트·robots 제한을 함께 적용한다 |
 | `access_log.csv` | 기록한 요청 112건(실패 포함)과 결과 분류. 2026-11-10 감독당국 재조회 14건 포함 |
 | `authority_crosscheck_2026-11-10.csv` | FISIS·파인 보험회사 목록과 `insurers.csv`·`excluded_or_historical.csv`의 기관별 대조 결과 57행 및 조회 출처 ID |
@@ -176,9 +176,9 @@ python3 -I tools/registry_check.py --verify-originals data/registry/originals
 python3 -I tools/registry_check.py --mapping-from-originals data/registry/originals
 ```
 
-`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다. [검사 코드](../../tools/registry_map.py)의 복원 기준에 출처 ID와 해시를 고정해 복원 목록 행과 파일을 함께 지워도 실패한다. CI는 복원한 DART 목록의 기관 연결도 HTML에서 다시 산출해 원장과 대조한다.
+`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다. [검사 코드](../../tools/registry_map.py)는 최초 원장 `7c23ca44`를 바탕으로 66건의 관측과 기관 연결을 각각 고정된 SHA-256과 비교한다. 복원 목록 행과 파일을 함께 지워도 실패하며, 복원한 DART 목록의 기관 연결은 HTML에서 다시 산출해 원장과 대조한다.
 
-원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 저장소에 있는 원본만 전달하면 두 명령 모두 미확보 43건을 보고하며 종료 코드 1을 반환한다. [복원 검증 기록](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md#2차-재검토)
+원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 저장소에 있는 원본만 전달하면 두 명령 모두 우체국보험의 유일한 목록 출처인 KIDI 응답을 포함해 미확보 37건을 보고하며 종료 코드 1을 반환한다. [복원 검증 기록](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md#5차-재검토)
 
 ## 전체 대상 추적 열 (정규화 후 추가)
 

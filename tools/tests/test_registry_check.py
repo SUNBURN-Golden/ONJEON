@@ -9,8 +9,10 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from html import escape
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import registry_check as rc
@@ -63,10 +65,19 @@ class RegistryCheck(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
 
     def synthetic_originals_directory(self):
-        self.copy_scripts()
         originals = self.root / "originals"
         originals.mkdir()
         return originals
+
+    def run_synthetic_cli(self, *args):
+        # Synthetic bytes exercise the CLI and parser under fixture-specific hashes.
+        # The real CI command also checks those hashes against immutable history.
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (patch.object(rc.rm, "verify_history"), patch.object(rc, "ROOT", self.root),
+              patch.object(sys, "argv", ["registry_check.py", *map(str, args)]),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            status = rc.main()
+        return status, stdout.getvalue(), stderr.getvalue()
 
     def copy_recovered_bodies(self, originals):
         # Keep the verified survey claims intact when substituting missing bodies.
@@ -282,6 +293,7 @@ class RegistryCheck(unittest.TestCase):
 
     def test_verify_originals_cli_rejects_missing_and_altered_bytes(self):
         originals = self.synthetic_originals_directory()
+        self.copy_scripts()
         cmd = [sys.executable, "-I", "tools/registry_check.py", "--verify-originals", str(originals)]
         before = self.snapshot()
         result = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=30)
@@ -306,17 +318,17 @@ class RegistryCheck(unittest.TestCase):
         for row in sources:
             row["sha256"] = replacements.get(row["source_id"], row["sha256"])
         self.write("sources.csv", sources)
-        result = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("66 survey source bodies verified", result.stdout)
+        status, stdout, stderr = self.run_synthetic_cli("--verify-originals", originals)
+        self.assertEqual(status, 0, stderr)
+        self.assertIn("66 survey source bodies verified", stdout)
 
         outage_digest = next(row["sha256"] for row in survey if row["source_id"] == "fss_outage_www")
         (originals / outage_digest).write_bytes(b"altered")
-        result = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "")
+        status, stdout, stderr = self.run_synthetic_cli("--verify-originals", originals)
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout, "")
         for key in ("fss_outage_www", "fss_outage_fisis"):
-            self.assertIn(f"SHA-256 mismatch for {key!r}", result.stderr)
+            self.assertIn(f"SHA-256 mismatch for {key!r}", stderr)
 
     def test_mapping_from_originals_uses_visible_names_and_checks_for_missing_and_extra_links(self):
         originals = self.synthetic_originals_directory()
@@ -371,14 +383,12 @@ class RegistryCheck(unittest.TestCase):
             row["sha256"] = verified.get(row["source_id"], row["sha256"])
         self.write("sources.csv", sources)
 
-        command = [sys.executable, "-I", "tools/registry_check.py"]
         before = self.snapshot()
-        result = subprocess.run([*command, "--mapping-from-originals", str(originals)],
-                                cwd=self.root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        replay = subprocess.run([*command, "--mapping"], cwd=self.root,
-                                capture_output=True, text=True, timeout=30, check=True)
-        self.assertEqual(result.stdout, replay.stdout)
+        status, stdout, stderr = self.run_synthetic_cli("--mapping-from-originals", originals)
+        self.assertEqual(status, 0, stderr)
+        replay_status, replay_stdout, replay_stderr = self.run_synthetic_cli("--mapping")
+        self.assertEqual(replay_status, 0, replay_stderr)
+        self.assertEqual(stdout, replay_stdout)
         self.assertEqual(self.snapshot(), before)
 
         source = "kidi_sitelink"
@@ -390,16 +400,50 @@ class RegistryCheck(unittest.TestCase):
         self.change(rc.rm.SURVEY, "source_id", source, sha256=digest)
         self.change("sources.csv", "source_id", source, sha256=digest)
         before = self.snapshot()
-        self.assertEqual(rc.check(self.root), [])
-        result = subprocess.run([*command, "--mapping-from-originals", str(originals)],
-                                cwd=self.root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "")
+        status, stdout, stderr = self.run_synthetic_cli("--mapping-from-originals", originals)
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout, "")
         self.assertIn("original HTML mapping disagrees for 'public-epost' "
-                      "(missing listings: ['kidi_sitelink'], extra listings: [])", result.stderr)
+                      "(missing listings: ['kidi_sitelink'], extra listings: [])", stderr)
         self.assertIn("original HTML mapping disagrees for 'seed-coop-nh' "
-                      "(missing listings: [], extra listings: ['kidi_sitelink'])", result.stderr)
+                      "(missing listings: [], extra listings: ['kidi_sitelink'])", stderr)
         self.assertEqual(self.snapshot(), before)
+
+    def test_ci_rejects_rewriting_missing_kidi_source_hash_in_both_manifests(self):
+        self.copy_scripts()
+        for name in (rc.rm.SURVEY, "sources.csv"):
+            self.change(name, "source_id", "kidi_sitelink", sha256="0" * 64)
+        result = subprocess.run([sys.executable, "-I", "tools/registry_check.py"], cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("source observations disagree with the historical survey baseline", result.stdout)
+
+    def test_ci_rejects_rewriting_a_joined_historical_observation(self):
+        url = "https://www.kidi.or.kr/user/nd15720.do"
+        timestamp = "2026-10-09T04:24:58Z"
+        self.change("sources.csv", "source_id", "kidi_sitelink", retrieved_at=timestamp)
+        self.change("access_log.csv", "url", url, attempted_at=timestamp)
+        self.assertFinding("source observations disagree with the historical survey baseline")
+
+    def test_ci_rejects_removing_an_unrecovered_listing_link_from_both_tables(self):
+        source, company = "kidi_sitelink", "life-hanwha"
+        observation = next(row for row in self.rows(rc.rm.SURVEY) if row["source_id"] == source)
+        entity = next(row for row in self.rows(rc.INSURERS) if row["insurer_id"] == company)
+        ids = observation["institution_ids"].split(";")
+        ids.remove(company)
+        links = entity["listed_in"].split(";")
+        links.remove(source)
+        self.change(rc.rm.SURVEY, "source_id", source, institution_ids=";".join(ids))
+        self.change(rc.INSURERS, "insurer_id", company, listed_in=";".join(links))
+        self.assertFinding("institution links disagree with the historical survey baseline")
+
+    def test_historical_baseline_ignores_record_and_institution_order(self):
+        rows = self.rows(rc.rm.SURVEY)
+        for row in rows:
+            row["institution_ids"] = ";".join(reversed(row["institution_ids"].split(";")))
+        self.write(rc.rm.SURVEY, list(reversed(rows)))
+        self.write("sources.csv", list(reversed(self.rows("sources.csv"))))
+        self.assertEqual(rc.check(self.root), [])
 
     def test_ci_verifies_recovered_bodies_against_the_survey(self):
         key = "klia_home"

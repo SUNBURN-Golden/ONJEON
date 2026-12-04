@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+	<meta charset="UTF-8">
+	<meta http-equiv="X-UA-Compatible" content="IE=edge, chrome=1">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>신한EZ손해보험, 우리 모두의 안심</title>
+	<meta name="title" content="이제 모두의 안심 지금은 디지털 신한이지, 신한EZ손해보험">
+	<meta name="keywords" content="신한이지, 신한EZ손해보험, 신한이지손해보험, 운전자보험, 건강보험, 해외여행보험, 보험금청구, 보험">
+	<meta name="description" content="우리의 삶을 더욱 안전하게 해 줄 디지털 신한이지, 신한EZ손해보험">
+
+	<meta property="og:url" content="http://www.shinhanez.co.kr/">
+	<meta property="og:image" content="../../image/logo-og.png">
+	<meta property="og:type" content="website">
+	<meta property="og:site_name" content="ShinhanEZ">
+	<meta property="og:locale" content="ko">
+	<meta property="og:title" content="이제 모두의 안심 지금은 디지털 신한이지, 신한EZ손해보험">
+	<meta property="og:description" content="우리의 삶을 더욱 안전하게 해 줄 디지털 신한이지, 신한EZ손해보험">
+	<meta name="naver-site-verification" content="797ffe069ed3a20504dec80d59a781ac818beb4b">
+	<link rel="canonical" href="https://www.shinhanez.co.kr/static/man/MAIN0000M01.html">
+
+	<link rel="stylesheet" href="/resources/css/main.css?ver=1.2">
+	<link rel="stylesheet" href="/resources/css/lib/swiper.css">
+	<!-- page include 관련 함수 -->
+	<script src="/resources/js/com/commLoadHTML.js"></script>
+	<script>loadHTML("/static/include/inc_header.html");</script>
+	<!--// page include header -->
+</head>
+
+<body class="main">
+<!-- wrap -->
+<div id="wrap">
+
+	<!-- skip -->
+	<div id="skip">
+		<div class="skip-menu">
+			<a href="#main">본문으로 건너뛰기</a>
+		</div>
+	</div>
+	<!--// skip -->
+
+	<!-- page -->
+	<div id="page" data-page-main="true">
+
+		<!-- #header 상단 include ------------------------------------------------------------------------------>
+		<header id="header" class="header">
+			<script>loadHTML("/static/include/header.html");</script>
+		</header>
+		<!--// #header ---------------------------------------------------------------------------------------->
+
+		<!-- main -->
+		<main id="main">
+
+		<!-- #content -->
+		<article id="content">
+
+			<!-- main-visual -->
+			<section class="full">
+				<div class="main-visual">
+					<div class="inner-wrap">
+						<div class="visual-title">
+							<h2 class="word-split-JS" data-splitting data-css-property="animation" data-speed="0.03" data-speed-delay="0.3">
+								이제 모두의 안심<br>
+								디지털 신한이지
+							</h2>
+							<p>
+								신한 SOL에서 쉽고 편리한<br>
+								일상의 안심
+							</p>
+							<!-- btn-group -->
+							<div class="btn-group">
+								<button type="button" class="visual-btn" onclick="javascript:commView.goQrLk(1004);" title="새창으로 열림">더 알아보기</button>
+								<a href="https://sh.ez.shinhanez.co.kr/3kzgkn" target="_blank" class="visual-btn white" id="appDownBtn" title="새창으로 열림" data-url-pc="qrCode" data-qr-code="6001" data-url-mobile="https://sh.ez.shinhanez.co.kr/3kzgkn">앱 설치하기</a>
+							</div>
+							<!--// btn-group -->
+						</div>
+						<div class="visual-img">
+							<span class="icon-01"></span>
+							<span class="icon-02"></span>
+							<span class="icon-03"></span>
+							<span class="icon-04"></span>
+							<span class="sol-img"></span>
+							<span class="bg-img"></span>
+						</div>
+					</div>
+				</div>
+			</section>
+			<!--// main-visual -->
+
+			<!-- direct-info -->
+			<section class="direct-info">
+				<div class="inner-wrap">
+					<div class="txt-cont">
+						<p>수수료가 없어 더욱 저렴한</p>
+						<h2><span>신한 SOL 다이렉트 보험</span></h2>
+					</div>
+
+					<div class="swiper direct-wrap">
+						<div class="swiper-container direct-container">
+						<div class="swiper-wrapper direct-list">
+							<div class="swiper-slide direct-item type1">
+								<a href="javascript:commView.goMenu('PRD11000M01');" class="link">
+									<strong class="subject">금융안심보험</strong>
+									<span class="description">비대면 금융사고 피해</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon1.png" alt="금융안심보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type2">
+								<a href="javascript:commView.goMenu('PRD20000M01');" class="link">
+									<strong class="subject">해외여행보험</strong>
+									<span class="description">해외여행은 신한이지로</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon2.png" alt="해외여행보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type3">
+								<a href="javascript:commView.goMenu('PRD30000M01');" class="link">
+									<strong class="subject">해외장기체류보험</strong>
+									<span class="description">유학, 주재원 계획이라면</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon3.png" alt="해외장기체류보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type4">
+								<a href="javascript:commView.goMenu('PRD50000M01');" class="link">
+									<strong class="subject">운전자보험</strong>
+									<span class="description">운전자를 든든하게</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon4.png" alt="운전자보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type5">
+								<a href="javascript:commView.goMenu('PRD70000M01');" class="link">
+									<strong class="subject">건강보험</strong>
+									<span class="description">꼼꼼하게 준비하는</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon5.png" alt="건강보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type6">
+								<a href="javascript:commView.goMenu('PRD12000M01');" class="link">
+									<strong class="subject">실손의료보험</strong>
+									<span class="description">의료비 걱정 덜어주는</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon6.png" alt="실손의료보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type7">
+								<a href="javascript:commView.goMenu('PRD80000M01');" class="link">
+									<strong class="subject">주택화재보험</strong>
+									<span class="description">누구나 쉽고 편리하게</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon7.png" alt="주택화재보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type8">
+								<a href="javascript:commView.goMenu('PRD40000M01');" class="link">
+									<strong class="subject">미니생활보험</strong>
+									<span class="description">일상을 보다 안전하게</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon8.png" alt="미니생활보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type9">
+								<a href="javascript:commView.goMenu('PRD20002M01');" class="link">
+									<strong class="subject">국내여행보험</strong>
+									<span class="description">전국 어디든 안전한 여행</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon9.png" alt="국내여행보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type10">
+								<a href="javascript:commView.goMenu('PRD20001M01');" class="link">
+									<strong class="subject">일본여행보험</strong>
+									<span class="description">일본갈 때도 신한이지로</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon10.png" alt="일본여행보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type11">
+								<a href="javascript:commView.goMenu('PRD70000M02');" class="link">
+									<strong class="subject">뇌·심보험</strong>
+									<span class="description">뇌·심혈관 질환엔 든든하게</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon11.png" alt="뇌·심보험 아이콘"></span>
+								</a>
+							</div>
+							<div class="swiper-slide direct-item type12">
+								<a href="javascript:commView.goMenu('PRD70000M03');" class="link">
+									<strong class="subject">암보험</strong>
+									<span class="description">암 진단부터 치료비까지</span>
+									<span class="icon"><img src="/resources/image/main/direct-icon12.png" alt="암보험 아이콘"></span>
+								</a>
+							</div>
+						</div>
+						<div class="swiper-button-next"></div>
+						<div class="swiper-button-prev"></div>
+						</div>
+					</div>
+				</div>
+			</section>
+			<!--// direct-info -->
+
+			<!-- product-banner -->
+			<section class="product-banner">
+				<div class="swiper product-banner-wrap">
+					<ul class="swiper-wrapper product-banner-list">
+						<li class="swiper-slide product-banner-item banner1">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">서류없이 청구 가능한 <span class="MbBlock">실손 청구 시스템</span></strong>
+									<span class="description">실손24에서 실손의료보험 청구를 <span class="MbBlock">더욱 간편하게!</span></span>
+									<a href="https://www.silson24.or.kr" target="_blank" class="btn large grey-outline" title="새창으로 열림">실손24 <em class="hiddenMb">홈페이지</em> 바로가기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner1.png" alt="실손 청구 시스템 이미지"></div>
+							</div>
+						</li>
+						<li class="swiper-slide product-banner-item banner7">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">쏠 Drive 로 <span class="MbBlock">안전도 혜택도 쏠쏠하게</span></strong>
+									<span class="description">티맵 운전점수 연동하면 <span class="MbBlock"><span class="hiddenMb">처음</span>운전자보험 할인 혜택을 드려요</span></span>
+									<a href="https://direct.shinhanez.co.kr/#BNFSDVSDV_M01" class="btn large grey-outline" title="새창으로 열림" target="_blank" data-url-pc="qrCode" data-qr-code="1010" data-url-mobile="https://direct.shinhanez.co.kr/#BNFSDVSDV_M01">쏠 Drive 바로가기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner7.png" alt="쏠 Drive 이미지"></div>
+							</div>
+						</li>
+						<li class="swiper-slide product-banner-item banner8">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">내 보험 찾아줌 <span class="MbBlock">서비스</span></strong>
+									<span class="description">숨어있는 나의 보험계약 및 <span class="MbBlock">미청구 보험금을 조회해 보세요!</span></span>
+									<a href="https://cont.insure.or.kr" target="_blank" class="btn large grey-outline" title="새창으로 열림">숨은 보험 조회하기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner8.png" alt="내 보험 찾아줌 서비스 이미지"></div>
+							</div>
+						</li>
+						<li class="swiper-slide product-banner-item banner2">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">가입부터 청구까지 <span class="MbBlock">모바일로 편리하게</span></strong>
+									<span class="description">의료비 걱정을 덜어주는 <span class="MbBlock">신한 SOL 처음실손의료보험</span></span>
+									<a href="javascript:commView.goMenu('PRD12000M01');" class="btn large grey-outline">상품 알아보기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner2.png" alt="처음실손의료보험 이미지"></div>
+							</div>
+						</li>
+						<li class="swiper-slide product-banner-item banner3">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">꼭 필요한 보장을 모아서 <span class="MbBlock">간편하게</span></strong>
+									<span class="description">더 꼼꼼하게 알아보고 준비하는 <span class="MbBlock">신한 SOL 처음건강보험</span></span>
+									<a href="javascript:commView.goMenu('PRD70000M01');" class="btn large grey-outline">상품 알아보기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner3.png" alt="처음건강보험 이미지"></div>
+							</div>
+						</li>
+						<li class="swiper-slide product-banner-item banner4">
+							<div class="inner-wrap">
+								<div class="product-banner-item-cont">
+									<strong class="subject">신한카드 10% 할인</strong>
+									<span class="description">안전한 해외여행을 계획 중이라면 <span class="MbBlock">신한 SOL 처음해외여행보험</span></span>
+									<a href="javascript:commView.goMenu('PRD20000M01');" class="btn large grey-outline">상품 알아보기</a>
+								</div>
+								<div class="product-banner-item-img"><img src="/resources/image/main/product-banner4.png" alt="처음해외여행보험 이미지"></div>
+							</div>
+						</li>
+					</ul>
+					<div class="product-banner-control">
+						<div class="product-banner-page swiper-pagination"></div>
+						<button type="button" class="btn-pause" id="productBannerControl"><span class="sr-only">자동재생 멈추기</span></button>
+					</div>
+				</div>
+			</section>
+			<!--// product-banner -->
+
+			<!-- video-info -->
+			<section class="video-info">
+				<div class="inner-wrap">
+					<div class="txt-cont">
+						<h2 class="cssAnimate fadeInUp"><span>여행은 즐겁게</span> <span>보험은 이지하게</span></h2>
+						<p class="cssAnimate fadeInUp">
+							행복한 여행의 모든 순간을<br>
+							신한EZ손해보험과 함께 하세요
+						</p>
+					</div>
+					<div class="video-cont">
+						<iframe src="https://www.youtube.com/embed/oXAOM89FXOE?autoplay=1&mute=1&playsinline=1&loop=1&playlist=oXAOM89FXOE&rel=0" title="보험은 이지하게" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+					</div>
+				</div>
+			</section>
+			<!--// video-info -->
+
+			<!-- ez-info -->
+			<section class="ez-info">
+				<div class="inner-wrap">
+					<div class="txt-cont">
+						<h2 class="cssAnimate fadeInUp"><span>보험, 언제 어디서든</span> <span>나를 지켜주는 금융</span></h2>
+						<p class="cssAnimate fadeInUp">
+							보험이 필요한 순간,<br>
+							늘 곁에서 함께 하겠습니다.
+						</p>
+					</div>
+				</div>
+				<div class="img-cont img-ani" width="30%" id="imgAni1">
+					<div width="30%"  class="img-ani-bg left-bg"></div>
+					<div width="30%" class="img-ani-bg right-bg"></div>
+				</div>
+			</section>
+			<!--// ez-info -->
+
+			<!-- esgway-info -->
+			<section class="esgway-info">
+				<div class="inner-wrap">
+					<div class="txt-cont">
+						<h2 class="cssAnimate fadeInUp"><span>신한 ESG Way</span> 바른 길을 앞서 나아갑니다</h2>
+						<p class="cssAnimate fadeInUp">
+							모두가 꿈꾸는 세상을 향해<br>
+							신한금융그룹은 거버넌스(G)가 이끄는 방향으로<br>
+							환경(E)과 사회(S)가 밀고 지지하며 서로의 호흡과 시선을 맞춰 나아갑니다.<br>
+							옳은 일로 가득한 멋진 세상을 만들겠습니다.
+						</p>
+					</div>
+				</div>
+					<div class="img-cont img-ani" width="30%" id="imgAni2">
+						<div width="30%"  class="img-ani-bg left-bg"></div>
+						<div width="30%" class="img-ani-bg right-bg"></div>
+					</div>
+			</section>
+			<!--// esgway-info -->
+
+			<!-- digital-info -->
+			<section class="digital-info space-pb-100">
+				<div class="inner-wrap">
+					<div class="txt-cont">
+						<h2 class="cssAnimate fadeInUp">
+							<span>기술과 데이터로</span>
+							새로운 보험을 만듭니다.
+							<strong>디지털 신한이지</strong>
+						</h2>
+					</div>
+					<div class="chart-cont cssAnimate fadeIn">
+						<ul>
+							<li class="cssAnimate fadeInLeft "><span>Digital Product</span></li>
+							<li class="cssAnimate fadeInLeft"><span>Digital Process</span></li>
+							<li class="cssAnimate fadeInLeft"><span>Digital Solution</span></li>
+							<li class="cssAnimate fadeInLeft"><span>Digital Channel</span></li>
+						</ul>
+						<div class="chart-plus cssAnimate fadeIn"><span class="sr-only">더하기</span></div>
+						<div class="cssAnimate fadeInRight"><span>데이터 + <em class="hiddenMb">IT</em>기술</span></div>
+					</div>
+				</div>
+			</section>
+			<!--// digital-info -->
+		</article>
+		<!--// #content -->
+
+		</main>
+		<!--// main -->
+
+		<!-- #footer 하단 include ------------------------------------------------------------------------------->
+		<footer id="footer" class="footer">
+		<script>loadHTML("/static/include/footer.html");</script>
+		</footer>
+		<!--// #footer 하단 include ------------------------------------------------------------------------------>
+
+	</div>
+	<!--// page -->
+
+	<!-- icoBtn_goTop -->
+	<button type="button" id="btn-page-top"><span class="sr-only">상단으로 이동</span></button>
+
+	<!-- #loading -->
+	<div id="loading" class="">
+		<div class="loading-bar"><span></span></div>
+	</div>
+	<!--// #loading -->
+</div>
+
+<!-- all menu sitemap / mobile nav 사이트맵 include -------------------------------------------------------------->
+<div id="sitemap" class="sitemapArea" tabindex="-1" style="display:none;">
+	<script>loadHTML("/static/include/sitemap.html");</script>
+</div>
+<!--// all menu sitemap / mobile nav --------------------------------------------------------------------------->
+
+<!-- 컴포넌트 script -->
+<script src="/resources/js/lib/jquery.waypoints.min.js"></script>
+<script src="/resources/js/lib/css-animate.js"></script>
+<script src="/resources/js/lib/splitting.min.js"></script>
+<script src="/resources/js/lib/swiper-bundle.min.js"></script>
+<script>
+	commUiResultAnimation.set();
+	commUiResultAnimation.loading();
+	//commUiFnInput.events();
+	//commUiFnInput.init();
+
+	$(async function(){
+
+		//공지사항 팝업
+		cookiedata = document.cookie;
+		if(cookiedata.indexOf("mainPopup=ok") < 0){
+			getPopup();
+		}
+
+		async function getPopup(){
+			await commUtil.getPopupCnt();
+		}
+
+		let lastScroll = 0;
+		$(window).scroll(function(){
+
+			let nowScroll = $(this).scrollTop();
+			let offTop1 =  $('#imgAni1').offset().top;
+			let height1 = $('#imgAni1').height();
+			let width1 = ((nowScroll-offTop1) / 100)+ 10;
+
+			let offTop2 =  $('#imgAni2').offset().top;
+			let height2 = $('#imgAni2').height();
+			let width2 = ((nowScroll-offTop2) / 100)+ 10;
+
+			if((width1 > 1 && width1 < 11) || (width2 > 1 && width2 < 11)){
+				$("#imgAni1").children('div').width(((9-width1)*2) + "%");
+				$("#imgAni2").children('div').width(((9-width2)*2) + "%");
+			}
+
+			if(nowScroll > lastScroll){
+				//console.log("내려감~~~");
+			}else{
+				//console.log("올라감~~~");
+			}
+
+			lastScroll = nowScroll;
+		});
+
+		/* direct-info swiper - 2025-06-19 추가 */
+		const directInfoSwiper = new Swiper('.direct-info .swiper-container', {
+			speed: 500,
+			slidesPerView : "auto",
+			spaceBetween: 60,
+			loop : true,
+			loopAdditionalSlides: 1,
+			loopedSlides: 1,
+			autoplay: {
+				delay: 3000,
+				disableOnInteraction: true,
+				pauseOnMouseEnter: true,
+			},
+			navigation: {
+				nextEl: ".swiper-button-next",
+				prevEl: ".swiper-button-prev",
+			},
+			breakpoints: {
+				360: {
+					slidesPerView : 2.5,
+					spaceBetween: 4,
+				},
+				768: {
+					slidesPerView : 4.5,
+					spaceBetween: 30,
+				},
+				1200: {
+					slidesPerView : 5,
+					spaceBetween: 60,
+				}
+			}
+		});
+
+		/* productBanner swiper - 2025-06-19 추가 */
+		const productBannerSwiper = new Swiper('.product-banner > .swiper', {
+			speed: 1000,
+			spaceBetween: 0,
+			slidesPerView: 1,
+			loop : true,
+			loopAdditionalSlides: 1,
+			loopedSlides: 1,
+			autoplay: {
+				delay: 6000,
+				disableOnInteraction: true,
+				pauseOnMouseEnter: true,
+			},
+			pagination: {
+				el: '.swiper-pagination',
+				type: 'fraction',
+			},
+			a11y: {
+				slideLabelMessage: '총 {{slidesLength}}장의 슬라이드 중 {{index}}번 슬라이드',
+			}
+		});
+		const productBannerControl = document.querySelector('#productBannerControl');
+		if (productBannerControl) {
+			productBannerControl.addEventListener('click', function() {
+				if (this.classList.contains('is-stop')) {
+					this.classList.remove('is-stop');
+					this.querySelector('.sr-only').innerHTML = `자동재생 멈추기`;
+					productBannerSwiper.autoplay.start();
+				} else {
+					this.classList.add('is-stop');
+					this.querySelector('.sr-only').innerHTML = `자동재생 시작하기`;
+					productBannerSwiper.autoplay.stop();
+				}
+			});
+		}
+
+		/* 배너 링크 분기 처리 */
+		const productBannerLink = (() => {
+			const elements = document.querySelectorAll('.product-banner .product-banner-item-cont > a');
+			if (elements.length > 0) {
+				elements.forEach(_this => {
+					_this.addEventListener('click', (e) => {
+						deviceLink(_this, e);
+					});
+				});
+			}
+			const appDownBtn = document.querySelector('#appDownBtn');
+			if (appDownBtn) {
+				appDownBtn.addEventListener('click', (e) => {
+					deviceLink(e.target, e);
+				});
+			}
+		})();
+
+		function deviceLink(_element, _event) {
+			let linkURL;
+			if (commUtil.isMobile()) {
+				linkURL = _element.dataset.urlMobile;
+			} else {
+				linkURL = _element.dataset.urlPc;
+			}
+			const isLink = linkURL ? true : false;
+			if (isLink) {
+				_event.preventDefault();
+				linkURL = linkURL || _element.getAttribute('href');
+				if (linkURL === 'qrCode') {
+					commView.goQrLk( _element.dataset.qrCode);
+				} else {
+					window.open(linkURL);
+				}
+			} else {
+				return false;
+			}
+		}
+		/* //배너 링크 분기 처리 */
+	});
+</script>
+</body>
+</html>

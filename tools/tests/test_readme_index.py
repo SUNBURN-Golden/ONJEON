@@ -14,6 +14,7 @@ DEC_FAMILIES = (
     "DEC-O*.md",
     "DEC-CANON-*.md",
     "DEC-BUNDLE-STATUS.md",
+    "DEC-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md",
 )
 
 
@@ -57,7 +58,7 @@ class DecisionsRow(unittest.TestCase):
 
     def test_dec_record_families_are_named_and_cover_every_record(self):
         text = row("docs/decisions/")
-        for family in ("DEC-D-xx", "DEC-Oxx", "DEC-CANON-*", "DEC-BUNDLE-STATUS"):
+        for family in ("DEC-D-xx", "DEC-Oxx", "DEC-CANON-*", "DEC-BUNDLE-STATUS", "DEC-YYYY-MM-DD-*"):
             with self.subTest(family=family):
                 self.assertIn(family, text)
         for pattern in DEC_FAMILIES:

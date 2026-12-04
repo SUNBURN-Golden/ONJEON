@@ -84,9 +84,10 @@ class DecisionsLedgerSync(unittest.TestCase):
             self.assertIn(f"]({target})", product)
         for phrase in ("결정 내용과 실행 조건", "D-02", "접근 확인", "월 한도", "O12", "S6"):
             self.assertIn(phrase, product)
-        for identifier in ("CANON-T-CT-02", "D-02", "D-03", "D-04", "D-06", "D-07",
+        for identifier in ("CANON-T-CT-02", "D-02", "D-03", "D-06", "D-07",
                            "D-08", "D-12", "D-14", "D-16", "D-17", "D-18", "O02", "O04", "O12"):
             self.assertIn(f"[DEC-{identifier}](../../../../decisions/DEC-{identifier}.md)", product)
+        self.assertIn("](../../../../decisions/DEC-2026-11-02-owner-rulings.md)", product)
         self.assertNotIn("결정이 날 때까지 해당 관문에서 멈춘다", self.handoff)
         self.assertNotIn("D-04(R2 토큰 폐기 등)", product)
 

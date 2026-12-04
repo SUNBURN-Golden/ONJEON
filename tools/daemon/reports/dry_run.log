@@ -1,4 +1,4 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit 70a9614a8ddb7f35b40f99eb68030cd3a895c4e9 + tree hash of tools/daemon sources sha256:a6a9d9b6d9b0f6eae4d8fc77282ce96f5c31ddae61efe311e958bdeffc9e4050
 == M1 -: 정상 흐름: queued→…→merge_wait(ready), 병합 API 0건  [PASS]
   [PASS] 정상 흐름 전이 열: queued→…→merge_wait
       기대: [["blocked", "queued", "prereqs_satisfied"], ["queued", "leased", "lease_granted"], ["leased", "building", "first_heartbeat"], ["building", "pr_open", "result_pr_opened"], ["pr_open", "review_pending", "ci_passed"], ["review_pending", "review_in_progress", "reviewer_assigned"], ["review_in_progress", "review_approved", "review_approved"], ["review_approved", "merge_wait", "audit_not_required"]]

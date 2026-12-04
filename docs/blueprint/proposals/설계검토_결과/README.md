@@ -102,7 +102,7 @@ Audit 4(2026-11-04)의 추적 요구는 PR 본문의 `tasks.json` 과제 ID·노
 | [CANON-T-CT-02](../../../decisions/DEC-CANON-T-CT-02.md) | 조건부 승인 | Fable 5.1 (ONJEON autoloop) | — | — | — | — |
 | [D-02](../../../decisions/DEC-D-02.md) | 잠정 개발 기준 | Fable 5.1 (ONJEON autoloop) | T-OP-03 | T-KN-06, T-OP-02 | T-OP-02 | — |
 | [D-03](../../../decisions/DEC-D-03.md) | 위임 결정 | 어시스턴트(ONJEON) | T-OP-07 | — | — | — |
-| [D-04](../../../decisions/DEC-D-04.md) | 기록 범위 해결 | 준태님(소유자) | — | — | — | — |
+| [D-04](../../../decisions/DEC-2026-11-02-owner-rulings.md) | 기록 범위 해결 | 준태님(소유자) | — | — | — | — |
 | [D-06](../../../decisions/DEC-D-06.md) | 위임 결정 | 어시스턴트(ONJEON) | — | — | T-AP-08 | — |
 | [D-07](../../../decisions/DEC-D-07.md) | 잠정 개발 기준 | Fable 5.1 (ONJEON autoloop) | — | — | T-AP-08 | — |
 | [D-08](../../../decisions/DEC-D-08.md) | 잠정 개발 기준 | Fable 5.1 (ONJEON autoloop), 2026-10-12 소유자 결정 범위 확인 | — | — | — | T-KN-14 |
@@ -131,10 +131,9 @@ Audit 4(2026-11-04)의 추적 요구는 PR 본문의 `tasks.json` 과제 ID·노
 - 2026-10-13에 병합된 PR #3의 ADR-0018은 T-DT-04·T-TW-05의 입력이다.
 - T-CT-02의 정본 변경은 사용자 지시와 ADR 절차 뒤 병합한다.
 
-D-04 기록: [DEC-D-04](../../../decisions/DEC-D-04.md)와 [소유자 위험 수용](../../audits/2026-11-10_d04_token_risk_acceptance.md)에 따라 기존 R2 토큰은 폐기하지 않는다.
-결정자: 준태님(소유자). 최초 결정: 2026-10-13 17:53 KST, 2026-11-02 확인, 2026-11-10 재확인.
-재발급 없이 사용한다. D-04는 해결이며 폐기·재발급 차단과 추가 D-04 등록 요구를 제거했다. ONJEON box secrets env에서만 읽고 값 출력·로그 금지.
-O14·O17·D-02·O19·ADR-0017과 다른 관문은 유지한다. 실제 R2 보존·S1·첫 출시 완료 증거를 대신하지 않는다.
+D-04 기록: 준태님(소유자)이 2026-11-02 14:13 KST에 기존 R2 토큰 사용 위험을 수용해 D-04가 충족됐다. 기존 R2 토큰은 폐기하지 않는다. 재발급 없이 ONJEON box secrets env에서만 읽어 사용하며 값 출력·로그 금지. [DEC-2026-11-02-owner-rulings](../../../decisions/DEC-2026-11-02-owner-rulings.md).
+2026-10-13 17:53 KST 미폐기 결정, 2026-11-10 재확인. T-OP-04의 시작과 T-DT-01·T-DT-04·T-OP-02(b)의 실데이터 단계에서 D-04 등록은 필요 없다.
+O14 잠금 승인, O17 대량 자동 수집 관문, D-02·O19와 ADR-0017 비용 제한을 적용한다. R2 보존과 S1 관통, 첫 출시 완료는 각각의 실제 증거로 판정한다.
 
 ## 7. 구현됨 / 설계 구분 (보고 정확성)
 

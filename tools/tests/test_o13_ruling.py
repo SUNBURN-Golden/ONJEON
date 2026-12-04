@@ -17,6 +17,7 @@ from daemon.mock_env import MockEnv  # noqa: E402
 
 BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
 REPORT = ROOT / "docs/blueprint/audits/2026-11-10_d04_token_risk_acceptance.md"
+OWNER_RECORD = Path("docs/decisions/DEC-2026-11-02-owner-rulings.md")
 BASELINE = ROOT / "tools/tests/fixtures/o13_unchanged_gates.json"
 MOCK_TASK = "T-MOCK-BASIC"
 R2_TASKS = ("T-DT-01", "T-DT-04", "T-OP-02", "T-OP-04")
@@ -31,7 +32,7 @@ def row(text, prefix):
 
 class RulingDocumentation(unittest.TestCase):
     def assert_current_policy(self, text):
-        for phrase in ("준태님", "2026-10-13", "2026-11-02", "2026-11-10",
+        for phrase in ("준태님", "2026-10-13", "2026-11-02 14:13 KST", "2026-11-10",
                        "기존 R2 토큰", "폐기하지 않는다", "재발급 없이",
                        "ONJEON box secrets env", "값 출력·로그 금지", "D-04"):
             self.assertIn(phrase, text)
@@ -51,7 +52,7 @@ class RulingDocumentation(unittest.TestCase):
             with self.subTest(path=path, prefix=prefix):
                 policy = row(path.read_text(), prefix)
                 self.assert_current_policy(policy)
-                self.assertIn("[DEC-D-04]", policy)
+                self.assertIn(OWNER_RECORD.name, policy)
                 for phrase in ("O14", "O17", "ADR-0017"):
                     self.assertIn(phrase, policy)
         ledger = (ROOT / "docs/blueprint/DECISIONS.md").read_text()
@@ -63,7 +64,7 @@ class RulingDocumentation(unittest.TestCase):
         policy = row((BUNDLE / "05_VM실행준비.md").read_text(),
                      "| 대화에 노출된 R2 토큰 |")
         mutations = [policy.replace(p, "누락") for p in (
-            "준태님", "2026-11-10", "ONJEON box secrets env", "값 출력·로그 금지")]
+            "준태님", "2026-11-02 14:13 KST", "ONJEON box secrets env", "값 출력·로그 금지")]
         mutations += [policy + p for p in (
             "실제 R2 접근 차단 유지", "T-OP-04 시작 불가", "재사용·출력 금지")]
         for mutation in mutations:
@@ -84,6 +85,13 @@ class RulingDocumentation(unittest.TestCase):
         self.assertIn("최신 소유자 결정으로 대체", current)
         self.assertIn("2026-11-10_d04_token_risk_acceptance.md", current)
         self.assertIn("기존 R2 토큰을 폐기하지 않고 재발급 없이 사용", current)
+        self.assertIn(OWNER_RECORD.name, current)
+        ruling = (ROOT / OWNER_RECORD).read_text()
+        for phrase in ("2026-11-02 14:13 KST", "소유자가 기존 토큰 사용을 승인함",
+                       "기존 R2 토큰을 폐기·재발급 없이", "지정된 실행 환경(ONJEON 박스)",
+                       "토큰 값은 저장소·로그·PR·이슈에 절대 출력하지 않는다",
+                       "ADR-0017", "O14·O17"):
+            self.assertIn(phrase, ruling)
 
     def test_separate_cfut_rule_and_daemon_secret_boundary_remain(self):
         text = (BUNDLE / "05_VM실행준비.md").read_text()
@@ -100,6 +108,7 @@ class RulingDocumentation(unittest.TestCase):
             text = (BUNDLE / name).read_text()
             policy = row(text, "| [D-04](")
             rows.append(policy)
+            self.assertIn(OWNER_RECORD.name, policy)
             self.assertEqual(["—"] * 4, [c.strip() for c in policy.split("|")[4:8]])
             note = text.split("D-04 기록: ", 1)[1].split("## ", 1)[0]
             self.assert_current_policy(note)
@@ -109,7 +118,7 @@ class RulingDocumentation(unittest.TestCase):
         self.assertNotIn("실제 R2 접근 차단 유지", handoff)
 
     def test_report_and_readme_links_resolve(self):
-        self.assertIn(f"]({REPORT.relative_to(ROOT).as_posix()})", (ROOT / "README.md").read_text())
+        self.assertIn(f"]({OWNER_RECORD.as_posix()})", (ROOT / "README.md").read_text())
         for path in (REPORT, BASELINE.parent.parent / "test_o13_ruling.py"):
             self.assertTrue(path.is_file())
         for link in re.findall(r"\]\(([^)]+)\)", REPORT.read_text()):
@@ -117,6 +126,19 @@ class RulingDocumentation(unittest.TestCase):
             with self.subTest(link=link):
                 self.assertTrue(target.is_relative_to(ROOT))
                 self.assertTrue(target.exists(), f"missing {link}")
+
+    def test_checkpoint_keeps_scope_failure_separate_from_d04(self):
+        checkpoint = ROOT / "infra/r2/checkpoint"
+        tokens = (checkpoint / "TOKENS.md").read_text()
+        for phrase in (OWNER_RECORD.name, "D-04가 충족", "폐기·재발급 없이",
+                       "ONJEON box secrets env", "토큰 값의 출력·로그",
+                       "O14 잠금 승인", "O17 대량 자동 수집 관문", "ADR-0017 비용 제한"):
+            self.assertIn(phrase, tokens)
+        verification = (checkpoint / "VERIFICATION.md").read_text()
+        self.assertIn("D-04는 2026-11-02 14:13 KST 소유자 승인으로 충족", verification)
+        record = json.loads((checkpoint / "real_r2_record.json").read_text())
+        self.assertEqual(record["status"], "executed_with_failures")
+        self.assertRegex(verification, r"\| `token-scope-no-admin` \| \*\*fail\*\*")
 
 
 class RulingAccessGates(unittest.TestCase):
@@ -134,6 +156,8 @@ class RulingAccessGates(unittest.TestCase):
 
     def test_resolved_d04_needs_no_runtime_registration(self):
         entry = self.catalog["decision_index"]["D-04"]
+        self.assertEqual(entry["status"], "scope_resolved")
+        self.assertEqual(entry["record_ref"], OWNER_RECORD.as_posix())
         self.assertEqual(dict.fromkeys(PHASES, []), {phase: entry[phase] for phase in PHASES})
         for task_id in R2_TASKS:
             with self.subTest(task=task_id):
@@ -146,7 +170,8 @@ class RulingAccessGates(unittest.TestCase):
                 task = self.tasks[task_id]
                 self.assertIn("ONJEON box secrets env", task["blocked_by"])
                 self.assertIn("값 출력·로그 금지", task["blocked_by"])
-                self.assertIn("폐기·재발급 선행 조건 없음", task["blocked_by"])
+                self.assertIn("폐기·재발급 없이", task["blocked_by"])
+                self.assertIn(OWNER_RECORD.name, task["blocked_by"])
 
     def test_dt01_real_data_allowed_without_d04(self):
         env = self.env("T-DT-01")

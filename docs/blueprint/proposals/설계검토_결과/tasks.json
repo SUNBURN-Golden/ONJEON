@@ -487,7 +487,7 @@
         "T-DT-01",
         "T-OP-04"
       ],
-      "evidence": "R2 보존·대조 기록(D-04 뒤), 로컬 저장소 조건부 쓰기 시험",
+      "evidence": "R2 보존·대조 기록, 로컬 저장소 조건부 쓰기 시험",
       "acceptance_tests": [
         "cargo test -p onjeon-collect archive",
         "python3 -m unittest discover -s tools/tests"
@@ -1238,7 +1238,7 @@
     "D-04": {
       "status": "scope_resolved",
       "decided_by": "준태님(소유자)",
-      "record_ref": "docs/decisions/DEC-D-04.md",
+      "record_ref": "docs/decisions/DEC-2026-11-02-owner-rulings.md",
       "start": [],
       "real_data": [],
       "merge": [],
@@ -3615,8 +3615,8 @@
         "docs/release-readiness/evidence/T-DT-01/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 작업 파일·원장·ADR-0017 및 별도 운영 관문은 유지",
-      "notes": "D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
+      "blocked_by": "실제 R2 보존은 작업 파일·원장·ADR-0017 비용 제한을 따름. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰은 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그 금지.",
+      "notes": "준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-02",
@@ -4924,8 +4924,8 @@
         "docs/release-readiness/evidence/T-OP-02/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "실데이터·병합: D-02 등록과 실제 관통 수락 증거. D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지",
-      "notes": "수정 권한 충돌 수정: 관문 기록 폴더를 토의 자료 폴더(docs/blueprint/proposals) 밖 docs/gates/로 옮겼다. D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
+      "blocked_by": "실데이터·병합은 D-02 등록, 병합에는 실제 관통 수락 증거도 필요. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰은 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그 금지.",
+      "notes": "수정 권한 충돌 수정: 관문 기록 폴더를 토의 자료 폴더(docs/blueprint/proposals) 밖 docs/gates/로 옮겼다. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-03",
@@ -5764,8 +5764,8 @@
         "docs/release-readiness/evidence/T-DT-04/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",
-      "notes": "audit1-product-list-denominator-start: 해외 IP 샌드박스에서 공시 진입점 53곳 중 45곳 미확보(data/registry/README.md 알려진 공백 7). O19 전에는 픽스처와 확보한 8곳으로 어댑터 코드·시험만 하고, 그 결과를 09 P01·P02 분모 증거로 주장하지 않는다. 차단·미조회는 미확보(사유)로 남긴다. D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
+      "blocked_by": "실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님), 대량 자동 수집은 O17. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰은 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그 금지.",
+      "notes": "audit1-product-list-denominator-start: 해외 IP 샌드박스에서 공시 진입점 53곳 중 45곳 미확보(data/registry/README.md 알려진 공백 7). O19 전에는 픽스처와 확보한 8곳으로 어댑터 코드·시험만 하고, 그 결과를 09 P01·P02 분모 증거로 주장하지 않는다. 차단·미조회는 미확보(사유)로 남긴다. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-05",
@@ -5949,8 +5949,8 @@
         "docs/release-readiness/evidence/T-OP-04/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "시작: D-04 해결(DEC-D-04), 기존 R2 토큰 사용에 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 병합: O14(잠금 승인). O17 대량 자동 수집 관문은 유지",
-      "notes": "D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
+      "blocked_by": "병합은 O14 잠금 승인, 대량 자동 수집은 O17. 준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰은 폐기·재발급 없이 ONJEON box secrets env에서만 읽어 사용하고 값 출력·로그 금지.",
+      "notes": "준태님(소유자)의 2026-11-02 14:13 KST 위험 수용으로 D-04 충족(DEC-2026-11-02-owner-rulings.md). 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-06",

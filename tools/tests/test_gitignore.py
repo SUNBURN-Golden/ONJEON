@@ -16,6 +16,8 @@ TREES = (
     "services",
     "tools",
 )
+# The schema evidence checksum includes packages/schemas/.gitignore.
+SQLITE_TREES = set(TREES) - {"packages/schemas"}
 PATTERNS = {".env*", "*.pem", "*.key", "credentials*", ".aws/", "*.tfstate", ".venv/"}
 IGNORED_PATHS = (
     ".env",
@@ -38,6 +40,10 @@ IGNORED_PATHS = (
     ".venv/pyvenv.cfg",
     "example/.venv/bin/python",
 )
+SQLITE_PATHS = (
+    "state.sqlite3",
+    "example/state.sqlite3",
+)
 CONTROL_PATHS = (
     "env.example",
     "example/certificate.pem.txt",
@@ -47,8 +53,20 @@ CONTROL_PATHS = (
     "example/standalone/.aws",
     "example/terraform.tfstate.example",
     "example/.venv-notes/README.md",
+    "example/state.sqlite3.example",
+    "example/var/notes.txt",
+    "example/raw/sample.md",
+    "example/derived/sample.json",
     "example/main.py",
 )
+
+
+def ignored_paths():
+    paths = [f"{tree}/{name}" for tree in TREES for name in IGNORED_PATHS]
+    paths.extend(
+        f"{tree}/{name}" for tree in TREES if tree in SQLITE_TREES for name in SQLITE_PATHS
+    )
+    return paths
 
 
 def git_env():
@@ -87,10 +105,11 @@ class GitignoreTests(unittest.TestCase):
                     line.strip() for line in path.read_text(encoding="utf-8").splitlines()
                     if line.strip() and not line.strip().startswith("#")
                 }
-                self.assertLessEqual(PATTERNS, rules, f"{path} is missing a rule")
+                required = PATTERNS | {"*.sqlite3"} if tree in SQLITE_TREES else PATTERNS
+                self.assertLessEqual(required, rules, f"{path} is missing a rule")
 
     def test_real_repository_ignores_root_and_nested_paths_in_each_tree(self):
-        ignored = [f"{tree}/{name}" for tree in TREES for name in IGNORED_PATHS]
+        ignored = ignored_paths()
         result = self.git(ROOT, "check-ignore", "--no-index", "-z", "--stdin",
                           input="\0".join(ignored) + "\0", check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -112,7 +131,7 @@ class GitignoreTests(unittest.TestCase):
             target = repo / tree / ".gitignore"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
-        ignored = [f"{tree}/{name}" for tree in TREES for name in IGNORED_PATHS]
+        ignored = ignored_paths()
         controls = [f"{tree}/{name}" for tree in TREES for name in CONTROL_PATHS]
         self.create_files(repo, ignored + controls)
         self.git(repo, "add", "--all")

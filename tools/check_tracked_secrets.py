@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Reject tracked credential, Terraform state, and virtual-environment paths.
+"""Reject tracked crawler artifacts, credentials, and local environment paths.
 
-The CI gate checks path names at every depth. Subtree `.gitignore` files keep
-matching local files out of ordinary Git staging in their own trees.
+The CI gate checks the root crawler and archive directories, plus SQLite,
+credential, Terraform state, and virtual-environment paths at any depth.
 
 `infra/compose/.env.example` is the only allowed tracked `.env*` path. It is a
 placeholder template whose password and key fields are empty, and
@@ -24,11 +24,14 @@ from pathlib import PurePosixPath
 
 # The placeholder template is tracked on purpose; every other env-like path is not.
 ALLOWED_TRACKED = {"infra/compose/.env.example"}
+ROOT_OUTPUTS = {"var": "crawler output", "raw": "raw archive", "derived": "derived archive"}
 
 
 def kind(path):
     """Return the sensitive path kind for a repository-relative path."""
     parts = PurePosixPath(path.replace("\\", "/")).parts
+    if len(parts) > 1 and parts[0] in ROOT_OUTPUTS:
+        return ROOT_OUTPUTS[parts[0]]
     for index, part in enumerate(parts):
         name = part.casefold()
         if name.startswith(".env"):
@@ -43,6 +46,8 @@ def kind(path):
             return "AWS configuration directory"
         if name.endswith(".tfstate"):
             return "Terraform state file"
+        if name.endswith(".sqlite3"):
+            return "SQLite database"
         if name == ".venv":
             return "virtual environment"
     return None
@@ -77,6 +82,11 @@ def tracked_paths(root):
 
 def selftest():
     cases = [
+        ("var/crawler/spool/object.pdf", True),
+        ("raw/objects/sha256/object.pdf", True),
+        ("derived/manifest.json", True),
+        ("state.sqlite3", True),
+        ("tools/crawler/state.sqlite3", True),
         (".env", True),
         (".env.local", True),
         (".envrc", True),
@@ -95,6 +105,9 @@ def selftest():
         ("services/app/.venv/bin/python", True),
         ("infra/compose/.env.example", False),
         ("README.md", False),
+        ("tools/fixtures/raw/sample.json", False),
+        ("raw-notes/README.md", False),
+        ("state.sqlite3.example", False),
         ("services/app/env.example", False),
         ("services/app/certificate.pem.txt", False),
         ("services/app/private.key.example", False),
@@ -144,7 +157,7 @@ def main(argv):
     for path, found_kind in found:
         print(f"FAIL {path}: tracked {found_kind}")
     if not found:
-        print("ok   no tracked credential, Terraform state, or virtual-environment paths")
+        print("ok   no tracked crawler artifacts, credentials, or local environment paths")
         return 0
     print(f"{len(found)} tracked path(s) must be removed from the index before merge")
     return 1

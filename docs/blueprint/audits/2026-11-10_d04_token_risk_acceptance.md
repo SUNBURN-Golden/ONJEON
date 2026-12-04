@@ -1,8 +1,8 @@
 # D-04 — 기존 R2 토큰 유지·사용에 대한 소유자 위험 수용
 
 상태: 해결(소유자 직접 결정). 결정자·위험 수용자: 준태님(소유자).
-최초 결정: 2026-10-13 17:53 KST. 확인: 2026-11-02. 재확인: 2026-11-10.
-근거: [DEC-D-04](../../decisions/DEC-D-04.md)와 이번 소유자 지시("my decision is your decision").
+최초 결정: 2026-10-13 17:53 KST. 사용 승인: 2026-11-02 14:13 KST. 재확인: 2026-11-10.
+근거: [DEC-2026-11-02-owner-rulings](../../decisions/DEC-2026-11-02-owner-rulings.md), [최초 기록 DEC-D-04](../../decisions/DEC-D-04.md)와 11월 10일 소유자 지시("my decision is your decision").
 
 대화에 노출된 **기존 R2 토큰은 계속 유효하게 유지하고 폐기·재발급 없이 사용한다**.
 노출에 따른 비인가 접근, 객체의 열람·변경·삭제, 비용 발생 위험을 소유자가 명시적으로 수용했다.
@@ -17,7 +17,7 @@
 ## 작업 게이트 적용
 
 [tasks.json](../proposals/설계검토_결과/tasks.json)의 D-04 start·real_data 차단을 제거한다.
-decision_index.D-04의 네 목록은 비워 해결 이력을 남기며 추가 decisions_recorded 등록을 요구하지 않는다.
+decision_index.D-04는 DEC-2026-11-02-owner-rulings.md를 근거로 `scope_resolved`로 기록한다. 네 관문 목록은 비어 있으며 추가 `decisions_recorded` 등록은 필요 없다.
 
 | 과제 | D-04 해결 후 | 별도로 유지하는 조건 |
 |---|---|---|

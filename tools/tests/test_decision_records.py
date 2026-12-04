@@ -4,10 +4,11 @@ import re
 import unittest
 from pathlib import Path
 
-from tools.decision_status import PHASES
+from tools.decision_status import PHASES, table_cells
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORDS = tuple(sorted(p.stem for p in (ROOT / "docs/decisions").glob("DEC-*.md")))
+OWNER_RECORD = "DEC-2026-11-02-owner-rulings"
 
 LEDGER = ROOT / "docs/blueprint/DECISIONS.md"
 BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
@@ -102,9 +103,9 @@ class BlueprintDecisionIds(unittest.TestCase):
                 self.assertIn(f"`{gate}`", bundle)
                 self.assertNotIn(f"BP-D-{number}", bundle)
                 if gate in index:
-                    target = f"../decisions/DEC-{gate}.md"
-                    self.assertIn(f"[DEC-{gate}]({target})", bundle)
-                    self.assertEqual((LEDGER.parent / target).resolve(), ROOT / index[gate]["record_ref"])
+                    target = ROOT / index[gate]["record_ref"]
+                    self.assertIn(f"](../decisions/{target.name})", bundle)
+                    self.assertEqual(target.parent, ROOT / "docs/decisions")
                 else:
                     proposal_only.add(gate)
                     self.assertIn("검토 항목", bundle)
@@ -276,7 +277,7 @@ class DecisionRecords(unittest.TestCase):
         # Iterating the directory, rather than a hand-picked subset, means a new
         # DEC-*.md file fails this test until the note classifies it.
         expected = {
-            "소유자 직접 결정": {"DEC-D-04", "DEC-D-12"},
+            "소유자 직접 결정": {"DEC-D-04", "DEC-D-12", OWNER_RECORD},
             "이전 사용자 결정": {"DEC-BUNDLE-STATUS", "DEC-D-08"},
             "별도 위임 결정(2026-10-13 16:58 KST)": {"DEC-CANON-T-CT-02"},
             "잠정 autoloop 기록(위임 전)": {
@@ -365,10 +366,10 @@ class DecisionRecords(unittest.TestCase):
         self.section = ledger.split("## 3. ", 1)[1].split("## 4. ", 1)[0]
 
     def row(self, record_id):
-        rows = [line for line in self.section.splitlines()
-                if line.startswith(f"| [{record_id}](")]
+        table_rows = (table_cells(line) for line in self.section.splitlines() if line.startswith("| "))
+        rows = [cells for cells in table_rows if f"[{record_id}](" in cells[0]]
         self.assertEqual(len(rows), 1, f"§3 must index {record_id} exactly once")
-        return [cell.strip() for cell in rows[0].strip("|").split("|")]
+        return rows[0]
 
     def test_hierarchy_defines_dec_records_and_preserves_adr_change_path(self):
         self.assertRegex(self.hierarchy, r"ADR.*이 문서를 바꾸는 유일한 경로")
@@ -383,9 +384,9 @@ class DecisionRecords(unittest.TestCase):
             with self.subTest(record=record_id):
                 cells = self.row(record_id)
                 self.assertEqual(len(cells), 6)
-                link = re.fullmatch(r"\[([^]]+)\]\(([^)]+)\)", cells[0])
+                link = re.search(rf"\[{re.escape(record_id)}\]\(([^)]+)\)", cells[0])
                 self.assertIsNotNone(link)
-                target = (ROOT / "docs/blueprint" / link.group(2)).resolve()
+                target = (LEDGER.parent / link.group(1)).resolve()
                 self.assertEqual(target, ROOT / f"docs/decisions/{record_id}.md")
                 self.assertTrue(target.is_file())
                 self.assertTrue(cells[1], "status is required")
@@ -399,7 +400,8 @@ class DecisionRecords(unittest.TestCase):
         index_intro = self.section.split("### 3.1 ", 1)[1].split("| 기록 (record_ref) |", 1)[0]
         self.assertIn("전체 DEC 기록", index_intro)
         self.assertNotIn("전체 DEC 기록 목록은 아니다", index_intro)
-        indexed = re.findall(r"^\| \[(DEC-[^]]+)\]", self.section, re.M)
+        first_cells = re.findall(r"^\| ([^|]+) \|", self.section, re.M)
+        indexed = re.findall(r"\[(DEC-[^]]+)\]\(", "\n".join(first_cells))
         self.assertEqual(sorted(indexed), list(RECORDS))
         self.assertIn("docs/decisions/DEC-*.md", index_intro)
 
@@ -544,8 +546,10 @@ class DecisionRecords(unittest.TestCase):
 
     def test_d04_records_latest_owner_risk_acceptance(self):
         cells = self.row("DEC-D-04")
+        self.assertEqual(cells, self.row(OWNER_RECORD))
         self.assertIn("소유자 직접 위험 수용", cells[1])
         self.assertIn("해결", cells[1])
+        self.assertIn("2026-11-02 14:13 KST", cells[1])
         self.assertIn("2026-11-10", cells[1])
         self.assertIn("폐기하지 않는다", cells[2])
         self.assertIn("재발급 없이 사용", cells[2])

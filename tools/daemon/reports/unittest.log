@@ -1,4 +1,4 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit 70a9614a8ddb7f35b40f99eb68030cd3a895c4e9 + tree hash of tools/daemon sources sha256:a6a9d9b6d9b0f6eae4d8fc77282ce96f5c31ddae61efe311e958bdeffc9e4050
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -308,6 +308,7 @@ test_mark_sent_is_data (tools.tests.test_daemon_dry_run.SendMarkCompareAndSet.te
 test_rules_that_break_the_mark_contract_are_refused (tools.tests.test_daemon_dry_run.SendMarkCompareAndSet.test_rules_that_break_the_mark_contract_are_refused) ... ok
 test_the_envelope_that_went_out_is_refused (tools.tests.test_daemon_dry_run.SendMarkCompareAndSet.test_the_envelope_that_went_out_is_refused)
 The void envelope did reach the builder; its lease is over, so nothing it reports moves the task. ... ok
+test_op04_start_needs_no_d04_registration (tools.tests.test_daemon_dry_run.StartGateEnforcement.test_op04_start_needs_no_d04_registration) ... ok
 test_prereq_tasks_still_checked_first (tools.tests.test_daemon_dry_run.StartGateEnforcement.test_prereq_tasks_still_checked_first) ... ok
 test_removing_the_cond_reopens_the_gap (tools.tests.test_daemon_dry_run.StartGateEnforcement.test_removing_the_cond_reopens_the_gap)
 The block comes from the rules file: without the cond the direct event moves the task (the finding). ... ok
@@ -346,6 +347,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 78.710s
+Ran 321 tests in 71.689s
 
 OK

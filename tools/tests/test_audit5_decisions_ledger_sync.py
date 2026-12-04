@@ -95,17 +95,20 @@ class Audit5DecisionsLedgerSync(unittest.TestCase):
         self.assertIn("소유자 직접 결정", index_row)
         self.assertIn("2026-10-14 07:23 KST", index_row)
 
-    def test_every_dec_record_has_exactly_one_ledger_row(self):
-        indexed = re.findall(r"^\| \[(DEC-[^]]+)\]\(([^)]+)\)", self.section31, re.M)
+    def test_every_dec_record_has_exactly_one_ledger_reference(self):
+        rows = [line for line in self.section31.splitlines() if line.startswith("| ")]
+        by_record = [
+            (name, target, row)
+            for row in rows
+            for name, target in re.findall(r"\[(DEC-[^]]+)\]\(([^)]+)\)", row.split("|")[1])
+        ]
         records = {path.stem for path in (ROOT / "docs/decisions").glob("DEC-*.md")}
         self.assertTrue(records)
-        self.assertEqual(sorted(name for name, _ in indexed), sorted(records))
-        self.assertEqual(len(indexed), len(records), "no duplicate DEC index rows")
-        for name, target in indexed:
+        self.assertEqual(sorted(name for name, _, _ in by_record), sorted(records))
+        for name, target, row in by_record:
             with self.subTest(record=name):
                 self.assertEqual(target, f"../decisions/{name}.md")
                 self.assertTrue((ROOT / "docs/decisions" / f"{name}.md").is_file())
-                row = one_row(self.section31, f"| [{name}](")
                 cells = [cell.strip() for cell in row.strip("|").split("|")]
                 self.assertEqual(len(cells), 6, "record, scope, conditions and status metadata")
                 self.assertTrue(all(cells), f"empty DEC summary cell in {name}")

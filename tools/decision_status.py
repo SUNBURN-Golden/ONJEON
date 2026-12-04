@@ -30,6 +30,11 @@ SOURCE = ("<!-- decision-status-source:start -->", "<!-- decision-status-source:
 GENERATED = ("<!-- decision-status-table:start -->", "<!-- decision-status-table:end -->")
 PURPOSE_COLUMN = "결정 상태(작업·범위)"
 GATE_ID = r"(?:D-\d{2}|O\d{2})"
+RECORD_ID = r"DEC-[A-Za-z0-9-]+"
+RECORD_LINK = re.compile(
+    rf"\[(?P<label>{RECORD_ID}|O\d{{2}})\]\(\.\./decisions/(?P<original>{RECORD_ID})\.md\)"
+    rf"(?: → \[(?P<current>{RECORD_ID})\]\(\.\./decisions/(?P=current)\.md\))?"
+)
 
 
 def region(text, markers):
@@ -56,13 +61,18 @@ def ledger_metadata(ledger, record_names):
     for line in rows[2:]:
         label, _, _, _, status, decided_by = table_cells(line)
         status = status.strip("`")
-        link = re.fullmatch(r"\[(DEC-[A-Z0-9-]+|O\d{2})\]\(\.\./decisions/(DEC-[A-Z0-9-]+)\.md\)", label)
+        link = RECORD_LINK.fullmatch(label)
         if link:
-            name, target = link.groups()
-            if target not in record_names or (name.startswith("DEC-") and name != target):
+            name, original, current = link.groups()
+            if original not in record_names or (name.startswith("DEC-") and name != original):
                 raise ValueError(f"invalid DEC reference: {label}")
             if name.startswith("DEC-"):
-                seen.add(name)
+                seen.add(original)
+            if current:
+                if name != original or current == original or current not in record_names:
+                    raise ValueError(f"invalid superseding DEC reference: {label}")
+                seen.add(current)
+            target = current or original
             gate = name.removeprefix("DEC-")
         elif re.fullmatch(rf"`{GATE_ID}`", label):
             gate, target = label.strip("`"), None

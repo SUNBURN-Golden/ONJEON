@@ -2386,8 +2386,7 @@ class StartGateEnforcement(unittest.TestCase):
 
     def test_spec_tasks_with_a_start_gate_are_held(self):
         """Every task of the spec catalog has a list start gate (none is unevaluable), and the gated ones
-        (T-OP-03 D-02, T-OP-07 D-03, T-UX-01 D-16) would be held by the cond until their decision is recorded.
-        T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
+        (T-OP-03 D-02, T-OP-07 D-03, T-UX-01 D-16) would be held by the cond until their decision is recorded."""
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         self.assertTrue(all(isinstance(t["decision_gates"]["start"], list) for t in tasks))
         gated = {t["id"]: t["decision_gates"]["start"] for t in tasks if t["decision_gates"]["start"]}
@@ -2399,6 +2398,15 @@ class StartGateEnforcement(unittest.TestCase):
             for dec in start:
                 self.record(env, dec)
             self.assertEqual(env.state(fl.GATED), "queued", tid)
+
+    def test_op04_start_needs_no_d04_registration(self):
+        tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
+        op04 = next(task for task in tasks if task["id"] == "T-OP-04")
+        env = self.env(op04["decision_gates"]["start"])
+        env.start_task(fl.GATED)
+        self.assertEqual(env.state(fl.GATED), "queued")
+        self.assertNotIn("D-04", env.task(fl.GATED)["task_state"]["decisions_recorded"])
+        self.assertEqual(op04["decision_gates"]["merge"], ["O14"])
 
 
 class PrereqAndMergeGateCond(unittest.TestCase):

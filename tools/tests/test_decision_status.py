@@ -23,8 +23,8 @@ class DecisionStatusSync(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual((self.root / path).read_text(encoding="utf-8"), expected)
 
-    def test_every_dec_record_and_actual_task_phase_has_an_index_entry(self):
-        self.assertEqual(self.record_names, {
+    def test_every_current_dec_record_and_actual_task_phase_has_an_index_entry(self):
+        self.assertEqual(self.record_names - {"DEC-D-04"}, {
             Path(entry["record_ref"]).stem
             for entry in self.index.values() if entry["record_ref"]
         })
@@ -101,6 +101,18 @@ class DecisionStatusSync(unittest.TestCase):
         bad_link = self.ledger.replace("[DEC-D-12](../decisions/DEC-D-12.md)",
                                        "[DEC-D-12](../decisions/DEC-D-04.md)")
         with self.assertRaisesRegex(ValueError, "invalid DEC reference"):
+            sync.ledger_metadata(bad_link, self.record_names)
+
+    def test_successor_record_uses_existing_gate_id(self):
+        current = "DEC-2026-11-02-owner-rulings"
+        self.assertEqual(self.metadata["D-04"]["record_ref"], f"docs/decisions/{current}.md")
+        self.assertNotIn(current.removeprefix("DEC-"), self.index)
+        with self.assertRaisesRegex(ValueError, "invalid superseding DEC reference"):
+            sync.ledger_metadata(self.ledger, self.record_names - {current})
+        old_link = "[DEC-D-04](../decisions/DEC-D-04.md)"
+        bad_link = self.ledger.replace(f"{old_link} → [{current}](../decisions/{current}.md)",
+                                       f"{old_link} → {old_link}")
+        with self.assertRaisesRegex(ValueError, "invalid superseding DEC reference"):
             sync.ledger_metadata(bad_link, self.record_names)
 
     def test_task_gate_changes_update_only_their_own_phase_and_require_metadata(self):

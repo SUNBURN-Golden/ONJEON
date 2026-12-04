@@ -184,6 +184,7 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.assertEqual(self.task["decision_gates"]["start"], [])
         self.assertIn("O19", self.task["blocked_by"])
         self.assertIn("국내 IP", self.task["blocked_by"])
+        self.assertIn("D-04 충족(DEC-2026-11-02-owner-rulings.md)", self.task["blocked_by"])
         self.assertIn("P01·P02", self.task["notes"])
 
     def test_t_dt_04_consumes_both_registry_inputs_and_keeps_epost(self):

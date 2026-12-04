@@ -15,7 +15,7 @@ Fable 대리 결정이 아니다. docs/decisions PR로 기록한다.
 
 ## 현행 결정 — 2026-11-10 재확인
 
-준태님(소유자)은 2026-10-13 결정과 2026-11-02 확인을 2026-11-10에 재확인했다("my decision is your decision").
+준태님(소유자)은 2026-10-13 결정과 [2026-11-02 14:13 KST 기존 토큰 사용 승인](DEC-2026-11-02-owner-rulings.md)을 2026-11-10에 재확인했다("my decision is your decision").
 노출된 **기존 R2 토큰을 폐기하지 않고 재발급 없이 사용**한다. 계정 전체 권한일 가능성을 포함한 위험은 소유자가 명시적으로 수용한다.
 [D-04 위험 수용·적용 범위·재검토 조건](../blueprint/audits/2026-11-10_d04_token_risk_acceptance.md)이 현행 기준이다.
 기존 토큰은 ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록을 금지한다.
@@ -49,9 +49,9 @@ O17의 대량 자동 수집 선행 조건(토큰 재발급 포함)은 별도이�
   - 이 문서는 소유자의 결정 원문을 기록할 뿐이다. 정본 결정 원장(`docs/blueprint/DECISIONS.md` `O13`), 작업 명세(`docs/blueprint/proposals/설계검토_결과/tasks.json`), VM 실행 준비(`05_VM실행준비.md` §4), 데몬 상태 저장소의 `decisions_recorded`(`daemon_rules.json`의 `decision_record`: `{decision_id, recorded_at, recorded_by, source_ref}`)는 이 PR에서 수정하거나 기록하지 않는다.
   - 비밀값(실제 토큰 문자열)은 저장소·문서·로그·봉투 어디에도 기록하거나 출력하지 않는다. 이 PR은 `docs/decisions/DEC-D-04.md` 한 파일만 기록하며 다른 파일은 변경하지 않는다.
 
-## 과제 관문 영향 (Consequence for T-OP-04 / T-DT-01 / T-DT-04 `real_data` gates)
+## 당시 과제 관문 영향 (Consequence for T-OP-04 / T-DT-01 / T-DT-04 `real_data` gates)
 
-소유자 결정 원문은 **"대화에 노출된 R2 토큰은 폐기하지 않는다"**는 것뿐이며, 노출된 토큰의 재사용을 허가하거나 R2 접근 관문을 면제하지 않는다. 현재 저장소의 관련 정의(`DECISIONS.md` `O13` "토큰 폐기 전 추가 수집 금지", `설계검토_결과/README.md` §6 및 `03_작업명세.md` §5의 D-04 행 "대화 노출 R2 토큰 폐기·범위 제한 토큰 재발급"(`tasks.json` `decision_index.D-04`는 관문 과제 목록만 둔다), `05_VM실행준비.md` §4 "재사용·출력 금지. 폐기 전까지 T-OP-04는 시작 불가")와 데몬 규칙(`daemon_rules.json`: `decision_record`가 `decisions_recorded`에 등록되어야 관문 충족)에 따른 과제별 영향은 다음과 같다.
+소유자 결정 원문은 **"대화에 노출된 R2 토큰은 폐기하지 않는다"**는 것뿐이며, 노출된 토큰의 재사용을 허가하거나 R2 접근 관문을 면제하지 않는다. 당시 저장소의 관련 정의(`DECISIONS.md` `O13` "토큰 폐기 전 추가 수집 금지", `설계검토_결과/README.md` §6 및 `03_작업명세.md` §5의 D-04 행 "대화 노출 R2 토큰 폐기·범위 제한 토큰 재발급"(`tasks.json` `decision_index.D-04`는 관문 과제 목록만 둔다), `05_VM실행준비.md` §4 "재사용·출력 금지. 폐기 전까지 T-OP-04는 시작 불가")와 데몬 규칙(`daemon_rules.json`: `decision_record`가 `decisions_recorded`에 등록되어야 관문 충족)에 따른 과제별 영향은 다음과 같다.
 
 - **`T-OP-04`** (`decision_gates.start = ["D-04"]`, `decision_gates.merge = ["O14"]`):
   - **시작 관문(`start: ["D-04"]`) 미해제:** `T-OP-04`의 차단 조건(`blocked_by`: "시작: D-04(토큰 폐기·재발급 전에는 R2에 접근하지 않음). 병합: O14(잠금 승인)")과 `05_VM실행준비.md` §4는 노출 토큰의 폐기(사용자), 재사용·출력 금지, 폐기 전 `T-OP-04` 시작 불가를 정하고(범위 제한 토큰 재발급은 `O13`과 위 D-04 행에 있다), 데몬은 `decisions_recorded`에 `D-04`가 등록되어야 `blocked → queued`로 전이한다. 이 마크다운 문서만으로는 `decisions_recorded`가 갱신되지 않고 R2 접근 자격도 부여되지 않으므로 `T-OP-04`의 시작 차단은 그대로 유지된다.
@@ -63,7 +63,7 @@ O17의 대량 자동 수집 선행 조건(토큰 재발급 포함)은 별도이�
 - **`T-OP-02`** (`decision_gates.real_data = ["D-02", "D-04"]`):
   - `(a)` 코드 경로 관통(`environment = test` 모의 제공자·로컬 기반)은 `D-02`·`D-04` 없이 `real_data_allowed = false`로 진행 가능하며, `(b)` 실제 데이터 관문 통과 판정은 `D-02`와 `D-04`(실제 R2 보존 및 `decisions_recorded` 등록)가 모두 해결될 때까지 차단된 상태로 남는다.
 
-## 재검토 조건 (Revisit Trigger)
+## 당시 재검토 조건 (Revisit Trigger)
 
 1. 소유자(준태님)가 노출된 토큰을 폐기하지 않은 상태에서 실제 R2 접근에 사용할 자격(예: 별도 범위 제한 토큰 재발급 여부)과 정본 `DECISIONS.md` `O13`·`tasks.json` `decision_index.D-04` 관문 조건 개정 및 데몬 `decisions_recorded` 등록 여부를 후속 결정하거나, 반대로 토큰 폐기·재발급을 새로 지시할 때.
 2. 원장(`onjeon-budget-ledger`) 기록과 Cloudflare R2 사용량·청구 대조에서 비인가 호출이나 이상 징후가 관측될 때.

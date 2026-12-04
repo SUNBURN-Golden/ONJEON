@@ -39,7 +39,7 @@ def cells(row):
 
 
 def dec_links(text):
-    return set(re.findall(r"\[(DEC-[A-Z0-9-]+)\]\(", text))
+    return set(re.findall(r"\[(DEC-[A-Za-z0-9-]+)\]\(", text))
 
 
 class PriceDisplayScope(unittest.TestCase):

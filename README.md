@@ -21,7 +21,7 @@
 | `docs/design/화면_조작_설계서.md` | 내 설계 탭 화면·조작 상세 부록(시안 실측 치수·색, 조작, 보장·불이익 비교 모델). 상위: CONSUMER_FLOW_SPEC |
 | `docs/masterplan/가격_수집_명세.md` | 가격 수집 상세 부록(조건·특약 라인·가격 분모·검증·지표). 상위: PREMIUM_DATA_CONTRACT |
 | `docs/data/DATA_PIPELINE_CONTRACT.md` | 수집·분모·라벨·변경 전파·검증·릴리스 실행 계약 |
-| `docs/decisions/` | ADR 0001 스택, 0002 픽스처 우선, 0003 엔진 단일 구현, 0004 대상 범위, 0005 PDF 가져오기, 0006 AI 검수, 0007 단일 완성 출시, 0008 첫 출시 범위, 0009 원구상 복원과 화면·데이터 계약, 0010 선택 화면과 공개 가격, 0011 설계도 채택, 0012 설계도 실행계약과 구현 추적, 0013 전체 대상 목록 우선, 0014 V1 검증 결과의 설계 반영, 0015 원본 보관소 S3, 0016 원본 보관소 R2, 0017 R2 비용 제한, 0018 보험 데이터·지식 기반의 정체성과 범위, 0019 제품 완료와 작업 계약 한정 채택, 0020 작업 단계와 V1 관문 정합화, 0021 첫 출시 최소 접근성, 0022 제품 완료 범위 P20 확장, 0023 제품 완료 증거의 출처. ADR 원문 링크는 [BLUEPRINT §11 색인](docs/BLUEPRINT.md#11-현재-위치)에 있다. `DEC-*.md`의 원문·상태·조건은 [결정 색인](docs/decisions/README.md)에 있다(게이트 `DEC-D-xx`·`DEC-Oxx`, 정본 변경 기록 `DEC-CANON-*`, 묶음 상태 `DEC-BUNDLE-STATUS`) |
+| `docs/decisions/` | ADR 0001 스택, 0002 픽스처 우선, 0003 엔진 단일 구현, 0004 대상 범위, 0005 PDF 가져오기, 0006 AI 검수, 0007 단일 완성 출시, 0008 첫 출시 범위, 0009 원구상 복원과 화면·데이터 계약, 0010 선택 화면과 공개 가격, 0011 설계도 채택, 0012 설계도 실행계약과 구현 추적, 0013 전체 대상 목록 우선, 0014 V1 검증 결과의 설계 반영, 0015 원본 보관소 S3, 0016 원본 보관소 R2, 0017 R2 비용 제한, 0018 보험 데이터·지식 기반의 정체성과 범위, 0019 제품 완료와 작업 계약 한정 채택, 0020 작업 단계와 V1 관문 정합화, 0021 첫 출시 최소 접근성, 0022 제품 완료 범위 P20 확장, 0023 제품 완료 증거의 출처. ADR 원문 링크는 [BLUEPRINT §11 색인](docs/BLUEPRINT.md#11-현재-위치)에 있다. `DEC-*.md`의 원문·상태·조건은 [결정 색인](docs/decisions/README.md)에 있다(게이트 `DEC-D-xx`·`DEC-Oxx`, 정본 변경 기록 `DEC-CANON-*`, 묶음 상태 `DEC-BUNDLE-STATUS`, 날짜별 소유자 결정 `DEC-YYYY-MM-DD-*`) |
 | `docs/blueprint/VOCABULARY.md` | 상태 어휘 생성 문서(정본 `packages/schemas/vocabulary.json`, `tools/vocab_check.py --write`로 생성, 직접 수정 금지) |
 | `docs/blueprint/validation/` | V1 설계 검증 자료: 표본 목록·수집 기록·발췌·인코딩·GAP 보고·화면 연결·검사 실행 기록. 서비스 데이터가 아니다. 안내: `docs/blueprint/validation/README.md` |
 | `docs/blueprint/proposals/설계검토_결과/` | 설계 검토 결과 01 코드설계 · 02 구현계약 · 03 작업명세 · 04 자동개발명세 · 05 VM 실행 준비 · 06 검토사항 점검 · 07 수정 대응표 · 08 요구 추적표 · 09 제품 목적 대응표. ADR-0019로 09는 제품 완료 증거 기준, `tasks.json`은 데몬 작업 소스·개별 수락 기준으로 BLUEPRINT 하위에 한정 채택했다. `daemon_rules.json`은 실행 기준만 유지하며 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)·common_done_criteria와 공통 PR 기준 채택은 제외한다. 자동 개발 입력 `tasks.json`·`daemon_rules.json`, 재검토 요청과 검증 기록도 같은 디렉터리에 있다(안내: 디렉터리의 `README.md`) |
@@ -41,7 +41,7 @@
 
 세부 구현 계약: [시스템·데이터·수락 계약](docs/blueprint/SYSTEM_CONTRACT.md) · [요구사항 26개와 수락 사례](docs/blueprint/REQUIREMENTS.md) · [결정 원장](docs/blueprint/DECISIONS.md). 단일 진입점은 계속 `docs/BLUEPRINT.md`다(ADR-0012). [ADR-0019](docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md)의 09·[tasks.json](docs/blueprint/proposals/설계검토_결과/tasks.json)은 그 하위의 제품 완료·작업 계약이며 상위 계약을 우선한다.
 
-감리 후속: 준태님의 기존 R2 토큰 유지·사용 결정(2026-10-13, 2026-11-02, 2026-11-10 재확인)을 [DEC-D-04](docs/decisions/DEC-D-04.md)와 [위험 수용 기록](docs/blueprint/audits/2026-11-10_d04_token_risk_acceptance.md)에 반영했다. D-04 폐기·재발급 차단은 제거했고 기존 토큰은 ONJEON box secrets env에서만 읽는다. O14·O17·D-02·O19·ADR-0017과 다른 관문은 유지한다.
+D-04는 준태님이 2026-11-02 14:13 KST에 기존 R2 토큰 사용 위험을 수용해 충족됐다. 폐기·재발급 없이 지정 실행 환경인 ONJEON box secrets env에서만 읽어 사용하며 토큰 값의 출력·로그를 금지한다. O14 잠금 승인, O17 대량 자동 수집 관문, ADR-0017 비용 제한은 계속 적용한다. [DEC-2026-11-02-owner-rulings](docs/decisions/DEC-2026-11-02-owner-rulings.md).
 
 ## 로컬 시험
 

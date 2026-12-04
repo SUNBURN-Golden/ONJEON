@@ -102,16 +102,79 @@ class SettlementRobustness(fixture.Fixture):
         self.assertIsNone(s.gate._lock)
         self.assertIsNone(b.ACTIVE)
 
+    def test_committed_admission_with_lost_response_is_reconciled_and_metered(self):
+        self.write_job(admissions_per_month=1, class_a=1000)
+        self.stub.committed_put_faults.append((b.ADMISSION_PREFIX, None))
+        with mock.patch("botocore.endpoint.time.sleep", return_value=None):
+            s = self.session()
+        key = f"{b.ADMISSION_PREFIX}{fixture.MONTH}/t/{s.run_id}.json"
+        self.assertEqual([(kind, status) for kind, _, target, status, _ in self.stub.log if target == key],
+                         [("put", None), ("put", 412), ("get", 200)])
+        self.assertTrue(s.admitted)
+        self.assertEqual(s.meter.used["get_bytes"], len(self.stub.objects[("ledger", key)]))
+        self.assertEqual(s.meter.used["retries"], 1)
+        self.assertIn(("ledger", f"{b.CLOSED_PREFIX}{fixture.MONTH}/t.json"), self.stub.objects)
+        summary = b.finish("ok")
+        reservation, settlement = self.records()
+        self.assertEqual(reservation["run_id"], s.run_id)
+        self.assertEqual(settlement["reservation_seq"], reservation["seq"])
+        self.assertEqual(summary["settlement"], settlement["seq"])
+        self.assert_accounting(s, summary, settlement)
+        admissions = s.ledger.admissions()
+        self.assertEqual(admissions, [(fixture.MONTH, "t", s.run_id)])
+        _, used = b.Ledger.usage(self.records(), "t", fixture.MONTH, admissions, fixture.ADMISSION)
+        self.assertEqual(used, settlement["amounts"])
+
+    def test_conflicting_admission_is_refused_even_with_same_run_id(self):
+        s = b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path, gate_dir=self.gate_dir)
+        key = f"{b.ADMISSION_PREFIX}{fixture.MONTH}/t/{s.run_id}.json"
+        other_job = dict(s.job, _profile="other")
+        b.Ledger(self.ledger_store, s.policy).admit(other_job, s.run_id, fixture.MONTH)
+        stored = self.ledger_store.get(key)
+        self.stub.objects[("ledger", key)] = stored
+
+        with self.assertRaisesRegex(b.BudgetError, "admission write failed"):
+            s.open()
+        self.assertEqual([(kind, status) for kind, _, target, status, _ in self.stub.log if target == key],
+                         [("put", 412), ("get", 200)])
+        self.assertEqual(self.stub.objects[("ledger", key)], stored)
+        self.assertFalse(s.admitted)
+        self.assertFalse(s.meter.archive_allowed)
+        self.assertEqual(len(self.stub.log), 4)  # closure HEADs, PUT, confirming GET
+        self.assertIsNone(s.gate._lock)
+
+    def test_unreadable_admission_after_412_stops_before_reservation(self):
+        s = b.Session(self.job_path, self.stub.endpoint, policy_path=self.policy_path, gate_dir=self.gate_dir)
+        key = f"{b.ADMISSION_PREFIX}{fixture.MONTH}/t/{s.run_id}.json"
+        self.stub.committed_put_faults.append((key, None))
+        self.stub.faults.append(("GET", key, 403))
+        with mock.patch("botocore.endpoint.time.sleep", return_value=None):
+            with self.assertRaisesRegex(b.BudgetError, "conflicting admission .* unreadable"):
+                s.open()
+        self.assertEqual([(kind, status) for kind, _, target, status, _ in self.stub.log if target == key],
+                         [("put", None), ("put", 412), ("get", 403)])
+        self.assertEqual(set(self.stub.objects), {("ledger", key)})
+        self.assertFalse(s.admitted)
+        self.assertFalse(s.meter.archive_allowed)
+        self.assertEqual(len(self.stub.log), 5)  # closure HEADs, two PUT attempts, confirming GET
+        self.assertIsNone(s.gate._lock)
+
     def test_committed_reservation_followed_by_412_is_reconciled_without_duplicate(self):
-        self.stub.committed_put_faults.append((b.LEDGER_PREFIX, 503))
+        key = f"{b.LEDGER_PREFIX}0000000001.json"
+        self.stub.committed_put_faults.append((key, None))
         with mock.patch("botocore.endpoint.time.sleep", return_value=None):
             s = self.session()
         self.assertEqual(s.reservation["seq"], 1)
-        self.assertEqual(len(self.records()), 1)
+        self.assertEqual(self.records(), [s.reservation])
+        self.assertEqual([(kind, status) for kind, _, target, status, _ in self.stub.log if target == key],
+                         [("put", None), ("put", 412), ("get", 200)])
+        self.assertEqual(s.meter.used["get_bytes"], len(self.stub.objects[("ledger", key)]))
         self.assertEqual(s.meter.used["retries"], 1)
         summary = b.finish("ok")
         self.assertEqual(summary["settlement"], 2)
         self.assert_accounting(s, summary, self.records()[-1])
+        _, used = b.Ledger.usage(self.records(), "t", fixture.MONTH, s.ledger.admissions(), fixture.ADMISSION)
+        self.assertEqual(used, self.records()[-1]["amounts"])
 
     def test_committed_settlement_followed_by_412_is_reconciled_and_confirmation_metered(self):
         s = self.session()

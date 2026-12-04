@@ -925,8 +925,8 @@ fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, Ev
 }
 
 fn snapshot_hash(inputs: &BTreeMap<String, Value>) -> String {
-    // Hash typed, converted inputs rather than display strings. Missing and null inputs
-    // are both Unknown; list order and every input name/string are preserved.
+    // Hash the typed inputs as canonical UTF-8 JSON. Missing and null inputs are both
+    // Unknown. List order, input names and string contents are preserved.
     let json = serde_json::to_value(inputs).expect("runtime input values always serialize");
     Sha256::digest(crate::canonical::canonical_bytes(&json))
         .iter()

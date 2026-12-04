@@ -1,6 +1,6 @@
 # onjeon-rules-engine
 
-엔진 0.2.0은 규칙 DSL `rule-0.1`과 `rule-0.2`를 평가한다. 두 DSL의 결과와 릴리스 매니페스트에는 `ENGINE_VERSION` 값인 `0.2.0+snapshot-json-1`을 기록한다. Cargo 패키지 버전은 별도로 관리한다. 제3부 §49, ADR-0003. 이 크레이트가 계산의 유일한 구현이다.
+엔진 0.2.1은 규칙 DSL `rule-0.1`과 `rule-0.2`를 평가한다. 두 DSL의 결과와 릴리스 매니페스트에는 `ENGINE_VERSION` 값인 `0.2.1+snapshot-json-1`을 기록한다. Cargo 패키지 버전은 별도로 관리한다. 제3부 §49, ADR-0003. 이 크레이트가 계산의 유일한 구현이다.
 
 ## 보장하는 것
 
@@ -9,7 +9,7 @@
 - 요율은 ASCII 숫자 1~9자리의 정수부와 선택적인 소수부(소수점 뒤 1~9자리)를 갖는 비음수 문자열이다. `5.`·`.5`·부호·공백·비ASCII 숫자는 거부한다. 일반 요율 문자열·명시적 `rate`·rule-0.2 `anniversary_band` 구간표에 동일하게 적용한다. `5`·`5.0`·`0.5`·`0.50`·`0005.00`은 허용하며 내용 해시는 위 표기를 그대로 구분한다. [Audit 5 검증 증거](../../docs/blueprint/audits/2026-11-09_engine_strict_literal_parse.md).
 - 허용 목록 연산자만 로드된다. 모르는 연산자, 부동소수점 리터럴, 반올림 누락, `month_end` 누락, `date_add`·`multiply_rate`·`days_between` 파라미터의 알 수 없는 키(`day` 단위의 `month_end` 포함), 알 수 없는 최상위 키는 로드 단계에서 거부된다.
 - 로드 단계에서 모든 식의 타입을 검사한다(bool·int·money·money_range·rate·date·string). `{"eq":["target_event",1]}`처럼 타입이 다른 값의 비교, bool·string의 순서 비교, `all`/`any`/`not`/`if` 조건에 쓴 비불리언, 금액 연산자에 쓴 비금액, 가지 타입이 호환되지 않는 `if`, 불리언이 아닌 `eligibility`, 금액이 아닌 `amount`(`"amount": true`)는 오류 위치(경로)와 함께 로드에서 거부된다. 범위가 될 수 있는 금액(`money_range`)은 `eq`·`ne`·`lt`·`lte`·`gt`·`gte`의 어느 쪽 피연산자에도 쓸 수 없으며 로드에서 거부된다. `unspecified` 반올림과 금액 연산·`if`의 범위 가능성을 전파한다. 정확한 금액과 범위 금액을 섞은 `if` 및 금액 계산·출력은 허용한다.
-- 같은 입력·규칙·엔진 버전이면 바이트 단위로 같은 결과를 낸다. 결과에는 평가 trace, 결과를 막은 누락 입력, 입력 스냅샷 해시가 들어 있다.
+- 같은 입력·규칙·엔진 버전이면 바이트 단위로 같은 결과를 낸다. 결과에는 평가 trace, 결과를 막은 누락 입력, 입력 스냅샷 해시가 들어 있다. 입력 해시는 타입이 붙은 평가 입력의 정규 UTF-8 JSON에 SHA-256을 적용한다. trace의 문자열과 목록 분류명에도 JSON 문자열 이스케이프를 적용한다. [Audit 4 골든 검증](../../docs/blueprint/audits/2026-12-04_engine_input_hash_canonical.md).
 - `input_snapshot_hash`는 변환된 전체 선언 입력을 타입 태그(`type`·`value`)가 있는 compact UTF-8 JSON으로 직렬화하고, 모든 객체 키를 재귀적으로 정렬한 바이트의 SHA-256이다. 누락·`null`은 모두 `{"type":"unknown"}`, 날짜는 epoch 일수이며 목록 순서는 보존한다. 입력 이름·문자열·목록 class는 JSON으로 이스케이프하므로 `=`·개행으로 구조를 위조할 수 없다. 표시용 `Display`·`Debug`와 독립적이다. 이 형식부터 결과의 `engine_version`에 `+snapshot-json-1`이 붙으며, 이전 형식의 해시와 직접 비교하지 않는다. [Audit 2 계약·검증 증거](../../docs/blueprint/audits/2026-10-26_engine_snapshot_hash_encoding.md).
 - 공개 가능한 규칙은 근거 참조가 하나 이상 있어야 하고 소속 릴리스(`release_id`)를 밝혀야 한다(불변 원칙 5).
 - `fixture_only`는 시험·설계 검증 전용 상태다. 합성 규칙과 실제 조항 기반 검증 규칙 모두에 적용되며 서비스 데이터가 아님을 뜻한다. 이 상태에서는 근거·릴리스가 없어도 로드할 수 있다. 원문 출처를 구분하는 값이 아니며, 실제 조항에 근거가 있어도 공개 릴리스 규칙으로 승격되는 것은 아니다.

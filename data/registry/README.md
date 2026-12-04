@@ -4,12 +4,12 @@
 
 `python3 tools/vocab_check.py`가 CI에서 `data/registry/*.csv`의 상태 열을 각 축의 현행 코드와 대조한다. 폐기된 기관 상태 열, 필수 상태 열 누락, 다른 축의 값·빈 값·과거 별칭과 잘못된 CSV 구조는 실패한다. `result`·`*_detail`·메모 등 원문 증거는 상태 코드로 해석하지 않는다.
 
-`python3 -I tools/registry_check.py`도 CI에서 실행한다. 기관·출처 ID의 중복·빈 값, `listed_in`의 출처 참조, 접근 목적과 회사 페이지 출처 ID의 기관 참조를 검사하고 위 상태값 검사를 재사용한다. 보험사의 FISIS 출처를 기관별 대조표와 비교하고, `listed_in`의 발행 기관 수로 근거 등급을 검산한다. 접근 결과는 원문 `result`·`*_detail`, 기관별 마지막 홈페이지·리다이렉트/공시 접근 기록과 대조하며 회사 페이지 출처는 URL·관측 시각·원래 결과까지 접근 로그로 추적한다. `source:*.html` 같은 조사 산출물 이름은 출처 ID로 해석하지 않는다. 검사기는 CSV를 수정하지 않으며 메모의 의미나 원문 보관·상품 분모 완성을 증명하지 않는다. [Audit 6 정정·회귀 증거](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md).
+`python3 -I tools/registry_check.py`도 CI에서 실행한다. V0 파일별 행 수, 기관·출처 ID의 유일성, `listed_in` 토큰과 출처 매핑, 어휘, 범위, URL의 HTTPS 형식을 검사한다. 요청·최종 URL, 출처·공시 URL과 포함 기관의 홈페이지에는 HTTPS가 필요하다. 제외 기관의 미조회 홈페이지는 조사 당시의 HTTP 링크를 보존할 수 있다. 보험사의 FISIS 출처와 근거 등급은 기관별 대조표와 발행 기관 수로 검산한다. 출처와 접근 기록은 URL·관측 시각·원래 결과로 대조한다. [Audit 6 조인 정정](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md) · [Audit 9 검사·회귀 증거](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md).
 
 조사 시각: 2026-10-09 04:21–04:36 UTC (이 샌드박스 환경, 해외 IP 경유)
 상태: **1차 근거 목록**. 상품·특약 단위 분모는 아직 만들지 않았다(아래 "열거하지 않은 것" 참조).
 
-`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**만 다룬다. 이 목록의 모든 회사 행은 실제로 가져온 페이지에서 나왔고, 원문 해시는 `sources.csv`에 있다. 원문 HTML은 저장소에 넣지 않았다(샌드박스 scratchpad에만 있음).
+`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**을 다룬다. 농협 구 공제 시드는 별도 후보이며, 나머지 기관 행은 조사 당시 조회한 목록에 근거한다. 응답 해시는 `sources.csv`에 있고 2026-10-09 응답 본문은 저장소에서 확보되지 않았다.
 
 ## 파일
 
@@ -19,6 +19,7 @@
 | `cooperatives_and_others.csv` | 공제조합·우체국보험·한국무역보험공사 16행(시드 1 포함). 기관 분모에는 우체국보험 1곳 포함 |
 | `excluded_or_historical.csv` | 가져온 페이지에는 있으나 현행 협회 목록에 없는 49행: 과거·합병 추정 보험사, DART 업종 목록의 비보험 법인, KIDI '공영보험'의 사회보험 기관. 제외 사유를 남기려고 둔 파일이며 분모가 아니다 |
 | `sources.csv` | 사용한 모든 페이지(목록 출처, 탐색용 페이지, 회사 홈페이지·공시 페이지) 75건과 응답 본문 sha256. 2026-11-10 감독당국 재조회 9건 포함 |
+| `survey_2026-10-09.csv` | V0 응답 기록 66건의 원래 SHA-256, 접근 목적과 기관 ID 매핑. 첫 조사에서 기록된 연결을 재생하는 목록 |
 | `source_fetch_hosts.json` | `verify_sources.py detect`의 명시적 호스트 허용 목록. HTTPS·같은 출처 리다이렉트·robots 제한을 함께 적용한다 |
 | `access_log.csv` | 기록한 요청 112건(실패 포함)과 결과 분류. 2026-11-10 감독당국 재조회 14건 포함 |
 | `authority_crosscheck_2026-11-10.csv` | FISIS·파인 보험회사 목록과 `insurers.csv`·`excluded_or_historical.csv`의 기관별 대조 결과 57행 및 조회 출처 ID |
@@ -39,7 +40,7 @@
 
 ## 범위 (ADR-0018, 2026-10-10)
 
-기관 분모는 `insurers.csv`와 `cooperatives_and_others.csv`의 행 중 `in_denominator`가 소문자 `true`인 행으로 만든다. `false`는 제외이며, `scope_adr`는 각 행의 결정 근거 `ADR-0018`을 담는다. 우체국보험(`public-epost`)의 `sector=other`, `in_current_assoc_list=false`는 기관 분류와 협회 소속을 나타낸다. 기관 분모는 보험사 53곳과 우체국보험 1곳, 총 54곳이다.
+기관 분모는 `insurers.csv`와 `cooperatives_and_others.csv`의 `scope=included`이자 `in_denominator=true`인 행으로 만든다. `scope=excluded`는 V0 기관 분모 제외이며, 두 원장의 `scope_adr`는 결정 근거 `ADR-0018`을 담는다. `excluded_or_historical.csv`의 `scope=excluded`는 현행 기관 분모에 대한 표시이며 과거 계약의 약관 수집 범위는 공백 4번에 기록되어 있다. 우체국보험(`public-epost`)의 `sector=other`와 `in_current_assoc_list=false`는 기관 분류와 협회 소속을 나타낸다. 기관 분모는 보험사 53곳과 우체국보험 1곳, 총 54곳이다.
 
 저장소 루트에서 `python3 -I tools/registry_check.py --denominator`를 실행하면 검증을 통과한 기관 ID를 한 줄에 하나씩 출력한다. CI의 기본 검사도 두 열의 누락과 ADR-0018에 어긋나는 값을 거부한다. 상품·특약·판매본의 열거는 T-DT-04에서 진행한다.
 
@@ -57,7 +58,7 @@
 ## 방법
 
 1. 목록 출처를 가져와 회사명을 파싱했다(python3 stdlib, 정규식).
-2. 회사마다 출처별 표기(예: KLIA "iM라이프생명", KIDI "DGB생명", DART "아이엠라이프생명보험")를 수작업 매핑표로 묶었다. 빌드 스크립트는 매핑한 표기가 실제로 파싱된 목록에 있는지 검사하고, 없으면 실패한다. 그래서 출처에 없는 회사가 들어갈 수 없다.
+2. 최초 조사에서는 기관마다 출처별 표기(예: KLIA "iM라이프생명", KIDI "DGB생명", DART "아이엠라이프생명보험")를 수작업 매핑표로 묶었다. 저장소에는 첫 조사 CSV의 기관 ID와 출처 연결을 재구성한 매핑을 둔다. 아래 재현 명령은 이 연결과 후속 FISIS 대조를 합산한다.
 3. 근거 등급은 출처를 발행한 **기관 단위**로 판정한다. KLIA·KNIA의 회원사 목록과 공시실은 각각 협회 1곳으로 센다. 보험사 원장에 연결한 FISIS와 기존 DART 출처는 금융감독원 1곳으로 센다.
    - `two_or_more_sources`: 서로 다른 기관 2곳 이상에 있음.
    - `one_source`: 1곳에만 있음.
@@ -164,7 +165,16 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 
 ## 재현
 
-원문 HTML은 저장소 밖(scratchpad의 `registry_raw/`)에만 있다. 같은 URL을 다시 받으면 페이지 변경 때문에 해시가 달라질 수 있다. 출처 판정은 `sources.csv`의 `retrieved_at` 기준이다.
+첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 현재 저장소에서는 응답 본문 66건을 확보하지 못했다. 그중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 조사 기록에는 서비스 중단 안내와 DART 업종 트리의 타임아웃 부분 응답도 포함된다. 현재 URL을 다시 조회하면 새 관측이며 판정 시점은 각 `retrieved_at`으로 구분한다.
+
+```sh
+python3 -I tools/registry_check.py
+python3 -I tools/registry_check.py --mapping
+python3 -I tools/registry_check.py --denominator
+python3 -I tools/registry_check.py --verify-originals /path/to/original-bodies
+```
+
+`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. 원본 사본이 있으면 SHA-256을 파일명으로 둔 디렉터리를 `--verify-originals`에 전달한다. 이 명령은 누락 또는 해시 불일치를 실패로 보고한다. CI 기본 명령은 저장소의 기록과 연결을 검증한다. V0 범위와 기록 수를 갱신할 때는 근거 목록과 검사기의 기준 수를 함께 검토한다.
 
 ## 전체 대상 추적 열 (정규화 후 추가)
 

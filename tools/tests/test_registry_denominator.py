@@ -191,6 +191,7 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.assertEqual(registry_inputs, {"path:data/registry/insurers.csv",
                                            "path:data/registry/cooperatives_and_others.csv"})
         criteria = "\n".join(self.task["done_criteria"])
+        self.assertIn("scope=included", criteria)
         self.assertIn("in_denominator=true", criteria)
         self.assertIn("우체국보험을 포함", criteria)
         self.assertIn("공제는 분모에서 제외", criteria)

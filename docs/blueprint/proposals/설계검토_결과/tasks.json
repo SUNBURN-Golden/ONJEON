@@ -5769,7 +5769,7 @@
     },
     {
       "id": "T-DT-05",
-      "name": "일일 스케줄(수동 트리거 기본)·변경 감지(html-visible-text-v1 재사용)·영향 재처리(참조 폐쇄 집합), data 독립 빌드",
+      "name": "일일 스케줄(수동 트리거 기본)·변경 감지(html-visible-text-v3 재사용)·영향 재처리(참조 폐쇄 집합), data 독립 빌드",
       "zone": "data",
       "stage": "S3",
       "twin_axis": false,

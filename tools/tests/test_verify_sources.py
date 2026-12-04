@@ -15,11 +15,13 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 import warnings
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -286,6 +288,372 @@ class CliDependencies(unittest.TestCase):
                         self.assertEqual(result["content_hash_rule"], hch.RULE)
                     self.assertEqual((out / row["cache_path"]).read_bytes(), after)
 
+    def test_detect_reuses_last_success_across_runs_and_archives_each_observation(self):
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        first = original.replace(b"147,000", b"149,000")
+        equivalent = first.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            out, report, raw = (Path(d) / name for name in ("downloads", "report.json", "raw"))
+            args = ["detect", "--out", str(out), "--report", str(report), "--raw", raw.as_uri(),
+                    "--archive-new", "--keep-unarchived-changes-pending"]
+            previous = original
+            for body, status in ((first, "changed"), (None, "fetch_failed"),
+                                 (equivalent, "bytes_changed_content_same"), (equivalent, "unchanged_bytes"),
+                                 (original, "changed")):
+                with self.subTest(status=status), mock.patch.object(vs, "fetch") as fetch:
+                    if body is None:
+                        fetch.side_effect = vs.FetchRejected("block_page: fixture denial")
+                    else:
+                        fetch.return_value = body, "text/html", row["url"]
+                    code, _ = self.run_main(args)
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual(code, int(body is None))
+                    self.assertEqual(result["status"], status)
+                    if body is None:
+                        self.assertEqual((out / row["cache_path"]).read_bytes(), previous)
+                        continue
+                    self.assertEqual(result["baseline_sha256"], sa.sha256_bytes(previous))
+                    self.assertEqual(result["baseline_source"], "samples.csv" if body == first else "last_observation")
+                    self.assertEqual(result["content_sha256_now"], vs.hch.content_sha256(body, "www.kbinsure.co.kr"))
+                    self.assertEqual(result["content_hash_rule"], vs.hch.RULE)
+                    self.assertEqual((out / row["cache_path"]).read_bytes(), body)
+                    observation = json.loads(sa.LocalStore(raw).get(result["observation"]))
+                    self.assertEqual(observation["detect_status"], status)
+                    self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), body)
+                    previous = body
+            self.assertEqual(len(sa.LocalStore(raw).list("observations/")), 4)
+
+    def test_unarchived_price_change_stays_pending_when_later_fetch_only_changes_session(self):
+        url = "https://www.kbinsure.co.kr/CG802130001.ec"
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        same = original.replace(b"_t=A", b"_t=B")
+        changed = same.replace(b"147,000", b"149,000")
+        refetched = changed.replace(b"_t=B", b"_t=C")
+        row = {"sample_id": "kb", "url": url, "format": "html", "cache_path": "kb/page.html",
+               "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            report = Path(d) / "report.json"
+            previous_state = None
+            for run, (body, status, baseline) in enumerate((
+                (same, "bytes_changed_content_same", original),
+                (changed, "changed", same),
+                (refetched, "changed", same),
+            )):
+                with self.subTest(run=run), mock.patch.object(vs, "fetch", return_value=(body, "text/html", url)):
+                    out = Path(d) / str(run)
+                    state = out / vs.DETECT_STATE_DIR / "baselines.sqlite3"
+                    if previous_state is not None:
+                        state.parent.mkdir(parents=True)
+                        shutil.copyfile(previous_state, state)
+                    code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report),
+                                             "--keep-unarchived-changes-pending"])
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual((code, result["status"], result["baseline_sha256"]),
+                                     (0, status, sa.sha256_bytes(baseline)))
+                    self.assertEqual(result.get("detail"), "pending_private_archive" if status == "changed" else None)
+                    previous_state = state
+
+    def run_kb_detect(self, out, row, body, *options):
+        report = out.parent / "report.json"
+        with mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch", return_value=(body, "text/html", row["url"])):
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report), *options])
+        self.assertEqual(code, 0)
+        result, = json.loads(report.read_text())["results"]
+        return result
+
+    def test_detect_uses_refreshed_csv_hashes_over_saved_observation(self):
+        approved = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        variant = approved.replace(b"_t=A", b"_t=B")
+        previous = approved.replace(b"147,000", b"145,000")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(approved),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(approved, "www.kbinsure.co.kr")}
+        for field, old_value in (("sha256", sa.sha256_bytes(previous)),
+                                 ("content_sha256", vs.hch.content_sha256(previous, "www.kbinsure.co.kr")),
+                                 ("content_hash_rule", "html-visible-text-v1")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                out, published = root / "out", root / "archived.json"
+                old_row = {**row, field: old_value}
+                self.run_kb_detect(out, old_row, previous, "--raw", (root / "raw").as_uri(), "--archive-new",
+                                   "--export-archived-baselines", str(published))
+                pending = ("--keep-unarchived-changes-pending", "--archived-baselines", str(published))
+                result = self.run_kb_detect(out, old_row, previous, *pending)
+                self.assertEqual(result["baseline_source"], "archived_baselines")
+                result = self.run_kb_detect(out, row, variant, *pending)
+                self.assertEqual(result["status"], "bytes_changed_content_same")
+                self.assertEqual(result["baseline_source"], "samples.csv")
+                self.assertEqual(result["baseline_sha256"], row["sha256"])
+                self.assertNotIn("detail", result)
+
+    def test_plain_detect_cannot_hide_an_unarchived_price_change(self):
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        archived = original.replace(b"147,000", b"149,000")
+        changed = archived.replace(b"149,000", b"151,000")
+        variant = changed.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        pending = "--keep-unarchived-changes-pending"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            out, raw, published = root / "out", root / "raw", root / "archived.json"
+            archive = ("--raw", raw.as_uri(), "--archive-new", "--export-archived-baselines", str(published))
+            result = self.run_kb_detect(out, row, changed)
+            self.assertEqual(result["status"], "changed")
+            result = self.run_kb_detect(out, row, variant, pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_source"]),
+                             ("changed", "pending_private_archive", "samples.csv"))
+
+            result = self.run_kb_detect(out, row, archived, *archive)
+            self.assertEqual((result["status"], result["baseline_sha256"]), ("changed", row["sha256"]))
+            self.assertIn("observation", result)
+            archived_baselines = published.read_bytes()
+            pending = (pending, "--archived-baselines", str(published))
+            self.run_kb_detect(out, row, changed)
+            result = self.run_kb_detect(out, row, variant)
+            self.assertEqual(result["status"], "bytes_changed_content_same")
+            result = self.run_kb_detect(out, row, variant, *pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_sha256"]),
+                             ("changed", "pending_private_archive", sa.sha256_bytes(archived)))
+
+            with mock.patch.object(sa, "put_observation", side_effect=OSError("archive observation failed")):
+                with self.assertRaisesRegex(OSError, "archive observation failed"):
+                    self.run_kb_detect(out, row, variant, *archive)
+            self.assertEqual(published.read_bytes(), archived_baselines)
+            result = self.run_kb_detect(out, row, variant, *pending)
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_sha256"]),
+                             ("changed", "pending_private_archive", sa.sha256_bytes(archived)))
+
+            result = self.run_kb_detect(out, row, variant, *archive)
+            self.assertEqual((result["status"], result["baseline_sha256"]), ("changed", sa.sha256_bytes(archived)))
+            observation = json.loads(sa.LocalStore(raw).get(result["observation"]))
+            self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), variant)
+            result = self.run_kb_detect(out, row, changed, *pending)
+            self.assertEqual((result["status"], result["baseline_sha256"]),
+                             ("bytes_changed_content_same", sa.sha256_bytes(variant)))
+            self.assertNotIn("detail", result)
+
+    def test_separate_detector_imports_private_archive_baseline_over_its_cache(self):
+        url = "https://www.kbinsure.co.kr/CG802130001.ec"
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        archived = original.replace(b"147,000", b"149,000")
+        variant = archived.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": url, "format": "html", "cache_path": "kb/page.html",
+               "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cached, runner, private, raw = (root / name for name in ("cached", "runner", "private", "raw"))
+            published = root / "archived.json"
+            published.write_text("{}")
+            pending = ("--keep-unarchived-changes-pending", "--archived-baselines", str(published))
+            self.run_kb_detect(cached, row, original, *pending)
+            result = self.run_kb_detect(cached, row, variant, *pending)
+            self.assertEqual((result["status"], result["detail"], result["baseline_source"]),
+                             ("changed", "pending_private_archive", "last_observation"))
+
+            result = self.run_kb_detect(private, row, archived, "--raw", raw.as_uri(), "--archive-new",
+                                        "--export-archived-baselines", str(published))
+            self.assertEqual(result["status"], "changed")
+            observation = json.loads(sa.LocalStore(raw).get(result["observation"]))
+            self.assertEqual(sa.LocalStore(raw).get(observation["object_key"]), archived)
+            entry = json.loads(published.read_text())[row["sample_id"]]
+            self.assertEqual(set(entry), {"seed", "sha256", "content_sha256", "content_hash_rule"})
+            self.assertEqual(entry["sha256"], observation["sha256"])
+
+            state = vs.DETECT_STATE_DIR + "/baselines.sqlite3"
+            (runner / state).parent.mkdir(parents=True)
+            shutil.copyfile(cached / state, runner / state)
+            result = self.run_kb_detect(runner, row, variant, *pending)
+            self.assertEqual((result["status"], result["baseline_source"], result["baseline_sha256"]),
+                             ("bytes_changed_content_same", "archived_baselines", sa.sha256_bytes(archived)))
+            self.assertNotIn("detail", result)
+            result = self.run_kb_detect(runner, row, variant, *pending)
+            self.assertEqual((result["status"], result["baseline_source"]), ("unchanged_bytes", "last_observation"))
+            result = self.run_kb_detect(runner, row, variant.replace(b"149,000", b"151,000"), *pending)
+            self.assertEqual((result["status"], result["detail"]), ("changed", "pending_private_archive"))
+
+            published.write_text("{}")
+            result = self.run_kb_detect(runner, row, variant, *pending)
+            self.assertEqual((result["status"], result["detail"], result["baseline_source"]),
+                             ("changed", "pending_private_archive", "samples.csv"))
+
+    def test_reusing_output_isolates_staging_and_private_archive_observations(self):
+        url = "https://www.kbinsure.co.kr/CG802130001.ec"
+        original = b'<p>147,000</p><a href="/terms?_t=A">Terms</a>'
+        staging_body = original.replace(b"147,000", b"149,000")
+        private_body = staging_body.replace(b"_t=A", b"_t=B")
+        row = {"sample_id": "kb", "url": url, "format": "html", "cache_path": "kb/page.html",
+               "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            out, staging, private, exported = (root / name for name in ("out", "staging", "private", "export.json"))
+            for archive, body, expected in ((staging, staging_body, "changed"),
+                                            (private, private_body, "changed"),
+                                            (staging, staging_body, "unchanged_bytes"),
+                                            (private, staging_body, "bytes_changed_content_same")):
+                with self.subTest(archive=archive.name, expected=expected):
+                    result = self.run_kb_detect(out, row, body, "--raw", archive.as_uri(), "--archive-new",
+                                                "--export-archived-baselines", str(exported))
+                    observation = json.loads(sa.LocalStore(archive).get(result["observation"]))
+                    self.assertEqual((result["status"], observation["detect_status"]), (expected, expected))
+                    self.assertEqual(sa.LocalStore(archive).get(observation["object_key"]), body)
+                    self.assertEqual(json.loads(exported.read_text())["kb"]["sha256"], observation["sha256"])
+
+    def test_archive_scope_includes_s3_endpoint_bucket_and_prefix(self):
+        raw = mock.Mock(spec=sa.S3Store, s3=mock.Mock())
+        raw.s3.meta.endpoint_url, raw.bucket, raw.prefix = "https://account.r2.cloudflarestorage.com", "archive", "private"
+        scope = vs.archive_scope(raw)
+        raw.s3.meta.endpoint_url += ":443/"
+        self.assertEqual(vs.archive_scope(raw), scope)
+        for target, field, value in ((raw.s3.meta, "endpoint_url", "https://different.r2.cloudflarestorage.com"),
+                                     (raw, "prefix", "staging"), (raw, "bucket", "different-bucket")):
+            with self.subTest(field=field), mock.patch.object(target, field, value):
+                self.assertNotEqual(vs.archive_scope(raw), scope)
+
+    def test_partial_archive_exports_previous_successes_from_same_target(self):
+        rows = [dict(sample_id=sid, url=f"https://www.kyobo.com/{sid}.pdf", format="text_pdf",
+                     cache_path=f"{sid}/doc.pdf", sha256="0" * 64) for sid in ("first", "second")]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=rows):
+            root = Path(d)
+            out, published = root / "out", root / "archived.json"
+            flags = ["detect", "--out", str(out), "--raw", (root / "archive").as_uri(), "--archive-new",
+                     "--export-archived-baselines", str(published)]
+
+            def fetch(url, **kwargs):
+                if url == rows[1]["url"]:
+                    raise vs.FetchRejected("fixture unavailable")
+                return b"%PDF-1.4 revision", "application/pdf", url
+
+            with mock.patch.object(vs, "fetch", side_effect=lambda url, **kw: (b"%PDF-1.4 seed", "application/pdf", url)):
+                self.assertEqual(self.run_main(flags)[0], 0)
+            old = json.loads(published.read_text())
+            with mock.patch.object(vs, "fetch", side_effect=fetch):
+                self.assertEqual(self.run_main(flags)[0], 1)
+            current = json.loads(published.read_text())
+            self.assertEqual(current["second"], old["second"])
+            self.assertEqual(current["first"]["sha256"], sa.sha256_bytes(b"%PDF-1.4 revision"))
+            self.assertEqual(vs.read_archived_baselines(published), current)
+
+    def test_invalid_archived_baselines_stop_before_fetch(self):
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": "0" * 64}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch") as fetch, mock.patch("sys.stderr", new_callable=io.StringIO):
+            root = Path(d)
+            published = root / "archived.json"
+            for body in ("[]", '{"kb": {"sha256": "wrong"}}', "not JSON"):
+                with self.subTest(body=body):
+                    published.write_text(body)
+                    code, _ = self.run_main(["detect", "--out", str(root / "out"),
+                                             "--keep-unarchived-changes-pending", "--archived-baselines", str(published)])
+                    self.assertEqual(code, 2)
+            fetch.assert_not_called()
+
+    def test_archive_discards_legacy_state_without_target_identity(self):
+        url = "https://www.kbinsure.co.kr/CG802130001.ec"
+        original = b'<p>147,000</p>'
+        changed = b'<p>149,000</p>'
+        row = {"sample_id": "kb", "url": url, "format": "html", "cache_path": "kb/page.html",
+               "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            out, raw = root / "out", root / "archive"
+            state = out / vs.DETECT_STATE_DIR / "baselines.sqlite3"
+            state.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(state)) as db, db:
+                db.execute("PRAGMA user_version = 1")
+                db.execute("""CREATE TABLE baselines (
+                    sample_id TEXT, archive_safe INTEGER, url TEXT, format TEXT, seed_sha256 TEXT,
+                    seed_content_sha256 TEXT, seed_content_hash_rule TEXT, sha256 TEXT, content_sha256 TEXT,
+                    content_hash_rule TEXT, PRIMARY KEY (sample_id, archive_safe)
+                )""")
+                db.execute("INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           ("kb", 1, url, "html", row["sha256"], row["content_sha256"], vs.hch.RULE,
+                            sa.sha256_bytes(changed), vs.hch.content_sha256(changed, "www.kbinsure.co.kr"), vs.hch.RULE))
+            result = self.run_kb_detect(out, row, changed, "--raw", raw.as_uri(), "--archive-new")
+            self.assertEqual((result["status"], result["baseline_source"]), ("changed", "samples.csv"))
+
+    def test_detect_reseeds_legacy_state_without_seed_or_archive_provenance(self):
+        original = b'<p>147,000</p>'
+        changed = b'<p>149,000</p>'
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/CG802130001.ec",
+               "format": "html", "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original),
+               "content_hash_rule": vs.hch.RULE, "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            state = out / vs.DETECT_STATE_DIR / "baselines.sqlite3"
+            state.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(state)) as db, db:
+                db.execute("""CREATE TABLE baselines (
+                    sample_id TEXT PRIMARY KEY, url TEXT NOT NULL, format TEXT NOT NULL,
+                    sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT
+                )""")
+                db.execute("INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?)",
+                           (row["sample_id"], row["url"], "html", sa.sha256_bytes(changed),
+                            vs.hch.content_sha256(changed, "www.kbinsure.co.kr"), vs.hch.RULE))
+            result = self.run_kb_detect(out, row, changed, "--keep-unarchived-changes-pending")
+            self.assertEqual((result["status"], result.get("detail"), result["baseline_source"]),
+                             ("changed", "pending_private_archive", "samples.csv"))
+            result = self.run_kb_detect(out, row, original)
+            self.assertEqual((result["status"], result["baseline_source"]), ("unchanged_bytes", "samples.csv"))
+
+    def test_detect_reseeds_changed_source_identity_and_relearns_old_hash_rules(self):
+        original = b'<p>October</p>'
+        versions = [f'<p>December</p><!-- session {n} -->'.encode() for n in range(4)]
+        row = {"sample_id": "kb", "url": "https://www.kbinsure.co.kr/old", "format": "html",
+               "cache_path": "kb/page.html", "sha256": sa.sha256_bytes(original), "content_hash_rule": vs.hch.RULE,
+               "content_sha256": vs.hch.content_sha256(original, "www.kbinsure.co.kr")}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            args = ["detect", "--out", str(out), "--report", str(report)]
+            cases = ((row["url"], "html-visible-text-v2", "changed", row["sha256"]),
+                     (row["url"], vs.hch.RULE, "changed", sa.sha256_bytes(versions[0])),
+                     (row["url"], vs.hch.RULE, "bytes_changed_content_same", sa.sha256_bytes(versions[1])),
+                     ("https://www.kbinsure.co.kr/new", vs.hch.RULE, "changed", row["sha256"]))
+            for body, (url, rule, status, baseline) in zip(versions, cases, strict=True):
+                row["url"] = url
+                with self.subTest(rule=rule, status=status, url=url), mock.patch.object(vs.hch, "RULE", rule), \
+                        mock.patch.object(vs, "fetch", return_value=(body, "text/html", url)):
+                    code, _ = self.run_main(args)
+                    result, = json.loads(report.read_text())["results"]
+                    self.assertEqual((code, result["status"], result["baseline_sha256"]), (0, status, baseline))
+
+    def test_detect_does_not_advance_baseline_if_reporting_fails(self):
+        original, current = b"%PDF-1.4 October", b"%PDF-1.4 December"
+        row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
+               "cache_path": "s1/source.pdf", "sha256": sa.sha256_bytes(original)}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch", return_value=(current, "application/pdf", row["url"])):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            with self.assertRaises(IsADirectoryError):
+                self.run_main(["detect", "--out", str(out), "--report", d])
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+            result, = json.loads(report.read_text())["results"]
+            self.assertEqual((code, result["status"], result["baseline_sha256"]), (0, "changed", row["sha256"]))
+
+    def test_detect_reserves_its_state_directory(self):
+        row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
+               "cache_path": f"{vs.DETECT_STATE_DIR}/baselines.sqlite3", "sha256": "0" * 64}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "rows", return_value=[row]), \
+                mock.patch.object(vs, "fetch") as fetch, mock.patch("sys.stderr", new_callable=io.StringIO):
+            out, report = Path(d) / "out", Path(d) / "report.json"
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(out / row["cache_path"])])
+            self.assertEqual(code, 1)
+            code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(report.read_text())["summary"], {"unsafe_cache_path": 1})
+            fetch.assert_not_called()
+            self.assertFalse(out.exists())
+
     def test_detect_without_pdfplumber_writes_report_and_preserves_exit_status(self):
         body = b"%PDF-1.4 sample bytes"
         row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
@@ -481,12 +849,10 @@ class RecordedRobotsPolicy(unittest.TestCase):
         self.assertEqual({r["sample_id"] for r in blocked},
                          {"klia_pub_cancer_compare", "klia_pub_cancer_criteria"})
         with tempfile.TemporaryDirectory() as d:
-            args = argparse.Namespace(raw="file:///unused", out=str(Path(d) / "out"),
+            args = argparse.Namespace(raw=(Path(d) / "unused").as_uri(), out=str(Path(d) / "out"),
                                       archive_new=True, report=str(Path(d) / "report.json"),
                                       endpoint_url=None)
-            store = mock.Mock()
-            with mock.patch.object(vs.sa, "store", return_value=store), \
-                    mock.patch.object(vs, "fetch", side_effect=lambda url, **kw: (b"changed", "text/html", url)) as fetch, \
+            with mock.patch.object(vs, "fetch", side_effect=lambda url, **kw: (b"changed", "text/html", url)) as fetch, \
                     mock.patch.object(vs.sa, "put_raw", return_value=("key", "new")) as put_raw, \
                     mock.patch.object(vs.sa, "put_observation", return_value=("obs", "new")) as put_obs, \
                     mock.patch("sys.stdout", new_callable=io.StringIO):

@@ -8,8 +8,11 @@ reproduce  보관본 재현 검사 — with the originals preserved at the time:
            Status codes: vocabulary axis `archive_reproduction`.
 
 detect     현재 출처 변경 감지 — fetch permitted recorded URLs and compare with the last observation:
-           a different document is a new version candidate to archive and review. It never
+           reuse --out to carry observations forward while the sample's CSV baseline is current.
+           A different document is a new version candidate to archive and review. It never
            replaces the past original and never turns a past reproduction into a failure.
+           Archive runs keep baselines per archive target. Reports that keep unarchived changes
+           pending can import hash-only baselines exported by a private archive run.
            Status codes: vocabulary axis `source_change`. For HTML the content hash
            (tools/html_content_hash.py, rule html-visible-text-v3) is an auxiliary signal; equal
            content with different bytes is `bytes_changed_content_same`, never byte identity.
@@ -28,7 +31,7 @@ Each fetch has one wall-clock deadline across redirects, body reads and retries.
 Usage:
   verify_sources.py reproduce --raw file:///archive/raw [--derived file:///archive/derived] [--ocr] --report r.json
   verify_sources.py reproduce --cache DIR ...
-  verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
+  verify_sources.py detect --out DIR [--raw T] [--archive-new] [--keep-unarchived-changes-pending] --report d.json
 """
 import argparse
 import datetime as dt
@@ -39,6 +42,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,7 +50,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -60,10 +64,12 @@ EXTRACT_OF = {"klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
 PAIRED_HTML = {"klia_pub_cancer_compare": "klia_pub_cancer_criteria", "klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
 TOOL_VERSION_TIMEOUT_SECONDS = 10
 EXTRACT_TIMEOUT_SECONDS = 120
+DETECT_STATE_DIR = ".detect-state"
+BASELINE_HASH_FIELDS = ("sha256", "content_sha256", "content_hash_rule")
 
 
-def now():
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now(*, timespec="seconds"):
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec=timespec).replace("+00:00", "Z")
 
 
 def norm(s):
@@ -587,10 +593,105 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
             time.sleep(2 * 2**i)
 
 
-def cmd_detect(args):
+@contextmanager
+def detect_baselines(directory):
+    path = sa.confined_path(directory, "baselines.sqlite3")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.row_factory = sqlite3.Row
+        # Serialize comparisons and writes for this output directory. Commit after the report.
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version < 2:
+            # Earlier state cannot identify which archive contains an observation.
+            db.execute("DROP TABLE IF EXISTS baselines")
+            db.execute("PRAGMA user_version = 2")
+        elif version != 2:
+            raise sqlite3.DatabaseError(f"unsupported baseline database version {version}")
+        db.execute("""CREATE TABLE IF NOT EXISTS baselines (
+            sample_id TEXT NOT NULL, scope TEXT NOT NULL, seed TEXT NOT NULL,
+            sha256 TEXT NOT NULL, content_sha256 TEXT, content_hash_rule TEXT,
+            PRIMARY KEY (sample_id, scope)
+        )""")
+        yield db
+
+
+def fingerprint(fields):
+    return sa.sha256_bytes(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode())
+
+
+def archive_scope(raw):
+    if isinstance(raw, sa.LocalStore):
+        identity = ("file", str(raw.root))
+    else:
+        endpoint = urllib.parse.urlsplit(raw.s3.meta.endpoint_url)
+        port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
+        identity = ("s3", endpoint.scheme, endpoint.hostname, port, endpoint.path.rstrip("/"),
+                    endpoint.query, raw.bucket, raw.prefix)
+    return "archive:" + fingerprint(identity)
+
+
+class InvalidArchivedBaselines(ValueError):
+    pass
+
+
+def read_archived_baselines(path):
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(entries, dict):
+            raise ValueError("expected an object keyed by sample ID")
+        for sid, entry in entries.items():
+            if (not sa.SAFE_ID.fullmatch(sid) or not isinstance(entry, dict)
+                    or set(entry) != {"seed", *BASELINE_HASH_FIELDS}):
+                raise ValueError("invalid sample baseline fields")
+            sm.check_sha256(entry["seed"])
+            sm.check_sha256(entry["sha256"])
+            if entry["content_sha256"] is not None or entry["content_hash_rule"] is not None:
+                sm.check_sha256(entry["content_sha256"])
+                if not re.fullmatch(r"html-visible-text-v[0-9]+", str(entry["content_hash_rule"])):
+                    raise ValueError("invalid HTML content hash rule")
+        return entries
+    except (OSError, ValueError) as e:
+        raise InvalidArchivedBaselines(str(e)) from e
+
+
+def write_archived_baselines(path, entries):
+    path = Path(path)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         suffix=".partial", delete=False) as f:
+            temp = Path(f.name)
+            json.dump(entries, f, sort_keys=True, indent=2)
+            f.write("\n")
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def detect_sources(args, stack):
     sample_rows = rows()
     raw = sa.store_from_args(args.raw, args) if args.raw else None
+    archive_new = raw is not None and args.archive_new
+    keep_pending = getattr(args, "keep_unarchived_changes_pending", False)
+    import_path = getattr(args, "archived_baselines", None)
+    export_path = getattr(args, "export_archived_baselines", None)
+    published = read_archived_baselines(import_path) if import_path else {}
+    scope = "pending" if keep_pending else "detect"
+    sample_seeds = {r["sample_id"]: fingerprint((r["url"], r["format"],
+                                                 *(r.get(field) or None for field in BASELINE_HASH_FIELDS)))
+                    for r in sample_rows}
     out = Path(args.out)
+    state_dir = sa.confined_path(out, DETECT_STATE_DIR)
+    for name, path in (("report", args.report), ("archived baselines export", export_path)):
+        if path:
+            resolved = Path(path).resolve()
+            if resolved == state_dir or state_dir in resolved.parents:
+                raise sa.UnsafeCachePath(f"detect {name} path uses the detector state directory")
+    if export_path and args.report and Path(export_path).resolve() == Path(args.report).resolve():
+        raise InvalidArchivedBaselines("report and archived baselines export need separate paths")
+    baselines = None
     results = []
     for r in sample_rows:
         sid = r["sample_id"]
@@ -604,6 +705,8 @@ def cmd_detect(args):
             continue
         try:
             dest = sa.confined_path(out, r["cache_path"])
+            if dest == state_dir or state_dir in dest.parents:
+                raise sa.UnsafeCachePath(f"cache_path {r['cache_path']!r} uses the detector state directory")
         except sa.UnsafeCachePath as e:
             res.update(status="unsafe_cache_path", detail=str(e)[:200])  # not fetched, not written; exit 1
             results.append(res)
@@ -630,30 +733,84 @@ def cmd_detect(args):
             res.update(status="fetch_failed", detail=f"{type(e).__name__}: {e}"[:200])
             results.append(res)
             continue
-        res.update(url=final_url, final_url=final_url, content_type=ctype)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(body)
+        if baselines is None:
+            if archive_new:
+                scope = archive_scope(raw)
+            baselines = stack.enter_context(detect_baselines(state_dir))
+        seed = sample_seeds[sid]
+        published_entry = published.get(sid)
+        if published_entry is not None and published_entry["seed"] == seed:
+            # Any change to the published baseline takes precedence over this runner's cache.
+            seed = fingerprint(published_entry)
+            baseline, baseline_source = published_entry, "archived_baselines"
+        else:
+            baseline, baseline_source = r, "samples.csv"
+        previous = baselines.execute(
+            "SELECT sha256, content_sha256, content_hash_rule FROM baselines "
+            "WHERE sample_id = ? AND scope = ? AND seed = ?", (sid, scope, seed),
+        ).fetchone()
+        if previous is not None:
+            baseline, baseline_source = dict(previous), "last_observation"
         digest = sa.sha256_bytes(body)
-        res["sha256_now"] = digest
-        if digest == r["sha256"]:
+        content_digest = rule = None
+        if r["format"] == "html":
+            content_digest = hch.content_sha256(body, urllib.parse.urlsplit(final_url).hostname)
+            rule = hch.RULE
+            res.update(content_sha256_now=content_digest, content_hash_rule=rule)
+        res.update(url=final_url, final_url=final_url, content_type=ctype, sha256_now=digest,
+                   baseline_sha256=baseline["sha256"], baseline_source=baseline_source)
+        if digest == baseline["sha256"]:
             res["status"] = "unchanged_bytes"
-        elif r["format"] == "html" and r.get("content_sha256") and r.get("content_hash_rule") == hch.RULE:
-            host = urllib.parse.urlsplit(final_url).hostname
-            now_content = hch.content_sha256(body, host)
-            res["content_hash_rule"] = hch.RULE
-            res["status"] = "bytes_changed_content_same" if now_content == r["content_sha256"] else "changed"
+        elif rule and baseline.get("content_hash_rule") == rule and content_digest == baseline.get("content_sha256"):
+            res["status"] = "bytes_changed_content_same"
         else:
             res["status"] = "changed"
-        if raw is not None and args.archive_new:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+        if archive_new:
+            # A repeated byte hash can have a new detect_status within the same second.
+            res["observed_at"] = now(timespec="microseconds")
             _, state = sa.put_raw(raw, body, ctype or "application/octet-stream")
             okey, _ = sa.put_observation(raw, sid, final_url, res["observed_at"], digest, len(body), ctype,
                                          {"detect_status": res["status"], "requested_url": r["url"],
                                           "final_url": final_url})
             res.update(archived_object=state, observation=okey)
         results.append(res)
-    # a source that could not be fetched is a failed collection, not a green run (exit 1); a changed
-    # source is a successful observation of a new version candidate
-    return report("detect", args, results, ok={"unchanged_bytes", "bytes_changed_content_same", "changed"})
+        if keep_pending and not archive_new and res["status"] == "changed":
+            res["detail"] = "pending_private_archive"
+            continue
+        baselines.execute("""INSERT INTO baselines (sample_id, scope, seed, sha256, content_sha256, content_hash_rule)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sample_id, scope) DO UPDATE SET seed = excluded.seed, sha256 = excluded.sha256,
+                content_sha256 = excluded.content_sha256, content_hash_rule = excluded.content_hash_rule""",
+            (sid, scope, seed, digest, content_digest, rule))
+    exported = None
+    if export_path and baselines is not None:
+        records = baselines.execute("SELECT sample_id, seed, sha256, content_sha256, content_hash_rule "
+                                    "FROM baselines WHERE scope = ?", (scope,))
+        exported = {}
+        for record in records:
+            entry = dict(record)
+            sid = entry.pop("sample_id")
+            if sample_seeds.get(sid) == entry["seed"]:
+                exported[sid] = entry
+    return results, exported
+
+
+def cmd_detect(args):
+    try:
+        with ExitStack() as stack:
+            results, exported = detect_sources(args, stack)
+            status = report("detect", args, results, ok={"unchanged_bytes", "bytes_changed_content_same", "changed"})
+            if exported is not None:
+                write_archived_baselines(args.export_archived_baselines, exported)
+            return status
+    except InvalidArchivedBaselines as e:
+        print(f"archived baselines: {e}", file=sys.stderr)
+        return 2
+    except sqlite3.Error as e:
+        print(f"detect baseline state: {e}", file=sys.stderr)
+        return 2
 
 
 def target_label(target, args):
@@ -711,11 +868,23 @@ def main():
                    help="exit 0 on ocr_not_rerun / derived_unverified (never on derived_mismatch)")
     s.add_argument("--report")
     s = sub.add_parser("detect")
-    s.add_argument("--out", required=True)
+    s.add_argument("--out", required=True,
+                   help="download directory; reuse it to carry observations forward for the same mode and archive target")
     s.add_argument("--raw")
     s.add_argument("--archive-new", action="store_true")
+    s.add_argument("--keep-unarchived-changes-pending", action="store_true",
+                   help="report new content as pending until a matching archive baseline is published")
+    s.add_argument("--archived-baselines", metavar="JSON",
+                   help="use published archive hashes with --keep-unarchived-changes-pending")
+    s.add_argument("--export-archived-baselines", metavar="JSON",
+                   help="export hashes from this archive target after --raw and --archive-new")
     s.add_argument("--report")
     args = ap.parse_args()
+    if args.cmd == "detect":
+        if args.archived_baselines and (not args.keep_unarchived_changes_pending or args.archive_new or args.raw):
+            ap.error("--archived-baselines requires --keep-unarchived-changes-pending without an archive target")
+        if args.export_archived_baselines and not (args.raw and args.archive_new):
+            ap.error("--export-archived-baselines requires --raw and --archive-new")
     if not shutil.which("pdftotext"):
         print("pdftotext (poppler-utils) is required")
         return 2

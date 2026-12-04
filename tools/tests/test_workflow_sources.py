@@ -39,16 +39,85 @@ class WorkflowSources(unittest.TestCase):
         unconditional = re.findall(
             r"(?m)^      - ([^\n]+)\n        if: always\(\)$", text
         )
-        self.assertEqual(len(unconditional), 2)
+        self.assertEqual(len(unconditional), 1)
         self.assertTrue(all(step.startswith("uses: actions/upload-artifact@")
                             for step in unconditional))
         code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
-        self.assertEqual(sum(len(re.findall(r"\balways\s*\(", line)) for line in code), 2)
+        self.assertEqual(sum(len(re.findall(r"\balways\s*\(", line)) for line in code), 1)
         self.assertIn('with: { name: reproduce-report, path: "${{ runner.temp }}/*.json" }',
                       reproduce)
 
     def test_only_artifact_uploads_run_unconditionally(self):
         self.assert_failure_handling(self.workflow)
+
+    def test_detect_imports_archived_baselines_and_caches_by_branch_and_snapshot(self):
+        detect = self.workflow.split("  reproduce:\n", 1)[0]
+        restore = detect.split("- uses: actions/cache/restore@", 1)[1].split("      - ", 1)[0]
+        save = detect.split("- uses: actions/cache/save@", 1)[1].split("      - ", 1)[0]
+        cache_path = "path: ${{ runner.temp }}/now/.detect-state/baselines.sqlite3"
+        published = "docs/blueprint/validation/source_checks/archived_baselines.json"
+        prefix = ("sources-detect-v4-${{ github.ref }}-"
+                  "${{ hashFiles('docs/blueprint/validation/samples.csv', '" + published + "') }}-")
+        cache_key = f"key: {prefix}" + "${{ github.run_id }}-${{ github.run_attempt }}"
+        self.assertIn('group: "sources-detect-${{ github.ref }}", cancel-in-progress: false', detect)
+        for step in (restore, save):
+            self.assertIn(cache_path, step)
+            self.assertIn(cache_key, step)
+        self.assertIn(f"restore-keys: {prefix}\n", restore)
+        self.assertNotIn("sources-detect-v1-", detect)
+        self.assertNotIn("sources-detect-v2-", detect)
+        self.assertNotIn("sources-detect-v3-", detect)
+        self.assertLess(detect.index(restore), detect.index("id: detect"))
+        step = self.step(detect, "Detect current source changes")
+        self.assertIn(f"--archived-baselines {published}", step)
+        self.assertTrue((ROOT / published).is_file())
+
+    def test_cache_save_requires_summary_and_report_publication(self):
+        detect = self.workflow.split("  reproduce:\n", 1)[0]
+        run, publications = detect.split("      - name: Per-source result\n", 1)
+        self.assertIn("--keep-unarchived-changes-pending", run)
+        self.assertNotIn("actions/cache/save@", run)
+        summary, artifact, save = re.split(r"(?m)^      - uses: actions/(?:upload-artifact|cache/save)@", publications)
+        self.assertIn("id: detect_summary\n", summary)
+        self.assertIn("id: detect_report\n", artifact)
+        self.assertIn("if: ${{ !cancelled() && steps.detect.outputs.report-ready == 'true' }}", artifact)
+        self.assertIn("name: detect-report-${{ github.run_attempt }}", artifact)
+        self.assertEqual(re.findall(r"(?m)^          path: (.+)$", artifact), ["${{ runner.temp }}/detect.json"])
+        self.assertIn("if-no-files-found: error", artifact)
+        self.assertNotIn("continue-on-error:", summary + artifact)
+        self.assertIn("if: ${{ !cancelled() && steps.detect.outputs.state-ready == 'true' "
+                      "&& steps.detect_summary.outcome == 'success' && steps.detect_report.outcome == 'success' }}", save)
+
+    def test_partial_detect_marks_publication_ready_without_masking_exit_status(self):
+        step = self.step(self.workflow, "Detect current source changes")
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            cases = ((0, True, True), (1, True, True), (1, True, False), (1, False, True), (2, True, True))
+            for status, report, state in cases:
+                with self.subTest(status=status, report=report, state=state):
+                    root = Path(d) / f"{status}-{report}-{state}"
+                    python = root / "venv/bin/python"
+                    python.parent.mkdir(parents=True)
+                    python.write_text(f"#!/bin/bash\nexit {status}\n", encoding="utf-8")
+                    python.chmod(0o755)
+                    (root / "detect.json").write_text("{}" if report else "", encoding="utf-8")
+                    if state:
+                        baseline = root / "now/.detect-state/baselines.sqlite3"
+                        baseline.parent.mkdir(parents=True)
+                        baseline.touch()
+                    output = root / "output"
+                    result = subprocess.run(
+                        ["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                        env={"RUNNER_TEMP": str(root), "GITHUB_OUTPUT": str(output)},
+                        capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual(output.exists(), report)
+                    if report:
+                        expected = ["report-ready=true"]
+                        if status <= 1 and state:
+                            expected.append("state-ready=true")
+                        self.assertEqual(output.read_text(encoding="utf-8").splitlines(), expected)
 
     def test_failure_handling_regressions_are_rejected(self):
         self.assert_failure_handling(self.workflow)

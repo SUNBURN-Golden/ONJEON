@@ -35,7 +35,8 @@ python3 tools/validation_check.py --selftest   # 변조마다 의도한 오류�
 python3 -m unittest discover -s tools/tests    # 본문 해시 규칙, 보관 쓰기 충돌, 재현 판정 시험
 cargo test --manifest-path packages/rules-engine/Cargo.toml --test real_clauses
 python3 -I tools/verify_sources.py reproduce --raw file:///…/raw --derived file:///…/derived --ocr --report r.json
-python3 -I tools/verify_sources.py detect --out NEW_DIR --raw file:///…/raw --archive-new --report d.json
+python3 -I tools/verify_sources.py detect --out DETECT_DIR --raw file:///…/raw --archive-new \
+  --export-archived-baselines DETECT_DIR/archived_baselines.json --report d.json
 ```
 
 원본은 공개 저장소에 넣지 않는다. 보관소는 Cloudflare R2 비공개 버킷이다(ADR-0015·0016, `infra/r2/`). 2026-10-09 원본과 파생 v2를 R2에 보존하고 다시 받아 대조했다(아래 기록). 사용자에게 비공개로 전달한 묶음은 별도 사본이다. `samples.csv`의 `cache_path`는 캐시 기준 상대 경로이고, 보관소 키는 `sha256`에서 정해진다.
@@ -52,13 +53,19 @@ Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문�
 
 ### HTML 본문 해시
 
-동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. `content_sha256`은 변경 감지의 보조 지표이고, 같아도 결과는 `bytes_changed_content_same`이지 바이트 일치가 아니다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. KB의 목록이 실제 페이지의 변동 파라미터를 모두 덮는지는 비공개 원본으로 아직 확인하지 않았다.
+동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. 바이트가 다르고 `content_sha256`이 같으면 `bytes_changed_content_same`으로 기록한다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. Audit 9에서 받은 KB 응답 두 건은 바이트 SHA-256이 달랐고 v3 본문 해시는 같았다.
+
+변경 감지를 이어서 실행할 때는 같은 `--out` 디렉터리를 사용한다. `detect`는 `.detect-state/baselines.sqlite3`에 표본 기준 지문과 마지막 관측의 바이트 SHA-256·본문 SHA-256·규칙을 기록한다. 기준 지문은 요청 URL·문서 형식·`samples.csv`의 바이트 해시·본문 해시·규칙에서 계산한다. 일반 감지, 보관 대기, 각 보관 대상은 같은 DB에서도 따로 비교한다. 보관 대상은 로컬 디렉터리 또는 S3 호환 엔드포인트·버킷·접두사로 구분한다. 이 구분 이전의 DB는 현재 기준으로 다시 시작한다. 유효한 저장 관측을 사용한 보고서에는 `baseline_source=last_observation`으로 표시한다.
+
+수동 `sources` 워크플로는 `--keep-unarchived-changes-pending`과 `--archived-baselines`로 실행한다. 워크플로는 체크아웃의 `source_checks/archived_baselines.json`에서 현재 표본과 일치하는 보관 기준을 읽는다. 보관 기준은 보고서에 `baseline_source=archived_baselines`로 표시하며, 해당 표본에 보관 기준이 없으면 `baseline_source=samples.csv`를 사용한다. 보관 기준이 바뀌면 새 기준으로 비교한다. 새 문서 후보는 `changed` 및 `pending_private_archive`로 보고하며, 같은 변경을 다시 받아도 보관 기준을 갱신하지 않는다. 바이트 또는 같은 규칙의 본문 해시가 일치하는 관측은 캐시에 저장할 수 있다. 일부 출처가 실패해 종료 코드 1이더라도 작업 요약과 JSON 보고서 업로드 단계가 모두 성공한 뒤에만 해시 DB를 저장한다. 캐시는 브랜치와 두 입력 파일의 해시로 구분한다. [원본 보관 결정](../../decisions/ADR-0015-원본-보관소-S3.md).
+
+비공개 보관 실행에서 `--raw`와 `--archive-new`에 `--export-archived-baselines PATH`를 추가하면 원본과 관측을 모두 저장한 표본의 기준 지문과 해시를 JSON으로 내보낸다. 내보낼 때 같은 보관 대상과 `--out` 디렉터리를 재사용하면 이번 실행에서 수집하지 못한 표본의 기존 기준도 유지한다. 원본과 보관 대상 주소는 비공개 실행 환경에 둔다. 검증 표본의 실제 비공개 보관소에서 내보낸 JSON을 검토해 `source_checks/archived_baselines.json`에 반영하면 다음 워크플로가 이 기준을 사용한다. 이 파일의 초기값 `{}`은 게시된 후속 보관 기준이 없음을 뜻한다.
 
 v3는 HTML 파서로 따옴표 없는 링크 속성까지 읽고, 모든 요소의 `onclick` 전체를 보수적으로 보존한다. JavaScript 실행이나 파일명 추정 없이 다운로드 인수·계산식 변경을 감지하며, 핸들러 안의 세션 값·코드 변경도 `changed`가 될 수 있다. HTML 엔티티는 한 번 해제한다. v1·v2 기준선은 v3와 비교하지 않는다. [Audit 2 회귀·변경 감지 검증 증거](../audits/2026-10-27_content_hash_onclick_links.md).
 
-`DATA_PIPELINE_CONTRACT` §3·§3.1의 v1 표기에는 [BLUEPRINT §4](../../BLUEPRINT.md#4-시스템-계층)의 v3 기준을 적용한다. 보호 문서라 이 작업에서 고치지 않은 `docs/data/DATA_PIPELINE_CONTRACT.md` 40·55행의 v1→v3 직접 정정은 `docs/data/` 편집 권한이 있는 경로의 남은 작업이며, 정정 전에는 설계도가 문서 위계(ADR-0011)로 우선한다. `source_checks/2026-10-09_detect_current_sources.json`과 ADR-0015의 v1은 당시 실행과 채택 기록이라 고치지 않는다. [원본 사본 제공 결정](../../decisions/audit7-pipeline-contract-hash-rule.md).
+`DATA_PIPELINE_CONTRACT` §3·§3.1의 적용 규칙은 [BLUEPRINT §4](../../BLUEPRINT.md#4-시스템-계층)의 절별 정정표를 따른다. 보호된 계약 원문에는 v1이 적혀 있다. `source_checks/2026-10-09_detect_current_sources.json`과 ADR-0015의 v1은 당시 실행과 채택 기록이다.
 
-2026-11-20 확인 시 `samples.csv`의 HTML 표본 3건은 2026-10-09에 계산한 v1 기준값을 사용한다. 기준값을 갱신하기 전까지 바이트가 달라진 응답은 `changed`로 보고된다. 승인된 담당자가 지정 실행 환경에서 고정 키의 원본 3건을 읽어 로컬 보관 사본을 제공하면([결정](../../decisions/audit7-pipeline-contract-hash-rule.md)) 아래 명령으로 기준값을 갱신한다. 입력 디렉터리는 `objects/sha256/<aa>/<bb>/<sha256>` 구조를 사용한다. 도구는 원본의 바이트 SHA-256을 각 행과 대조하고 `content_sha256`·`content_hash_rule`을 함께 갱신한다. 원본이 없거나 해시가 다르면 CSV 갱신 전에 중단한다.
+Audit 9에서 `samples.csv`의 HTML 표본 3건을 2026-10-09 R2 원본으로 다시 계산했다. 재실행에는 원본을 `objects/sha256/<aa>/<bb>/<sha256>` 구조로 제공한다. 도구는 원본의 바이트 SHA-256을 각 행과 대조하고 `content_sha256`·`content_hash_rule`을 함께 갱신한다. 원본이 없거나 해시가 다르면 CSV 갱신 전에 중단한다. [원본 사본 제공 결정](../../decisions/audit7-pipeline-contract-hash-rule.md) · [Audit 9 실행 증거](../../../tools/evidence/audit9-html-hash-v1-v2-baseline/README.md).
 
 ```bash
 python3 -I tools/rebaseline_html_samples.py --raw-dir path/to/local/raw

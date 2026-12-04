@@ -50,15 +50,17 @@ class SourceHostRegistry(unittest.TestCase):
                             self.assertIn(vs.urllib.parse.urlsplit(row[column]).hostname, hosts)
 
     def test_unregistered_initial_hosts_never_open_or_retry(self):
-        for host in ("example.org", "127.0.0.1", "localhost", "169.254.169.254", "[::1]",
-                     "sub.www.kyobo.com", "www.kyobo.com.evil.org", "www.kyobo.com.",
-                     "www%2ekyobo.com", "www.kyobo.com%00.evil.org"):
+        unregistered = ("example.org", "127.0.0.1", "localhost", "169.254.169.254", "[::1]",
+                        "sub.www.kyobo.com", "www.kyobo.com.evil.org", "www.kyobo.com.")
+        malformed = ("www%2ekyobo.com", "www.kyobo.com%00.evil.org", "%zz")
+        for host in (*unregistered, *malformed):
             url = f"https://{host}/www.kyobo.com?next=https://www.kyobo.com/"
+            reason = "host" if host in unregistered else "invalid source URL"
             with self.subTest(host=host), \
                     mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
                     mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")), \
                     mock.patch.object(vs.time, "sleep") as sleep:
-                with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: host"):
+                with self.assertRaisesRegex(vs.FetchRejected, f"url_disallowed: {reason}"):
                     vs.fetch(url)
                 run.assert_not_called()
                 sleep.assert_not_called()

@@ -1,0 +1,124 @@
+
+
+
+
+
+
+
+
+<script src="/moweb/js/comnUtil.js"></script>
+<script src="/moweb/js/appBridge.js"></script>
+<script src="/moweb/js/native/bridgeInterface.js"></script>
+<script type="text/javascript">
+	var n_Chn = 'idb_mweb';
+	var _deviceGubun = '1';       /** 1-PC, 2-android  3-ios **/
+	var _isDevice = 'W';             /** A-모바일앱, W-웹   **/  
+	var lockStatus = "";
+	var _app_version;
+	var local = document.location.host.indexOf('localhost') > -1;
+	var prod = document.location.host.indexOf('idbins.com') > -1;
+	
+	var andEasyModeMinVer = prod ? "7.5.3" : "7.4.9";	// 안드로이드 간편모드 최소버전
+	var iosEasyModeMinVer = "7.5.1"; 					// IOS 간편모드 최소버전
+	var andNewVer = "7.5.5";							// 안드로이드 최신버전
+	var iosNewVer = prod ? "7.5.5" : "7.5.3"; 			// IOS 최신버전
+	
+	function getEasyModeYn(callback) {
+		if(typeof callback == 'function') {
+			_getEasyModeYnCallback = callback;
+		}
+		
+		if(local) {
+			var easyModeYn = localStorage.getItem('easyModeYn');
+			if(easyModeYn == null) {
+				easyModeYn = 'N';
+			}
+			getEasyModeYnCallback(easyModeYn);
+		}
+		else if(_isDevice == "A") {
+			if(_deviceGubun == "2") { // 안드로이드
+				WN2CommonAsync('getEasyModeYn', 'getEasyModeYnCallback');
+			}
+			else if(_deviceGubun == "3") { // IOS
+				window.webkit.messageHandlers.getEasyModeYn.postMessage("getEasyModeYnCallback");
+			}
+			else {
+				getEasyModeYnCallback('N');
+			}
+		}
+		else {
+			getEasyModeYnCallback('N');
+		}
+	}
+
+	var _getEasyModeYnCallback = null;
+
+	function getEasyModeYnCallback(easyModeYn) {
+		if(typeof easyModeYn == 'undefined' || easyModeYn == null || easyModeYn == '') easyModeYn = 'N';
+		if(typeof _getEasyModeYnCallback == 'function') _getEasyModeYnCallback(easyModeYn);
+	}
+	
+	function goToMain() {
+		var aGbn = WN2Common('exWNGetAutoLoginSettingValue');
+			
+		if(aGbn != '' && aGbn != '0') {
+   			location.href='/main.do?aGbn='+aGbn+'&__app_device='+_deviceGubun;
+   		}
+		else {
+   			location.href='/main.do';
+   		}
+	}
+	
+	if(_isDevice == 'A') {
+		_app_version = WN2Common('exWNGetAppVersion');
+	}
+	
+ 	if ( _isDevice == "A" && _deviceGubun == "2" ) { // 안드로이드
+ 		if (_app_version < andNewVer) {
+ 			if(confirm('새로운 버전의 앱이 출시되었습니다.\nDB손해보험 앱 업데이트를 위해 구글플레이스토어로 이동하시겠습니까?')){
+ 				 WN2Common('exWNConnectToAppStore'); //최신 버전이 아니면 앱스토어로 이동	
+ 			}
+ 			else if(_app_version >= andEasyModeMinVer) {
+ 	 			getEasyModeYn(function(easyModeYn) {
+ 	 				setCookie('easyModeYn', easyModeYn, '1');
+ 	 				goToMain();
+ 	 			});
+ 			}
+ 			else {
+ 				goToMain();
+ 			}
+ 		}
+ 		else {
+ 			getEasyModeYn(function(easyModeYn) {
+ 				setCookie('easyModeYn', easyModeYn, '1');
+ 				goToMain();
+ 			});
+ 		} 
+	
+ 	} else if ( _isDevice == "A" && _deviceGubun == "3" ) { // 아이폰
+ 		if(_app_version < iosNewVer) {
+ 			if(confirm('새로운 버전의 앱이 출시되었습니다.\nDB손해보험 앱 업데이트를 위해 앱스토어로 이동하시겠습니까?')){
+ 				 WN2Common('exWNConnectToAppStore'); //최신 버전이 아니면 앱스토어로 이동	
+ 			}
+ 	 		else if(_app_version >= iosEasyModeMinVer) {
+ 	 			getEasyModeYn(function(easyModeYn) {
+ 	 				setCookie('easyModeYn', easyModeYn, '1');
+ 	 				goToMain();
+ 	 			});
+ 	 		}
+ 			else {
+ 				goToMain();
+ 			}
+		}
+ 		else {
+ 			getEasyModeYn(function(easyModeYn) {
+ 				setCookie('easyModeYn', easyModeYn, '1');
+ 				goToMain();
+ 			});
+		}
+ 	} else {
+		location.href='/main.do';//pc, mobile 분기위해.	
+	}
+</script>
+
+

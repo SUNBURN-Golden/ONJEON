@@ -3,7 +3,8 @@
 
 Usage (repository root): python3 -I tools/registry_check.py
 Add --denominator to emit the validated institution IDs, one per line.
-Add --mapping to replay the listed_in links, or --verify-originals DIR to check survey bytes.
+Add --mapping to replay the listed_in links, --verify-originals DIR to check survey bytes,
+or --mapping-from-originals DIR to rebuild the links from the original HTML.
 Only homepage, homepage_redirect and disclosure purposes identify entities.
 The dated supervisory snapshot has its own recorded list artifact names.
 """
@@ -41,20 +42,6 @@ FINE_CATEGORIES = {
     "nonlife_domestic": ("국내손해보험회사", 2),
     "nonlife_foreign": ("외국손해보험회사", 2),
 }
-# Listing sources used by the original survey, grouped by publishing institution.
-# DART and the matched FISIS list both count toward the same FSS publisher.
-LIST_SOURCE_PUBLISHERS = {
-    "klia_member": "KLIA",
-    "klia_pub_mngtdis": "KLIA",
-    "knia_partner01": "KNIA",
-    "knia_kpub_regular": "KNIA",
-    "kidi_sitelink": "KIDI",
-    "dart_ind_6511": "FSS",
-    "dart_ind_6512": "FSS",
-    "dart_ind_652": "FSS",
-    "dart_ind_651_p1": "FSS",
-    "dart_ind_651_p2": "FSS",
-}
 REQUIRED = {
     **{name: {"insurer_id", "name_ko", "listed_in", "home_access", "disclosure_access"}
        for name in ENTITY_TABLES},
@@ -69,6 +56,7 @@ for name in SCOPE_TABLES:
 for name in ENTITY_TABLES:
     REQUIRED[name].update({"scope", "home_url", "disclosure_url"})
 REQUIRED[rm.SURVEY] = {"source_id", "sha256", "access_purpose", "institution_ids"}
+REQUIRED[rm.RECOVERED] = {"source_id", "archive_url"}
 
 # Counts for the checked-in V0 registry and its dated observations.
 EXPECTED_ROWS = {
@@ -83,7 +71,7 @@ def check(root=ROOT):
     return problems
 
 
-def _inspect(root, originals=None):
+def _inspect(root, originals=None, *, derive_mapping=False):
     root = Path(root)
     problems = []
     tables = {}
@@ -218,16 +206,39 @@ def _inspect(root, originals=None):
                 fail(name, line, f"no matching access_log observation for {purpose!r}")
             break
     matched = check_authority_crosscheck(tables, entities, sources, fail)
-    mapped = rm.project(tables[rm.SURVEY], entities, sources, tables["access_log.csv"],
-                        LIST_SOURCE_PUBLISHERS, fail)
+    mapped = rm.project(tables[rm.SURVEY], entities, sources, tables["access_log.csv"], fail)
     for key, (name, line, row) in entities.items():
-        if key in matched:
-            mapped[key].append(matched[key])
-        if set(mapped[key]) != set(filter(None, row["listed_in"].split(";"))):
+        fisis_source = matched.get(key)
+        if fisis_source:
+            mapped[key].append(fisis_source)
+        refs = set(filter(None, row["listed_in"].split(";")))
+        if set(mapped[key]) != refs:
             fail(name, line, f"listed_in disagrees with the recorded source mapping for {key!r}")
+        check_listing_evidence(name, line, row, refs, fisis_source, sources, fail)
 
+    if not problems:
+        survey = {row["source_id"]: (line, row) for line, row in tables[rm.SURVEY]}
+        recovered = []
+        for key, (name, line, row) in index((rm.RECOVERED,), "source_id").items():
+            require_https(name, line, "archive_url", row["archive_url"], fail)
+            if key not in survey:
+                fail(name, line, f"unknown recovered survey source_id {key!r}")
+            else:
+                recovered.append(survey[key])
+        rm.verify_originals(recovered, root / "data/registry" / rm.ORIGINALS, fail)
     if originals is not None and not problems:
         rm.verify_originals(tables[rm.SURVEY], originals, fail)
+        if derive_mapping and not problems:
+            derived = rm.derive_from_originals(tables[rm.SURVEY], entities, originals, fail)
+            for key, source in matched.items():
+                derived[key].append(source)
+            for key, (name, line, _) in entities.items():
+                missing = sorted(set(mapped[key]) - set(derived[key]))
+                extra = sorted(set(derived[key]) - set(mapped[key]))
+                if missing or extra:
+                    fail(name, line, f"original HTML mapping disagrees for {key!r} "
+                         f"(missing listings: {missing}, extra listings: {extra})")
+            mapped = derived
     return problems, denominator_ids, mapped
 
 
@@ -236,6 +247,30 @@ def require_https(name, line, column, url, fail):
         sm.https_origin(url)
     except ValueError:
         fail(name, line, f"{column} must be a valid HTTPS URL without credentials")
+
+
+def check_listing_evidence(name, line, row, refs, fisis_source, sources, fail):
+    key = row["insurer_id"]
+    if fisis_source and fisis_source not in refs:
+        fail(name, line, f"listed_in requires supervisory list {fisis_source!r} for {key!r}")
+    publishers = set()
+    for ref in sorted(refs):
+        if ref == fisis_source:
+            publishers.add("FSS")
+        elif ref in rm.LISTINGS:
+            publisher, _ = rm.LISTINGS[ref]
+            publishers.add(publisher)
+        elif ref in sources:
+            fail(name, line, f"listed_in source {ref!r} is not a supported institution list for {key!r}")
+
+    grade = row.get("entity_evidence")
+    if grade is None:
+        return  # Vocabulary validation reports missing or deprecated columns.
+    if not publishers and (grade != "seed" or row["scope"] == "included"):
+        fail(name, line, f"listed_in requires a listing source for {key!r}")
+    expected = ("seed", "one_source", "two_or_more_sources")[min(len(publishers), 2)]
+    if grade != expected:
+        fail(name, line, f"entity_evidence={grade!r}, expected {expected!r} for {key!r}")
 
 
 def check_scope(tables, fail):
@@ -342,30 +377,8 @@ def check_authority_crosscheck(tables, entities, sources, fail):
 
     for line, row in tables[INSURERS]:
         key = row["insurer_id"]
-        fisis_source = matched.get(key)
-        if fisis_source is None:
+        if key not in matched:
             fail(INSURERS, line, f"no supervisory cross-check for {key!r}")
-            continue
-        refs = row["listed_in"].split(";") if row["listed_in"] else []
-        if fisis_source not in refs:
-            fail(INSURERS, line, f"listed_in requires supervisory list {fisis_source!r} for {key!r}")
-        publishers = set()
-        for ref in refs:
-            if ref == fisis_source:
-                publishers.add("FSS")
-            elif ref in LIST_SOURCE_PUBLISHERS:
-                publishers.add(LIST_SOURCE_PUBLISHERS[ref])
-            elif ref in sources:
-                fail(INSURERS, line, f"listed_in source {ref!r} is not a supported institution list for {key!r}")
-        if len(publishers) >= 2:
-            expected = "two_or_more_sources"
-        elif publishers:
-            expected = "one_source"
-        else:
-            expected = "seed"
-        grade = row.get("entity_evidence")  # Vocabulary validation reports a missing column.
-        if grade is not None and grade != expected:
-            fail(INSURERS, line, f"entity_evidence={grade!r}, expected {expected!r} for {key!r}")
     return matched
 
 
@@ -386,15 +399,19 @@ def main():
     mode.add_argument("--mapping", action="store_true", help="emit the validated institution-to-source CSV")
     mode.add_argument("--verify-originals", type=Path, metavar="DIR",
                       help="verify the 2026-10-09 originals in DIR, with filenames equal to their SHA-256")
+    mode.add_argument("--mapping-from-originals", type=Path, metavar="DIR",
+                      help="verify the originals and derive the institution-to-source CSV from their HTML")
     args = parser.parse_args()
-    problems, denominator_ids, mapped = _inspect(ROOT, args.verify_originals)
+    originals = args.verify_originals or args.mapping_from_originals
+    problems, denominator_ids, mapped = _inspect(
+        ROOT, originals, derive_mapping=args.mapping_from_originals is not None)
     if problems:
         print("registry check failed:\n  " + "\n  ".join(problems),
-              file=sys.stderr if args.denominator or args.mapping or args.verify_originals else sys.stdout)
+              file=sys.stderr if args.denominator or args.mapping or originals else sys.stdout)
         return 1
     if args.denominator:
         print("\n".join(denominator_ids))
-    elif args.mapping:
+    elif args.mapping or args.mapping_from_originals:
         writer = csv.writer(sys.stdout, lineterminator="\n")
         writer.writerow(("insurer_id", "listed_in"))
         writer.writerows((key, ";".join(refs)) for key, refs in mapped.items())

@@ -29,7 +29,8 @@ BAD_URLS = ("", "http://example.org/file", "file:///tmp/file", "ftp://example.or
             "//example.org/file", "https:///file", "https://user:pass@example.org/file",
             "https://example.org:bad/file", "https://example.org:0/file",
             "https://example.org:65536/file", " https://example.org/file",
-            "https://example.org/\nfile", "https://example.org\\evil/file", None)
+            "https://example.org/\nfile", "https://example.org\\evil/file",
+            "https://%zz/", "https://example.org/file%2", "https://[::1]suffix/", None)
 
 
 class SampleMetadata(unittest.TestCase):
@@ -42,7 +43,8 @@ class SampleMetadata(unittest.TestCase):
         self.assertEqual(vc.check(vc.load())[0], [])
         for digest in ("a" * 64, "0123456789abcdef" * 4, "0" * 64):
             for url in ("https://example.org/file?q=1", "HTTPS://EXAMPLE.org:443/file",
-                        "https://example.org:8443/file", "https://[::1]/file"):
+                        "https://example.org:8443/file", "https://[::1]:8443/file",
+                        "https://example.org/a%20b?q=%2F#%ED%95%9C"):
                 with self.subTest(digest=digest, url=url):
                     self.data["samples"][0].update(sha256=digest, url=url)
                     self.assertEqual(vc.check(self.data)[0], [])

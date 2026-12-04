@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<script type="text/javascript" src="/inc/js/jquery-1.10.2.min.js"></script>
+<!-- <script type="text/javascript">
+location.href="https://www.chubblife.co.kr/index.do";
+</script> -->
+<script type="text/javascript">
+	location.href="/index.do";
+</script>
+<head>
+<meta charset="UTF-8">
+<title>처브라이프생명 홈페이지</title>
+</head>
+<body>
+</body>
+</html>

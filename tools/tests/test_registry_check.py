@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
+from html import escape
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -58,6 +59,15 @@ class RegistryCheck(unittest.TestCase):
         for name in ("registry_check.py", "registry_normalize.py", "registry_map.py",
                      "source_metadata.py", "vocab_check.py"):
             shutil.copy2(ROOT / "tools" / name, scripts / name)
+        shutil.copytree(ROOT / "tools/crawler", scripts / "crawler",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+
+    def synthetic_originals_directory(self):
+        self.copy_scripts()
+        (self.reg / rc.rm.RECOVERED).write_text("source_id,archive_url\n", encoding="utf-8")
+        originals = self.root / "originals"
+        originals.mkdir()
+        return originals
 
     def test_repository_passes_without_writing_and_historical_rows_stay_excluded(self):
         before = self.snapshot()
@@ -154,15 +164,20 @@ class RegistryCheck(unittest.TestCase):
             ("access_log.csv", "purpose", "homepage:public-epost", "final_url"),
             ("insurers.csv", "insurer_id", "life-aia", "disclosure_url"),
             ("cooperatives_and_others.csv", "insurer_id", "public-epost", "home_url"),
+            (rc.rm.RECOVERED, "source_id", "klia_home", "archive_url"),
         )
         for name, key, value, column in cases:
             with self.subTest(table=name, column=column):
                 original = (self.reg / name).read_bytes()
                 for url in ("http://example.org/", "file:///data/example", "https:///missing",
                             "https://example.org:abc", "https://example.org/ with space",
-                            "https://user@example.org", " https://example.org"):
-                    self.change(name, key, value, **{column: url})
-                    self.assertFinding(f"{column} must be a valid HTTPS URL without credentials")
+                            "https://user@example.org", " https://example.org",
+                            "https://%zz/", "https://example.org/path%2",
+                            "https://example.org/?param=%GG", "https://[::1]suffix/",
+                            "https://example..org/", "https://example.org:/"):
+                    with self.subTest(url=url):
+                        self.change(name, key, value, **{column: url})
+                        self.assertFinding(f"{column} must be a valid HTTPS URL without credentials")
                 (self.reg / name).write_bytes(original)
 
         # The survey preserved 17 HTTP homepage hints for unqueried excluded rows.
@@ -211,6 +226,29 @@ class RegistryCheck(unittest.TestCase):
         self.write(name, [row for row in self.rows(name) if row["source_id"] != "klia_member"])
         self.assertFinding("missing survey source 'klia_member'")
 
+    def test_non_seed_requires_listing_even_when_survey_and_registry_agree(self):
+        for name, key in ((rc.OTHER_INSTITUTIONS, "public-epost"),
+                          ("excluded_or_historical.csv", "kidi-public-08b753")):
+            with self.subTest(insurer_id=key):
+                survey = self.rows(rc.rm.SURVEY)
+                kidi = next(row for row in survey if row["source_id"] == "kidi_sitelink")
+                ids = kidi["institution_ids"].split(";")
+                ids.remove(key)
+                self.change(rc.rm.SURVEY, "source_id", "kidi_sitelink", institution_ids=";".join(ids))
+                self.change(name, "insurer_id", key, listed_in="")
+                self.assertFinding(f"listed_in requires a listing source for {key!r}")
+
+        self.change(rc.OTHER_INSTITUTIONS, "insurer_id", "public-epost", entity_evidence="seed")
+        self.assertFinding("listed_in requires a listing source for 'public-epost'")
+
+    def test_evidence_counts_publishers_in_all_tables(self):
+        self.change(rc.OTHER_INSTITUTIONS, "insurer_id", "public-epost",
+                    entity_evidence="two_or_more_sources")
+        self.assertFinding("entity_evidence='two_or_more_sources', expected 'one_source' for 'public-epost'")
+        self.change("excluded_or_historical.csv", "insurer_id", "hist-nonlife-mg",
+                    entity_evidence="one_source")
+        self.assertFinding("entity_evidence='one_source', expected 'two_or_more_sources' for 'hist-nonlife-mg'")
+
     def test_mapping_cli_replays_all_entities_from_survey_and_current_supervisory_links(self):
         self.copy_scripts()
         cmd = [sys.executable, "-I", "tools/registry_check.py", "--mapping"]
@@ -235,9 +273,7 @@ class RegistryCheck(unittest.TestCase):
         self.assertIn("listed_in disagrees with the recorded source mapping for 'life-hanwha'", result.stderr)
 
     def test_verify_originals_cli_rejects_missing_and_altered_bytes(self):
-        self.copy_scripts()
-        originals = self.root / "originals"
-        originals.mkdir()
+        originals = self.synthetic_originals_directory()
         cmd = [sys.executable, "-I", "tools/registry_check.py", "--verify-originals", str(originals)]
         before = self.snapshot()
         result = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, timeout=30)
@@ -269,6 +305,105 @@ class RegistryCheck(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         for key in ("fss_outage_www", "fss_outage_fisis"):
             self.assertIn(f"SHA-256 mismatch for {key!r}", result.stderr)
+
+    def test_mapping_from_originals_uses_visible_names_and_checks_for_missing_and_extra_links(self):
+        originals = self.synthetic_originals_directory()
+        entities = {row["insurer_id"]: row["name_ko"]
+                    for name in rc.ENTITY_TABLES for row in self.rows(name)}
+        labels = {
+            ("klia_member", "life-kyobo-lifeplanet"): "교보라이프플래닛",
+            ("kidi_sitelink", "life-im"): "DGB생명",
+            ("kidi_sitelink", "life-nh"): "농협생명",
+            ("kidi_sitelink", "life-shinhan"): "신한라이프",
+            ("kidi_sitelink", "public-epost"): "우체국<span>보험</span> (주)",
+            ("kidi_sitelink", "nonlife-mitsuisumitomo-kr"): "미쓰이스미토모해상화재보험(지)",
+            ("knia_kpub_regular", "guarantee-sgi"): "서울보증",
+            ("knia_partner01", "nonlife-mitsuisumitomo-kr"): "미쓰이스미토모",
+            ("dart_ind_6511", "life-im"): "아이엠라이프생명보험",
+        }
+        listing_tags = {
+            "klia_member": "h5", "klia_pub_mngtdis": "option", "knia_partner01": "strong",
+            "knia_kpub_regular": "th", "kidi_sitelink": "p",
+        }
+        seed_label = entities["seed-coop-nh"]
+        verified = {}
+        survey = self.rows(rc.rm.SURVEY)
+        for row in survey:
+            source = row["source_id"]
+            ids = row["institution_ids"].split(";") if row["institution_ids"] else []
+            tag = listing_tags.get(source, "td")
+            attrs = {
+                "kidi_sitelink": ' class="subline_txt subline"',
+                "knia_partner01": ' class="company" class="legacy"',
+            }.get(source, "")
+            home = '<a href="https://example.org/">example.org</a>'
+            text = []
+            for key in ids:
+                label = labels.get((source, key), escape(entities[key]))
+                if source == "kidi_sitelink":
+                    label += home if key == "nonlife-mitsuisumitomo-kr" else " | " + home
+                text.append(f"<{tag}{attrs}>{label}</{tag}>")
+            body = (f"<!-- <{tag}{attrs}>{seed_label}</{tag}> -->"
+                    f"<nav><{tag}{attrs}>{seed_label}</{tag}></nav>"
+                    f"<{tag}{attrs} hidden>{seed_label}</{tag}>"
+                    f"<article>{''.join(text)}</article>").encode()
+            digest = hashlib.sha256(body).hexdigest()
+            (originals / digest).write_bytes(body)
+            verified[source] = row["sha256"] = digest
+        self.write(rc.rm.SURVEY, survey)
+        sources = self.rows("sources.csv")
+        for row in sources:
+            row["sha256"] = verified.get(row["source_id"], row["sha256"])
+        self.write("sources.csv", sources)
+
+        command = [sys.executable, "-I", "tools/registry_check.py"]
+        before = self.snapshot()
+        result = subprocess.run([*command, "--mapping-from-originals", str(originals)],
+                                cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replay = subprocess.run([*command, "--mapping"], cwd=self.root,
+                                capture_output=True, text=True, timeout=30, check=True)
+        self.assertEqual(result.stdout, replay.stdout)
+        self.assertEqual(self.snapshot(), before)
+
+        source = "kidi_sitelink"
+        body = (originals / verified[source]).read_text(encoding="utf-8")
+        # Valid hash records alone cannot make a removed listing reappear.
+        body = body.replace("우체국<span>보험</span> (주)", seed_label).encode()
+        digest = hashlib.sha256(body).hexdigest()
+        (originals / digest).write_bytes(body)
+        self.change(rc.rm.SURVEY, "source_id", source, sha256=digest)
+        self.change("sources.csv", "source_id", source, sha256=digest)
+        before = self.snapshot()
+        self.assertEqual(rc.check(self.root), [])
+        result = subprocess.run([*command, "--mapping-from-originals", str(originals)],
+                                cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("original HTML mapping disagrees for 'public-epost' "
+                      "(missing listings: ['kidi_sitelink'], extra listings: [])", result.stderr)
+        self.assertIn("original HTML mapping disagrees for 'seed-coop-nh' "
+                      "(missing listings: [], extra listings: ['kidi_sitelink'])", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_ci_verifies_recovered_bodies_against_the_survey(self):
+        manifest = self.rows(rc.rm.RECOVERED)
+        self.assertTrue(manifest)
+        recorded = {row["source_id"]: row["sha256"] for row in self.rows(rc.rm.SURVEY)}
+        body_dir = self.reg / rc.rm.ORIGINALS
+        self.assertEqual({p.name for p in body_dir.iterdir() if p.name != ".gitattributes"},
+                         {recorded[row["source_id"]] for row in manifest})
+        key = manifest[0]["source_id"]
+        body = body_dir / recorded[key]
+        original = body.read_bytes()
+        body.write_bytes(original + b"changed")
+        self.assertFinding(f"SHA-256 mismatch for {key!r}")
+        body.unlink()
+        self.assertFinding(f"missing original file for {key!r}")
+        body.write_bytes(original)
+        self.assertEqual(rc.check(self.root), [])
+        self.change(rc.rm.RECOVERED, "source_id", key, source_id="absent")
+        self.assertFinding("unknown recovered survey source_id 'absent'")
 
     def test_empty_untrimmed_and_duplicate_ids_fail_in_each_namespace(self):
         for name, field in (("insurers.csv", "insurer_id"), ("sources.csv", "source_id")):
@@ -574,6 +709,8 @@ class RegistryCheck(unittest.TestCase):
              "duplicate listed_in token 'kidi_sitelink'"),
             ("access_log.csv", probe, probe.replace(b"https://", b"http://", 1),
              "url must be a valid HTTPS URL"),
+            ("insurers.csv", b"https://www.chubblife.co.kr/front/official/sale/list.do", b"https://%zz/",
+             "disclosure_url must be a valid HTTPS URL"),
             ("access_log.csv", probe + b"\r\n", b"", "expected 112 data rows, found 111"),
             (rc.CROSSCHECK, b",life-hanwha,", b",unmatched-hanwha,",
              "no supervisory cross-check for 'life-hanwha'"),

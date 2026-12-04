@@ -9,7 +9,7 @@
 조사 시각: 2026-10-09 04:21–04:36 UTC (이 샌드박스 환경, 해외 IP 경유)
 상태: **1차 근거 목록**. 상품·특약 단위 분모는 아직 만들지 않았다(아래 "열거하지 않은 것" 참조).
 
-`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**을 다룬다. 농협 구 공제 시드는 별도 후보이며, 나머지 기관 행은 조사 당시 조회한 목록에 근거한다. 응답 해시는 `sources.csv`에 있고 2026-10-09 응답 본문은 저장소에서 확보되지 않았다.
+`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**을 다룬다. 농협 구 공제 시드는 별도 후보이며, 나머지 기관 행은 조사 당시 조회한 목록에 근거한다. 응답 해시는 `sources.csv`에 있다. 같은 해시가 확인된 응답 본문은 [복원 목록](survey_2026-10-09_recovered.csv)에 기록했다.
 
 ## 파일
 
@@ -20,6 +20,7 @@
 | `excluded_or_historical.csv` | 가져온 페이지에는 있으나 현행 협회 목록에 없는 49행: 과거·합병 추정 보험사, DART 업종 목록의 비보험 법인, KIDI '공영보험'의 사회보험 기관. 제외 사유를 남기려고 둔 파일이며 분모가 아니다 |
 | `sources.csv` | 사용한 모든 페이지(목록 출처, 탐색용 페이지, 회사 홈페이지·공시 페이지) 75건과 응답 본문 sha256. 2026-11-10 감독당국 재조회 9건 포함 |
 | `survey_2026-10-09.csv` | V0 응답 기록 66건의 원래 SHA-256, 접근 목적과 기관 ID 매핑. 첫 조사에서 기록된 연결을 재생하는 목록 |
+| `survey_2026-10-09_recovered.csv`, `originals/` | 공개 보관소에서 찾은 동일 바이트 응답의 출처와 SHA-256 이름을 가진 본문 |
 | `source_fetch_hosts.json` | `verify_sources.py detect`의 명시적 호스트 허용 목록. HTTPS·같은 출처 리다이렉트·robots 제한을 함께 적용한다 |
 | `access_log.csv` | 기록한 요청 112건(실패 포함)과 결과 분류. 2026-11-10 감독당국 재조회 14건 포함 |
 | `authority_crosscheck_2026-11-10.csv` | FISIS·파인 보험회사 목록과 `insurers.csv`·`excluded_or_historical.csv`의 기관별 대조 결과 57행 및 조회 출처 ID |
@@ -165,16 +166,19 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 
 ## 재현
 
-첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 현재 저장소에서는 응답 본문 66건을 확보하지 못했다. 그중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 조사 기록에는 서비스 중단 안내와 DART 업종 트리의 타임아웃 부분 응답도 포함된다. 현재 URL을 다시 조회하면 새 관측이며 판정 시점은 각 `retrieved_at`으로 구분한다.
+첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 66개 응답 중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 공개 보관소에서 같은 바이트의 응답 13건을 복원했다. 기관 목록 HTML 10건을 포함한 나머지 53건의 본문은 미확보다. CI 기본 명령은 복원 목록의 파일을 최초 조사 SHA-256과 대조한다. 조사 기록에는 서비스 중단 안내와 DART 업종 트리의 타임아웃 부분 응답도 포함된다. 현재 URL을 다시 조회하면 새 관측이며 판정 시점은 각 `retrieved_at`으로 구분한다.
 
 ```sh
 python3 -I tools/registry_check.py
 python3 -I tools/registry_check.py --mapping
 python3 -I tools/registry_check.py --denominator
-python3 -I tools/registry_check.py --verify-originals /path/to/original-bodies
+python3 -I tools/registry_check.py --verify-originals data/registry/originals
+python3 -I tools/registry_check.py --mapping-from-originals data/registry/originals
 ```
 
-`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. 원본 사본이 있으면 SHA-256을 파일명으로 둔 디렉터리를 `--verify-originals`에 전달한다. 이 명령은 누락 또는 해시 불일치를 실패로 보고한다. CI 기본 명령은 저장소의 기록과 연결을 검증한다. V0 범위와 기록 수를 갱신할 때는 근거 목록과 검사기의 기준 수를 함께 검토한다.
+`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다.
+
+원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 이 실행 경로는 합성 픽스처에서 검증했다. 실제 2026-10-09 본문에 대한 재현은 원본 확보 뒤 검증할 수 있다.
 
 ## 전체 대상 추적 열 (정규화 후 추가)
 

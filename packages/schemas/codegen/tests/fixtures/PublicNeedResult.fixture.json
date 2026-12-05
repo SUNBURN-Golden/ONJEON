@@ -15,6 +15,13 @@
       ]
     },
     {
+      "statement_kind": "user_assumption",
+      "text_template_id": "need-assumption-1",
+      "request_assumption_key": "monthly_budget",
+      "evidence": [],
+      "assertion_refs": []
+    },
+    {
       "statement_kind": "unknown",
       "text_template_id": "need-unknown-1",
       "evidence": [],

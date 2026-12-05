@@ -1301,13 +1301,13 @@ class EvaluationResult {
   });
 
   factory EvaluationResult.fromJson(Map<String, dynamic> json) => EvaluationResult(
-        ruleId: json['rule_id'] as String,
-        ruleVersion: json['rule_version'] as String,
+        ruleId: _publicIdentifier(json['rule_id'] as String),
+        ruleVersion: _publicIdentifier(json['rule_version'] as String),
         releaseId: json['release_id'] == null ? null : json['release_id'] as String,
         ruleContentHash: json['rule_content_hash'] as String,
         evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => e as String).toList(),
-        schemaVersion: json['schema_version'] as String,
-        engineVersion: json['engine_version'] as String,
+        schemaVersion: _publicIdentifier(json['schema_version'] as String),
+        engineVersion: _publicIdentifier(json['engine_version'] as String),
         eligibility: Tri.fromJson(json['eligibility'] as String),
         payout: PayoutResult.fromJson(json['payout'] as Map<String, dynamic>),
         contractEffect: json['contract_effect'] == null ? null : ContractEffectResult.fromJson(json['contract_effect'] as Map<String, dynamic>),
@@ -1318,13 +1318,13 @@ class EvaluationResult {
       );
 
   Map<String, dynamic> toJson() => {
-        'rule_id': ruleId,
-        'rule_version': ruleVersion,
+        'rule_id': _publicIdentifier(ruleId),
+        'rule_version': _publicIdentifier(ruleVersion),
         'release_id': releaseId == null ? null : releaseId,
         'rule_content_hash': ruleContentHash,
         'evidence_refs': evidenceRefs.map((e) => e).toList(),
-        'schema_version': schemaVersion,
-        'engine_version': engineVersion,
+        'schema_version': _publicIdentifier(schemaVersion),
+        'engine_version': _publicIdentifier(engineVersion),
         'eligibility': eligibility.toJson(),
         'payout': payout.toJson(),
         if (contractEffect != null) 'contract_effect': contractEffect!.toJson(),
@@ -2098,6 +2098,8 @@ class PublicNeedReason {
   final String? evalRef;
   /// unknown 이유의 근거
   final List<PublicUnknownOverlap>? unknownOverlap;
+  /// user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+  final String? requestAssumptionKey;
 
   const PublicNeedReason({
     required this.statementKind,
@@ -2107,6 +2109,7 @@ class PublicNeedReason {
     required this.assertionRefs,
     this.evalRef,
     this.unknownOverlap,
+    this.requestAssumptionKey,
   });
 
   factory PublicNeedReason.fromJson(Map<String, dynamic> json) => PublicNeedReason(
@@ -2117,6 +2120,7 @@ class PublicNeedReason {
         assertionRefs: (json['assertion_refs'] as List<dynamic>).map((e) => e as String).toList(),
         evalRef: json['eval_ref'] == null ? null : json['eval_ref'] as String,
         unknownOverlap: json['unknown_overlap'] == null ? null : (json['unknown_overlap'] as List<dynamic>).map((e) => PublicUnknownOverlap.fromJson(e as Map<String, dynamic>)).toList(),
+        requestAssumptionKey: json['request_assumption_key'] == null ? null : _publicIdentifier(json['request_assumption_key'] as String),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2127,6 +2131,7 @@ class PublicNeedReason {
         'assertion_refs': assertionRefs.map((e) => e).toList(),
         if (evalRef != null) 'eval_ref': evalRef!,
         if (unknownOverlap != null) 'unknown_overlap': unknownOverlap!.map((e) => e.toJson()).toList(),
+        if (requestAssumptionKey != null) 'request_assumption_key': _publicIdentifier(requestAssumptionKey!),
       };
 }
 
@@ -2174,6 +2179,27 @@ class PublicNeedDependency {
       };
 }
 
+/// 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+class PublicDecisiveInput {
+  final String input;
+  final String whyItChangesVerdict;
+
+  const PublicDecisiveInput({
+    required this.input,
+    required this.whyItChangesVerdict,
+  });
+
+  factory PublicDecisiveInput.fromJson(Map<String, dynamic> json) => PublicDecisiveInput(
+        input: _publicIdentifier(json['input'] as String),
+        whyItChangesVerdict: json['why_it_changes_verdict'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'input': _publicIdentifier(input),
+        'why_it_changes_verdict': whyItChangesVerdict,
+      };
+}
+
 /// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
 class PublicNeedResult {
   /// need_result id. 형식이 02 §1.1에 아직 없다
@@ -2185,7 +2211,7 @@ class PublicNeedResult {
   /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
   final NeedVerdict verdict;
   final List<PublicNeedReason> reasons;
-  final List<DecisiveInput> decisiveInputs;
+  final List<PublicDecisiveInput> decisiveInputs;
   final PublicNeedDependency? dependency;
   final ResultState resultState;
 
@@ -2208,7 +2234,7 @@ class PublicNeedResult {
         inputHash: json['input_hash'] as String,
         verdict: NeedVerdict.fromJson(json['verdict'] as String),
         reasons: (json['reasons'] as List<dynamic>).map((e) => PublicNeedReason.fromJson(e as Map<String, dynamic>)).toList(),
-        decisiveInputs: (json['decisive_inputs'] as List<dynamic>).map((e) => DecisiveInput.fromJson(e as Map<String, dynamic>)).toList(),
+        decisiveInputs: (json['decisive_inputs'] as List<dynamic>).map((e) => PublicDecisiveInput.fromJson(e as Map<String, dynamic>)).toList(),
         dependency: json['dependency'] == null ? null : PublicNeedDependency.fromJson(json['dependency'] as Map<String, dynamic>),
         resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
       );
@@ -2226,6 +2252,83 @@ class PublicNeedResult {
       };
 }
 
+/// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+class PublicInputJudgement {
+  final String inputName;
+  final Tri value;
+  /// 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+  final String judgedBy;
+  final List<String> evidenceAssertionIds;
+
+  const PublicInputJudgement({
+    required this.inputName,
+    required this.value,
+    required this.judgedBy,
+    required this.evidenceAssertionIds,
+  });
+
+  factory PublicInputJudgement.fromJson(Map<String, dynamic> json) => PublicInputJudgement(
+        inputName: _publicIdentifier(json['input_name'] as String),
+        value: Tri.fromJson(json['value'] as String),
+        judgedBy: json['judged_by'] as String,
+        evidenceAssertionIds: (json['evidence_assertion_ids'] as List<dynamic>).map((e) => e as String).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'input_name': _publicIdentifier(inputName),
+        'value': value.toJson(),
+        'judged_by': judgedBy,
+        'evidence_assertion_ids': evidenceAssertionIds.map((e) => e).toList(),
+      };
+}
+
+/// 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+class PublicBlockedBy {
+  /// no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+  final String reason;
+  final List<String> heldConclusions;
+
+  const PublicBlockedBy({
+    required this.reason,
+    required this.heldConclusions,
+  });
+
+  factory PublicBlockedBy.fromJson(Map<String, dynamic> json) => PublicBlockedBy(
+        reason: json['reason'] as String,
+        heldConclusions: (json['held_conclusions'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'reason': reason,
+        'held_conclusions': heldConclusions.map((e) => _publicIdentifier(e)).toList(),
+      };
+}
+
+/// 설명 문장. 금액은 금액마다 출처를 선언한다
+class PublicExplain {
+  final String templateId;
+  final String text;
+  final List<Amount> amounts;
+
+  const PublicExplain({
+    required this.templateId,
+    required this.text,
+    required this.amounts,
+  });
+
+  factory PublicExplain.fromJson(Map<String, dynamic> json) => PublicExplain(
+        templateId: _publicIdentifier(json['template_id'] as String),
+        text: json['text'] as String,
+        amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'template_id': _publicIdentifier(templateId),
+        'text': text,
+        'amounts': amounts.map((e) => e.toJson()).toList(),
+      };
+}
+
 /// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
 class PublicScenarioResult {
   /// 모든 응답은 release_id를 echo한다
@@ -2233,10 +2336,10 @@ class PublicScenarioResult {
   final String covId;
   /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
   final EvaluationResult? evaluation;
-  final List<InputJudgement> judgements;
-  final List<BlockedBy> blockedBy;
+  final List<PublicInputJudgement> judgements;
+  final List<PublicBlockedBy> blockedBy;
   final List<String> remainingGaps;
-  final Explain? explain;
+  final PublicExplain? explain;
   /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
   final DisplayStatus displayStatus;
   final ResultState resultState;
@@ -2257,10 +2360,10 @@ class PublicScenarioResult {
         releaseId: json['release_id'] as String,
         covId: json['cov_id'] as String,
         evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
-        judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
-        blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
+        judgements: (json['judgements'] as List<dynamic>).map((e) => PublicInputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
+        blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => PublicBlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
         remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
-        explain: json['explain'] == null ? null : Explain.fromJson(json['explain'] as Map<String, dynamic>),
+        explain: json['explain'] == null ? null : PublicExplain.fromJson(json['explain'] as Map<String, dynamic>),
         displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
         resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
       );

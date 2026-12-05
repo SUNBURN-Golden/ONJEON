@@ -432,6 +432,71 @@ fn need_reasons_require_the_basis_for_each_statement_kind() {
 }
 
 #[test]
+fn public_need_reasons_require_checked_request_assumptions_and_other_bases() {
+    use std::collections::BTreeMap;
+
+    let mut result: PublicNeedResult = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    let assumptions = BTreeMap::from([("monthly_budget".to_owned(), serde_json::json!(100_000))]);
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+    assert_violation(
+        check_public_need_result(&result, &BTreeMap::new()),
+        "need_reason_has_basis_by_kind",
+    );
+    let key = result.reasons[1].request_assumption_key.take();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].request_assumption_key = key;
+
+    let mut broken_fact = result.clone();
+    broken_fact.reasons[0].assertion_refs.clear();
+    assert_violation(
+        check_public_need_result(&broken_fact, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    let mut broken_unknown = result.clone();
+    broken_unknown.reasons[2].unknown_overlap = Some(vec![]);
+    assert_violation(
+        check_public_need_result(&broken_unknown, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].evidence.push("invalid evidence".into());
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].evidence.clear();
+    result.reasons[1].request_assumption_key = None;
+    result.reasons[1].statement_kind = "calc_result".into();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].eval_ref = Some("eval:01J0000000000000000000000A".into());
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+    result.reasons[1].statement_kind = "criteria_eval".into();
+    result.reasons[1].eval_ref = None;
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].criterion_version_ref = Some("crit:diag@1".into());
+    assert_eq!(
+        check_public_need_result(&result, &assumptions)[0].rule,
+        "need_criteria_has_release"
+    );
+    result.criteria_release_id = Some("crel:20261001-1".into());
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+
+    result.reasons.clear();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_has_reasons",
+    );
+}
+
+#[test]
 fn release_manifest_checks_canonical_members_and_hashes() {
     let mut manifest: ReleaseManifest = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
     let nodes = ["node:a", "node:b"].map(|id| PublicIdentifier::try_from(id.to_owned()).unwrap());

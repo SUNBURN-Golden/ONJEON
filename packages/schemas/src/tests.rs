@@ -178,6 +178,25 @@ fn public_calculations_serialize_without_personal_dependencies() {
 }
 
 #[test]
+fn nested_calculation_identifiers_reject_private_ids_in_public_results() {
+    let private_id = json!("raw:PERSON:01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    let mut blocked: Value = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    blocked["blocked_by"][0]["held_conclusions"][0] = private_id.clone();
+    assert!(serde_json::from_value::<PublicScenarioResult>(blocked.clone()).is_err());
+    let personal: ScenarioResult = serde_json::from_value(blocked.clone()).unwrap();
+    assert_eq!(serde_json::to_value(personal).unwrap(), blocked);
+
+    let mut need: Value = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    need["decisive_inputs"][0]["input"] = private_id.clone();
+    assert!(serde_json::from_value::<PublicNeedResult>(need).is_err());
+
+    let mut evaluated: Value =
+        serde_json::from_str(fixture!("PublicScenarioResult.evaluated")).unwrap();
+    evaluated["evaluation"]["rule_id"] = private_id;
+    assert!(serde_json::from_value::<PublicScenarioResult>(evaluated).is_err());
+}
+
+#[test]
 fn private_snapshot_sensitivity_and_public_price_basis_are_distinct_types() {
     let mut snapshot: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
     for sensitivity in ContractSnapshotSensitivity::ALL {
@@ -462,7 +481,7 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
         let result = rule.evaluate(inputs).unwrap();
         let wire = serde_json::to_string(&result).unwrap();
         let typed = round_trip::<EvaluationResult>(&wire);
-        assert_eq!(typed.engine_version, manifest.engine_version);
+        assert_eq!(typed.engine_version.as_str(), manifest.engine_version);
         assert_eq!(
             check_evaluation_result(&typed),
             vec![],

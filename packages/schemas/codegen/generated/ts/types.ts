@@ -276,6 +276,7 @@ export interface ViewLine {
   amounts?: Amount[];
   values?: ViewValue[];
   gaps?: string[];
+  dependency?: never;
 }
 
 /**
@@ -609,8 +610,8 @@ export interface ContractEffectResult {
  * 규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)
  */
 export interface EvaluationResult {
-  rule_id: string;
-  rule_version: string;
+  rule_id: PublicIdentifier;
+  rule_version: PublicIdentifier;
   /**
    * 규칙이 속한 릴리스. fixture 규칙만 null
    */
@@ -623,8 +624,8 @@ export interface EvaluationResult {
   /**
    * 규칙 DSL 판
    */
-  schema_version: string;
-  engine_version: string;
+  schema_version: PublicIdentifier;
+  engine_version: PublicIdentifier;
   eligibility: Tri;
   payout: PayoutResult;
   /**
@@ -1010,6 +1011,10 @@ export interface PublicNeedReason {
    * unknown 이유의 근거
    */
   unknown_overlap?: PublicUnknownOverlap[];
+  /**
+   * user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+   */
+  request_assumption_key?: PublicIdentifier;
   user_assumption_ref?: never;
 }
 
@@ -1037,6 +1042,14 @@ export interface PublicNeedDependency {
 }
 
 /**
+ * 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+ */
+export interface PublicDecisiveInput {
+  input: PublicIdentifier;
+  why_it_changes_verdict: string;
+}
+
+/**
  * 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
  */
 export interface PublicNeedResult {
@@ -1055,10 +1068,43 @@ export interface PublicNeedResult {
    */
   verdict: NeedVerdict;
   reasons: PublicNeedReason[];
-  decisive_inputs: DecisiveInput[];
+  decisive_inputs: PublicDecisiveInput[];
   dependency?: PublicNeedDependency;
   result_state: ResultState;
   deps?: never;
+}
+
+/**
+ * 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+ */
+export interface PublicInputJudgement {
+  input_name: PublicIdentifier;
+  value: Tri;
+  /**
+   * 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+   */
+  judged_by: string;
+  evidence_assertion_ids: string[];
+}
+
+/**
+ * 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+ */
+export interface PublicBlockedBy {
+  /**
+   * no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+   */
+  reason: string;
+  held_conclusions: PublicIdentifier[];
+}
+
+/**
+ * 설명 문장. 금액은 금액마다 출처를 선언한다
+ */
+export interface PublicExplain {
+  template_id: PublicIdentifier;
+  text: string;
+  amounts: Amount[];
 }
 
 /**
@@ -1074,10 +1120,10 @@ export interface PublicScenarioResult {
    * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
    */
   evaluation?: EvaluationResult;
-  judgements: InputJudgement[];
-  blocked_by: BlockedBy[];
+  judgements: PublicInputJudgement[];
+  blocked_by: PublicBlockedBy[];
   remaining_gaps: string[];
-  explain?: Explain;
+  explain?: PublicExplain;
   /**
    * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
    */
@@ -1086,10 +1132,14 @@ export interface PublicScenarioResult {
   dependency?: never;
 }
 
+declare class ParsedReleaseMembers {
+  private readonly parsedReleaseMembers: void;
+}
+
 /**
  * 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
  */
-export interface ReleaseMembers {
+export interface ReleaseMembers extends ParsedReleaseMembers {
   readonly raw_assets: readonly PublicIdentifier[];
   readonly segments: readonly PublicIdentifier[];
   readonly terms_editions: readonly PublicIdentifier[];
@@ -1118,50 +1168,54 @@ export interface ModelVersion {
   prompt_version: string;
 }
 
+declare class ParsedReleaseManifest {
+  private readonly parsedReleaseManifest: void;
+}
+
 /**
  * 릴리스 manifest. 불변이며 롤백은 manifest 교체다 (02_구현계약 §1.3)
  */
-export interface ReleaseManifest {
-  release_id: string;
-  created_at: string;
-  frozen_at: string;
+export interface ReleaseManifest extends ParsedReleaseManifest {
+  readonly release_id: string;
+  readonly created_at: string;
+  readonly frozen_at: string;
   readonly members: ReleaseMembers;
   /**
    * 규칙 파일 경로 -> 바이트 해시
    */
-  rule_files: Record<string, string>;
+  readonly rule_files: Record<string, string>;
   /**
    * 입력 단계 판정 규칙의 판 (소속·시간·연결 검증)
    */
-  input_stage_edition: string;
+  readonly input_stage_edition: string;
   /**
    * members가 가리키는 행 내용 + rule_files를 정규화(JSON, 키 정렬)한 SHA-256
    */
-  content_sha256: string;
-  onto_version: string;
-  vocabulary_version: string;
-  label_dictionary_version: string;
+  readonly content_sha256: string;
+  readonly onto_version: string;
+  readonly vocabulary_version: string;
+  readonly label_dictionary_version: string;
   /**
    * contracts 패키지 semver
    */
-  schema_version: string;
-  extractor_versions: string[];
-  model_versions: ModelVersion[];
-  engine_version: string;
-  rule_schema_versions: string[];
-  capability_table_hash: string;
-  explain_template_hash: string;
+  readonly schema_version: string;
+  readonly extractor_versions: readonly string[];
+  readonly model_versions: readonly ModelVersion[];
+  readonly engine_version: string;
+  readonly rule_schema_versions: readonly string[];
+  readonly capability_table_hash: string;
+  readonly explain_template_hash: string;
   /**
    * 이전 릴리스와 같은 입력 비교 결과. 첫 릴리스는 비교 대상이 없어 생략
    */
-  shadow_compare_report_id?: string;
+  readonly shadow_compare_report_id?: string;
   /**
    * K1~K16 위반 0건 보고
    */
-  constraint_report_id: string;
-  superseded_by?: string;
-  withdrawn_at?: string;
-  withdrawal_reason?: string;
+  readonly constraint_report_id: string;
+  readonly superseded_by?: string;
+  readonly withdrawn_at?: string;
+  readonly withdrawal_reason?: string;
 }
 
 /**

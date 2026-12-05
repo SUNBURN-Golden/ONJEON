@@ -129,13 +129,62 @@ class Spec(unittest.TestCase):
         self.assertIn("$: unknown field 'deps'", errors)
         self.assertIn("$.reasons[0]: unknown field 'user_assumption_ref'", errors)
 
-    def test_rust_response_family_labels_keep_public_schema_selection(self):
-        for id, family in (("create_scenario", "ScenarioResult"), ("create_need_assessment", "NeedResult")):
-            with self.subTest(operation=id):
-                operation = next(op for op in self.am.ops if op.id == id)
-                self.assertEqual(operation.response, f"Public{family}")
-                self.assertEqual(operation.rust_response_label, family)
-                self.assertIn(f'response: "{family}"', emit_api.rust_op(operation))
+    def test_public_calculation_identifiers_exclude_private_namespaces(self):
+        validator = validate.Validator()
+        private_id = "context:CoNtRaCt:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        cases = {
+            ("/v1/scenarios", "PublicScenarioResult.blocked"): [
+                ("blocked_by", 0, "held_conclusions", 0),
+            ],
+            ("/v1/scenarios", "PublicScenarioResult.evaluated"): [
+                ("judgements", 0, "input_name"),
+                ("explain", "template_id"),
+                *(("evaluation", key) for key in ("rule_id", "rule_version", "schema_version", "engine_version")),
+            ],
+            ("/v1/need-assessments", "PublicNeedResult"): [
+                ("decisive_inputs", 0, "input"),
+                ("reasons", 1, "request_assumption_key"),
+            ],
+        }
+        for (path, name), fields in cases.items():
+            ref = om.ok_schema(self.docs["public"]["paths"][path]["post"])["$ref"].removeprefix("../json/")
+            fixture = json.loads((CONTRACT_FIXTURES / f"{name}.fixture.json").read_text(encoding="utf-8"))
+            self.assertEqual(validator.validate_reference(fixture, ref), [])
+            for field in fields:
+                with self.subTest(name=name, field=field):
+                    body = copy.deepcopy(fixture)
+                    parent = body
+                    for key in field[:-1]:
+                        parent = parent[key]
+                    parent[field[-1]] = private_id
+                    error_path = "$" + "".join(f"[{key}]" if isinstance(key, int) else f".{key}" for key in field)
+                    errors = validator.validate_reference(body, ref)
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertTrue(errors[0].startswith(error_path + ":"), errors)
+
+    def test_public_need_assumption_reason_requires_a_request_key(self):
+        operation = self.docs["public"]["paths"]["/v1/need-assessments"]["post"]
+        ref = om.ok_schema(operation)["$ref"].removeprefix("../json/")
+        fixture = json.loads((CONTRACT_FIXTURES / "PublicNeedResult.fixture.json").read_text(encoding="utf-8"))
+        validator = validate.Validator()
+        self.assertEqual(validator.validate_reference(fixture, ref), [])
+        del fixture["reasons"][1]["request_assumption_key"]
+        self.assertEqual(validator.validate_reference(fixture, ref),
+                         ["$.reasons[1]: missing required 'request_assumption_key'"])
+
+    def test_rust_response_labels_preserve_public_body_types_in_the_model_and_clients(self):
+        for operation_id, body_type, rust_label in (
+            ("create_scenario", "PublicScenarioResult", "ScenarioResult"),
+            ("create_need_assessment", "PublicNeedResult", "NeedResult"),
+            ("create_evaluation", "EvaluationResponse", "EvaluationResponse"),
+            ("create_personal_need_assessment", "NeedResult", "NeedResult"),
+        ):
+            with self.subTest(operation=operation_id):
+                operation = next(op for op in self.am.ops if op.id == operation_id)
+                self.assertEqual(operation.response, body_type)
+                self.assertIn(f'response: "{rust_label}"', emit_api.rust_op(operation))
+                self.assertIn(f'response: "{body_type}"', emit_api.ts_op(operation))
+                self.assertIn(f'response: "{body_type}"', emit_api.dart_op(operation))
 
     def test_personal_and_console_responses_forbid_a_public_cache(self):
         for surface in ("personal", "console"):
@@ -210,12 +259,6 @@ class Mutations(unittest.TestCase):
         docs = copy.deepcopy(self.docs)
         mutate(docs)
         return om.build(docs).errors
-
-    def test_rust_response_label_must_describe_the_public_schema_family(self):
-        def mutate(docs):
-            docs["public"]["paths"]["/v1/scenarios"]["post"]["x-onjeon-rust-response-label"] = "NeedResult"
-
-        self.assertTrue(any("Rust response label" in error for error in self.errors(mutate)))
 
     def test_a_body_without_release_id_fails(self):
         def m(d):

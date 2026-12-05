@@ -3,7 +3,7 @@
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
 items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root).
+enum, if/then required fields, and $ref (same file, other file, file root).
 """
 from __future__ import annotations
 
@@ -102,7 +102,15 @@ class Validator:
                 for k, v in inst.items():
                     self._check(v, schema["additionalProperties"], file, f"{path}.{k}", errors)
                 return
-            for r in schema.get("required", []):
+            required = schema.get("required", [])
+            if "if" in schema:
+                failures: list = []
+                for key, predicate in schema["if"]["properties"].items():
+                    if key in inst:
+                        self._check(inst[key], predicate, file, f"{path}.{key}", failures)
+                if not failures:
+                    required = required + schema["then"]["required"]
+            for r in required:
                 if r not in inst:
                     errors.append(f"{path}: missing required {r!r}")
             for k, v in inst.items():

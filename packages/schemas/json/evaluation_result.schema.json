@@ -6,10 +6,10 @@
   "description": "규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)",
   "properties": {
     "rule_id": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "rule_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "release_id": {
       "type": [
@@ -31,11 +31,11 @@
       "description": "규칙이 인코딩한 근거 조항(불변 원칙 5)"
     },
     "schema_version": {
-      "$ref": "common.schema.json#/$defs/Identifier",
+      "$ref": "common.schema.json#/$defs/PublicIdentifier",
       "description": "규칙 DSL 판"
     },
     "engine_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "eligibility": {
       "$ref": "vocabulary.schema.json#/$defs/tri"

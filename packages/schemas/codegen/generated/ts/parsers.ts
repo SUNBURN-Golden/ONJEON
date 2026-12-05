@@ -53,7 +53,11 @@ import type {
   PremiumObservation,
   PriceCaption,
   PriceLine,
+  PublicBlockedBy,
+  PublicDecisiveInput,
+  PublicExplain,
   PublicIdentifier,
+  PublicInputJudgement,
   PublicNeedDependency,
   PublicNeedReason,
   PublicNeedResult,
@@ -779,13 +783,13 @@ export function parseContractEffectResult(value: unknown, path = "ContractEffect
 export function parseEvaluationResult(value: unknown, path = "EvaluationResult"): EvaluationResult {
   const fields = readObject(value, path);
   const result: EvaluationResult = {
-    rule_id: readField(fields, "rule_id", path, readString),
-    rule_version: readField(fields, "rule_version", path, readString),
+    rule_id: readField(fields, "rule_id", path, parsePublicIdentifier),
+    rule_version: readField(fields, "rule_version", path, parsePublicIdentifier),
     release_id: readField(fields, "release_id", path, nullable(readString)),
     rule_content_hash: readField(fields, "rule_content_hash", path, readString),
     evidence_refs: readField(fields, "evidence_refs", path, arrayOf(readString)),
-    schema_version: readField(fields, "schema_version", path, readString),
-    engine_version: readField(fields, "engine_version", path, readString),
+    schema_version: readField(fields, "schema_version", path, parsePublicIdentifier),
+    engine_version: readField(fields, "engine_version", path, parsePublicIdentifier),
     eligibility: readField(fields, "eligibility", path, vocabulary(parseTri)),
     payout: readField(fields, "payout", path, parsePayoutResult),
     missing_inputs: readField(fields, "missing_inputs", path, arrayOf(readString)),
@@ -1155,6 +1159,9 @@ export function parsePublicNeedReason(value: unknown, path = "PublicNeedReason")
   if (hasField(fields, "unknown_overlap")) {
     result.unknown_overlap = arrayOf(parsePublicUnknownOverlap)(fields.unknown_overlap, `${path}.unknown_overlap`);
   }
+  if (hasField(fields, "request_assumption_key")) {
+    result.request_assumption_key = parsePublicIdentifier(fields.request_assumption_key, `${path}.request_assumption_key`);
+  }
   return result;
 }
 
@@ -1176,6 +1183,15 @@ export function parsePublicNeedDependency(value: unknown, path = "PublicNeedDepe
   };
 }
 
+/** Decode a JSON value as PublicDecisiveInput. Throws on invalid field types or enum values. */
+export function parsePublicDecisiveInput(value: unknown, path = "PublicDecisiveInput"): PublicDecisiveInput {
+  const fields = readObject(value, path);
+  return {
+    input: readField(fields, "input", path, parsePublicIdentifier),
+    why_it_changes_verdict: readField(fields, "why_it_changes_verdict", path, readString),
+  };
+}
+
 /** Decode a JSON value as PublicNeedResult. Throws on invalid field types or enum values. */
 export function parsePublicNeedResult(value: unknown, path = "PublicNeedResult"): PublicNeedResult {
   const fields = readObject(value, path);
@@ -1185,7 +1201,7 @@ export function parsePublicNeedResult(value: unknown, path = "PublicNeedResult")
     input_hash: readField(fields, "input_hash", path, readString),
     verdict: readField(fields, "verdict", path, vocabulary(parseNeedVerdict)),
     reasons: readField(fields, "reasons", path, arrayOf(parsePublicNeedReason)),
-    decisive_inputs: readField(fields, "decisive_inputs", path, arrayOf(parseDecisiveInput)),
+    decisive_inputs: readField(fields, "decisive_inputs", path, arrayOf(parsePublicDecisiveInput)),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
   if (hasField(fields, "criteria_release_id")) {
@@ -1197,14 +1213,44 @@ export function parsePublicNeedResult(value: unknown, path = "PublicNeedResult")
   return result;
 }
 
+/** Decode a JSON value as PublicInputJudgement. Throws on invalid field types or enum values. */
+export function parsePublicInputJudgement(value: unknown, path = "PublicInputJudgement"): PublicInputJudgement {
+  const fields = readObject(value, path);
+  return {
+    input_name: readField(fields, "input_name", path, parsePublicIdentifier),
+    value: readField(fields, "value", path, vocabulary(parseTri)),
+    judged_by: readField(fields, "judged_by", path, readString),
+    evidence_assertion_ids: readField(fields, "evidence_assertion_ids", path, arrayOf(readString)),
+  };
+}
+
+/** Decode a JSON value as PublicBlockedBy. Throws on invalid field types or enum values. */
+export function parsePublicBlockedBy(value: unknown, path = "PublicBlockedBy"): PublicBlockedBy {
+  const fields = readObject(value, path);
+  return {
+    reason: readField(fields, "reason", path, readString),
+    held_conclusions: readField(fields, "held_conclusions", path, arrayOf(parsePublicIdentifier)),
+  };
+}
+
+/** Decode a JSON value as PublicExplain. Throws on invalid field types or enum values. */
+export function parsePublicExplain(value: unknown, path = "PublicExplain"): PublicExplain {
+  const fields = readObject(value, path);
+  return {
+    template_id: readField(fields, "template_id", path, parsePublicIdentifier),
+    text: readField(fields, "text", path, readString),
+    amounts: readField(fields, "amounts", path, arrayOf(parseAmount)),
+  };
+}
+
 /** Decode a JSON value as PublicScenarioResult. Throws on invalid field types or enum values. */
 export function parsePublicScenarioResult(value: unknown, path = "PublicScenarioResult"): PublicScenarioResult {
   const fields = readObject(value, path);
   const result: PublicScenarioResult = {
     release_id: readField(fields, "release_id", path, readString),
     cov_id: readField(fields, "cov_id", path, readString),
-    judgements: readField(fields, "judgements", path, arrayOf(parseInputJudgement)),
-    blocked_by: readField(fields, "blocked_by", path, arrayOf(parseBlockedBy)),
+    judgements: readField(fields, "judgements", path, arrayOf(parsePublicInputJudgement)),
+    blocked_by: readField(fields, "blocked_by", path, arrayOf(parsePublicBlockedBy)),
     remaining_gaps: readField(fields, "remaining_gaps", path, arrayOf(readString)),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
     result_state: readField(fields, "result_state", path, parseResultState),
@@ -1213,7 +1259,7 @@ export function parsePublicScenarioResult(value: unknown, path = "PublicScenario
     result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
   }
   if (hasField(fields, "explain")) {
-    result.explain = parseExplain(fields.explain, `${path}.explain`);
+    result.explain = parsePublicExplain(fields.explain, `${path}.explain`);
   }
   return result;
 }
@@ -1236,7 +1282,7 @@ export function parseReleaseMembers(value: unknown, path = "ReleaseMembers"): Re
   return Object.freeze({
     ...result,
     ...(hasField(fields, "criteria_release_ref") ? { criteria_release_ref: parseCriteriaReleaseId(fields.criteria_release_ref, `${path}.criteria_release_ref`) } : {}),
-  });
+  }) as ReleaseMembers;
 }
 
 /** Decode a JSON value as ModelVersion. Throws on invalid field types or enum values. */
@@ -1252,7 +1298,7 @@ export function parseModelVersion(value: unknown, path = "ModelVersion"): ModelV
 /** Decode a JSON value as ReleaseManifest. Throws on invalid field types or enum values. */
 export function parseReleaseManifest(value: unknown, path = "ReleaseManifest"): ReleaseManifest {
   const fields = readObject(value, path);
-  const result: ReleaseManifest = {
+  const result = {
     release_id: readField(fields, "release_id", path, readString),
     created_at: readField(fields, "created_at", path, readString),
     frozen_at: readField(fields, "frozen_at", path, readString),
@@ -1264,28 +1310,21 @@ export function parseReleaseManifest(value: unknown, path = "ReleaseManifest"): 
     vocabulary_version: readField(fields, "vocabulary_version", path, readString),
     label_dictionary_version: readField(fields, "label_dictionary_version", path, readString),
     schema_version: readField(fields, "schema_version", path, readString),
-    extractor_versions: readField(fields, "extractor_versions", path, arrayOf(readString)),
-    model_versions: readField(fields, "model_versions", path, arrayOf(parseModelVersion)),
+    extractor_versions: readField(fields, "extractor_versions", path, frozenArrayOf(readString)),
+    model_versions: readField(fields, "model_versions", path, frozenArrayOf(parseModelVersion)),
     engine_version: readField(fields, "engine_version", path, readString),
-    rule_schema_versions: readField(fields, "rule_schema_versions", path, arrayOf(readString)),
+    rule_schema_versions: readField(fields, "rule_schema_versions", path, frozenArrayOf(readString)),
     capability_table_hash: readField(fields, "capability_table_hash", path, readString),
     explain_template_hash: readField(fields, "explain_template_hash", path, readString),
     constraint_report_id: readField(fields, "constraint_report_id", path, readString),
   };
-  if (hasField(fields, "shadow_compare_report_id")) {
-    result.shadow_compare_report_id = readString(fields.shadow_compare_report_id, `${path}.shadow_compare_report_id`);
-  }
-  if (hasField(fields, "superseded_by")) {
-    result.superseded_by = readString(fields.superseded_by, `${path}.superseded_by`);
-  }
-  if (hasField(fields, "withdrawn_at")) {
-    result.withdrawn_at = readString(fields.withdrawn_at, `${path}.withdrawn_at`);
-  }
-  if (hasField(fields, "withdrawal_reason")) {
-    result.withdrawal_reason = readString(fields.withdrawal_reason, `${path}.withdrawal_reason`);
-  }
-  Object.defineProperty(result, "members", { writable: false, configurable: false });
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "shadow_compare_report_id") ? { shadow_compare_report_id: readString(fields.shadow_compare_report_id, `${path}.shadow_compare_report_id`) } : {}),
+    ...(hasField(fields, "superseded_by") ? { superseded_by: readString(fields.superseded_by, `${path}.superseded_by`) } : {}),
+    ...(hasField(fields, "withdrawn_at") ? { withdrawn_at: readString(fields.withdrawn_at, `${path}.withdrawn_at`) } : {}),
+    ...(hasField(fields, "withdrawal_reason") ? { withdrawal_reason: readString(fields.withdrawal_reason, `${path}.withdrawal_reason`) } : {}),
+  }) as ReleaseManifest;
 }
 
 /** Decode a JSON value as InputJudgement. Throws on invalid field types or enum values. */

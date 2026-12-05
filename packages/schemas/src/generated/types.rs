@@ -536,8 +536,8 @@ pub struct ContractEffectResult {
 /// 규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvaluationResult {
-    pub rule_id: String,
-    pub rule_version: String,
+    pub rule_id: PublicIdentifier,
+    pub rule_version: PublicIdentifier,
     /// 규칙이 속한 릴리스. fixture 규칙만 null
     #[serde(deserialize_with = "Option::deserialize")]
     pub release_id: Option<String>,
@@ -545,8 +545,8 @@ pub struct EvaluationResult {
     /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
     pub evidence_refs: Vec<String>,
     /// 규칙 DSL 판
-    pub schema_version: String,
-    pub engine_version: String,
+    pub schema_version: PublicIdentifier,
+    pub engine_version: PublicIdentifier,
     pub eligibility: Tri,
     pub payout: PayoutResult,
     /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
@@ -868,6 +868,9 @@ pub struct PublicNeedReason {
     /// unknown 이유의 근거
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_overlap: Option<Vec<PublicUnknownOverlap>>,
+    /// user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_assumption_key: Option<PublicIdentifier>,
 }
 
 /// 결론이 기대는 미확인 항목 (02 §1.6)
@@ -887,6 +890,13 @@ pub struct PublicNeedDependency {
     pub unknown_overlap: Vec<PublicUnknownOverlap>,
 }
 
+/// 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicDecisiveInput {
+    pub input: PublicIdentifier,
+    pub why_it_changes_verdict: String,
+}
+
 /// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicNeedResult {
@@ -900,10 +910,36 @@ pub struct PublicNeedResult {
     /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
     pub verdict: NeedVerdict,
     pub reasons: Vec<PublicNeedReason>,
-    pub decisive_inputs: Vec<DecisiveInput>,
+    pub decisive_inputs: Vec<PublicDecisiveInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependency: Option<PublicNeedDependency>,
     pub result_state: ResultState,
+}
+
+/// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicInputJudgement {
+    pub input_name: PublicIdentifier,
+    pub value: Tri,
+    /// 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+    pub judged_by: String,
+    pub evidence_assertion_ids: Vec<String>,
+}
+
+/// 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicBlockedBy {
+    /// no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+    pub reason: String,
+    pub held_conclusions: Vec<PublicIdentifier>,
+}
+
+/// 설명 문장. 금액은 금액마다 출처를 선언한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicExplain {
+    pub template_id: PublicIdentifier,
+    pub text: String,
+    pub amounts: Vec<Amount>,
 }
 
 /// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
@@ -915,11 +951,11 @@ pub struct PublicScenarioResult {
     /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evaluation: Option<EvaluationResult>,
-    pub judgements: Vec<InputJudgement>,
-    pub blocked_by: Vec<BlockedBy>,
+    pub judgements: Vec<PublicInputJudgement>,
+    pub blocked_by: Vec<PublicBlockedBy>,
     pub remaining_gaps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub explain: Option<Explain>,
+    pub explain: Option<PublicExplain>,
     /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
     pub display_status: DisplayStatus,
     pub result_state: ResultState,

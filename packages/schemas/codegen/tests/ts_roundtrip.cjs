@@ -99,6 +99,30 @@ test("public coverage strips personal dependencies and personal results keep the
   assert.deepStrictEqual(contracts.parsePublicNeedResult(withExcludedContracts), need);
 });
 
+test("public calculations reject private identifiers in nested response fields", () => {
+  const privateId = "namespace:ConTract:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const blocked = readFixture("PublicScenarioResult.blocked");
+  blocked.blocked_by[0].held_conclusions[0] = privateId;
+  rejects(contracts.parsePublicScenarioResult, blocked,
+    "PublicScenarioResult.blocked_by[0].held_conclusions[0]: invalid identifier");
+  assert.equal(parseScenarioResult(blocked).blocked_by[0].held_conclusions[0], privateId);
+
+  const evaluated = readFixture("PublicScenarioResult.evaluated");
+  evaluated.judgements[0].input_name = privateId;
+  rejects(contracts.parsePublicScenarioResult, evaluated,
+    "PublicScenarioResult.judgements[0].input_name: invalid identifier");
+
+  const need = readFixture("PublicNeedResult");
+  assert.equal(contracts.parsePublicNeedResult(need).reasons[1].request_assumption_key, "monthly_budget");
+  need.reasons[1].request_assumption_key = privateId;
+  rejects(contracts.parsePublicNeedResult, need,
+    "PublicNeedResult.reasons[1].request_assumption_key: invalid identifier");
+  need.reasons[1].request_assumption_key = "monthly_budget";
+  need.decisive_inputs[0].input = privateId;
+  rejects(contracts.parsePublicNeedResult, need,
+    "PublicNeedResult.decisive_inputs[0].input: invalid identifier");
+});
+
 test("release member IDs exclude private namespaces", () => {
   const doc = readFixture("ReleaseManifest");
   for (const field of Object.keys(doc.members).filter(key => Array.isArray(doc.members[key]))) {
@@ -125,16 +149,22 @@ test("release manifest validates the optional criteria reference on parse", () =
   assert.deepStrictEqual(contracts.parseReleaseManifest(doc), doc);
 });
 
-test("parsed release members cannot gain private IDs before serialization", () => {
+test("constructing a release manifest copies and validates aliased member arrays", () => {
   const input = readFixture("ReleaseManifest");
-  const manifest = contracts.parseReleaseManifest(input);
+  const nodes = [contracts.parsePublicIdentifier("node:valid")];
+  const alias = nodes;
+  const manifest = contracts.parseReleaseManifest({ ...input, members: { ...input.members, nodes } });
   const invalid = "person:01ARZ3NDEKTSV4RRFFQ69G5FAV";
   assert.throws(() => { manifest.members.nodes[0] = invalid; }, TypeError);
   assert.throws(() => { manifest.members.nodes = [invalid]; }, TypeError);
   assert.throws(() => { manifest.members.criteria_release_ref = invalid; }, TypeError);
   assert.throws(() => { manifest.members = { ...manifest.members, nodes: [invalid] }; }, TypeError);
-  input.members.nodes.push(invalid);
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(manifest)), readFixture("ReleaseManifest"));
+  alias.push(invalid);
+  const expected = readFixture("ReleaseManifest");
+  expected.members.nodes = ["node:valid"];
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(manifest)), expected);
+  rejects(contracts.parseReleaseManifest, { ...input, members: { ...input.members, nodes } },
+    "ReleaseManifest.members.nodes[1]: invalid identifier");
 });
 
 test("public price basis and snapshot sensitivity are scoped", () => {

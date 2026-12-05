@@ -5,16 +5,16 @@
 //! checked here, against the typed vocabulary enums. Each violation carries the
 //! name of the database constraint or contract rule it mirrors.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::evidence_ref::{
     is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
 };
 use crate::{
-    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, BlockedBy, CompareView,
-    ConfirmParty, ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse,
-    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
-    PremiumObservation, PublicScenarioResult, ReleaseManifest, ReviewStatus, ScenarioResult, Tri,
+    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
+    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
+    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
+    PublicNeedResult, PublicScenarioResult, ReleaseManifest, ReviewStatus, ScenarioResult, Tri,
     ValueState,
 };
 
@@ -280,7 +280,7 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
             }
         }
         if let Some(need) = &group.need {
-            check_need_reasons(&need.reasons, &mut out);
+            check_need_reasons(need.reasons.iter().map(NeedReasonBasis::from), &mut out);
         }
     }
     out
@@ -483,27 +483,25 @@ pub fn check_evidence_view(view: &EvidenceView) -> Vec<Violation> {
     out
 }
 
-fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
-    if reasons.is_empty() {
-        out.push(v(
-            "need_has_reasons",
-            "a need verdict requires at least one reason",
-        ));
-    }
-    for reason in reasons {
-        let has_basis = match reason.statement_kind.as_str() {
-            "fact" => {
-                !reason.assertion_refs.is_empty()
-                    && reason
-                        .assertion_refs
-                        .iter()
-                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
-            }
-            "criteria_eval" => {
-                reason.criterion_version_ref.as_deref().and_then(kind_of)
-                    == Some(RefKind::Criterion)
-            }
-            "user_assumption" => reason
+struct NeedReasonBasis<'a> {
+    kind: &'a str,
+    evidence: &'a [String],
+    assertions: &'a [String],
+    criterion: Option<&'a str>,
+    evaluation: Option<&'a str>,
+    assumption_valid: bool,
+    unknown_overlap_valid: bool,
+}
+
+impl<'a> From<&'a NeedReason> for NeedReasonBasis<'a> {
+    fn from(reason: &'a NeedReason) -> Self {
+        Self {
+            kind: &reason.statement_kind,
+            evidence: &reason.evidence,
+            assertions: &reason.assertion_refs,
+            criterion: reason.criterion_version_ref.as_deref(),
+            evaluation: reason.eval_ref.as_deref(),
+            assumption_valid: reason
                 .user_assumption_ref
                 .as_deref()
                 .and_then(|id| id.strip_prefix("assume:"))
@@ -513,15 +511,39 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
                         && !version.is_empty()
                         && version.bytes().all(|byte| byte.is_ascii_digit())
                 }),
-            "calc_result" => {
-                reason.eval_ref.as_deref().and_then(kind_of) == Some(RefKind::Evaluation)
-            }
-            "unknown" => reason.unknown_overlap.as_ref().is_some_and(|items| {
+            unknown_overlap_valid: reason.unknown_overlap.as_ref().is_some_and(|items| {
                 !items.is_empty() && items.iter().all(|item| no_ws(&item.ref_))
             }),
+        }
+    }
+}
+
+fn check_need_reasons<'a>(
+    reasons: impl ExactSizeIterator<Item = NeedReasonBasis<'a>>,
+    out: &mut Vec<Violation>,
+) {
+    if reasons.len() == 0 {
+        out.push(v(
+            "need_has_reasons",
+            "a need verdict requires at least one reason",
+        ));
+    }
+    for reason in reasons {
+        let has_basis = match reason.kind {
+            "fact" => {
+                !reason.assertions.is_empty()
+                    && reason
+                        .assertions
+                        .iter()
+                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
+            }
+            "criteria_eval" => reason.criterion.and_then(kind_of) == Some(RefKind::Criterion),
+            "user_assumption" => reason.assumption_valid,
+            "calc_result" => reason.evaluation.and_then(kind_of) == Some(RefKind::Evaluation),
+            "unknown" => reason.unknown_overlap_valid,
             _ => false,
         };
-        if !has_basis || !valid_refs(&reason.evidence) {
+        if !has_basis || !valid_refs(reason.evidence) {
             out.push(v(
                 "need_reason_has_basis_by_kind",
                 "each need reason requires evidence for its statement kind",
@@ -530,24 +552,64 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
     }
 }
 
-/// Checks the reason payload and the presence of the criteria release reference when used.
-pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
-    let mut out = Vec::new();
-    check_need_reasons(&result.reasons, &mut out);
-    if result
-        .criteria_release_id
-        .as_deref()
-        .is_none_or(|id| !no_ws(id))
-        && result
-            .reasons
-            .iter()
-            .any(|reason| reason.statement_kind == "criteria_eval")
-    {
+fn check_need_criteria_release(
+    release_id: Option<&str>,
+    needs_criteria: bool,
+    out: &mut Vec<Violation>,
+) {
+    if needs_criteria && release_id.is_none_or(|id| !no_ws(id)) {
         out.push(v(
             "need_criteria_has_release",
             "a criteria evaluation requires a criteria release",
         ));
     }
+}
+
+/// Checks the reason payload and the presence of the criteria release reference when used.
+pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_need_reasons(result.reasons.iter().map(NeedReasonBasis::from), &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
+    out
+}
+
+/// Checks public reasons against their evidence and the explicit assumptions of the same request.
+pub fn check_public_need_result(
+    result: &PublicNeedResult,
+    explicit_assumptions: &BTreeMap<String, serde_json::Value>,
+) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let reasons = result.reasons.iter().map(|reason| NeedReasonBasis {
+        kind: &reason.statement_kind,
+        evidence: &reason.evidence,
+        assertions: &reason.assertion_refs,
+        criterion: reason.criterion_version_ref.as_deref(),
+        evaluation: reason.eval_ref.as_deref(),
+        assumption_valid: reason
+            .request_assumption_key
+            .as_ref()
+            .is_some_and(|key| explicit_assumptions.contains_key(key.as_str())),
+        unknown_overlap_valid: reason
+            .unknown_overlap
+            .as_ref()
+            .is_some_and(|items| !items.is_empty()),
+    });
+    check_need_reasons(reasons, &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
     out
 }
 
@@ -724,7 +786,7 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
     check_scenario_outcome(
-        &s.blocked_by,
+        !s.blocked_by.is_empty(),
         s.evaluation.as_ref(),
         s.explain.is_some(),
         s.display_status,
@@ -734,7 +796,7 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
 /// Applies the scenario outcome rules to the public response.
 pub fn check_public_scenario_result(s: &PublicScenarioResult) -> Vec<Violation> {
     check_scenario_outcome(
-        &s.blocked_by,
+        !s.blocked_by.is_empty(),
         s.evaluation.as_ref(),
         s.explain.is_some(),
         s.display_status,
@@ -742,13 +804,13 @@ pub fn check_public_scenario_result(s: &PublicScenarioResult) -> Vec<Violation> 
 }
 
 fn check_scenario_outcome(
-    blocked_by: &[BlockedBy],
+    blocked: bool,
     evaluation: Option<&EvaluationResult>,
     has_explanation: bool,
     display_status: DisplayStatus,
 ) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !blocked_by.is_empty() && (evaluation.is_some() || has_explanation) {
+    if blocked && (evaluation.is_some() || has_explanation) {
         out.push(v(
             "blocked_means_no_engine_call",
             "blocked_by is set but evaluation or explain is present",

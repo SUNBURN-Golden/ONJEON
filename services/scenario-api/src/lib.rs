@@ -4,8 +4,8 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    BlockedBy, DisplayStatus, Explain, InputJudgement, PublicScenarioResult, ResultState,
-    ScenarioResult,
+    BlockedBy, DisplayStatus, Explain, InputJudgement, PublicBlockedBy, PublicExplain,
+    PublicInputJudgement, PublicScenarioResult, ResultState, ScenarioResult,
 };
 use onjeon_rules_engine::confirmed_empty_class_money_list;
 use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
@@ -34,6 +34,7 @@ pub enum ScenarioError {
     InputStage(String),
     Evaluation(onjeon_rules_engine::EvalError),
     Contract(serde_json::Error),
+    PublicIdentifier(&'static str),
 }
 
 /// Calculation for `POST /v1/scenarios` after release and scenario selection.
@@ -52,10 +53,46 @@ pub fn create_scenario(
         release_id: result.release_id,
         cov_id: result.cov_id,
         evaluation: result.evaluation,
-        judgements: result.judgements,
-        blocked_by: result.blocked_by,
+        judgements: result
+            .judgements
+            .into_iter()
+            .map(|judgement| {
+                Ok(PublicInputJudgement {
+                    input_name: judgement.input_name.try_into()?,
+                    value: judgement.value,
+                    judged_by: judgement.judged_by,
+                    evidence_assertion_ids: judgement.evidence_assertion_ids,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(ScenarioError::PublicIdentifier)?,
+        blocked_by: result
+            .blocked_by
+            .into_iter()
+            .map(|blocker| {
+                Ok(PublicBlockedBy {
+                    reason: blocker.reason,
+                    held_conclusions: blocker
+                        .held_conclusions
+                        .into_iter()
+                        .map(TryInto::try_into)
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(ScenarioError::PublicIdentifier)?,
         remaining_gaps: result.remaining_gaps,
-        explain: result.explain,
+        explain: result
+            .explain
+            .map(|explain| {
+                Ok(PublicExplain {
+                    template_id: explain.template_id.try_into()?,
+                    text: explain.text,
+                    amounts: explain.amounts,
+                })
+            })
+            .transpose()
+            .map_err(ScenarioError::PublicIdentifier)?,
         display_status: result.display_status,
         result_state: result.result_state,
     })

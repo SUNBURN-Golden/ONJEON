@@ -42,6 +42,7 @@ ALLOWED_KEYS = {
     "x-onjeon-invariants", "enum",
 }
 CONSTRAINT_KEYS = ("pattern", "format", "minimum", "minLength", "minItems", "maxItems")
+STRUCT_KEYS = ALLOWED_KEYS | {"if", "then"}
 
 
 class SchemaError(Exception):
@@ -288,7 +289,7 @@ class _Loader:
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
         where = f"{file}#{name}"
         for k in s:
-            if k not in ALLOWED_KEYS:
+            if k not in STRUCT_KEYS:
                 self.err(where, f"unsupported keyword {k!r}")
         if not STRUCT_NAME_RE.match(name):
             self.err(where, "struct names must be PascalCase")
@@ -298,6 +299,8 @@ class _Loader:
         if s.get("additionalProperties") is not False:
             self.err(where, "structs must set additionalProperties: false")
         props = s["properties"]
+        if "if" in s or "then" in s:
+            self.check_conditional_required(s, file, where)
         required = s.get("required", [])
         for r in required:
             if r not in props:
@@ -311,6 +314,28 @@ class _Loader:
             st.fields.append(Field(fname, self.parse_type(fs, file, f"{where}.{fname}"), fname in required, fs.get("description", "")))
         self.model.structs[name] = st
 
+    def check_conditional_required(self, s: dict, file: str, where: str):
+        condition = s.get("if", {})
+        consequence = s.get("then", {})
+        if not isinstance(condition, dict) or not isinstance(consequence, dict):
+            self.err(where, "if/then must be schema objects")
+            return
+        predicates = condition.get("properties", {})
+        required = consequence.get("required", [])
+        if (set(condition) != {"properties"} or not isinstance(predicates, dict) or not predicates
+                or set(consequence) != {"required"} or not isinstance(required, list)
+                or not required or not all(isinstance(name, str) for name in required)
+                or not set(predicates) <= set(s.get("required", []))
+                or not set(required) <= set(s["properties"])):
+            self.err(where, "if/then must test required properties and require declared properties")
+            return
+        for name, predicate in predicates.items():
+            if (not isinstance(predicate, dict) or set(predicate) != {"type", "pattern"}
+                    or predicate["type"] != "string" or not isinstance(predicate["pattern"], str)):
+                self.err(where, "if property predicates must be string patterns")
+            else:
+                self.parse_type(predicate, file, f"{where}.if.{name}")
+
     def run(self) -> Model:
         for a in self.vocab["axes"]:
             self.model.axes[a["id"]] = Axis(a["id"], a["values"], a.get("concept_ko", ""), a.get("name_ko", ""))
@@ -322,8 +347,9 @@ class _Loader:
         for file, doc in self.files.items():
             if file == VOCAB_FILE:
                 continue
+            keys = STRUCT_KEYS if doc.get("type") == "object" and "properties" in doc else ALLOWED_KEYS
             for key in doc:
-                if key not in ALLOWED_KEYS:
+                if key not in keys:
                     self.err(file, f"unsupported top-level keyword {key!r}")
             for name, d in doc.get("$defs", {}).items():
                 if d.get("type") == "object" and "properties" in d:

@@ -149,7 +149,7 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
             .iter()
             .find(|value| value["code"] == issue_code)
             .unwrap();
-        assert_eq!(explanation.template_id, issue_code);
+        assert_eq!(explanation.template_id.as_str(), issue_code);
         assert_eq!(
             explanation.text,
             vocabulary_value["screen_ko"].as_str().unwrap()

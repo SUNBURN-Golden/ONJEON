@@ -23,4 +23,19 @@
 
 재검토의 공유 계약 빌드와 Python 코드 생성 시험 166개가 통과했다. 증거 갱신 뒤 작업 공간 Cargo 시험은 577개 통과, 기존 픽스처 재생성 시험 1개 제외였다. 도구 Python은 1,902개 통과와 기존 선택 시험 6개 제외, 실행기 검증은 84개 통과였다. 시나리오 어댑터 4개, 순서 보존 2개, 온톨로지 실행기 4개, 스켈레톤 기능을 켠 API 계약 17개, Compose 정적 검사 41개와 원장 검사도 통과했다. Docker Compose 실행 환경이 없어 실제 기동은 확인하지 못했다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
 
+## 재검토 2차
+
+- TypeScript 5.9.3으로 기준 커밋 `b3ab8528`의 타입을 시험했다. 개인 의존성이 있는 줄을 공개 담보 상세에 넣고, 검증된 ID 배열을 `string[]` 별칭으로 바꾼 뒤 매니페스트에 넣는 할당이 모두 통과했다. 변경된 타입은 두 할당을 거부한다. `parseReleaseManifest`로 생성하면 원본 배열에 개인 ID를 넣어도 직렬화 결과에는 검증 시점의 목록만 남는다. [타입 회귀 시험](../../../packages/schemas/codegen/ts_fixtures.py) · [직렬화 시험](../../../packages/schemas/codegen/tests/ts_roundtrip.cjs)
+- Draft 2020-12 검증으로 공개 시나리오의 보류 결론·입력명·설명 템플릿·엔진 식별자와 공개 필요성 판단의 판단 입력에 합성 개인 ID를 넣었다. 기준 커밋에서 통과한 입력을 변경된 계약은 거부한다. 개인 시나리오의 기존 결론 식별자는 왕복으로 보존한다. [OpenAPI 검증](../../../packages/schemas/codegen/tests/test_openapi.py) · [Rust 왕복 검증](../../../packages/schemas/src/tests.rs)
+- `user_assumption` 이유에 `request_assumption_key`를 요구한다. `check_public_need_result`는 같은 요청의 `explicit_assumptions`에 키가 있는지 확인하고 사실·기준 평가·계산·미확인 이유의 근거도 검사한다. [요청 가정 검사](../../../packages/schemas/src/view_model_tests.rs)
+- 두 공개 POST의 Rust 연산 표에 OpenAPI 200 본문의 타입 이름을 생성하는 변경을 검증용 복사본에서 시험했다. 본 작업 트리에서는 허용 경로 밖의 Rust 연산 표가 기존 응답 계열 이름을 사용해 생성물 최신성 검사가 실패했다.
+
+검증용 복사본에서 작업 공간 Cargo 시험 579개가 통과했고 기존 픽스처 재생성 시험 1개를 건너뛰었다. 세 언어 계약 빌드, TypeScript 런타임 시험 35개, Python 코드 생성 시험 167개와 스켈레톤 기능을 켠 API 계약 시험 17개도 통과했다. 본 작업 트리에서는 생성된 Rust 연산 표의 최신성 검사만 실패했다. 시나리오 어댑터 4개, 순서 보존 2개, 온톨로지 실행기 4개, 실행기 검증 84개, Compose 정적 검사 41개와 원장 검사도 통과했다. 도구 Python은 1,902개가 통과하고 기존 선택 시험 6개를 건너뛰었다. Docker Compose가 없어 실제 기동은 검사하지 못했다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
+## 재검토 3차
+
+Rust 연산 표의 두 공개 연산에는 기존 응답 계열 이름인 `ScenarioResult`와 `NeedResult`를 생성한다. OpenAPI 200 본문과 TypeScript·Dart 연산 표는 `PublicScenarioResult`와 `PublicNeedResult`를 사용한다. 회귀 시험은 각 연산의 본문 타입과 세 언어의 응답 이름을 대조한다. `gen.sh --check`는 본 작업 트리에서 생성물 31개를 확인했다. [연산 표 시험](../../../packages/schemas/codegen/tests/test_openapi.py)
+
+본 작업 트리에서 Rust·TypeScript·Dart 계약 빌드와 세 언어를 활성화한 코드 생성 Python 시험 167개가 통과했다. 증거 갱신 후 `cargo test --all --locked --offline`은 579개가 통과하고 픽스처 재생성 시험 1개를 건너뛰었다. 도구 Python은 1,902개가 통과하고 선택 시험 6개를 건너뛰었다. 시나리오 어댑터 4개, 순서 보존 2개, 온톨로지 실행기 4개, 실행기 검증 84개, 스켈레톤 기능을 켠 API 계약 17개와 Compose 정적 검사 41개가 통과했다. Docker Compose 기동 환경이 없어 실제 기동은 확인하지 못했다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
 공유 계약의 합성 자료 검증은 I11·I12와 P20에 대한 부분 증거다. 서비스의 공개·개인 경로 연결, 로그·분석·외부 AI 누출 검증과 실제 자료의 동의·삭제 시험은 09 대응표의 출시 증거를 따른다. [BLUEPRINT §8](../../BLUEPRINT.md#8-설계-불변식) · [09 제품목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md).

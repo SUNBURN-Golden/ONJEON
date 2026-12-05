@@ -19,13 +19,13 @@
     "judgements": {
       "type": "array",
       "items": {
-        "$ref": "scenario_result.schema.json#/$defs/InputJudgement"
+        "$ref": "#/$defs/PublicInputJudgement"
       }
     },
     "blocked_by": {
       "type": "array",
       "items": {
-        "$ref": "scenario_result.schema.json#/$defs/BlockedBy"
+        "$ref": "#/$defs/PublicBlockedBy"
       }
     },
     "remaining_gaps": {
@@ -35,7 +35,7 @@
       }
     },
     "explain": {
-      "$ref": "scenario_result.schema.json#/$defs/Explain"
+      "$ref": "#/$defs/PublicExplain"
     },
     "display_status": {
       "$ref": "vocabulary.schema.json#/$defs/display_status",
@@ -58,5 +58,85 @@
   "x-onjeon-invariants": [
     "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
     "evaluation.amount_issues가 있으면 display_status=hold"
-  ]
+  ],
+  "$defs": {
+    "PublicInputJudgement": {
+      "type": "object",
+      "description": "입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)",
+      "properties": {
+        "input_name": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "value": {
+          "$ref": "vocabulary.schema.json#/$defs/tri"
+        },
+        "judged_by": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "x-onjeon-pending-axis": "judged_by",
+          "description": "판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기"
+        },
+        "evidence_assertion_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/AssertionId"
+          }
+        }
+      },
+      "required": [
+        "input_name",
+        "value",
+        "judged_by",
+        "evidence_assertion_ids"
+      ],
+      "additionalProperties": false
+    },
+    "PublicBlockedBy": {
+      "type": "object",
+      "description": "입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "x-onjeon-pending-axis": "blocked_reason",
+          "description": "no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기"
+        },
+        "held_conclusions": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
+          }
+        }
+      },
+      "required": [
+        "reason",
+        "held_conclusions"
+      ],
+      "additionalProperties": false
+    },
+    "PublicExplain": {
+      "type": "object",
+      "description": "설명 문장. 금액은 금액마다 출처를 선언한다",
+      "properties": {
+        "template_id": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "text": {
+          "type": "string"
+        },
+        "amounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/Amount"
+          }
+        }
+      },
+      "required": [
+        "template_id",
+        "text",
+        "amounts"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

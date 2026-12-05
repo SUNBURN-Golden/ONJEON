@@ -235,7 +235,7 @@ class Generated(unittest.TestCase):
             self.assertIn(f"enum {n} {{", dart)
         for name in model.structs:
             self.assertIn(f"pub struct {name} {{", rust_t)
-            self.assertIn(f"export interface {name} {{", ts_t)
+            self.assertRegex(ts_t, rf"export interface {name}(?: extends \w+)? \{{")
             self.assertIn(f"class {name} {{", dart_t)
 
     def test_dart_reserved_words_and_unknown_values(self):

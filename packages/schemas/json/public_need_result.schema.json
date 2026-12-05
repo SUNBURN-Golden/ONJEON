@@ -32,7 +32,7 @@
     "decisive_inputs": {
       "type": "array",
       "items": {
-        "$ref": "need_result.schema.json#/$defs/DecisiveInput"
+        "$ref": "#/$defs/PublicDecisiveInput"
       }
     },
     "dependency": {
@@ -93,6 +93,10 @@
             "$ref": "#/$defs/PublicUnknownOverlap"
           },
           "description": "unknown 이유의 근거"
+        },
+        "request_assumption_key": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier",
+          "description": "user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다"
         }
       },
       "required": [
@@ -101,7 +105,20 @@
         "evidence",
         "assertion_refs"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "statement_kind": {
+            "type": "string",
+            "pattern": "^user_assumption$"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "request_assumption_key"
+        ]
+      }
     },
     "PublicUnknownOverlap": {
       "type": "object",
@@ -143,6 +160,23 @@
       "required": [
         "dependency_state",
         "unknown_overlap"
+      ],
+      "additionalProperties": false
+    },
+    "PublicDecisiveInput": {
+      "type": "object",
+      "description": "결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)",
+      "properties": {
+        "input": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "why_it_changes_verdict": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input",
+        "why_it_changes_verdict"
       ],
       "additionalProperties": false
     }

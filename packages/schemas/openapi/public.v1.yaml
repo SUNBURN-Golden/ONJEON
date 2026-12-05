@@ -268,7 +268,6 @@
     "/v1/scenarios": {
       "post": {
         "operationId": "create_scenario",
-        "x-onjeon-rust-response-label": "ScenarioResult",
         "summary": "시나리오 계산",
         "tags": [
           "scenarios"
@@ -384,7 +383,6 @@
     "/v1/need-assessments": {
       "post": {
         "operationId": "create_need_assessment",
-        "x-onjeon-rust-response-label": "NeedResult",
         "summary": "필요성 판단(공개 모드)",
         "tags": [
           "need"

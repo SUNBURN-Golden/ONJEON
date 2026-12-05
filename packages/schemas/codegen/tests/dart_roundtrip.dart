@@ -86,6 +86,13 @@ void checkPublicAndPersonalBoundaries(String dir) {
   if (!same(PublicNeedResult.fromJson(need).toJson(), readFixture('PublicNeedResult'))) {
     throw StateError('public need assessment retained excluded contracts');
   }
+  final privateId = (scenario['dependency']['excluded_contracts'] as List).first as String;
+  scenario['blocked_by'][0]['held_conclusions'] = [privateId];
+  rejects(() => PublicScenarioResult.fromJson(scenario), 'private held conclusion');
+  rejects(
+    PublicDecisiveInput(input: privateId, whyItChangesVerdict: 'fixture').toJson,
+    'private decisive input at serialization',
+  );
   final coverage = readFixture('CoverageDetail');
   final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
   line['dependency'] = scenario['dependency'];

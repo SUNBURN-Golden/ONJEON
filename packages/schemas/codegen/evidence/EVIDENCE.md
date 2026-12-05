@@ -1,6 +1,8 @@
 # 공유 계약 검증 증거
 
-Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1로 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+Audit 9의 공개·개인 계약 경계 변경을 반영해 T-CT-01·T-CT-02 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다. [공개·개인 계약 회귀 증거](../../../../docs/blueprint/audits/2026-12-05_public_private_type_leaks.md).
+
+재검토 5차에서 Rust 연산 표의 기존 응답 이름을 생성기에 복원한 뒤 현재 작업 트리에서 증거를 수집했다. `gen.sh --check`는 생성물 31개의 일치를 확인했다. 두 공개 연산의 200 본문은 각 공개 결과 스키마로 검증한다. [재실행 결과](../../../../docs/blueprint/audits/2026-12-05_public_private_type_leaks.md#재검토-5차)
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
@@ -8,12 +10,12 @@ Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `1ccaf009f9f1943d8672d4923c5f24d927006c30` |
+| 수집 시작 시 HEAD | `35161d2b72a7a2ca737ea7818be8bee439aaede2` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `174fc2bde75df9d2cd229803b31538cd53dd6959efd2763510d3d11a3b135142` |
-| 로그 묶음 sha256 | `48b631a80aaeac8e53a8563daa33e439ea9f4ac3a758b7da65ee35683f328b22` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `82c03777a9bf631bdee75cd19be55d745a23ac6185d482d2f68e2c44d53ec626` |
+| 로그 묶음 sha256 | `022ec36aad178715b42a5503248102af6449b3acdbbc74a43a08a6e990b17f86` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-04 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
 | 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.13.5 |

@@ -297,7 +297,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../json/scenario_result.schema.json"
+                  "$ref": "../json/public_scenario_result.schema.json"
                 }
               }
             }
@@ -411,7 +411,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../json/need_result.schema.json"
+                  "$ref": "../json/public_need_result.schema.json"
                 }
               }
             }

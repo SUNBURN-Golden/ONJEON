@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import schema_model as sm  # noqa: E402
+from ts_fixtures import ts_value  # noqa: E402
 
 
 PROBE_VERSION = "0.0.0"
@@ -44,8 +45,10 @@ def model_of(schemas_dir: Path) -> sm.Model:
 
 def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
     breaking, compatible = [], []
-    for axis_id, pa in prev.axes.items():
-        na = new.axes.get(axis_id)
+    prev_enums = prev.enums()
+    new_enums = new.enums()
+    for axis_id, pa in prev_enums.items():
+        na = new_enums.get(axis_id)
         if na is None:
             breaking.append(f"vocabulary axis removed: {axis_id}")
             continue
@@ -57,8 +60,8 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
         for code in new_codes:
             if code not in old_codes:
                 compatible.append(f"enum value added: {axis_id}.{code}")
-    for axis_id in new.axes:
-        if axis_id not in prev.axes:
+    for axis_id in new_enums:
+        if axis_id not in prev_enums:
             compatible.append(f"vocabulary axis added: {axis_id}")
     for name, ps in prev.structs.items():
         ns = new.structs.get(name)
@@ -152,9 +155,9 @@ def enum_sample(new: sm.Model, prev: sm.Model | None, axis_id: str) -> str:
     reachable through a field the previous client ignores), uses the first code of the new axis; an
     axis whose every previous value was removed also falls back to the first new code, because that
     removal is a breaking change the structural diff already reports before any probe runs."""
-    new_codes = [v["code"] for v in new.axes[axis_id].values]
-    if prev is not None and axis_id in prev.axes:
-        old_codes = {v["code"] for v in prev.axes[axis_id].values}
+    new_codes = [v["code"] for v in new.enums()[axis_id].values]
+    if prev is not None and axis_id in prev.enums():
+        old_codes = {v["code"] for v in prev.enums()[axis_id].values}
         for code in new_codes:
             if code in old_codes:
                 return code
@@ -276,22 +279,32 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
         encoding="utf-8",
     )
     if all_clients:
-        write_ts_probe(out, prev_dir, arms)
+        write_ts_probe(out, prev_dir, prev, arms)
         write_dart_probe(out, prev_dir, arms)
     return arms
 
 
-def write_ts_probe(out: Path, prev_dir: Path, names: list[str]) -> None:
+def write_ts_probe(out: Path, prev_dir: Path, prev: sm.Model, names: list[str]) -> None:
     dest = out / "ts"
     shutil.copytree(prev_dir / "codegen" / "generated" / "ts", dest)
     lines = [
-        'import type * as client from "./index";',
+        'import * as client from "./index";',
         # Use inferred variables to permit new optional properties. Preserve string
         # literals for enum checks while allowing assignment to the client's arrays.
-        "type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
+        "type Mutable<T> = T extends string ? T : T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
     ]
+    parser_source = dest / "parsers.ts"
+    exports = parser_source.read_text(encoding="utf-8") if parser_source.exists() else ""
+    parsers = {name: f"client.parse{name}" for name in prev.identifier_patterns
+               if f"export function parse{name}(" in exports}
+    types = (dest / "types.ts").read_text(encoding="utf-8")
     for name in names:
-        doc = (out / "docs" / f"{name}.json").read_text(encoding="utf-8")
+        value = json.loads((out / "docs" / f"{name}.json").read_text(encoding="utf-8"))
+        doc = ts_value(value, sm.Type("ref", name=name), prev, parsers)
+        if f"export interface {name} extends Parsed{name}" in types:
+            # Parser-only branded documents must use the tagged client's constructor.
+            lines.append(f"export const check{name}: client.{name} = client.parse{name}({doc});")
+            continue
         lines.extend([
             f"const sample{name} = {doc} as const;",
             f"declare const doc{name}: Mutable<typeof sample{name}>;",

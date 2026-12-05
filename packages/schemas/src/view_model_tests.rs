@@ -432,16 +432,78 @@ fn need_reasons_require_the_basis_for_each_statement_kind() {
 }
 
 #[test]
+fn public_need_reasons_require_checked_request_assumptions_and_other_bases() {
+    use std::collections::BTreeMap;
+
+    let mut result: PublicNeedResult = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    let assumptions = BTreeMap::from([("monthly_budget".to_owned(), serde_json::json!(100_000))]);
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+    assert_violation(
+        check_public_need_result(&result, &BTreeMap::new()),
+        "need_reason_has_basis_by_kind",
+    );
+    let key = result.reasons[1].request_assumption_key.take();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].request_assumption_key = key;
+
+    let mut broken_fact = result.clone();
+    broken_fact.reasons[0].assertion_refs.clear();
+    assert_violation(
+        check_public_need_result(&broken_fact, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    let mut broken_unknown = result.clone();
+    broken_unknown.reasons[2].unknown_overlap = Some(vec![]);
+    assert_violation(
+        check_public_need_result(&broken_unknown, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].evidence.push("invalid evidence".into());
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].evidence.clear();
+    result.reasons[1].request_assumption_key = None;
+    result.reasons[1].statement_kind = "calc_result".into();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].eval_ref = Some("eval:01J0000000000000000000000A".into());
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+    result.reasons[1].statement_kind = "criteria_eval".into();
+    result.reasons[1].eval_ref = None;
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_reason_has_basis_by_kind",
+    );
+    result.reasons[1].criterion_version_ref = Some("crit:diag@1".into());
+    assert_eq!(
+        check_public_need_result(&result, &assumptions)[0].rule,
+        "need_criteria_has_release"
+    );
+    result.criteria_release_id = Some("crel:20261001-1".into());
+    assert!(check_public_need_result(&result, &assumptions).is_empty());
+
+    result.reasons.clear();
+    assert_violation(
+        check_public_need_result(&result, &assumptions),
+        "need_has_reasons",
+    );
+}
+
+#[test]
 fn release_manifest_checks_canonical_members_and_hashes() {
     let mut manifest: ReleaseManifest = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
-    manifest.members.nodes = vec!["node:a".into(), "node:b".into()];
+    let nodes = ["node:a", "node:b"].map(|id| PublicIdentifier::try_from(id.to_owned()).unwrap());
+    manifest.members.nodes = nodes.to_vec();
     assert!(check_release_manifest(&manifest).is_empty());
-    for ids in [
-        vec!["node:b", "node:a"],
-        vec!["node:a", "node:a"],
-        vec![" "],
-    ] {
-        manifest.members.nodes = ids.into_iter().map(String::from).collect();
+    for ids in [[&nodes[1], &nodes[0]], [&nodes[0], &nodes[0]]] {
+        manifest.members.nodes = ids.into_iter().cloned().collect();
         assert_violation(
             check_release_manifest(&manifest),
             "release_members_sorted_unique",
@@ -501,17 +563,9 @@ fn release_manifest_checks_withdrawal_and_supersession() {
 }
 
 #[test]
-fn snapshot_checks_sensitivity_edition_evidence_and_periods() {
+fn snapshot_checks_edition_evidence_and_periods() {
     let mut snapshot: ContractSnapshot =
         serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
-    for sensitivity in [Sensitivity::GeneticPrivate, Sensitivity::PublicProduct] {
-        snapshot.sensitivity = sensitivity;
-        assert_violation(
-            check_contract_snapshot(&snapshot),
-            "contract_snapshot_sensitivity_private",
-        );
-    }
-    snapshot.sensitivity = Sensitivity::PrivateHealth;
     snapshot.applied_editions[0].to = Some(snapshot.applied_editions[0].from.clone());
     assert!(check_contract_snapshot(&snapshot).is_empty());
     for end in ["2024-02-30", "2023-12-31"] {
@@ -528,6 +582,65 @@ fn snapshot_checks_sensitivity_edition_evidence_and_periods() {
     );
     snapshot.sales_config_ref.match_ = ContractVersionMatch::Unmatched;
     snapshot.applied_editions.clear();
+    assert!(check_contract_snapshot(&snapshot).is_empty());
+}
+
+#[test]
+fn snapshot_checks_condition_and_usage_metadata() {
+    let mut snapshot: ContractSnapshot =
+        serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    let good_condition = snapshot.special_conditions[0].clone();
+    for bad in [
+        SnapshotSpecialCondition {
+            kind: "contains spaces".into(),
+            ..good_condition.clone()
+        },
+        SnapshotSpecialCondition {
+            cov_ref: Some("cov:broken".into()),
+            ..good_condition.clone()
+        },
+        SnapshotSpecialCondition {
+            basis_evidence: Some("garbled evidence".into()),
+            ..good_condition
+        },
+    ] {
+        snapshot.special_conditions[0] = bad;
+        assert_violation(
+            check_contract_snapshot(&snapshot),
+            "contract_special_condition_valid",
+        );
+    }
+    snapshot.special_conditions.clear();
+    let good_counter = snapshot.usage_counters[0].clone();
+    for bad in [
+        SnapshotUsageCounter {
+            kind: "contains spaces".into(),
+            ..good_counter.clone()
+        },
+        SnapshotUsageCounter {
+            count: -1,
+            ..good_counter.clone()
+        },
+        SnapshotUsageCounter {
+            as_of: Some("2026-02-30".into()),
+            ..good_counter.clone()
+        },
+        SnapshotUsageCounter {
+            period_basis: Some(" ".into()),
+            ..good_counter.clone()
+        },
+        SnapshotUsageCounter {
+            basis_evidence: Some("garbled evidence".into()),
+            ..good_counter
+        },
+    ] {
+        snapshot.usage_counters[0] = bad;
+        assert_violation(
+            check_contract_snapshot(&snapshot),
+            "contract_usage_counter_valid",
+        );
+    }
+    snapshot.usage_counters.clear();
     assert!(check_contract_snapshot(&snapshot).is_empty());
 }
 

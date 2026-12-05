@@ -3,7 +3,7 @@
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
 items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root).
+enum, if/then required fields, and $ref (same file, other file, file root).
 """
 from __future__ import annotations
 
@@ -26,9 +26,12 @@ class Validator:
         raise KeyError(type_name)
 
     def validate(self, instance, type_name: str) -> list:
-        file = self.root_file(type_name)
+        return self.validate_reference(instance, self.root_file(type_name))
+
+    def validate_reference(self, instance, ref: str) -> list:
+        schema, file = self._resolve(ref, "")
         errors: list = []
-        self._check(instance, self.files[file], file, "$", errors)
+        self._check(instance, schema, file, "$", errors)
         return errors
 
     def _resolve(self, ref: str, cur: str):
@@ -44,6 +47,8 @@ class Validator:
         if "$ref" in schema:
             target, tfile = self._resolve(schema["$ref"], file)
             self._check(inst, target, tfile, path, errors)
+            if "pattern" in schema and isinstance(inst, str) and not re.search(schema["pattern"], inst):
+                errors.append(f"{path}: value is outside the allowed vocabulary subset")
             return
         if "enum" in schema and inst not in schema["enum"]:
             errors.append(f"{path}: {inst!r} is not one of the vocabulary values")
@@ -97,7 +102,15 @@ class Validator:
                 for k, v in inst.items():
                     self._check(v, schema["additionalProperties"], file, f"{path}.{k}", errors)
                 return
-            for r in schema.get("required", []):
+            required = schema.get("required", [])
+            if "if" in schema:
+                failures: list = []
+                for key, predicate in schema["if"]["properties"].items():
+                    if key in inst:
+                        self._check(inst[key], predicate, file, f"{path}.{key}", failures)
+                if not failures:
+                    required = required + schema["then"]["required"]
+            for r in required:
                 if r not in inst:
                     errors.append(f"{path}: missing required {r!r}")
             for k, v in inst.items():

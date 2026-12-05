@@ -16,6 +16,8 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => EvaluationResult.fromJson(j).toJson();
     case 'ScenarioResult':
       return (j) => ScenarioResult.fromJson(j).toJson();
+    case 'PublicScenarioResult':
+      return (j) => PublicScenarioResult.fromJson(j).toJson();
     case 'CoverageDetail':
       return (j) => CoverageDetail.fromJson(j).toJson();
     case 'CompareView':
@@ -26,6 +28,8 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => EvidenceView.fromJson(j).toJson();
     case 'NeedResult':
       return (j) => NeedResult.fromJson(j).toJson();
+    case 'PublicNeedResult':
+      return (j) => PublicNeedResult.fromJson(j).toJson();
     case 'PremiumObservation':
       return (j) => PremiumObservation.fromJson(j).toJson();
     case 'ContractSnapshot':
@@ -49,6 +53,151 @@ bool same(Object? a, Object? b) {
     return true;
   }
   return a == b;
+}
+
+void checkPublicAndPersonalBoundaries(String dir) {
+  Map<String, dynamic> readFixture(String name) =>
+      jsonDecode(File('$dir/$name.fixture.json').readAsStringSync())
+          as Map<String, dynamic>;
+
+  void rejects(void Function() decode, String label) {
+    try {
+      decode();
+    } on FormatException {
+      return;
+    } on TypeError {
+      return;
+    }
+    throw StateError('accepted $label');
+  }
+
+  final scenario = readFixture('ScenarioResult.blocked');
+  final privateResult = ScenarioResult.fromJson(scenario).toJson();
+  if (!same(scenario, privateResult) ||
+      (privateResult['dependency']['excluded_contracts'] as List).isEmpty) {
+    throw StateError('personal dependency did not round trip');
+  }
+  if (!same(PublicScenarioResult.fromJson(scenario).toJson(),
+      readFixture('PublicScenarioResult.blocked'))) {
+    throw StateError('public scenario retained the personal dependency');
+  }
+  final need = readFixture('PublicNeedResult');
+  need['dependency']['excluded_contracts'] = scenario['dependency']['excluded_contracts'];
+  if (!same(PublicNeedResult.fromJson(need).toJson(), readFixture('PublicNeedResult'))) {
+    throw StateError('public need assessment retained excluded contracts');
+  }
+  final privateId = (scenario['dependency']['excluded_contracts'] as List).first as String;
+  scenario['blocked_by'][0]['held_conclusions'] = [privateId];
+  rejects(() => PublicScenarioResult.fromJson(scenario), 'private held conclusion');
+  final evaluated = readFixture('PublicScenarioResult.evaluated');
+  final evaluation = evaluated['evaluation'] as Map<String, dynamic>;
+  evaluation['missing_inputs'] = ['payment_count'];
+  evaluation['amount_issues'] = [{'code': 'zero_denominator', 'path': 'amount.then'}];
+  final invalidText = 'amount check\nresult: context:${privateId.toUpperCase()}';
+  for (final (field, invalid) in <(String, Object)>[
+    ('evidence_refs', [privateId]),
+    ('missing_inputs', [privateId]),
+    ('amount_issues', [{'code': 'zero_denominator', 'path': privateId}]),
+    ('trace', [{'path': privateId, 'op': 'input', 'result': 'unknown'}]),
+    ('trace', [{'path': 'amount.then', 'op': privateId, 'result': 'unknown'}]),
+    ('trace', [{'path': 'amount.then', 'op': 'input', 'result': invalidText}]),
+  ]) {
+    final body = {...evaluated, 'evaluation': {...evaluation, field: invalid}};
+    rejects(() => PublicScenarioResult.fromJson(body), 'private evaluation ${field}');
+    if (!same(ScenarioResult.fromJson(body).toJson(), body)) {
+      throw StateError('personal evaluation changed');
+    }
+  }
+  final parsed = PublicScenarioResult.fromJson(evaluated);
+  if (!same(parsed.toJson(), evaluated)) {
+    throw StateError('public evaluation changed');
+  }
+  parsed.evaluation!.trace.add(PublicTraceEntry(
+    path: 'amount.then',
+    op: 'input',
+    result: invalidText,
+  ));
+  rejects(parsed.toJson, 'private trace at serialization');
+  rejects(
+    PublicDecisiveInput(input: privateId, whyItChangesVerdict: 'fixture').toJson,
+    'private decisive input at serialization',
+  );
+  final coverage = readFixture('CoverageDetail');
+  final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
+  line['dependency'] = scenario['dependency'];
+  final publicDetail = CoverageDetail.fromJson(coverage).toJson();
+  if (!same(publicDetail, readFixture('CoverageDetail'))) {
+    throw StateError('public coverage retained the personal dependency');
+  }
+
+  final manifest = readFixture('ReleaseManifest');
+  final members = manifest['members'] as Map<String, dynamic>;
+  for (final entry in members.entries.toList()) {
+    if (entry.value is! List) continue;
+    for (final namespace in ['CONTRACT', 'PERSON', 'UPLOAD', 'DEL', 'CONSENT', 'ASSUME']) {
+      members[entry.key] = ['raw:$namespace:01ARZ3NDEKTSV4RRFFQ69G5FAV'];
+      rejects(() => ReleaseManifest.fromJson(manifest), 'private ${entry.key} ID');
+    }
+    members[entry.key] = entry.value;
+  }
+  final decodedManifest = ReleaseManifest.fromJson(manifest);
+  decodedManifest.members.nodes.add('person:01ARZ3NDEKTSV4RRFFQ69G5FAV');
+  rejects(decodedManifest.toJson, 'private member at serialization');
+  final validCriteria = members['criteria_release_ref'] as String;
+  for (final invalid in ['person:01ARZ3NDEKTSV4RRFFQ69G5FAV', 'crel:20261001-', '$validCriteria\n']) {
+    members['criteria_release_ref'] = invalid;
+    rejects(() => ReleaseManifest.fromJson(manifest), 'invalid criteria release reference');
+    final unchecked = ReleaseMembers(
+      rawAssets: [],
+      segments: [],
+      termsEditions: [],
+      termsLineages: [],
+      clauses: [],
+      nodes: [],
+      assertions: [],
+      conflicts: [],
+      gaps: [],
+      premiumObservations: [],
+      criteriaReleaseRef: invalid,
+    );
+    rejects(unchecked.toJson, 'invalid criteria release reference at serialization');
+  }
+  members.remove('criteria_release_ref');
+  if (!same(ReleaseManifest.fromJson(manifest).toJson(), manifest)) {
+    throw StateError('manifest without a criteria reference did not round trip');
+  }
+
+  final premium = readFixture('PremiumObservation.raw');
+  for (final (field, value) in <(String, Object)>[
+    ('product_ref', privateId),
+    ('comparison_basis_id', privateId),
+    ('condition_sources', {'age': privateId}),
+  ]) {
+    rejects(() => PremiumObservation.fromJson({...premium, field: value}), 'private premium ${field}');
+  }
+  final decodedPremium = PremiumObservation.fromJson(readFixture('PremiumObservation.full'));
+  decodedPremium.conditionSources!['age'] = privateId;
+  rejects(decodedPremium.toJson, 'private premium condition source at serialization');
+  for (final basis in ['contract_observed', 'quoted']) {
+    premium['price_basis'] = basis;
+    rejects(() => PremiumObservation.fromJson(premium), basis);
+    if (PriceBasis.fromJson(basis).code != basis) {
+      throw StateError('general price basis changed');
+    }
+  }
+  final snapshot = readFixture('ContractSnapshot');
+  for (final sensitivity in ['public_product', 'genetic_private']) {
+    snapshot['sensitivity'] = sensitivity;
+    rejects(() => ContractSnapshot.fromJson(snapshot), sensitivity);
+    if (Sensitivity.fromJson(sensitivity).code != sensitivity) {
+      throw StateError('general sensitivity changed');
+    }
+  }
+  snapshot['sensitivity'] = 'private_health';
+  ContractSnapshot.fromJson(snapshot);
+  rejects(() => ContractSnapshot.fromJson({...snapshot, 'special_conditions': ['memo']}), 'unstructured condition');
+  rejects(() => ContractSnapshot.fromJson({...snapshot, 'usage_counters': [{'kind': 'claim'}]}), 'counter without count');
+  print('ok   public and personal wire boundaries');
 }
 
 void checkVocabulary(String path) {
@@ -97,6 +246,7 @@ void checkVocabulary(String path) {
 
 void main(List<String> args) {
   checkVocabulary(args[1]);
+  checkPublicAndPersonalBoundaries(args.first);
   final dir = Directory(args.first);
   final files = dir
       .listSync()

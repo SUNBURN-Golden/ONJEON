@@ -4,7 +4,9 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    BlockedBy, DisplayStatus, Explain, InputJudgement, ResultState, ScenarioResult,
+    BlockedBy, DisplayStatus, EvaluationResult, Explain, InputJudgement, PublicBlockedBy,
+    PublicCalculationIssue, PublicEvaluationResult, PublicExplain, PublicInputJudgement,
+    PublicScenarioResult, PublicTraceEntry, ResultState, ScenarioResult,
 };
 use onjeon_rules_engine::confirmed_empty_class_money_list;
 use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
@@ -33,20 +35,122 @@ pub enum ScenarioError {
     InputStage(String),
     Evaluation(onjeon_rules_engine::EvalError),
     Contract(serde_json::Error),
+    PublicIdentifier(&'static str),
 }
 
 /// Calculation for `POST /v1/scenarios` after release and scenario selection.
 pub fn create_scenario(
     ctx: &ScenarioContext<'_>,
     req: &ScenarioRequest,
-) -> Result<ScenarioResult, ScenarioError> {
+) -> Result<PublicScenarioResult, ScenarioError> {
     let facts = prepare_facts(
         &req.facts,
         req.assumptions.as_ref(),
         None,
         ctx.verified_facts,
     );
-    evaluate(ctx, &req.cov_id, &facts)
+    let result = evaluate(ctx, &req.cov_id, &facts)?;
+    Ok(PublicScenarioResult {
+        release_id: result.release_id,
+        cov_id: result.cov_id,
+        evaluation: result
+            .evaluation
+            .map(public_evaluation)
+            .transpose()
+            .map_err(ScenarioError::PublicIdentifier)?,
+        judgements: result
+            .judgements
+            .into_iter()
+            .map(|judgement| {
+                Ok(PublicInputJudgement {
+                    input_name: judgement.input_name.try_into()?,
+                    value: judgement.value,
+                    judged_by: judgement.judged_by,
+                    evidence_assertion_ids: judgement.evidence_assertion_ids,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(ScenarioError::PublicIdentifier)?,
+        blocked_by: result
+            .blocked_by
+            .into_iter()
+            .map(|blocker| {
+                Ok(PublicBlockedBy {
+                    reason: blocker.reason,
+                    held_conclusions: blocker
+                        .held_conclusions
+                        .into_iter()
+                        .map(TryInto::try_into)
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(ScenarioError::PublicIdentifier)?,
+        remaining_gaps: result.remaining_gaps,
+        explain: result
+            .explain
+            .map(|explain| {
+                Ok(PublicExplain {
+                    template_id: explain.template_id.try_into()?,
+                    text: explain.text,
+                    amounts: explain.amounts,
+                })
+            })
+            .transpose()
+            .map_err(ScenarioError::PublicIdentifier)?,
+        display_status: result.display_status,
+        result_state: result.result_state,
+    })
+}
+
+fn public_evaluation(evaluation: EvaluationResult) -> Result<PublicEvaluationResult, &'static str> {
+    Ok(PublicEvaluationResult {
+        rule_id: evaluation.rule_id,
+        rule_version: evaluation.rule_version,
+        release_id: evaluation.release_id,
+        rule_content_hash: evaluation.rule_content_hash,
+        evidence_refs: evaluation
+            .evidence_refs
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?,
+        schema_version: evaluation.schema_version,
+        engine_version: evaluation.engine_version,
+        eligibility: evaluation.eligibility,
+        payout: evaluation.payout,
+        contract_effect: evaluation.contract_effect,
+        missing_inputs: evaluation
+            .missing_inputs
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?,
+        amount_issues: evaluation
+            .amount_issues
+            .map(|issues| {
+                issues
+                    .into_iter()
+                    .map(|issue| {
+                        Ok(PublicCalculationIssue {
+                            code: issue.code,
+                            path: issue.path.try_into()?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?,
+        trace: evaluation
+            .trace
+            .into_iter()
+            .map(|entry| {
+                Ok(PublicTraceEntry {
+                    path: entry.path.try_into()?,
+                    op: entry.op.try_into()?,
+                    result: entry.result.try_into()?,
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        input_snapshot_hash: evaluation.input_snapshot_hash,
+    })
 }
 
 /// Calculation for one selected coverage in `POST /v1/me/evaluations`.

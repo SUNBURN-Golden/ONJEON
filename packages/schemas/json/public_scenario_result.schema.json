@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "public_scenario_result.schema.json",
+  "title": "PublicScenarioResult",
+  "type": "object",
+  "description": "공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류",
+  "properties": {
+    "release_id": {
+      "$ref": "common.schema.json#/$defs/ReleaseId",
+      "description": "모든 응답은 release_id를 echo한다"
+    },
+    "cov_id": {
+      "$ref": "common.schema.json#/$defs/CoverageId"
+    },
+    "evaluation": {
+      "$ref": "#/$defs/PublicEvaluationResult",
+      "description": "엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다"
+    },
+    "judgements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PublicInputJudgement"
+      }
+    },
+    "blocked_by": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PublicBlockedBy"
+      }
+    },
+    "remaining_gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/GapId"
+      }
+    },
+    "explain": {
+      "$ref": "#/$defs/PublicExplain"
+    },
+    "display_status": {
+      "$ref": "vocabulary.schema.json#/$defs/display_status",
+      "description": "금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing"
+    },
+    "result_state": {
+      "$ref": "common.schema.json#/$defs/ResultState"
+    }
+  },
+  "required": [
+    "release_id",
+    "cov_id",
+    "judgements",
+    "blocked_by",
+    "remaining_gaps",
+    "display_status",
+    "result_state"
+  ],
+  "additionalProperties": false,
+  "x-onjeon-invariants": [
+    "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
+    "evaluation.amount_issues가 있으면 display_status=hold"
+  ],
+  "$defs": {
+    "PublicEvaluationResult": {
+      "type": "object",
+      "description": "공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다",
+      "properties": {
+        "rule_id": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "rule_version": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "release_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^rel:[0-9]{8}-[0-9]+$",
+          "description": "규칙이 속한 릴리스. fixture 규칙만 null"
+        },
+        "rule_content_hash": {
+          "$ref": "common.schema.json#/$defs/Sha256Hex"
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
+          },
+          "description": "규칙이 인코딩한 근거 조항(불변 원칙 5)"
+        },
+        "schema_version": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier",
+          "description": "규칙 DSL 판"
+        },
+        "engine_version": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "eligibility": {
+          "$ref": "vocabulary.schema.json#/$defs/tri"
+        },
+        "payout": {
+          "$ref": "evaluation_result.schema.json#/$defs/PayoutResult"
+        },
+        "contract_effect": {
+          "$ref": "evaluation_result.schema.json#/$defs/ContractEffectResult",
+          "description": "규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다"
+        },
+        "missing_inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
+          }
+        },
+        "amount_issues": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/PublicCalculationIssue"
+          },
+          "description": "금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다"
+        },
+        "trace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublicTraceEntry"
+          }
+        },
+        "input_snapshot_hash": {
+          "$ref": "common.schema.json#/$defs/Sha256Hex"
+        }
+      },
+      "required": [
+        "rule_id",
+        "rule_version",
+        "release_id",
+        "rule_content_hash",
+        "evidence_refs",
+        "schema_version",
+        "engine_version",
+        "eligibility",
+        "payout",
+        "missing_inputs",
+        "trace",
+        "input_snapshot_hash"
+      ],
+      "additionalProperties": false
+    },
+    "PublicTraceEntry": {
+      "type": "object",
+      "description": "평가 trace 한 노드",
+      "properties": {
+        "path": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "op": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "result": {
+          "$ref": "common.schema.json#/$defs/PublicText"
+        }
+      },
+      "required": [
+        "path",
+        "op",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "PublicCalculationIssue": {
+      "type": "object",
+      "description": "금액을 결정할 수 없는 연산의 구조화된 사유",
+      "properties": {
+        "code": {
+          "$ref": "vocabulary.schema.json#/$defs/calculation_issue_code"
+        },
+        "path": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier",
+          "description": "원인이 발생한 연산의 평가 trace 경로"
+        }
+      },
+      "required": [
+        "code",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "PublicInputJudgement": {
+      "type": "object",
+      "description": "입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)",
+      "properties": {
+        "input_name": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "value": {
+          "$ref": "vocabulary.schema.json#/$defs/tri"
+        },
+        "judged_by": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "x-onjeon-pending-axis": "judged_by",
+          "description": "판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기"
+        },
+        "evidence_assertion_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/AssertionId"
+          }
+        }
+      },
+      "required": [
+        "input_name",
+        "value",
+        "judged_by",
+        "evidence_assertion_ids"
+      ],
+      "additionalProperties": false
+    },
+    "PublicBlockedBy": {
+      "type": "object",
+      "description": "입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "x-onjeon-pending-axis": "blocked_reason",
+          "description": "no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기"
+        },
+        "held_conclusions": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/PublicIdentifier"
+          }
+        }
+      },
+      "required": [
+        "reason",
+        "held_conclusions"
+      ],
+      "additionalProperties": false
+    },
+    "PublicExplain": {
+      "type": "object",
+      "description": "설명 문장. 금액은 금액마다 출처를 선언한다",
+      "properties": {
+        "template_id": {
+          "$ref": "common.schema.json#/$defs/PublicIdentifier"
+        },
+        "text": {
+          "type": "string"
+        },
+        "amounts": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/Amount"
+          }
+        }
+      },
+      "required": [
+        "template_id",
+        "text",
+        "amounts"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

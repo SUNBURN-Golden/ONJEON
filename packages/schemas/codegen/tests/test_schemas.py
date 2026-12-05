@@ -418,6 +418,31 @@ class Fixtures(unittest.TestCase):
         manifest.update(source_id="example_association", channel="association", listings=[on_sale])
         self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
 
+    def test_lifeplanet_manifest_requires_all_three_document_roles(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["rows"] = copy.deepcopy(on_sale["rows"])
+        discontinued["termination"] = dict(on_sale["termination"])
+        manifest["complete"] = True
+        manifest["queried_doc_roles"].reverse()
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for missing_role in ("terms", "summary", "business_method"):
+            with self.subTest(missing_role=missing_role):
+                reduced = copy.deepcopy(manifest)
+                reduced["queried_doc_roles"].remove(missing_role)
+                for listing in reduced["listings"]:
+                    for row in listing["rows"]:
+                        row["expected_documents"] = [
+                            doc for doc in row["expected_documents"] if doc["doc_role"] != missing_role
+                        ]
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [
+                    "$.queried_doc_roles: LifePlanet requires terms, summary and business_method",
+                ])
+                reduced["source_id"] = "example_association"
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [])
+
     def test_discovery_manifest_validates_the_row_and_document_denominator(self):
         manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
         finished, listing = manifest["listings"]

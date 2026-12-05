@@ -12,10 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DiscoveryManifest, DisplayStatus, ErrorClass, ErrorResponse,
-    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
-    PremiumObservation, ReleaseManifest, ReviewStatus, SaleStatus, ScenarioResult, Sensitivity,
-    Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DiscoveryManifest, DisplayStatus, DocRole, ErrorClass,
+    ErrorResponse, EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout,
+    PlanView, PremiumObservation, ReleaseManifest, ReviewStatus, SaleStatus, ScenarioResult,
+    Sensitivity, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -53,6 +53,14 @@ pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> 
     }
 
     if manifest.source_id == "disclosure_life-kyobo-lifeplanet" {
+        if queried_roles
+            != HashSet::from([DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod])
+        {
+            out.push(v(
+                "discovery_lifeplanet_document_roles",
+                "LifePlanet requires terms, summary and business_method in queried_doc_roles",
+            ));
+        }
         let expected_tabs = [
             (
                 SaleStatus::OnSale,

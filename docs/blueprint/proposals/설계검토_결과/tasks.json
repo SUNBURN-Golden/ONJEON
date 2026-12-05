@@ -5739,13 +5739,13 @@
       "tests": [
         "python3 -m unittest discover -s tools/tests -p test_lifeplanet_pilot.py -v",
         "python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py",
-        "cargo test -p onjeon-contracts lifeplanet_manifest_requires_both_requested_tabs_exactly_once",
+        "cargo test -p onjeon-contracts lifeplanet_manifest",
         "bash packages/schemas/codegen/gen.sh --check"
       ],
       "done_criteria": [
         "모의 전송의 상품 목록 GET 2건에서 판매본 958행과 종류별 958건씩 기대 문서를 기록한다",
-        "명시적으로 비어 있는 목록의 종료 증거와 차단·구조 변경·미탐색을 구별한다",
-        "공유 계약은 두 조회 탭의 누락·중복과 탭에 맞지 않는 요청을 거부한다",
+        "일반 인라인 스크립트의 명시적 빈 배열에서 종료를 기록하고 조건문 또는 nomodule에만 있는 대입은 공백으로 기록한다. 차단·구조 변경·미탐색을 구별한다",
+        "공유 계약은 두 조회 탭의 누락·중복, 탭에 맞지 않는 요청, 조회 역할 목록과 판매본에서 문서 한 종류를 함께 뺀 기록을 거부한다",
         "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다"
       ],
       "required_test_ids": [],

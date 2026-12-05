@@ -15,6 +15,7 @@ import schema_model as sm
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+LIFEPLANET_DOCUMENT_ROLES = {"terms", "summary", "business_method"}
 LIFEPLANET_TAB_REQUESTS = {
     ("on_sale", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev"),
     ("discontinued", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev"),
@@ -47,6 +48,8 @@ class Validator:
 
         listings = manifest["listings"]
         if manifest["source_id"] == "disclosure_life-kyobo-lifeplanet":
+            if queried_roles != LIFEPLANET_DOCUMENT_ROLES:
+                errors.append("$.queried_doc_roles: LifePlanet requires terms, summary and business_method")
             requests = {
                 (listing["sale_status"], listing["request"]["method"], listing["request"]["url"])
                 for listing in listings

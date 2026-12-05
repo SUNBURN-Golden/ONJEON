@@ -141,6 +141,34 @@ fn lifeplanet_manifest_requires_both_requested_tabs_exactly_once() {
 }
 
 #[test]
+fn lifeplanet_manifest_requires_all_three_document_roles() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    manifest.listings[1].gap = None;
+    manifest.listings[1].rows = manifest.listings[0].rows.clone();
+    manifest.listings[1].termination = manifest.listings[0].termination.clone();
+    manifest.complete = true;
+    manifest.queried_doc_roles.reverse();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    for missing_role in [DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod] {
+        let mut reduced = manifest.clone();
+        reduced
+            .queried_doc_roles
+            .retain(|role| *role != missing_role);
+        for row in reduced.listings.iter_mut().flat_map(|tab| &mut tab.rows) {
+            row.expected_documents
+                .retain(|doc| doc.doc_role != missing_role);
+        }
+        let violations = check_discovery_manifest(&reduced);
+        assert_eq!(violations.len(), 1, "{missing_role:?}");
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_document_roles");
+        reduced.source_id = "example_association".into();
+        assert!(check_discovery_manifest(&reduced).is_empty());
+    }
+}
+
+#[test]
 fn discovery_manifest_validates_the_row_and_document_denominator() {
     let mut manifest: DiscoveryManifest =
         serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();

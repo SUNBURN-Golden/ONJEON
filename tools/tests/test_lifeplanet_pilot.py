@@ -170,6 +170,8 @@ class LifePlanetPilotTest(unittest.TestCase):
             page([]).split(b"</script>")[0],
             b'<script>var result = {"outData": {"prdList": [], "prdList": []}};</script>',
             b'<script>var result = {"outData": {"prdList": []}} + nextPage;</script>',
+            b'<script>var result = {"outData": {"prdList": []}}; var result = {"outData": {"prdList": []}};</script>',
+            b'<script>const result = "unavailable"; var result = {"outData": {"prdList": []}};</script>',
             page([]) + page([]),
             page([row(), row(saleStYmd="20210229")]),
             page([row(), {"prdNm": "incomplete"}]),
@@ -212,6 +214,8 @@ class LifePlanetPilotTest(unittest.TestCase):
             empty_script.replace(b"<script>", b'<script type="application/json">'),
             empty_script.replace(b"<script>", b'<script language="vbscript">'),
             empty_script.replace(b"<script>", b'<script src="/listing.js">'),
+            empty_script.replace(b"<script>", b'<script nomodule>'),
+            empty_script.replace(b"<script>", b'<script NoModule="false">'),
             b"<template><template>" + empty_script + b"</template></template>",
         ):
             with self.subTest(decoy=decoy):
@@ -229,6 +233,29 @@ class LifePlanetPilotTest(unittest.TestCase):
 
                 active_script = page([row()]).replace(b"<script>", b'<script type=" Text/JavaScript ">')
                 self.assertEqual(len(adapter.parse_listing(decoy + active_script, "on_sale")), 1)
+
+    def test_conditional_and_deferred_assignments_cannot_establish_empty_listing(self):
+        empty_assignment = page([]).split(b"\n")[1]
+        for script in (
+            b"if (false) {\n" + empty_assignment + b"\n}",
+            b"if (false)\n" + empty_assignment,
+            b"function loadLater() {\n" + empty_assignment + b"\n}",
+            b"throw new Error(); " + empty_assignment,
+        ):
+            with self.subTest(script=script):
+                body = b"<script>\n" + script + b"\n</script>"
+                fetcher, _, _, _ = mock_fetcher(
+                    (200, HTML_HEADERS, body), (200, HTML_HEADERS, page([row()])),
+                )
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                self.assert_valid(manifest)
+                first, second = manifest["listings"]
+                self.assertFalse(manifest["complete"])
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["rows"], [])
+                self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": "listing_assignment_missing"})
+                self.assertEqual(second["termination"]["row_count"], 1)
+                self.assertEqual(len(adapter.parse_listing(body + page([row()]), "on_sale")), 1)
 
     def test_script_markup_in_inert_html_cannot_establish_empty_listing(self):
         empty_script = page([])[len(b"<html>"):-len(b"</html>")]

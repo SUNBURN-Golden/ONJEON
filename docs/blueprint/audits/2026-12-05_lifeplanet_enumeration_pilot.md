@@ -49,3 +49,10 @@ T-DT-07은 교보라이프플래닛 판매 중·판매 중지 공시 HTML의 `ou
 - 파일럿 19개, 크롤러 301개, 증거 경로 시험 8개가 통과했다. 전체 도구 Python 시험은 1,928개 중 1,922개 통과·6개 건너뜀이다. 코드 생성·증거 검증 161개와 Rust·TypeScript·Dart 계약 빌드를 통과했다. 이전 계약 릴리스 태그가 없어 호환 검사는 자체 시험과 합성 태그를 사용했다. [공유 계약 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
 - `ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline`에서 Rust 시험 573개가 통과하고 1개가 무시됐다. 내장 Python 코드 생성 시험까지 포함해 종료 코드 0을 확인했다. [형식·Clippy·작업 공간 검사](../../../packages/schemas/codegen/evidence/generic_checks.log)
 - 설계 묶음은 기계 검사 47/47·존재 검사 72/72를 통과했다. 실행기 검증 84개, CI 검사기 21개, 규칙 JSON 순서 시험 2개, 시나리오 API 시험 4개와 온톨로지 실행기 시험 4개가 통과했다. Compose 정적 검사 41개 중 40개, docproc 호스트 시험 21개 중 20개가 통과했다. ShellCheck와 지정 Poppler 버전 부재로 각각 하나를 건너뛰었으며, Docker 부재로 컨테이너 시험은 미실행이다.
+
+## 수정 5차 회귀 증거
+
+- HTTP 200 응답에서 `if (false)`의 블록이나 단일 문장, 지연 실행 함수, 예외 발생 이후의 대입은 탭의 행 수를 확정할 수 없다. `nomodule`은 값이 없어도 적용되는 HTML 속성이다. 이 경우 해당 탭은 `listing_assignment_missing` 공백을 남기고 다른 탭이 정상이어도 회차의 `complete`는 `false`다. 일반 인라인 스크립트의 명시적 빈 배열과 합성 목록 958행·기대 문서 2,874건은 다시 검증했다. [파일럿 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
+- Python과 Rust의 계약 검사는 교보라이프플래닛의 조회 역할을 약관·상품요약서·사업방법서로 고정한다. 완료 회차의 선언과 양쪽 탭의 모든 행에서 같은 역할을 지워도 두 검사는 기록을 거부한다. 세 역할의 순서는 자유롭다. [Python 계약 시험](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 계약 시험](../../../packages/schemas/src/tests.rs)
+- 파일럿 회귀 20개와 크롤러 회귀 301개가 통과했다. 로컬 재생은 추적 중인 3행·9건 예시와 같은 SHA-256 파일을 재사용했다. 전체 도구 Python 시험은 1,929개 중 1,923개가 통과하고 6개를 건너뛰었다. 공유 계약 검증 162개와 Rust·TypeScript·Dart 계약 빌드가 통과했다. [공유 계약 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+- 내장 코드 생성 시험을 포함한 `ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline`은 574개 통과, 1개 무시로 끝났다. 별도 규칙 JSON 순서 시험 2개, 시나리오 API 시험 4개, 온톨로지 실행기 시험 4개와 설계 묶음 검사 47/47·72/72도 통과했다. Docker가 없어 Compose는 정적 검사만 실행했다.

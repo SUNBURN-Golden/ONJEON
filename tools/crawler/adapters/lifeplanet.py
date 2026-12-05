@@ -33,14 +33,30 @@ _JAVASCRIPT_TYPES = {
     "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript",
 }
 
-# Skip comments and quoted text before looking for the survey's var assignment.
-_SCRIPT_TOKEN = re.compile(r"""
+_SCRIPT_COMMENT = r"""
     /\* .*? (?: \*/ | \Z )
     | (?: // | <!-- | ^[ \t]*--> ) [^\r\n]*
-    | " (?: \\. | [^"\\\r\n] )* "
+"""
+_QUOTED_STRING = r"""
+    " (?: \\. | [^"\\\r\n] )* "
     | ' (?: \\. | [^'\\\r\n] )* '
+"""
+_RESULT_ASSIGNMENT = r"var\s+result\s*=\s*"
+# Only skip a preamble that cannot put the assignment inside control flow.
+_SCRIPT_PREAMBLE_TOKEN = re.compile(rf"""
+    \s+
+    | {_SCRIPT_COMMENT}
+    | ;
+    | (?:(?:var|let|const)\s+(?!result\b)[a-zA-Z_$][a-zA-Z0-9_$]*\s*=\s*)?
+      (?: {_QUOTED_STRING} | ` (?: \\. | [^`\\$] | \$(?!\{{) )* ` ) \s* ;
+""", re.VERBOSE | re.MULTILINE | re.DOTALL)
+_LEADING_ASSIGNMENT = re.compile(_RESULT_ASSIGNMENT)
+# Detect competing declarations in the rest of a candidate script.
+_SCRIPT_TOKEN = re.compile(rf"""
+    {_SCRIPT_COMMENT}
+    | {_QUOTED_STRING}
     | ` (?: \\. | [^`\\] )* (?: ` | \Z )
-    | (?P<assignment> (?: ^ | (?<=;) ) [^\S\r\n]* var\s+result\s*=\s* )
+    | (?P<assignment> (?: ^ | (?<=;) ) [^\S\r\n]* {_RESULT_ASSIGNMENT} )
 """, re.VERBOSE | re.MULTILINE | re.DOTALL)
 _FILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.pdf", re.IGNORECASE)
 _DATE = re.compile(r"[0-9]{8}")
@@ -81,7 +97,8 @@ class _ListingScripts(HTMLParser):
             script_type = attrs.get("type") or ""
             if "type" not in attrs and attrs.get("language"):
                 script_type = f"text/{attrs['language']}"
-            if "src" not in attrs and script_type.strip().lower() in _JAVASCRIPT_TYPES:
+            if ("src" not in attrs and "nomodule" not in attrs
+                    and script_type.strip().lower() in _JAVASCRIPT_TYPES):
                 self.script_parts = []
         elif tag == "input" and (dict(attrs).get("type") or "").lower() == "password":
             self.login_form = True
@@ -90,12 +107,20 @@ class _ListingScripts(HTMLParser):
         if tag == "script" and self.script_parts is not None:
             script = "".join(self.script_parts)
             self.script_parts = None
-            if len(self.results) < 2:
-                for match in _SCRIPT_TOKEN.finditer(script):
+            if len(self.results) >= 2:
+                return
+            start = 0
+            while preamble := _SCRIPT_PREAMBLE_TOKEN.match(script, start):
+                start = preamble.end()
+            assignment = _LEADING_ASSIGNMENT.match(script, start)
+            if assignment is None:
+                return
+            self.results.append((script, assignment.end()))
+            if len(self.results) == 1:
+                for match in _SCRIPT_TOKEN.finditer(script, assignment.end()):
                     if match.lastgroup == "assignment":
                         self.results.append((script, match.end()))
-                        if len(self.results) >= 2:
-                            break
+                        break
         elif tag == "template" and self.template_depth:
             self.template_depth -= 1
 

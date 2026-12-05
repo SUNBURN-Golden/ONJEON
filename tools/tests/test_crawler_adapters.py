@@ -382,7 +382,8 @@ class StaticSafetyTest(unittest.TestCase):
             self.assertIn(b"origin=fixture", path.read_bytes(), path.name)
 
     def test_adapters_are_pure_stdlib_parsers_with_no_fetch_or_identity_changes(self):
-        allowed = {"codecs", "dataclasses", "html.parser", "re", "typing", "urllib.parse"}
+        allowed = {"codecs", "collections", "dataclasses", "datetime", "hashlib", "html.parser", "json",
+                   "re", "typing", "urllib.parse"}
         forbidden_calls = {"open", "read_bytes", "read_text", "write_bytes", "write_text", "request",
                            "fetch", "connect", "urlopen", "getenv", "sleep", "system", "popen"}
         root = Path(__file__).resolve().parent.parent / "crawler" / "adapters"

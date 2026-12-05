@@ -30,14 +30,21 @@ import type {
   DependencyInfo,
   DetailLayer,
   DiffItem,
+  DisclosedSaleRow,
+  DisclosureRequest,
+  DiscoveryGap,
+  DiscoveryListing,
+  DiscoveryManifest,
   ErrorResponse,
   EvaluationResult,
   EvidenceLink,
   EvidenceView,
+  ExpectedDocument,
   Explain,
   Extractor,
   Fingerprint,
   InputJudgement,
+  ListingTermination,
   ModelVersion,
   NeedReason,
   NeedResult,
@@ -68,6 +75,7 @@ import type {
   ViewValue,
 } from "./types";
 import {
+  parseAcquisitionStatus,
   parseAmountForm,
   parseAmountKind,
   parseAssertionOrigin,
@@ -81,6 +89,7 @@ import {
   parseDiffGroup,
   parseDiffType,
   parseDisplayStatus,
+  parseDocRole,
   parseErrorClass,
   parseEvidenceRole,
   parseFactSource,
@@ -94,6 +103,7 @@ import {
   parsePriceUnavailableReason,
   parseReviewStatus,
   parseRowLabel,
+  parseSaleStatus,
   parseScopeRelation,
   parseSensitivity,
   parseTri,
@@ -632,6 +642,88 @@ export function parseCoverageDetail(value: unknown, path = "CoverageDetail"): Co
   return result;
 }
 
+/** Decode a JSON value as DiscoveryListing. Throws on invalid field types or enum values. */
+export function parseDiscoveryListing(value: unknown, path = "DiscoveryListing"): DiscoveryListing {
+  const fields = readObject(value, path);
+  const result: DiscoveryListing = {
+    sale_status: readField(fields, "sale_status", path, vocabulary(parseSaleStatus)),
+    request: readField(fields, "request", path, parseDisclosureRequest),
+    rows: readField(fields, "rows", path, arrayOf(parseDisclosedSaleRow)),
+  };
+  if (hasField(fields, "observed_at")) {
+    result.observed_at = readString(fields.observed_at, `${path}.observed_at`);
+  }
+  if (hasField(fields, "http_status")) {
+    result.http_status = readInteger(fields.http_status, `${path}.http_status`);
+  }
+  if (hasField(fields, "response_sha256")) {
+    result.response_sha256 = readString(fields.response_sha256, `${path}.response_sha256`);
+  }
+  if (hasField(fields, "termination")) {
+    result.termination = parseListingTermination(fields.termination, `${path}.termination`);
+  }
+  if (hasField(fields, "gap")) {
+    result.gap = parseDiscoveryGap(fields.gap, `${path}.gap`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as ListingTermination. Throws on invalid field types or enum values. */
+export function parseListingTermination(value: unknown, path = "ListingTermination"): ListingTermination {
+  const fields = readObject(value, path);
+  return {
+    basis: readField(fields, "basis", path, readString),
+    page_count: readField(fields, "page_count", path, readInteger),
+    row_count: readField(fields, "row_count", path, readInteger),
+  };
+}
+
+/** Decode a JSON value as DiscoveryGap. Throws on invalid field types or enum values. */
+export function parseDiscoveryGap(value: unknown, path = "DiscoveryGap"): DiscoveryGap {
+  const fields = readObject(value, path);
+  return {
+    acquisition_status: readField(fields, "acquisition_status", path, vocabulary(parseAcquisitionStatus)),
+    reason: readField(fields, "reason", path, readString),
+  };
+}
+
+/** Decode a JSON value as DisclosedSaleRow. Throws on invalid field types or enum values. */
+export function parseDisclosedSaleRow(value: unknown, path = "DisclosedSaleRow"): DisclosedSaleRow {
+  const fields = readObject(value, path);
+  const result: DisclosedSaleRow = {
+    listing_row_id: readField(fields, "listing_row_id", path, readString),
+    source_row_number: readField(fields, "source_row_number", path, readInteger),
+    product_code: readField(fields, "product_code", path, readString),
+    product_name: readField(fields, "product_name", path, readString),
+    sale_start: readField(fields, "sale_start", path, readString),
+    sale_end: readField(fields, "sale_end", path, nullable(readString)),
+    expected_documents: readField(fields, "expected_documents", path, arrayOf(parseExpectedDocument)),
+  };
+  if (hasField(fields, "reference_product_code")) {
+    result.reference_product_code = readString(fields.reference_product_code, `${path}.reference_product_code`);
+  }
+  if (hasField(fields, "product_group_code")) {
+    result.product_group_code = readString(fields.product_group_code, `${path}.product_group_code`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as DiscoveryManifest. Throws on invalid field types or enum values. */
+export function parseDiscoveryManifest(value: unknown, path = "DiscoveryManifest"): DiscoveryManifest {
+  const fields = readObject(value, path);
+  return {
+    schema_version: readField(fields, "schema_version", path, readString),
+    adapter_version: readField(fields, "adapter_version", path, readString),
+    source_id: readField(fields, "source_id", path, readString),
+    insurer_id: readField(fields, "insurer_id", path, readString),
+    channel: readField(fields, "channel", path, readString),
+    fixture_only: readField(fields, "fixture_only", path, readBoolean),
+    queried_doc_roles: readField(fields, "queried_doc_roles", path, arrayOf(vocabulary(parseDocRole))),
+    complete: readField(fields, "complete", path, readBoolean),
+    listings: readField(fields, "listings", path, arrayOf(parseDiscoveryListing)),
+  };
+}
+
 /** Decode a JSON value as ErrorResponse. Throws on invalid field types or enum values. */
 export function parseErrorResponse(value: unknown, path = "ErrorResponse"): ErrorResponse {
   const fields = readObject(value, path);
@@ -764,6 +856,38 @@ export function parseEvidenceView(value: unknown, path = "EvidenceView"): Eviden
     quote_shown: readField(fields, "quote_shown", path, readBoolean),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
+}
+
+/** Decode a JSON value as DisclosureRequest. Throws on invalid field types or enum values. */
+export function parseDisclosureRequest(value: unknown, path = "DisclosureRequest"): DisclosureRequest {
+  const fields = readObject(value, path);
+  const result: DisclosureRequest = {
+    method: readField(fields, "method", path, readString),
+    url: readField(fields, "url", path, readString),
+  };
+  if (hasField(fields, "form")) {
+    result.form = mapOf(readString)(fields.form, `${path}.form`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as ExpectedDocument. Throws on invalid field types or enum values. */
+export function parseExpectedDocument(value: unknown, path = "ExpectedDocument"): ExpectedDocument {
+  const fields = readObject(value, path);
+  const result: ExpectedDocument = {
+    expected_document_id: readField(fields, "expected_document_id", path, readString),
+    listing_row_id: readField(fields, "listing_row_id", path, readString),
+    doc_role: readField(fields, "doc_role", path, vocabulary(parseDocRole)),
+    source_field: readField(fields, "source_field", path, readString),
+    acquisition_status: readField(fields, "acquisition_status", path, vocabulary(parseAcquisitionStatus)),
+  };
+  if (hasField(fields, "document_request")) {
+    result.document_request = parseDisclosureRequest(fields.document_request, `${path}.document_request`);
+  }
+  if (hasField(fields, "gap_reason")) {
+    result.gap_reason = readString(fields.gap_reason, `${path}.gap_reason`);
+  }
+  return result;
 }
 
 /** Decode a JSON value as NeedReason. Throws on invalid field types or enum values. */

@@ -17,10 +17,14 @@ from release_readiness import check as readiness  # noqa: E402
 EVIDENCE = "docs/release-readiness/evidence"
 TOOL_EVIDENCE = "tools/evidence"
 DEVELOPER_TOOLS = {"T-OP-00", "T-OP-09"}  # 09 §0 keeps these outside release evidence.
+PILOT = "T-DT-07"
+PILOT_REPORT = "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
 FINAL = "T-OP-08"
 
 
 def evidence_grant(task_id):
+    if task_id == PILOT:
+        return PILOT_REPORT
     root = TOOL_EVIDENCE if task_id in DEVELOPER_TOOLS else EVIDENCE
     return f"{root}/{task_id}/**"
 
@@ -31,7 +35,7 @@ class EvidencePathTests(unittest.TestCase):
         cls.registry = readiness.BUNDLE / "tasks.json"
         cls.data = json.loads(cls.registry.read_text(encoding="utf-8"))
         cls.tasks = {t["id"]: t for t in cls.data["tasks"]}
-        cls.product = cls.tasks.keys() - DEVELOPER_TOOLS
+        cls.product = cls.tasks.keys() - DEVELOPER_TOOLS - {PILOT}
 
     def test_every_task_declares_its_effective_evidence_output(self):
         self.assertTrue(self.product)
@@ -44,7 +48,7 @@ class EvidencePathTests(unittest.TestCase):
                 self.assertIn(grant, task["conflict_paths"])
 
                 directory = grant.removesuffix("/**")
-                paths = [f"{directory}/report.md", f"{directory}/acceptance/run.log"]
+                paths = [grant] if tid == PILOT else [f"{directory}/report.md", f"{directory}/acceptance/run.log"]
                 self.assertTrue(paths_within_scope(paths, task))
                 if tid != FINAL:
                     without_grant = copy.deepcopy(task)
@@ -68,6 +72,8 @@ class EvidencePathTests(unittest.TestCase):
                         [f"{TOOL_EVIDENCE}/{owner}/acceptance/run.log"], task), owner)
                     self.assertEqual(tid == FINAL, paths_within_scope(
                         [f"{EVIDENCE}/{owner}/acceptance/run.log"], task), owner)
+                self.assertEqual(tid == PILOT, paths_within_scope([PILOT_REPORT], task))
+                self.assertEqual(tid == FINAL, paths_within_scope([f"{EVIDENCE}/{PILOT}/merge-review.md"], task))
                 if tid != FINAL:
                     self.assertFalse(paths_within_scope([f"{EVIDENCE}/unowned.md"], task))
 
@@ -133,6 +139,15 @@ class EvidencePathTests(unittest.TestCase):
         # Exercise real P01..P20 + every feature and the existing readiness checker.
         # Synthetic content is confined to a temporary directory; no live manifest changes.
         _, rows, features = readiness.read_contract(self.registry, readiness.PURPOSE)
+        operational_tasks = {
+            "scope": ["T-DT-04"],
+            "denominator": ["T-DT-04", "T-AP-04"],
+            "collect": ["T-DT-01", "T-DT-04", "T-DT-05"],
+        }
+        for fid, tasks in operational_tasks.items():
+            self.assertCountEqual(features[fid]["tasks"], tasks)
+        self.assertEqual(self.tasks[PILOT]["features"], [])
+        self.assertIn(PILOT, self.tasks["T-DT-04"]["prereq_tasks"])
         self.assertTrue(set().union(*(set(item["tasks"]) for item in rows.values())) <= self.product)
         self.assertTrue(set().union(*(set(item["tasks"]) for item in features.values())) <= self.product)
         with tempfile.TemporaryDirectory() as temporary:
@@ -172,6 +187,15 @@ class EvidencePathTests(unittest.TestCase):
             for row in needs_origin:
                 self.assertEqual([f"{row} origin: missing/unregistered origin evidence"], result["rows"][row]["reasons"])
             self.assertEqual(len(features), result["features_counts"]["closed"])
+            for fid in operational_tasks:
+                self.assertEqual("closed", result["features"][fid]["status"])
+            (evidence / records["T-DT-04"]["evidence_path"]).unlink()
+            result = readiness.check(self.registry, readiness.PURPOSE, evidence, tasks_state)
+            for fid in operational_tasks:
+                self.assertEqual("open", result["features"][fid]["status"])
+                self.assertTrue(any("T-DT-04: task evidence missing/empty artifact" in reason
+                                    for reason in result["features"][fid]["reasons"]))
+            (evidence / records["T-DT-04"]["evidence_path"]).write_text("Synthetic task evidence.\n")
             removed = evidence / manifest["rows"]["P01"]["evidence"][0]
             removed.unlink()
             result = readiness.check(self.registry, readiness.PURPOSE, evidence, tasks_state)

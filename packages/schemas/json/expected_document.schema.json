@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "expected_document.schema.json",
+  "title": "ExpectedDocument",
+  "description": "한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["expected_document_id", "listing_row_id", "doc_role", "source_field", "acquisition_status"],
+  "properties": {
+    "expected_document_id": {"$ref": "common.schema.json#/$defs/Identifier"},
+    "listing_row_id": {"$ref": "common.schema.json#/$defs/Sha256Hex"},
+    "doc_role": {"$ref": "vocabulary.schema.json#/$defs/doc_role"},
+    "source_field": {"type": "string", "minLength": 1, "description": "종류별 기대 근거가 되는 출처 목록의 필드"},
+    "acquisition_status": {"$ref": "vocabulary.schema.json#/$defs/acquisition_status"},
+    "document_request": {"$ref": "#/$defs/DisclosureRequest", "description": "목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다."},
+    "gap_reason": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "DisclosureRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "url"],
+      "properties": {
+        "method": {"type": "string", "pattern": "^[A-Z]+$"},
+        "url": {"type": "string", "format": "uri", "pattern": "^https?://[^\\s]+$"},
+        "form": {"type": "object", "additionalProperties": {"type": "string"}, "description": "POST 폼 필드"}
+      }
+    }
+  }
+}

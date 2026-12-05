@@ -5669,6 +5669,98 @@
       "notes": "수정 권한 충돌 수정: 실측 기록 폴더를 토의 자료 폴더 밖 docs/measurements/로 옮겼다"
     },
     {
+      "id": "T-DT-07",
+      "name": "교보라이프플래닛 공시 목록 열거 파일럿(판매 중·판매 중지)",
+      "zone": "data",
+      "stage": "S3",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "inputs": [
+        "DATA_PIPELINE_CONTRACT §1·§2",
+        "2026-10-10 공시 출처 조사 C_life §2·§3.5"
+      ],
+      "prereq_tasks": [],
+      "decision_gates": {
+        "start": [],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": []
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "tools/crawler/lifeplanet_pilot.py",
+        "tools/crawler/adapters/lifeplanet.py",
+        "tools/tests/test_lifeplanet_pilot.py",
+        "tools/tests/fixtures/lifeplanet/**",
+        "packages/schemas/**",
+        "data/manifests/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv",
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md"
+      ],
+      "produces": [
+        "path:tools/crawler/lifeplanet_pilot.py",
+        "path:packages/schemas/json/discovery_manifest.schema.json",
+        "path:packages/schemas/json/expected_document.schema.json",
+        "path:data/manifests/life-kyobo-lifeplanet/**",
+        "path:docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
+      ],
+      "consumes": [
+        "path:data/registry/insurers.csv",
+        "path:docs/research/2026-10-10_source_survey/C_life.md"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "공시 2개 탭의 조회·종료·실패 근거와 판매본별 기대 문서가 포함된 로컬 manifest 및 공유 스키마"
+      ],
+      "tests": [
+        "python3 -m unittest discover -s tools/tests -p test_lifeplanet_pilot.py -v",
+        "python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py",
+        "cargo test -p onjeon-contracts lifeplanet_manifest",
+        "bash packages/schemas/codegen/gen.sh --check"
+      ],
+      "done_criteria": [
+        "모의 전송의 상품 목록 GET 2건에서 판매본 958행과 종류별 958건씩 기대 문서를 기록한다",
+        "일반 인라인 스크립트의 명시적 빈 배열에서 종료를 기록하고 조건문 또는 nomodule에만 있는 대입은 공백으로 기록한다. 차단·구조 변경·미탐색을 구별한다",
+        "공유 계약은 두 조회 탭의 누락·중복, 탭에 맞지 않는 요청, 조회 역할 목록과 판매본에서 문서 한 종류를 함께 뺀 기록을 거부한다",
+        "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다"
+      ],
+      "required_test_ids": [],
+      "features": [],
+      "parallel_ok": true,
+      "conflict_paths": [
+        "packages/schemas/**",
+        "data/manifests/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
+      ],
+      "immediate_audit": false,
+      "blocked_by": null,
+      "notes": "이 과제의 실행은 픽스처/로컬 재생에 한정한다. 개발 시험 결과는 Blueprint의 Audit 9 파일럿 보고서에 기록한다. T-DT-04의 선행 작업이며 출시 기능의 완료 판정은 운영 과제와 해당 출시 증거를 따른다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 파일럿 범위 밖이다."
+    },
+    {
       "id": "T-DT-04",
       "name": "분모 열거 어댑터(협회·보험사별: 목록 열거·종료 증거·미탐색·차단 기록), 기관 분모 적재",
       "zone": "data",
@@ -5687,7 +5779,8 @@
         "조사 H1~H14"
       ],
       "prereq_tasks": [
-        "T-DT-01"
+        "T-DT-01",
+        "T-DT-07"
       ],
       "decision_gates": {
         "start": [],
@@ -5706,7 +5799,8 @@
       "allowed_paths": [
         "services/collect/**",
         "data/registry/README.md",
-        "docs/release-readiness/evidence/T-DT-04/**"
+        "docs/release-readiness/evidence/T-DT-04/**",
+        "data/manifests/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5728,16 +5822,21 @@
       ],
       "produces": [
         "path:services/collect/src/adapters/**",
-        "path:docs/release-readiness/evidence/T-DT-04/**"
+        "path:docs/release-readiness/evidence/T-DT-04/**",
+        "path:data/manifests/**"
       ],
       "consumes": [
         "crate:onjeon-collect",
         "path:data/registry/insurers.csv",
-        "path:data/registry/cooperatives_and_others.csv"
+        "path:data/registry/cooperatives_and_others.csv",
+        "path:packages/schemas/json/discovery_manifest.schema.json",
+        "path:packages/schemas/json/expected_document.schema.json",
+        "path:tools/crawler/lifeplanet_pilot.py"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표"
+        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표",
+        "data/manifests/** 회차별 분모 기록(문서 발견과 원문 확보는 분리)"
       ],
       "tests": [
         "cargo test -p onjeon-collect adapters",
@@ -5761,7 +5860,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/adapters/**",
-        "docs/release-readiness/evidence/T-DT-04/**"
+        "docs/release-readiness/evidence/T-DT-04/**",
+        "data/manifests/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",

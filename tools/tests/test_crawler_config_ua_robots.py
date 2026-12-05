@@ -693,6 +693,16 @@ class HeadersAndLimitsTest(NoSocketCase):
         self.assertEqual(resp.read_sizes, [])
         self.assertTrue(resp.closed)
 
+    def test_content_length_is_ignored_for_bodyless_and_chunked_responses(self):
+        for status, chunked, body in ((204, False, b""), (304, False, b""), (200, True, b"decoded")):
+            with self.subTest(status=status, chunked=chunked):
+                resp = FakeHttpResponse(status, {"Content-Length": "5000"}, body)
+                resp.chunked = chunked
+                with mock.patch.object(self.tr._opener, "open", return_value=resp):
+                    with self.tr.request("http://127.0.0.1:1/x", None, 5, 100) as response:
+                        self.assertEqual(b"".join(response.body_iter), body)
+                self.assertTrue(resp.closed)
+
     def test_hostile_content_length_never_raises_valueerror(self):
         for value, oversize in (("\u00b2", False), ("9" * 5000, True), ("abc", False), ("-5", False)):
             resp = FakeHttpResponse(200, {"Content-Length": value}, b"ok")

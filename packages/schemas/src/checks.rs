@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DiscoveryManifest, DisplayStatus, DocRole, ErrorClass,
+    ErrorResponse, EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout,
+    PlanView, PremiumObservation, ReleaseManifest, ReviewStatus, SaleStatus, ScenarioResult,
+    Sensitivity, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -39,6 +40,106 @@ fn v(rule: &'static str, message: &str) -> Violation {
         rule,
         message: message.to_string(),
     }
+}
+
+pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let queried_roles: HashSet<_> = manifest.queried_doc_roles.iter().copied().collect();
+    if queried_roles.len() != manifest.queried_doc_roles.len() {
+        out.push(v(
+            "discovery_queried_document_roles",
+            "queried_doc_roles must not contain duplicate roles",
+        ));
+    }
+
+    if manifest.source_id == "disclosure_life-kyobo-lifeplanet" {
+        if queried_roles
+            != HashSet::from([DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod])
+        {
+            out.push(v(
+                "discovery_lifeplanet_document_roles",
+                "LifePlanet requires terms, summary and business_method in queried_doc_roles",
+            ));
+        }
+        let expected_tabs = [
+            (
+                SaleStatus::OnSale,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev",
+            ),
+            (
+                SaleStatus::Discontinued,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev",
+            ),
+        ];
+        let requests: HashSet<_> = manifest
+            .listings
+            .iter()
+            .map(|listing| {
+                (
+                    listing.sale_status,
+                    listing.request.method.as_str(),
+                    listing.request.url.as_str(),
+                )
+            })
+            .collect();
+        if manifest.listings.len() != expected_tabs.len()
+            || requests != HashSet::from(expected_tabs)
+        {
+            out.push(v(
+                "discovery_lifeplanet_listing_scope",
+                "manifest requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+            ));
+        }
+    }
+
+    for (index, listing) in manifest.listings.iter().enumerate() {
+        let path = format!("listings[{index}]");
+        if listing.termination.is_some() == listing.gap.is_some() {
+            out.push(v(
+                "discovery_listing_evidence",
+                &format!("{path} requires exactly one of termination and gap"),
+            ));
+        }
+        if listing.termination.as_ref().is_some_and(|termination| {
+            i64::try_from(listing.rows.len()) != Ok(termination.row_count)
+        }) {
+            out.push(v(
+                "discovery_listing_row_count",
+                &format!("{path}.termination.row_count must equal the number of rows"),
+            ));
+        }
+        for (row_index, row) in listing.rows.iter().enumerate() {
+            let documents = &row.expected_documents;
+            let roles: HashSet<_> = documents.iter().map(|document| document.doc_role).collect();
+            if documents.len() != queried_roles.len() || roles != queried_roles {
+                out.push(v(
+                    "discovery_row_document_roles",
+                    &format!("{path}.rows[{row_index}].expected_documents requires one document per queried role"),
+                ));
+            }
+            for (doc_index, document) in documents.iter().enumerate() {
+                if document.listing_row_id != row.listing_row_id {
+                    out.push(v(
+                        "discovery_document_row_id",
+                        &format!("{path}.rows[{row_index}].expected_documents[{doc_index}].listing_row_id must match its containing row"),
+                    ));
+                }
+            }
+        }
+    }
+    let all_terminated = manifest
+        .listings
+        .iter()
+        .all(|listing| listing.termination.is_some());
+    if manifest.complete != all_terminated {
+        out.push(v(
+            "discovery_manifest_completion",
+            "complete must agree with termination evidence for all listings",
+        ));
+    }
+    out
 }
 
 pub fn check_assertion(a: &Assertion) -> Vec<Violation> {

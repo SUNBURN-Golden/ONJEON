@@ -54,6 +54,8 @@ fn every_fixture_round_trips_through_its_type() {
     round_trip::<Assertion>(fixture!("Assertion.relation"));
     round_trip::<Assertion>(fixture!("Assertion.value"));
     round_trip::<ReleaseManifest>(fixture!("ReleaseManifest"));
+    round_trip::<DiscoveryManifest>(fixture!("DiscoveryManifest"));
+    round_trip::<ExpectedDocument>(fixture!("ExpectedDocument"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.payable"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.undetermined"));
     round_trip::<ScenarioResult>(fixture!("ScenarioResult.evaluated"));
@@ -68,6 +70,156 @@ fn every_fixture_round_trips_through_its_type() {
     round_trip::<PremiumObservation>(fixture!("PremiumObservation.unavailable"));
     round_trip::<ContractSnapshot>(fixture!("ContractSnapshot"));
     round_trip::<ErrorResponse>(fixture!("ErrorResponse"));
+}
+
+#[test]
+fn discovery_manifest_completion_requires_termination_evidence() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+    manifest.complete = true;
+    let gap = manifest.listings[1].gap.take();
+    let violations = check_discovery_manifest(&manifest);
+    assert_eq!(violations.len(), 2);
+    assert_eq!(violations[0].rule, "discovery_listing_evidence");
+    assert_eq!(violations[1].rule, "discovery_manifest_completion");
+
+    manifest.listings[1].gap = gap;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_manifest_completion"
+    );
+    manifest.complete = false;
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut termination = manifest.listings[0].termination.clone().unwrap();
+    termination.row_count = 0;
+    manifest.listings[1].termination = Some(termination);
+    manifest.complete = true;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_listing_evidence"
+    );
+}
+
+#[test]
+fn lifeplanet_manifest_requires_both_requested_tabs_exactly_once() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    let on_sale = manifest.listings[0].clone();
+    let mut discontinued = manifest.listings[1].clone();
+    let mut termination = on_sale.termination.clone().unwrap();
+    termination.row_count = 0;
+    discontinued.gap = None;
+    discontinued.termination = Some(termination);
+    manifest.complete = true;
+    manifest.listings = vec![discontinued.clone(), on_sale.clone()];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut wrong_url = discontinued.clone();
+    wrong_url.request.url = on_sale.request.url.clone();
+    let mut wrong_method = discontinued.clone();
+    wrong_method.request.method = "POST".into();
+    for listings in [
+        vec![on_sale.clone()],
+        vec![discontinued.clone()],
+        vec![on_sale.clone(), on_sale.clone()],
+        vec![on_sale.clone(), discontinued.clone(), discontinued],
+        vec![on_sale.clone(), wrong_url],
+        vec![on_sale.clone(), wrong_method],
+    ] {
+        manifest.listings = listings;
+        let violations = check_discovery_manifest(&manifest);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_listing_scope");
+    }
+
+    manifest.source_id = "example_association".into();
+    manifest.channel = "association".into();
+    manifest.listings = vec![on_sale];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+}
+
+#[test]
+fn lifeplanet_manifest_requires_all_three_document_roles() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    manifest.listings[1].gap = None;
+    manifest.listings[1].rows = manifest.listings[0].rows.clone();
+    manifest.listings[1].termination = manifest.listings[0].termination.clone();
+    manifest.complete = true;
+    manifest.queried_doc_roles.reverse();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    for missing_role in [DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod] {
+        let mut reduced = manifest.clone();
+        reduced
+            .queried_doc_roles
+            .retain(|role| *role != missing_role);
+        for row in reduced.listings.iter_mut().flat_map(|tab| &mut tab.rows) {
+            row.expected_documents
+                .retain(|doc| doc.doc_role != missing_role);
+        }
+        let violations = check_discovery_manifest(&reduced);
+        assert_eq!(violations.len(), 1, "{missing_role:?}");
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_document_roles");
+        reduced.source_id = "example_association".into();
+        assert!(check_discovery_manifest(&reduced).is_empty());
+    }
+}
+
+#[test]
+fn discovery_manifest_validates_the_row_and_document_denominator() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    let mut termination = manifest.listings[0].termination.clone().unwrap();
+    termination.row_count = 0;
+    manifest.listings[1].gap = None;
+    manifest.listings[1].termination = Some(termination);
+    manifest.complete = true;
+    manifest.listings[0].rows[0].expected_documents.reverse();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut missing_row = manifest.clone();
+    missing_row.listings[0].rows.clear();
+    let violations = check_discovery_manifest(&missing_row);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_listing_row_count");
+
+    let mut missing_roles = manifest.clone();
+    missing_roles.listings[0].rows[0]
+        .expected_documents
+        .truncate(1);
+    let violations = check_discovery_manifest(&missing_roles);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut duplicate_role = manifest.clone();
+    let docs = &mut duplicate_role.listings[0].rows[0].expected_documents;
+    docs.push(docs[0].clone());
+    let violations = check_discovery_manifest(&duplicate_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut unexpected_role = manifest.clone();
+    unexpected_role.listings[0].rows[0].expected_documents[0].doc_role = DocRole::RiderTerms;
+    let violations = check_discovery_manifest(&unexpected_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut wrong_row = manifest.clone();
+    wrong_row.listings[0].rows[0].expected_documents[0].listing_row_id = "a".repeat(64);
+    let violations = check_discovery_manifest(&wrong_row);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_document_row_id");
+
+    let mut duplicate_queried_role = manifest;
+    duplicate_queried_role
+        .queried_doc_roles
+        .push(DocRole::Terms);
+    let violations = check_discovery_manifest(&duplicate_queried_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_queried_document_roles");
 }
 
 #[test]

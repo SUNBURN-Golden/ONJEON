@@ -22,6 +22,7 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "DiscoveryManifest", "ExpectedDocument",
 ]
 
 
@@ -348,6 +349,7 @@ class Fixtures(unittest.TestCase):
             self.assertNotEqual(doc["review_status"], "accepted", name)
         for name, doc in self.docs.items():
             self.assertFalse(doc.get("comparison_eligible", False), name)
+        self.assertIs(self.docs["DiscoveryManifest.fixture.json"]["fixture_only"], True)
         full = self.docs["PremiumObservation.full.fixture.json"]
         self.assertTrue(full["comparison_basis_id"].startswith("cb-fixture"))
         for key in (
@@ -360,6 +362,122 @@ class Fixtures(unittest.TestCase):
         doc = copy.deepcopy(self.docs[name])
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
+
+    def test_discovery_manifest_completion_requires_termination_evidence(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        finished, listing = manifest["listings"]
+        gap = listing.pop("gap")
+        manifest["complete"] = True
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[1]: exactly one of termination and gap is required",
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
+        listing["gap"] = gap
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        listing["termination"] = {**finished["termination"], "row_count": 0}
+        manifest["complete"] = True
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[1]: exactly one of termination and gap is required",
+        ])
+        del listing["gap"]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
+    def test_lifeplanet_manifest_requires_both_requested_tabs_exactly_once(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["termination"] = {**on_sale["termination"], "row_count": 0}
+        manifest["complete"] = True
+        manifest["listings"] = [discontinued, on_sale]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for listings in (
+            [on_sale],
+            [discontinued],
+            [on_sale, on_sale],
+            [on_sale, discontinued, discontinued],
+            [on_sale, {**discontinued, "request": on_sale["request"]}],
+            [on_sale, {**discontinued, "request": {**discontinued["request"], "method": "POST"}}],
+        ):
+            with self.subTest(tabs=[(tab["sale_status"], tab["request"]) for tab in listings]):
+                manifest["listings"] = listings
+                self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+                    "$.listings: requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+                ])
+
+        manifest.update(source_id="example_association", channel="association", listings=[on_sale])
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+    def test_lifeplanet_manifest_requires_all_three_document_roles(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["rows"] = copy.deepcopy(on_sale["rows"])
+        discontinued["termination"] = dict(on_sale["termination"])
+        manifest["complete"] = True
+        manifest["queried_doc_roles"].reverse()
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for missing_role in ("terms", "summary", "business_method"):
+            with self.subTest(missing_role=missing_role):
+                reduced = copy.deepcopy(manifest)
+                reduced["queried_doc_roles"].remove(missing_role)
+                for listing in reduced["listings"]:
+                    for row in listing["rows"]:
+                        row["expected_documents"] = [
+                            doc for doc in row["expected_documents"] if doc["doc_role"] != missing_role
+                        ]
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [
+                    "$.queried_doc_roles: LifePlanet requires terms, summary and business_method",
+                ])
+                reduced["source_id"] = "example_association"
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [])
+
+    def test_discovery_manifest_validates_the_row_and_document_denominator(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        finished, listing = manifest["listings"]
+        del listing["gap"]
+        listing["termination"] = {**finished["termination"], "row_count": 0}
+        manifest["complete"] = True
+        finished["rows"][0]["expected_documents"].reverse()
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        row_path = "$.listings[0].rows[0]"
+        for change, error in (
+            ("missing_row", "$.listings[0].termination.row_count: must equal the number of rows"),
+            ("missing_roles", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("duplicate_role", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("unexpected_role", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("wrong_row_id", f"{row_path}.expected_documents[0].listing_row_id: must match its containing row"),
+            ("duplicate_queried_role", "$.queried_doc_roles: must not contain duplicate roles"),
+        ):
+            with self.subTest(change=change):
+                broken = copy.deepcopy(manifest)
+                rows = broken["listings"][0]["rows"]
+                docs = rows[0]["expected_documents"]
+                if change == "missing_row":
+                    rows.pop()
+                elif change == "missing_roles":
+                    del docs[1:]
+                elif change == "duplicate_role":
+                    docs.append(copy.deepcopy(docs[0]))
+                elif change == "unexpected_role":
+                    docs[0]["doc_role"] = "rider_terms"
+                elif change == "wrong_row_id":
+                    docs[0]["listing_row_id"] = "a" * 64
+                else:
+                    broken["queried_doc_roles"].append(broken["queried_doc_roles"][0])
+                self.assertEqual(self.v.validate(broken, "DiscoveryManifest"), [error])
 
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"

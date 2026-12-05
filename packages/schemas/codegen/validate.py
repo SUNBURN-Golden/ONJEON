@@ -3,7 +3,8 @@
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
 items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root).
+enum, and $ref (same file, other file, file root). Discovery manifests also
+check the cross-field invariants recorded in their schema.
 """
 from __future__ import annotations
 
@@ -13,6 +14,12 @@ from pathlib import Path
 import schema_model as sm
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+LIFEPLANET_DOCUMENT_ROLES = {"terms", "summary", "business_method"}
+LIFEPLANET_TAB_REQUESTS = {
+    ("on_sale", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev"),
+    ("discontinued", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev"),
+}
 
 
 class Validator:
@@ -29,7 +36,44 @@ class Validator:
         file = self.root_file(type_name)
         errors: list = []
         self._check(instance, self.files[file], file, "$", errors)
+        if not errors and type_name == "DiscoveryManifest":
+            self._check_discovery_manifest(instance, errors)
         return errors
+
+    @staticmethod
+    def _check_discovery_manifest(manifest, errors):
+        queried_roles = set(manifest["queried_doc_roles"])
+        if len(queried_roles) != len(manifest["queried_doc_roles"]):
+            errors.append("$.queried_doc_roles: must not contain duplicate roles")
+
+        listings = manifest["listings"]
+        if manifest["source_id"] == "disclosure_life-kyobo-lifeplanet":
+            if queried_roles != LIFEPLANET_DOCUMENT_ROLES:
+                errors.append("$.queried_doc_roles: LifePlanet requires terms, summary and business_method")
+            requests = {
+                (listing["sale_status"], listing["request"]["method"], listing["request"]["url"])
+                for listing in listings
+            }
+            if len(listings) != len(LIFEPLANET_TAB_REQUESTS) or requests != LIFEPLANET_TAB_REQUESTS:
+                errors.append("$.listings: requires exactly one GET for each LifePlanet tab (on_sale and discontinued)")
+
+        for index, listing in enumerate(listings):
+            path = f"$.listings[{index}]"
+            if ("termination" in listing) == ("gap" in listing):
+                errors.append(f"{path}: exactly one of termination and gap is required")
+            rows = listing["rows"]
+            if "termination" in listing and listing["termination"]["row_count"] != len(rows):
+                errors.append(f"{path}.termination.row_count: must equal the number of rows")
+            for row_index, row in enumerate(rows):
+                documents = row["expected_documents"]
+                doc_path = f"{path}.rows[{row_index}].expected_documents"
+                if len(documents) != len(queried_roles) or {doc["doc_role"] for doc in documents} != queried_roles:
+                    errors.append(f"{doc_path}: requires one document per queried role")
+                for doc_index, document in enumerate(documents):
+                    if document["listing_row_id"] != row["listing_row_id"]:
+                        errors.append(f"{doc_path}[{doc_index}].listing_row_id: must match its containing row")
+        if manifest["complete"] != all("termination" in listing for listing in listings):
+            errors.append("$.complete: must agree with termination evidence for all listings")
 
     def _resolve(self, ref: str, cur: str):
         file, _, frag = ref.partition("#")

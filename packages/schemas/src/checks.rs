@@ -5,7 +5,7 @@
 //! checked here, against the typed vocabulary enums. Each violation carries the
 //! name of the database constraint or contract rule it mirrors.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::evidence_ref::{
     is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
@@ -14,7 +14,8 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
     EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    PublicNeedResult, PublicScenarioResult, ReleaseManifest, ReviewStatus, ScenarioResult, Tri,
+    ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -279,7 +280,7 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
             }
         }
         if let Some(need) = &group.need {
-            check_need_reasons(&need.reasons, &mut out);
+            check_need_reasons(need.reasons.iter().map(NeedReasonBasis::from), &mut out);
         }
     }
     out
@@ -482,27 +483,25 @@ pub fn check_evidence_view(view: &EvidenceView) -> Vec<Violation> {
     out
 }
 
-fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
-    if reasons.is_empty() {
-        out.push(v(
-            "need_has_reasons",
-            "a need verdict requires at least one reason",
-        ));
-    }
-    for reason in reasons {
-        let has_basis = match reason.statement_kind.as_str() {
-            "fact" => {
-                !reason.assertion_refs.is_empty()
-                    && reason
-                        .assertion_refs
-                        .iter()
-                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
-            }
-            "criteria_eval" => {
-                reason.criterion_version_ref.as_deref().and_then(kind_of)
-                    == Some(RefKind::Criterion)
-            }
-            "user_assumption" => reason
+struct NeedReasonBasis<'a> {
+    kind: &'a str,
+    evidence: &'a [String],
+    assertions: &'a [String],
+    criterion: Option<&'a str>,
+    evaluation: Option<&'a str>,
+    assumption_valid: bool,
+    unknown_overlap_valid: bool,
+}
+
+impl<'a> From<&'a NeedReason> for NeedReasonBasis<'a> {
+    fn from(reason: &'a NeedReason) -> Self {
+        Self {
+            kind: &reason.statement_kind,
+            evidence: &reason.evidence,
+            assertions: &reason.assertion_refs,
+            criterion: reason.criterion_version_ref.as_deref(),
+            evaluation: reason.eval_ref.as_deref(),
+            assumption_valid: reason
                 .user_assumption_ref
                 .as_deref()
                 .and_then(|id| id.strip_prefix("assume:"))
@@ -512,15 +511,39 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
                         && !version.is_empty()
                         && version.bytes().all(|byte| byte.is_ascii_digit())
                 }),
-            "calc_result" => {
-                reason.eval_ref.as_deref().and_then(kind_of) == Some(RefKind::Evaluation)
-            }
-            "unknown" => reason.unknown_overlap.as_ref().is_some_and(|items| {
+            unknown_overlap_valid: reason.unknown_overlap.as_ref().is_some_and(|items| {
                 !items.is_empty() && items.iter().all(|item| no_ws(&item.ref_))
             }),
+        }
+    }
+}
+
+fn check_need_reasons<'a>(
+    reasons: impl ExactSizeIterator<Item = NeedReasonBasis<'a>>,
+    out: &mut Vec<Violation>,
+) {
+    if reasons.len() == 0 {
+        out.push(v(
+            "need_has_reasons",
+            "a need verdict requires at least one reason",
+        ));
+    }
+    for reason in reasons {
+        let has_basis = match reason.kind {
+            "fact" => {
+                !reason.assertions.is_empty()
+                    && reason
+                        .assertions
+                        .iter()
+                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
+            }
+            "criteria_eval" => reason.criterion.and_then(kind_of) == Some(RefKind::Criterion),
+            "user_assumption" => reason.assumption_valid,
+            "calc_result" => reason.evaluation.and_then(kind_of) == Some(RefKind::Evaluation),
+            "unknown" => reason.unknown_overlap_valid,
             _ => false,
         };
-        if !has_basis || !valid_refs(&reason.evidence) {
+        if !has_basis || !valid_refs(reason.evidence) {
             out.push(v(
                 "need_reason_has_basis_by_kind",
                 "each need reason requires evidence for its statement kind",
@@ -529,24 +552,64 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
     }
 }
 
-/// Checks the reason payload and the presence of the criteria release reference when used.
-pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
-    let mut out = Vec::new();
-    check_need_reasons(&result.reasons, &mut out);
-    if result
-        .criteria_release_id
-        .as_deref()
-        .is_none_or(|id| !no_ws(id))
-        && result
-            .reasons
-            .iter()
-            .any(|reason| reason.statement_kind == "criteria_eval")
-    {
+fn check_need_criteria_release(
+    release_id: Option<&str>,
+    needs_criteria: bool,
+    out: &mut Vec<Violation>,
+) {
+    if needs_criteria && release_id.is_none_or(|id| !no_ws(id)) {
         out.push(v(
             "need_criteria_has_release",
             "a criteria evaluation requires a criteria release",
         ));
     }
+}
+
+/// Checks the reason payload and the presence of the criteria release reference when used.
+pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_need_reasons(result.reasons.iter().map(NeedReasonBasis::from), &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
+    out
+}
+
+/// Checks public reasons against their evidence and the explicit assumptions of the same request.
+pub fn check_public_need_result(
+    result: &PublicNeedResult,
+    explicit_assumptions: &BTreeMap<String, serde_json::Value>,
+) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let reasons = result.reasons.iter().map(|reason| NeedReasonBasis {
+        kind: &reason.statement_kind,
+        evidence: &reason.evidence,
+        assertions: &reason.assertion_refs,
+        criterion: reason.criterion_version_ref.as_deref(),
+        evaluation: reason.eval_ref.as_deref(),
+        assumption_valid: reason
+            .request_assumption_key
+            .as_ref()
+            .is_some_and(|key| explicit_assumptions.contains_key(key.as_str())),
+        unknown_overlap_valid: reason
+            .unknown_overlap
+            .as_ref()
+            .is_some_and(|items| !items.is_empty()),
+    });
+    check_need_reasons(reasons, &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
     out
 }
 
@@ -566,7 +629,7 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
         ("gaps", &members.gaps),
         ("premium_observations", &members.premium_observations),
     ] {
-        if !ids.iter().all(|id| no_ws(id)) || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !ids.windows(2).all(|pair| pair[0] < pair[1]) {
             out.push(v(
                 "release_members_sorted_unique",
                 &format!("{name} must contain sorted, unique IDs"),
@@ -621,18 +684,15 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
     out
 }
 
-/// Checks the private snapshot's edition evidence and component confirmation metadata.
+fn is_kind_code(kind: &str) -> bool {
+    let mut bytes = kind.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Checks the private snapshot's evidence, conditions, usage counters and confirmation metadata.
 pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !matches!(
-        snapshot.sensitivity,
-        Sensitivity::PrivatePolicy | Sensitivity::PrivateHealth
-    ) {
-        out.push(v(
-            "contract_snapshot_sensitivity_private",
-            "a contract snapshot requires private policy or health sensitivity",
-        ));
-    }
     for edition in &snapshot.applied_editions {
         if validate(&edition.basis_evidence).is_err() {
             out.push(v(
@@ -671,6 +731,45 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
             ));
         }
     }
+    for condition in &snapshot.special_conditions {
+        if !is_kind_code(&condition.kind)
+            || condition
+                .cov_ref
+                .as_deref()
+                .is_some_and(|id| !is_coverage_ref(id))
+            || condition
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_special_condition_valid",
+                "a special condition needs a kind code and valid coverage and evidence references when supplied",
+            ));
+        }
+    }
+    for counter in &snapshot.usage_counters {
+        if !is_kind_code(&counter.kind)
+            || counter.count < 0
+            || counter
+                .as_of
+                .as_deref()
+                .is_some_and(|date| !is_iso_date(date))
+            || counter
+                .period_basis
+                .as_deref()
+                .is_some_and(|basis| !no_ws(basis))
+            || counter
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_usage_counter_valid",
+                "a usage counter needs a kind code, a non-negative count and valid period and evidence metadata when supplied",
+            ));
+        }
+    }
     if snapshot
         .user_confirmed_at
         .as_deref()
@@ -686,19 +785,43 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
+    check_scenario_outcome(
+        !s.blocked_by.is_empty(),
+        s.evaluation.as_ref(),
+        s.explain.is_some(),
+        s.display_status,
+    )
+}
+
+/// Applies the scenario outcome rules to the public response.
+pub fn check_public_scenario_result(s: &PublicScenarioResult) -> Vec<Violation> {
+    check_scenario_outcome(
+        !s.blocked_by.is_empty(),
+        s.evaluation.as_ref(),
+        s.explain.is_some(),
+        s.display_status,
+    )
+}
+
+fn check_scenario_outcome(
+    blocked: bool,
+    evaluation: Option<&EvaluationResult>,
+    has_explanation: bool,
+    display_status: DisplayStatus,
+) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
+    if blocked && (evaluation.is_some() || has_explanation) {
         out.push(v(
             "blocked_means_no_engine_call",
             "blocked_by is set but evaluation or explain is present",
         ));
     }
-    if let Some(e) = &s.evaluation {
+    if let Some(e) = evaluation {
         out.extend(check_evaluation_result(e));
         if e.amount_issues
             .as_ref()
             .is_some_and(|issues| !issues.is_empty())
-            && s.display_status != DisplayStatus::Hold
+            && display_status != DisplayStatus::Hold
         {
             out.push(v(
                 "calculation_issue_means_hold",

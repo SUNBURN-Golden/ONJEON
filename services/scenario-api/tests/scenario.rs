@@ -1,7 +1,7 @@
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    checks::check_scenario_result, CalculationIssueCode, DisplayStatus, ResultState,
-    ScenarioResult, Tri,
+    checks::check_public_scenario_result, CalculationIssueCode, DisplayStatus,
+    PublicScenarioResult, ResultState, Tri,
 };
 use onjeon_ontology::{freeze, Abox, Release};
 use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext};
@@ -76,13 +76,17 @@ fn context<'a>(
     }
 }
 
-fn public(ctx: &ScenarioContext<'_>, facts: Value, assumptions: Value) -> ScenarioResult {
+fn public(ctx: &ScenarioContext<'_>, facts: Value, assumptions: Value) -> PublicScenarioResult {
     let request: ScenarioRequest = serde_json::from_value(json!({
         "cov_id": COVERAGE, "facts": facts, "assumptions": assumptions, "idempotency_key": "audit7"
     }))
     .unwrap();
     let result = create_scenario(ctx, &request).unwrap();
-    assert!(check_scenario_result(&result).is_empty());
+    assert!(check_public_scenario_result(&result).is_empty());
+    assert!(serde_json::to_value(&result)
+        .unwrap()
+        .get("dependency")
+        .is_none());
     assert_eq!(result.release_id, "rel:20261118-1");
     result
 }
@@ -145,7 +149,7 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
             .iter()
             .find(|value| value["code"] == issue_code)
             .unwrap();
-        assert_eq!(explanation.template_id, issue_code);
+        assert_eq!(explanation.template_id.as_str(), issue_code);
         assert_eq!(
             explanation.text,
             vocabulary_value["screen_ko"].as_str().unwrap()

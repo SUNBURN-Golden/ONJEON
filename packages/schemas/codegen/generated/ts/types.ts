@@ -9,6 +9,7 @@ import type {
   Capability,
   CapabilityState,
   ConfirmParty,
+  ContractSnapshotSensitivity,
   ContractVersionMatch,
   CorrectionReason,
   Criticality,
@@ -26,14 +27,20 @@ import type {
   PlanAction,
   PriceBasis,
   PriceUnavailableReason,
+  PublicPriceBasis,
   ReviewStatus,
   RowLabel,
   ScopeRelation,
-  Sensitivity,
   Tri,
   UsageRestriction,
   ValueState,
 } from "./vocabulary";
+
+declare const criteriaReleaseIdBrand: unique symbol;
+export type CriteriaReleaseId = string & { readonly [criteriaReleaseIdBrand]: true };
+
+declare const publicIdentifierBrand: unique symbol;
+export type PublicIdentifier = string & { readonly [publicIdentifierBrand]: true };
 
 /**
  * 속성 값 주장의 값 (02 §1.2)
@@ -250,7 +257,7 @@ export interface ViewValue {
 }
 
 /**
- * 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
+ * 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
  */
 export interface ViewLine {
   /**
@@ -269,7 +276,7 @@ export interface ViewLine {
   amounts?: Amount[];
   values?: ViewValue[];
   gaps?: string[];
-  dependency?: DependencyInfo;
+  dependency?: never;
 }
 
 /**
@@ -403,6 +410,26 @@ export interface CompareView {
 }
 
 /**
+ * 계약에 적용된 조건의 분류 코드와 확인 근거
+ */
+export interface SnapshotSpecialCondition {
+  kind: string;
+  cov_ref?: string;
+  basis_evidence?: string;
+}
+
+/**
+ * 계약 사용 횟수. 계산에 쓰려면 기준일·기간 산정 기준·근거를 함께 확인해야 한다(DEC-O12 S2)
+ */
+export interface SnapshotUsageCounter {
+  kind: string;
+  count: number;
+  as_of?: string;
+  period_basis?: string;
+  basis_evidence?: string;
+}
+
+/**
  * 판매 구성 연결과 버전 일치 상태
  */
 export interface SalesConfigRef {
@@ -449,14 +476,14 @@ export interface ContractSnapshot {
   applied_editions: AppliedEdition[];
   components: SnapshotComponent[];
   /**
-   * 특약 조건. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
+   * 보험 계약에 적용되는 개별 조건
    */
-  special_conditions: unknown[];
+  special_conditions: SnapshotSpecialCondition[];
   /**
-   * 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
+   * 계약에서 확인한 사용 횟수. 빈 목록은 확인된 사용 이력이 없음을 뜻한다
    */
-  usage_counters: unknown[];
-  sensitivity: Sensitivity;
+  usage_counters: SnapshotUsageCounter[];
+  sensitivity: ContractSnapshotSensitivity;
   user_confirmed_at?: string;
 }
 
@@ -480,7 +507,7 @@ export interface DetailLayer {
 }
 
 /**
- * 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
+ * 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
  */
 export interface CoverageDetail {
   release_id: string;
@@ -583,8 +610,8 @@ export interface ContractEffectResult {
  * 규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)
  */
 export interface EvaluationResult {
-  rule_id: string;
-  rule_version: string;
+  rule_id: PublicIdentifier;
+  rule_version: PublicIdentifier;
   /**
    * 규칙이 속한 릴리스. fixture 규칙만 null
    */
@@ -597,8 +624,8 @@ export interface EvaluationResult {
   /**
    * 규칙 DSL 판
    */
-  schema_version: string;
-  engine_version: string;
+  schema_version: PublicIdentifier;
+  engine_version: PublicIdentifier;
   eligibility: Tri;
   payout: PayoutResult;
   /**
@@ -869,7 +896,7 @@ export interface PremiumComponent {
 }
 
 /**
- * 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
+ * 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
 export interface PremiumObservation {
   id: string;
@@ -901,7 +928,7 @@ export interface PremiumObservation {
    * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
    */
   raw_amount?: number;
-  price_basis: PriceBasis;
+  price_basis: PublicPriceBasis;
   observed_at: string;
   source_published_at?: string;
   /**
@@ -959,23 +986,174 @@ export interface PremiumObservation {
 }
 
 /**
+ * 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+ */
+export interface PublicNeedReason {
+  /**
+   * fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+   */
+  statement_kind: string;
+  text_template_id: PublicIdentifier;
+  /**
+   * criteria_eval 이유의 근거
+   */
+  criterion_version_ref?: string;
+  evidence: string[];
+  /**
+   * fact 이유의 근거(릴리스 안 accepted 주장)
+   */
+  assertion_refs: string[];
+  /**
+   * calc_result 이유의 근거
+   */
+  eval_ref?: string;
+  /**
+   * unknown 이유의 근거
+   */
+  unknown_overlap?: PublicUnknownOverlap[];
+  /**
+   * user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+   */
+  request_assumption_key?: PublicIdentifier;
+  user_assumption_ref?: never;
+}
+
+/**
+ * 결론이 기대는 미확인 항목 (02 §1.6)
+ */
+export interface PublicUnknownOverlap {
+  ref: PublicIdentifier;
+  /**
+   * not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+   */
+  state: string;
+}
+
+/**
+ * 공개 필요성 판단의 보류 상태와 미확인 근거
+ */
+export interface PublicNeedDependency {
+  /**
+   * kept, held, partial. 어휘 축 승격 대기
+   */
+  dependency_state: string;
+  unknown_overlap: PublicUnknownOverlap[];
+  excluded_contracts?: never;
+}
+
+/**
+ * 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+ */
+export interface PublicDecisiveInput {
+  input: PublicIdentifier;
+  why_it_changes_verdict: string;
+}
+
+/**
+ * 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+ */
+export interface PublicNeedResult {
+  /**
+   * need_result id. 형식이 02 §1.1에 아직 없다
+   */
+  id: PublicIdentifier;
+  release_id: string;
+  /**
+   * 적용 승인된 기준 릴리스가 있을 때만
+   */
+  criteria_release_id?: string;
+  input_hash: string;
+  /**
+   * keep, no_add, hold, review_add. 종합 점수·순위는 없다
+   */
+  verdict: NeedVerdict;
+  reasons: PublicNeedReason[];
+  decisive_inputs: PublicDecisiveInput[];
+  dependency?: PublicNeedDependency;
+  result_state: ResultState;
+  deps?: never;
+}
+
+/**
+ * 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+ */
+export interface PublicInputJudgement {
+  input_name: PublicIdentifier;
+  value: Tri;
+  /**
+   * 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+   */
+  judged_by: string;
+  evidence_assertion_ids: string[];
+}
+
+/**
+ * 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+ */
+export interface PublicBlockedBy {
+  /**
+   * no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+   */
+  reason: string;
+  held_conclusions: PublicIdentifier[];
+}
+
+/**
+ * 설명 문장. 금액은 금액마다 출처를 선언한다
+ */
+export interface PublicExplain {
+  template_id: PublicIdentifier;
+  text: string;
+  amounts: Amount[];
+}
+
+/**
+ * 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+ */
+export interface PublicScenarioResult {
+  /**
+   * 모든 응답은 release_id를 echo한다
+   */
+  release_id: string;
+  cov_id: string;
+  /**
+   * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+   */
+  evaluation?: EvaluationResult;
+  judgements: PublicInputJudgement[];
+  blocked_by: PublicBlockedBy[];
+  remaining_gaps: string[];
+  explain?: PublicExplain;
+  /**
+   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+   */
+  display_status: DisplayStatus;
+  result_state: ResultState;
+  dependency?: never;
+}
+
+declare class ParsedReleaseMembers {
+  private readonly parsedReleaseMembers: void;
+}
+
+/**
  * 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
  */
-export interface ReleaseMembers {
-  raw_assets: string[];
-  segments: string[];
-  terms_editions: string[];
-  terms_lineages: string[];
-  clauses: string[];
-  nodes: string[];
-  assertions: string[];
-  conflicts: string[];
-  gaps: string[];
-  premium_observations: string[];
+export interface ReleaseMembers extends ParsedReleaseMembers {
+  readonly raw_assets: readonly PublicIdentifier[];
+  readonly segments: readonly PublicIdentifier[];
+  readonly terms_editions: readonly PublicIdentifier[];
+  readonly terms_lineages: readonly PublicIdentifier[];
+  readonly clauses: readonly PublicIdentifier[];
+  readonly nodes: readonly PublicIdentifier[];
+  readonly assertions: readonly PublicIdentifier[];
+  readonly conflicts: readonly PublicIdentifier[];
+  readonly gaps: readonly PublicIdentifier[];
+  readonly premium_observations: readonly PublicIdentifier[];
   /**
    * 판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다
    */
-  criteria_release_ref?: string;
+  readonly criteria_release_ref?: CriteriaReleaseId;
 }
 
 /**
@@ -990,50 +1168,54 @@ export interface ModelVersion {
   prompt_version: string;
 }
 
+declare class ParsedReleaseManifest {
+  private readonly parsedReleaseManifest: void;
+}
+
 /**
  * 릴리스 manifest. 불변이며 롤백은 manifest 교체다 (02_구현계약 §1.3)
  */
-export interface ReleaseManifest {
-  release_id: string;
-  created_at: string;
-  frozen_at: string;
-  members: ReleaseMembers;
+export interface ReleaseManifest extends ParsedReleaseManifest {
+  readonly release_id: string;
+  readonly created_at: string;
+  readonly frozen_at: string;
+  readonly members: ReleaseMembers;
   /**
    * 규칙 파일 경로 -> 바이트 해시
    */
-  rule_files: Record<string, string>;
+  readonly rule_files: Record<string, string>;
   /**
    * 입력 단계 판정 규칙의 판 (소속·시간·연결 검증)
    */
-  input_stage_edition: string;
+  readonly input_stage_edition: string;
   /**
    * members가 가리키는 행 내용 + rule_files를 정규화(JSON, 키 정렬)한 SHA-256
    */
-  content_sha256: string;
-  onto_version: string;
-  vocabulary_version: string;
-  label_dictionary_version: string;
+  readonly content_sha256: string;
+  readonly onto_version: string;
+  readonly vocabulary_version: string;
+  readonly label_dictionary_version: string;
   /**
    * contracts 패키지 semver
    */
-  schema_version: string;
-  extractor_versions: string[];
-  model_versions: ModelVersion[];
-  engine_version: string;
-  rule_schema_versions: string[];
-  capability_table_hash: string;
-  explain_template_hash: string;
+  readonly schema_version: string;
+  readonly extractor_versions: readonly string[];
+  readonly model_versions: readonly ModelVersion[];
+  readonly engine_version: string;
+  readonly rule_schema_versions: readonly string[];
+  readonly capability_table_hash: string;
+  readonly explain_template_hash: string;
   /**
    * 이전 릴리스와 같은 입력 비교 결과. 첫 릴리스는 비교 대상이 없어 생략
    */
-  shadow_compare_report_id?: string;
+  readonly shadow_compare_report_id?: string;
   /**
    * K1~K16 위반 0건 보고
    */
-  constraint_report_id: string;
-  superseded_by?: string;
-  withdrawn_at?: string;
-  withdrawal_reason?: string;
+  readonly constraint_report_id: string;
+  readonly superseded_by?: string;
+  readonly withdrawn_at?: string;
+  readonly withdrawal_reason?: string;
 }
 
 /**

@@ -22,6 +22,7 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "PublicScenarioResult", "PublicNeedResult",
 ]
 
 
@@ -234,7 +235,7 @@ class Generated(unittest.TestCase):
             self.assertIn(f"enum {n} {{", dart)
         for name in model.structs:
             self.assertIn(f"pub struct {name} {{", rust_t)
-            self.assertIn(f"export interface {name} {{", ts_t)
+            self.assertRegex(ts_t, rf"export interface {name}(?: extends \w+)? \{{")
             self.assertIn(f"class {name} {{", dart_t)
 
     def test_dart_reserved_words_and_unknown_values(self):
@@ -316,6 +317,77 @@ class Fixtures(unittest.TestCase):
     def test_all_fixtures_validate(self):
         for name, doc in self.docs.items():
             self.assertEqual(self.v.validate(doc, name.split(".")[0]), [], name)
+
+    def test_only_personal_results_accept_contract_dependencies(self):
+        personal = self.docs["ScenarioResult.blocked.fixture.json"]
+        self.assertTrue(personal["dependency"]["excluded_contracts"])
+        self.assertFalse(self.v.validate(personal, "ScenarioResult"))
+        errors = self.broken("CoverageDetail.fixture.json", lambda d: (
+            d["layers"][1]["lines"][0].update(dependency=personal["dependency"])
+        ))
+        self.assertEqual(errors, ["$.layers[1].lines[0]: unknown field 'dependency'"])
+
+    def test_every_release_member_array_excludes_private_ids(self):
+        name = "ReleaseManifest.fixture.json"
+        arrays = [field for field, value in self.docs[name]["members"].items() if isinstance(value, list)]
+        self.assertEqual(len(arrays), 10)
+        for field in arrays:
+            for namespace in ("contract", "person", "upload", "del", "consent", "assume"):
+                for bad in (f"{namespace}:01ARZ3NDEKTSV4RRFFQ69G5FAV", f"ref/{namespace.upper()}:malformed"):
+                    with self.subTest(field=field, bad=bad):
+                        errors = self.broken(name, lambda d: d["members"].update({field: [bad]}))
+                        self.assertTrue(any(f"$.members.{field}[0]" in error for error in errors), errors)
+        for bad in ("", "node:x\n", "node:one two", "node:x\u0085", "node:x\ufeff"):
+            self.assertTrue(self.broken(name, lambda d: d["members"].update(nodes=[bad])), bad)
+        self.assertFalse(self.broken(name, lambda d: d["members"].update(nodes=["model:v1"])))
+
+    def test_release_member_criteria_reference_is_optional_and_uses_criteria_ids(self):
+        name = "ReleaseManifest.fixture.json"
+        for bad in ("person:01ARZ3NDEKTSV4RRFFQ69G5FAV", "crel:20261001-", "crel:20261001-1\n"):
+            with self.subTest(bad=bad):
+                errors = self.broken(name, lambda d: d["members"].update(criteria_release_ref=bad))
+                self.assertTrue(any("$.members.criteria_release_ref" in error for error in errors), errors)
+        self.assertEqual(self.broken(name, lambda d: d["members"].pop("criteria_release_ref")), [])
+
+    def test_wire_types_use_only_their_vocabulary_subset(self):
+        cases = [
+            ("ContractSnapshot.fixture.json", "sensitivity",
+             ("private_policy", "private_health"), ("public_product", "genetic_private")),
+            ("PremiumObservation.raw.fixture.json", "price_basis",
+             ("illustrative", "table_derived"), ("contract_observed", "quoted")),
+        ]
+        for name, field, allowed, blocked in cases:
+            for value in allowed:
+                self.assertFalse(self.broken(name, lambda d: d.update({field: value})), value)
+            for value in blocked:
+                errors = self.broken(name, lambda d: d.update({field: value}))
+                self.assertEqual(errors, [f"$.{field}: value is outside the allowed vocabulary subset"])
+
+    def test_snapshot_condition_and_usage_rows_are_closed(self):
+        name = "ContractSnapshot.fixture.json"
+        bad_rows = {
+            "special_conditions": [
+                "memo", {}, {"kind": "contains spaces"}, {"kind": "exclusion", "memo": "text"},
+                {"kind": "exclusion", "cov_ref": "cov:invalid"}, {"kind": "exclusion", "basis_evidence": "invalid"},
+            ],
+            "usage_counters": [
+                None, {}, {"kind": "claim"}, {"kind": "claim", "count": -1},
+                {"kind": "claim", "count": 1.5}, {"kind": "claim", "count": 0, "memo": "text"},
+                {"kind": "claim", "count": 1, "as_of": "invalid"},
+                {"kind": "claim", "count": 1, "period_basis": " "},
+                {"kind": "claim", "count": 1, "basis_evidence": "invalid"},
+            ],
+        }
+        for field, rows in bad_rows.items():
+            self.assertFalse(self.broken(name, lambda d: d.update({field: []})))
+            for bad in rows:
+                with self.subTest(field=field, bad=bad):
+                    errors = self.broken(name, lambda d: d.update({field: [bad]}))
+                    self.assertTrue(any(f"$.{field}[0]" in error for error in errors), errors)
+        self.assertFalse(self.broken(name, lambda d: d["usage_counters"][0].update(
+            as_of="2026-01-01", period_basis="policy_year",
+            basis_evidence=d["special_conditions"][0]["basis_evidence"],
+        )))
 
     def test_results_for_the_manifest_release_use_its_engine(self):
         manifest = self.docs["ReleaseManifest.fixture.json"]

@@ -14,6 +14,10 @@
 
 `components.schemas`는 `packages/schemas/json`과 같은 JSON Schema 부분집합이다(구조체는 `additionalProperties: false`, `enum`·`const` 없음, enum은 `../json/vocabulary.schema.json`의 `$ref`만). 계약 뷰(`CompareView`, `ScenarioResult`, ...)는 `../json/*.schema.json`을 `$ref`하고 다시 정의하지 않는다. 쿼리 파라미터는 생성기가 `<OperationId>Query` 구조체로 만든다. 멀티파트 폼의 바이너리 파트(`format: binary`)는 JSON이 아니므로 생성 타입에서 빠진다.
 
+공개 시나리오와 필요성 판단의 응답은 각각 `PublicScenarioResult`와 `PublicNeedResult`를 참조한다. 개인 응답의 계산 결과는 `ScenarioResult`와 `NeedResult`를 사용한다. TypeScript·Dart 연산 표의 응답 이름은 OpenAPI의 200 본문 참조에서 생성한다. Rust 연산 표에서 두 공개 연산의 `response` 값은 기존 계열 이름 `ScenarioResult`와 `NeedResult`다. 실제 본문 타입은 OpenAPI의 200 응답 참조를 따른다.
+
+공개 필요성 판단의 `request_assumption_key`는 같은 요청의 `explicit_assumptions` 키를 가리킨다. `onjeon_contracts::checks::check_public_need_result`는 응답의 이유와 요청의 가정 맵을 대조한다.
+
 ## 규칙(생성기 lint가 강제, `codegen/openapi_model.py`)
 
 - **모든 2xx 응답 본문에 필수 `release_id`(ReleaseId)가 있다.** 계약 뷰는 이미 가지고 있고 나머지는 응답 봉투가 넣는다. 모든 2xx 응답은 `X-Onjeon-Release-Id` 헤더도 낸다. 오류 응답(`ErrorResponse`, T-CT-01 계약)에는 본문 `release_id`가 없다: 그 필드를 더하면 계약 판이 바뀐다. 헤더는 오류 응답에서 릴리스가 정해졌을 때만 실린다. **오류 응답의 본문에는 release_id가 없다**는 것이 이 초안의 알려진 예외다.

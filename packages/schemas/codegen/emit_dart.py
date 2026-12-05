@@ -76,6 +76,8 @@ def dart_type(t: Type) -> str:
 def decode(t: Type, src: str) -> str:
     """Expression decoding the non-null JSON value `src` (dynamic) into t."""
     if t.kind == "string":
+        if t.identifier_type:
+            return f"_{camel(t.identifier_type)}({src} as String)"
         return f"{src} as String"
     if t.kind == "integer":
         return f"{src} as int"
@@ -106,6 +108,8 @@ def decode_nullable(t: Type, src: str) -> str:
 
 def encode(t: Type, src: str) -> str:
     """Expression encoding the non-null Dart value `src`."""
+    if t.identifier_type:
+        return f"_{camel(t.identifier_type)}({src})"
     if t.kind in ("string", "integer", "number", "boolean", "any"):
         return src
     if t.kind in ("enum", "ref"):
@@ -127,7 +131,7 @@ def encode_nullable(t: Type, src: str) -> str:
 
 def emit_vocabulary(model: Model) -> str:
     out = [HEADER, f"\n/// Version of packages/schemas/vocabulary.json these enums were generated from.\nconst String vocabularyVersion = '{model.vocabulary_version}';\n"]
-    for axis in model.axes.values():
+    for axis in model.enums().values():
         name = pascal(axis.id)
         has_maps_to = axis.has_maps_to
         has_group = axis.id == "diff_type"
@@ -172,6 +176,19 @@ def emit_types(model: Model, structs=None, imports: str | None = None, header: s
     if imports is None:
         imports = "\nimport 'vocabulary.dart';\n"
     out = [header, imports]
+    if structs is None:
+        for name, pattern in sorted(model.identifier_patterns.items()):
+            helper = f"_{camel(name)}"
+            out.append(f"""
+final {helper}Pattern = RegExp({dart_string(pattern)});
+
+String {helper}(String value) {{
+  if (!{helper}Pattern.hasMatch(value)) {{
+    throw const FormatException('invalid {name}');
+  }}
+  return value;
+}}
+""")
     for st in (model.structs.values() if structs is None else structs):
         out.append("\n" + doc(st.description or st.name))
         out.append(f"class {st.name} {{\n")

@@ -15,6 +15,11 @@ import schema_model as sm
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+LIFEPLANET_TAB_REQUESTS = {
+    ("on_sale", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev"),
+    ("discontinued", "GET", "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev"),
+}
+
 
 class Validator:
     def __init__(self, json_dir: Path = sm.JSON_DIR):
@@ -41,6 +46,14 @@ class Validator:
             errors.append("$.queried_doc_roles: must not contain duplicate roles")
 
         listings = manifest["listings"]
+        if manifest["source_id"] == "disclosure_life-kyobo-lifeplanet":
+            requests = {
+                (listing["sale_status"], listing["request"]["method"], listing["request"]["url"])
+                for listing in listings
+            }
+            if len(listings) != len(LIFEPLANET_TAB_REQUESTS) or requests != LIFEPLANET_TAB_REQUESTS:
+                errors.append("$.listings: requires exactly one GET for each LifePlanet tab (on_sale and discontinued)")
+
         for index, listing in enumerate(listings):
             path = f"$.listings[{index}]"
             if ("termination" in listing) == ("gap" in listing):

@@ -103,6 +103,44 @@ fn discovery_manifest_completion_requires_termination_evidence() {
 }
 
 #[test]
+fn lifeplanet_manifest_requires_both_requested_tabs_exactly_once() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    let on_sale = manifest.listings[0].clone();
+    let mut discontinued = manifest.listings[1].clone();
+    let mut termination = on_sale.termination.clone().unwrap();
+    termination.row_count = 0;
+    discontinued.gap = None;
+    discontinued.termination = Some(termination);
+    manifest.complete = true;
+    manifest.listings = vec![discontinued.clone(), on_sale.clone()];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut wrong_url = discontinued.clone();
+    wrong_url.request.url = on_sale.request.url.clone();
+    let mut wrong_method = discontinued.clone();
+    wrong_method.request.method = "POST".into();
+    for listings in [
+        vec![on_sale.clone()],
+        vec![discontinued.clone()],
+        vec![on_sale.clone(), on_sale.clone()],
+        vec![on_sale.clone(), discontinued.clone(), discontinued],
+        vec![on_sale.clone(), wrong_url],
+        vec![on_sale.clone(), wrong_method],
+    ] {
+        manifest.listings = listings;
+        let violations = check_discovery_manifest(&manifest);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_listing_scope");
+    }
+
+    manifest.source_id = "example_association".into();
+    manifest.channel = "association".into();
+    manifest.listings = vec![on_sale];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+}
+
+#[test]
 fn discovery_manifest_validates_the_row_and_document_denominator() {
     let mut manifest: DiscoveryManifest =
         serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();

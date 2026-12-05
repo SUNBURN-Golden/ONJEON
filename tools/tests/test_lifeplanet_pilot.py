@@ -167,6 +167,7 @@ class LifePlanetPilotTest(unittest.TestCase):
             b'<script>var result = {"outData": {"prdList": null}}</script>',
             b'<script>var result = {"outData": {"prdList": [</script>',
             b'<script>var result = {"outData": {"prdList": []',
+            page([]).split(b"</script>")[0],
             b'<script>var result = {"outData": {"prdList": [], "prdList": []}};</script>',
             b'<script>var result = {"outData": {"prdList": []}} + nextPage;</script>',
             page([]) + page([]),
@@ -228,6 +229,34 @@ class LifePlanetPilotTest(unittest.TestCase):
 
                 active_script = page([row()]).replace(b"<script>", b'<script type=" Text/JavaScript ">')
                 self.assertEqual(len(adapter.parse_listing(decoy + active_script, "on_sale")), 1)
+
+    def test_script_markup_in_inert_html_cannot_establish_empty_listing(self):
+        empty_script = page([])[len(b"<html>"):-len(b"</html>")]
+        for tag in (b"textarea", b"title", b"iframe", b"xmp", b"noembed", b"noframes", b"noscript", b"plaintext"):
+            with self.subTest(tag=tag):
+                end = b"</" + tag + b">"
+                decoy = b"<" + tag + b">" + empty_script + end
+                fetcher, transport, _, _ = mock_fetcher(
+                    (200, HTML_HEADERS, decoy), (200, HTML_HEADERS, page([])),
+                )
+                manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT)
+                self.assert_valid(manifest)
+                self.assertFalse(manifest["complete"])
+                first, second = manifest["listings"]
+                self.assertNotIn("termination", first)
+                self.assertEqual(first["gap"], {"acquisition_status": "failed", "reason": "listing_assignment_missing"})
+                self.assertEqual(second["termination"]["row_count"], 0)
+                self.assertEqual(transport.urls, [ROBOTS, CURRENT, DISCONTINUED])
+                if tag == b"plaintext":
+                    with self.assertRaisesRegex(adapter.ListingChanged, "listing_assignment_missing"):
+                        adapter.parse_listing(decoy + page([row()]), "on_sale")
+                else:
+                    self.assertEqual(len(adapter.parse_listing(decoy + page([row()]), "on_sale")), 1)
+
+        with self.assertRaisesRegex(adapter.ListingChanged, "listing_assignment_missing"):
+            adapter.parse_listing(b"<textarea/>" + empty_script, "on_sale")
+        with self.assertRaisesRegex(adapter.ListingChanged, "listing_assignment_missing"):
+            adapter.parse_listing(b"<template/>" + empty_script, "on_sale")
 
     def test_missing_document_fields_invalidate_the_listing(self):
         fields = [field for field, _ in adapter.DOCUMENT_FIELDS.values()]
@@ -344,13 +373,18 @@ class LifePlanetPilotTest(unittest.TestCase):
                     with self.subTest(route=route):
                         visited.clear()
                         origin = f"http://127.0.0.1:{server.server_port}"
-                        urls = {"on_sale": origin + route, "discontinued": origin + "/complete"}
+                        routes = {ROBOTS: "/robots.txt", CURRENT: route, DISCONTINUED: "/complete"}
                         config = CrawlerConfig(contact="ops@example.org", max_attempts=1)
                         transport = UrllibTransport(config)
+                        request = transport.request
+
+                        def request_on_loopback(url, headers, timeout, max_bytes):
+                            return request(origin + routes[url], headers, timeout, max_bytes)
+
                         clock = FakeClock()
                         limiter = HostRateLimiter(config, clock=clock, sleep=FakeSleeper(clock))
                         fetcher = PoliteFetcher(transport, RobotsCache.from_config(transport, config), limiter, config)
-                        with patch.object(pilot, "LISTINGS", urls):
+                        with patch.object(transport, "request", side_effect=request_on_loopback):
                             manifest = pilot.enumerate_live(fetcher, pilot.PAGE_LIMIT, fixture_only=True)
                         self.assert_valid(manifest)
                         first, second = manifest["listings"]

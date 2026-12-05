@@ -18,6 +18,7 @@
     "listings": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/DiscoveryListing"}}
   },
   "x-onjeon-invariants": [
+    "교보라이프플래닛의 판매 중·판매 중지 탭은 각 탭의 GET 요청과 함께 정확히 한 번씩 기록한다 (discovery_lifeplanet_listing_scope)",
     "목록마다 termination 또는 gap 중 정확히 하나가 있어야 한다 (discovery_listing_evidence)",
     "complete는 모든 목록에 termination이 있는 경우에만 true다 (discovery_manifest_completion)",
     "termination.row_count는 그 목록의 rows 길이와 일치해야 한다 (discovery_listing_row_count)",

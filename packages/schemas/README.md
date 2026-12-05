@@ -17,7 +17,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 | `codegen/tests/` | Python 시험, TypeScript·Dart 픽스처 시험, 시험 전용 픽스처(`*.fixture.json`) |
 | `evidence_ref.md` | evidence_ref 문법(정규식은 `json/common.schema.json`) |
 
-`DiscoveryManifest`와 `ExpectedDocument`는 공시 목록 열거 파일럿의 공유 계약이다. 조회 탭별 종료 증거와 공백, 판매본별 기대 문서와 다운로드 참조를 담는다. `schema_version`은 manifest의 형식 판이다. Python 계약 검증기와 Rust의 `checks::check_discovery_manifest`는 탭마다 `termination`과 `gap` 중 하나가 있는지, `complete`가 모든 탭의 종료 근거와 일치하는지 검사한다. 종료 행 수는 저장된 행 수와 일치해야 한다. `queried_doc_roles`에 중복 역할이 없어야 하고, 판매본마다 그 역할별 기대 문서 하나가 있어야 하며, 각 기대 문서는 해당 판매본의 `listing_row_id`를 참조해야 한다. [공시 목록 열거 파일럿](../../data/manifests/README.md)
+`DiscoveryManifest`와 `ExpectedDocument`는 공시 목록 열거 파일럿의 공유 계약이다. 조회 탭별 종료 증거와 공백, 판매본별 기대 문서와 다운로드 참조를 담는다. `schema_version`은 manifest의 형식 판이다. Python 계약 검증기와 Rust의 `checks::check_discovery_manifest`는 교보라이프플래닛 공시실(`source_id=disclosure_life-kyobo-lifeplanet`)의 판매 중·판매 중지 탭이 해당 GET 요청과 함께 각각 한 번씩 기록됐는지 확인한다. 탭마다 `termination`과 `gap` 중 하나가 있어야 하며 `complete`는 모든 탭의 종료 근거와 일치해야 한다. 종료 행 수는 저장된 행 수와 일치해야 한다. `queried_doc_roles`에 중복 역할이 없어야 하고, 판매본마다 그 역할별 기대 문서 하나가 있어야 하며, 각 기대 문서는 해당 판매본의 `listing_row_id`를 참조해야 한다. [공시 목록 열거 파일럿](../../data/manifests/README.md)
 
 ## 명령
 

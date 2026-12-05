@@ -39,3 +39,13 @@ T-DT-07은 교보라이프플래닛 판매 중·판매 중지 공시 HTML의 `ou
 - T-DT-07의 합성 시험 증거를 이 보고서에 모았다. 회귀 시험에서 이 파일이 비어 있지 않고, T-DT-07의 허용·산출·충돌 경로에 등록됐음을 확인했다. 병합 기준점 `a432f9bd`와 비교한 변경 파일은 모두 Audit 9 노드의 허용 범위 안에 있다. [작업 계약](../proposals/설계검토_결과/tasks.json) · [경로 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
 - 파일럿 시험 18개, 과제 증거 경로 시험 8개, 설계 묶음의 기계 검사 47개와 존재 검사 72개가 통과했다. 출시 판정은 목적 행 20개와 기능 64개가 미완료로 남았다.
 - 전체 도구 Python 시험 1,921개가 통과했고 6개를 건너뛰었다. Rust 작업 공간 시험은 572개 통과, 1개 무시였다. 공유 계약 시험 160개와 Rust·TypeScript·Dart 계약 빌드가 통과했다. Docker Compose가 없어 Compose와 docproc는 호스트 시험만 실행했다. [공유 계약 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
+## 수정 4차 회귀 증거
+
+- HTTP 200 응답의 `textarea`·`title`·`iframe` 등 텍스트 요소에만 목록 대입이 있으면 해당 탭에 `listing_assignment_missing` 공백을 기록한다. 같은 요소 뒤의 정상 스크립트는 처리하고 닫는 태그가 없는 스크립트는 종료 근거에서 제외한다. 실행 가능한 스크립트의 명시적 빈 배열은 그대로 행 수 0으로 검증된다. [파일럿 회귀 시험](../../../tools/tests/test_lifeplanet_pilot.py)
+- Python과 Rust는 교보라이프플래닛 공시실 출처의 두 탭을 각 GET 요청에 대조한다. 누락·중복, 판매 중지 탭에 판매 중 URL을 붙인 경우, 잘못된 HTTP 메서드를 거부한다. 순서를 바꾼 두 탭과 정상 공백 기록은 통과한다. [Python 계약 시험](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 계약 시험](../../../packages/schemas/src/tests.rs)
+- T-DT-07은 T-DT-04의 선행 작업이다. 출시 기능 `scope`·`denominator`·`collect`는 운영 과제의 상태와 출시 증거를 읽는다. 임시 합성 출시 기록을 쓴 회귀에서 파일럿 증거 없이 세 기능이 닫혔고, T-DT-04의 검토 증거를 지우자 세 기능이 다시 열렸다. 현재 출시 판정은 목적 행 20개와 기능 64개가 미완료다. [작업 계약](../proposals/설계검토_결과/tasks.json) · [출시 증거 경로 시험](../../../tools/tests/test_evidence_paths.py)
+- 모의 목록 GET 두 건으로 판매본 958행과 기대 문서 2,874건을 재현했다. 로컬 재생 CLI는 추적 중인 3행·9건 예시와 같은 SHA-256 파일을 재사용했다. [합성 manifest](../../../data/manifests/life-kyobo-lifeplanet/a75c595fbd7c0359f9f30e0a81ccde9ce1ed1bc2678f2ebfed1f86b748d7e56f.json)
+- 파일럿 19개, 크롤러 301개, 증거 경로 시험 8개가 통과했다. 전체 도구 Python 시험은 1,928개 중 1,922개 통과·6개 건너뜀이다. 코드 생성·증거 검증 161개와 Rust·TypeScript·Dart 계약 빌드를 통과했다. 이전 계약 릴리스 태그가 없어 호환 검사는 자체 시험과 합성 태그를 사용했다. [공유 계약 검증 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+- `ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline`에서 Rust 시험 573개가 통과하고 1개가 무시됐다. 내장 Python 코드 생성 시험까지 포함해 종료 코드 0을 확인했다. [형식·Clippy·작업 공간 검사](../../../packages/schemas/codegen/evidence/generic_checks.log)
+- 설계 묶음은 기계 검사 47/47·존재 검사 72/72를 통과했다. 실행기 검증 84개, CI 검사기 21개, 규칙 JSON 순서 시험 2개, 시나리오 API 시험 4개와 온톨로지 실행기 시험 4개가 통과했다. Compose 정적 검사 41개 중 40개, docproc 호스트 시험 21개 중 20개가 통과했다. ShellCheck와 지정 Poppler 버전 부재로 각각 하나를 건너뛰었으며, Docker 부재로 컨테이너 시험은 미실행이다.

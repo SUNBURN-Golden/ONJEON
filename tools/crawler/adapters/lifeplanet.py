@@ -55,38 +55,63 @@ class ListingBlocked(ValueError):
 
 
 class _ListingScripts(HTMLParser):
+    # HTMLParser otherwise treats markup inside these text elements as real tags.
+    CDATA_CONTENT_ELEMENTS = (
+        *HTMLParser.CDATA_CONTENT_ELEMENTS,
+        "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript",
+    )
+
     def __init__(self):
         super().__init__()
         self.results = []
-        self.in_listing_script = False
+        self.script_parts = None
         self.template_depth = 0
+        self.in_plaintext = False
         self.login_form = False
 
     def handle_starttag(self, tag, attrs):
-        if tag == "template":
+        if self.in_plaintext:
+            return
+        if tag == "plaintext":
+            self.in_plaintext = True
+        elif tag == "template":
             self.template_depth += 1
         elif tag == "script" and self.template_depth == 0:
             attrs = dict(attrs)
             script_type = attrs.get("type") or ""
             if "type" not in attrs and attrs.get("language"):
                 script_type = f"text/{attrs['language']}"
-            self.in_listing_script = "src" not in attrs and script_type.strip().lower() in _JAVASCRIPT_TYPES
+            if "src" not in attrs and script_type.strip().lower() in _JAVASCRIPT_TYPES:
+                self.script_parts = []
         elif tag == "input" and (dict(attrs).get("type") or "").lower() == "password":
             self.login_form = True
 
     def handle_endtag(self, tag):
-        if tag == "script":
-            self.in_listing_script = False
+        if tag == "script" and self.script_parts is not None:
+            script = "".join(self.script_parts)
+            self.script_parts = None
+            if len(self.results) < 2:
+                for match in _SCRIPT_TOKEN.finditer(script):
+                    if match.lastgroup == "assignment":
+                        self.results.append((script, match.end()))
+                        if len(self.results) >= 2:
+                            break
         elif tag == "template" and self.template_depth:
             self.template_depth -= 1
 
+    def handle_startendtag(self, tag, attrs):
+        # In HTML a slash does not close a non-void element.
+        if tag in self.CDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+        elif tag in {"plaintext", "template"}:
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
+
     def handle_data(self, data):
-        if self.in_listing_script and len(self.results) < 2:
-            for match in _SCRIPT_TOKEN.finditer(data):
-                if match.lastgroup == "assignment":
-                    self.results.append((data, match.end()))
-                    if len(self.results) >= 2:
-                        return
+        # Count a script only when its closing tag has been seen.
+        if self.script_parts is not None:
+            self.script_parts.append(data)
 
 
 def _unique_keys(pairs):

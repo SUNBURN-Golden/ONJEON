@@ -368,14 +368,12 @@ class Fixtures(unittest.TestCase):
         finished, listing = manifest["listings"]
         gap = listing.pop("gap")
         manifest["complete"] = True
-        manifest["listings"] = [listing]
         self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
-            "$.listings[0]: exactly one of termination and gap is required",
+            "$.listings[1]: exactly one of termination and gap is required",
             "$.complete: must agree with termination evidence for all listings",
         ])
 
         listing["gap"] = gap
-        manifest["listings"] = [finished, listing]
         self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
             "$.complete: must agree with termination evidence for all listings",
         ])
@@ -393,6 +391,32 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
             "$.complete: must agree with termination evidence for all listings",
         ])
+
+    def test_lifeplanet_manifest_requires_both_requested_tabs_exactly_once(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["termination"] = {**on_sale["termination"], "row_count": 0}
+        manifest["complete"] = True
+        manifest["listings"] = [discontinued, on_sale]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for listings in (
+            [on_sale],
+            [discontinued],
+            [on_sale, on_sale],
+            [on_sale, discontinued, discontinued],
+            [on_sale, {**discontinued, "request": on_sale["request"]}],
+            [on_sale, {**discontinued, "request": {**discontinued["request"], "method": "POST"}}],
+        ):
+            with self.subTest(tabs=[(tab["sale_status"], tab["request"]) for tab in listings]):
+                manifest["listings"] = listings
+                self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+                    "$.listings: requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+                ])
+
+        manifest.update(source_id="example_association", channel="association", listings=[on_sale])
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
 
     def test_discovery_manifest_validates_the_row_and_document_denominator(self):
         manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])

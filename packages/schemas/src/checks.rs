@@ -14,8 +14,8 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DiscoveryManifest, DisplayStatus, ErrorClass, ErrorResponse,
     EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
-    PremiumObservation, ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri,
-    ValueState,
+    PremiumObservation, ReleaseManifest, ReviewStatus, SaleStatus, ScenarioResult, Sensitivity,
+    Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -50,6 +50,40 @@ pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> 
             "discovery_queried_document_roles",
             "queried_doc_roles must not contain duplicate roles",
         ));
+    }
+
+    if manifest.source_id == "disclosure_life-kyobo-lifeplanet" {
+        let expected_tabs = [
+            (
+                SaleStatus::OnSale,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev",
+            ),
+            (
+                SaleStatus::Discontinued,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev",
+            ),
+        ];
+        let requests: HashSet<_> = manifest
+            .listings
+            .iter()
+            .map(|listing| {
+                (
+                    listing.sale_status,
+                    listing.request.method.as_str(),
+                    listing.request.url.as_str(),
+                )
+            })
+            .collect();
+        if manifest.listings.len() != expected_tabs.len()
+            || requests != HashSet::from(expected_tabs)
+        {
+            out.push(v(
+                "discovery_lifeplanet_listing_scope",
+                "manifest requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+            ));
+        }
     }
 
     for (index, listing) in manifest.listings.iter().enumerate() {

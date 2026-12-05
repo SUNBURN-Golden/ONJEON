@@ -431,7 +431,6 @@
         "2.4 범위"
       ],
       "tasks": [
-        "T-DT-07",
         "T-DT-04"
       ],
       "evidence": "포함 범위 기관 전부의 진행표(ADR-0018 범위)",
@@ -448,7 +447,6 @@
         "2.4 분모"
       ],
       "tasks": [
-        "T-DT-07",
         "T-DT-04",
         "T-AP-04"
       ],
@@ -467,7 +465,6 @@
         "2.4 수집"
       ],
       "tasks": [
-        "T-DT-07",
         "T-DT-01",
         "T-DT-04",
         "T-DT-05"
@@ -5704,8 +5701,7 @@
         "tools/tests/fixtures/lifeplanet/**",
         "packages/schemas/**",
         "data/manifests/**",
-        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
-        "docs/release-readiness/evidence/T-DT-07/**"
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5730,8 +5726,7 @@
         "path:packages/schemas/json/discovery_manifest.schema.json",
         "path:packages/schemas/json/expected_document.schema.json",
         "path:data/manifests/life-kyobo-lifeplanet/**",
-        "path:docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
-        "path:docs/release-readiness/evidence/T-DT-07/**"
+        "path:docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
       ],
       "consumes": [
         "path:data/registry/insurers.csv",
@@ -5743,29 +5738,27 @@
       ],
       "tests": [
         "python3 -m unittest discover -s tools/tests -p test_lifeplanet_pilot.py -v",
+        "python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py",
+        "cargo test -p onjeon-contracts lifeplanet_manifest_requires_both_requested_tabs_exactly_once",
         "bash packages/schemas/codegen/gen.sh --check"
       ],
       "done_criteria": [
         "모의 전송의 상품 목록 GET 2건에서 판매본 958행과 종류별 958건씩 기대 문서를 기록한다",
         "명시적으로 비어 있는 목록의 종료 증거와 차단·구조 변경·미탐색을 구별한다",
+        "공유 계약은 두 조회 탭의 누락·중복과 탭에 맞지 않는 요청을 거부한다",
         "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다"
       ],
       "required_test_ids": [],
-      "features": [
-        "scope",
-        "denominator",
-        "collect"
-      ],
+      "features": [],
       "parallel_ok": true,
       "conflict_paths": [
         "packages/schemas/**",
         "data/manifests/**",
-        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
-        "docs/release-readiness/evidence/T-DT-07/**"
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
       ],
       "immediate_audit": false,
       "blocked_by": null,
-      "notes": "이 과제의 실행은 픽스처/로컬 재생에 한정한다. 개발 시험 결과는 Blueprint의 Audit 9 파일럿 보고서에 기록한다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 파일럿 범위 밖이다."
+      "notes": "이 과제의 실행은 픽스처/로컬 재생에 한정한다. 개발 시험 결과는 Blueprint의 Audit 9 파일럿 보고서에 기록한다. T-DT-04의 선행 작업이며 출시 기능의 완료 판정은 운영 과제와 해당 출시 증거를 따른다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 파일럿 범위 밖이다."
     },
     {
       "id": "T-DT-04",

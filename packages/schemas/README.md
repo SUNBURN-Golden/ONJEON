@@ -45,7 +45,7 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - 공유 계약은 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 새 enum 값은 §5에서 minor이며 구버전 클라이언트의 어휘 범위를 벗어난다.
 - `Amount`는 `display_status=confirmed`일 때 정수 `krw`와 `source`를 함께 요구한다. 다른 상태에는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다.
 - 공유 `Krw`는 0원부터 9,007,199,254,740,991원까지 허용한다. JSON Schema와 TypeScript·Dart 디코더가 이 범위를 검사한다. Rust의 `checks::check_*`는 스키마에서 생성한 `MAX_KRW`를 사용한다.
-- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 대응하는 만원 필드는 표시용이다. 가격 줄의 `confirmed`는 원·만원 값, 가격 기준(`basis`)과 기준일을 요구한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값을 생략한다. Rust 검사는 원과 만원 범위 각각의 순서와 단위 간 대응을 검증한다.
+- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 예산과 현재 납입액의 만원 필드는 표시용이다. 가격 줄의 `confirmed`는 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`)과 기준일을 요구한다. 후보 가격의 전송 순서는 자유롭다. 소비자는 최솟값과 최댓값을 원 단위에서 구하고 같은 단위 변환과 반올림을 적용해 표시한다. JSON Schema와 TypeScript·Dart 디코더는 가격 줄의 `man` 필드를 거부한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값을 생략한다.
 - `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
 - 두 안 비교의 `DiffItem`은 영향받는 담보 판을 `coverage_refs`, 근거 사슬의 진입점을 `refs`에 각각 하나 이상 둔다. 면책·제외처럼 금액이 없는 차이에도 적용한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 - 공유 TypeScript·Dart 디코더는 상태별 필드 제약과 배열 길이도 검사한다. Rust는 상태에 따라 생략하는 금액 필드의 명시적 `null`을 역직렬화에서 거부하고, `checks::check_*`에서 상태 제약과 참조 문법을 검사한다.

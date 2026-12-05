@@ -951,14 +951,11 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   };
   checkConditional(fields, path,
     {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
-    {"required": ["krw", "man", "basis", "as_of"], "properties": {"price_unavailable_reason": false}},
+    {"required": ["krw", "basis", "as_of"], "properties": {"price_unavailable_reason": false, "man": false}},
     {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
   );
   if (hasField(fields, "basis")) {
     result.basis = vocabulary(parsePriceBasis)(fields.basis, `${path}.basis`);
-  }
-  if (hasField(fields, "man")) {
-    result.man = arrayOf(readNumber, 1, 2)(fields.man, `${path}.man`);
   }
   if (hasField(fields, "candidates")) {
     result.candidates = readInteger(fields.candidates, `${path}.candidates`);

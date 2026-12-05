@@ -153,10 +153,25 @@ void checkViewModels(String fixtures) {
     item[key] = refs;
   }
   final confirmed = plan['groups'][0]['price_line'] as Map<String, dynamic>;
-  for (final key in ['krw', 'man', 'basis', 'as_of']) {
+  for (final key in ['krw', 'basis', 'as_of']) {
     final value = confirmed.remove(key);
     rejects(() => PlanView.fromJson(plan), 'PriceLine.$key: missing required field');
     confirmed[key] = value;
+  }
+  for (final (krw, man) in [
+    ([21049], [0]),
+    ([21049, 21050], [2.1049, 2.1]),
+    ([21049], null),
+  ]) {
+    confirmed['krw'] = krw;
+    confirmed['man'] = man;
+    rejects(() => PlanView.fromJson(plan), 'PriceLine.man: forbidden in this state');
+  }
+  confirmed.remove('man');
+  for (final krw in [[21049, 21050], [21050, 21049]]) {
+    confirmed['krw'] = krw;
+    final decoded = PlanView.fromJson(plan).groups.first.priceLine.krw!;
+    if (!same(decoded, krw)) throw StateError('PriceLine changed candidate prices');
   }
   const maximum = 9007199254740991;
   plan['budget']['value_krw'] = maximum;
@@ -177,6 +192,9 @@ void checkViewModels(String fixtures) {
   unavailable['price_unavailable_reason'] = reason;
   unavailable['krw'] = [0];
   rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: forbidden in this state');
+  unavailable.remove('krw');
+  unavailable['man'] = [0];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.man: forbidden in this state');
   print('ok   view model amount states, price lines, safe-integer bounds and evidence lengths');
 }
 

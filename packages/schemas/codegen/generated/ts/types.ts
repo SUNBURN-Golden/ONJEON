@@ -758,22 +758,18 @@ export interface ConditionMatch {
 }
 
 /**
- * 가격 줄. 확인된 가격은 정수 원, 표시용 만원, 근거와 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+ * 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
  */
 export interface PriceLine {
   display_status: DisplayStatus;
   basis?: PriceBasis;
-  /**
-   * 만원, 보기용. 후보 범위면 두 값(최저·최고)
-   */
-  man?: number[];
   candidates?: number;
   as_of?: string;
   unpriced?: number;
   price_unavailable_reason?: PriceUnavailableReason;
   condition_match?: ConditionMatch;
   /**
-   * 정확한 원 단위 가격. 두 값은 서로 다른 후보의 최저·최고 가격이며 보간 값이 아니다.
+   * 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
    */
   krw?: number[];
 }

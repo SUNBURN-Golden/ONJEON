@@ -1664,24 +1664,21 @@ class ConditionMatch {
       };
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 표시용 만원, 근거와 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+/// 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 class PriceLine {
   final DisplayStatus displayStatus;
   final PriceBasis? basis;
-  /// 만원, 보기용. 후보 범위면 두 값(최저·최고)
-  final List<double>? man;
   final int? candidates;
   final String? asOf;
   final int? unpriced;
   final PriceUnavailableReason? priceUnavailableReason;
   final ConditionMatch? conditionMatch;
-  /// 정확한 원 단위 가격. 두 값은 서로 다른 후보의 최저·최고 가격이며 보간 값이 아니다.
+  /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
   final List<int>? krw;
 
   const PriceLine({
     required this.displayStatus,
     this.basis,
-    this.man,
     this.candidates,
     this.asOf,
     this.unpriced,
@@ -1693,13 +1690,12 @@ class PriceLine {
   factory PriceLine.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'PriceLine',
       const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
-      const {"required": ["krw", "man", "basis", "as_of"], "properties": {"price_unavailable_reason": false}},
+      const {"required": ["krw", "basis", "as_of"], "properties": {"price_unavailable_reason": false, "man": false}},
       const {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
     );
     return PriceLine(
       displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
       basis: json.containsKey('basis') ? PriceBasis.fromJson(json['basis'] as String) : null,
-      man: json.containsKey('man') ? _readBoundedList(json['man'], 'PriceLine.man', 1, 2).map((e) => (e as num).toDouble()).toList() : null,
       candidates: json.containsKey('candidates') ? json['candidates'] as int : null,
       asOf: json.containsKey('as_of') ? json['as_of'] as String : null,
       unpriced: json.containsKey('unpriced') ? json['unpriced'] as int : null,
@@ -1712,7 +1708,6 @@ class PriceLine {
   Map<String, dynamic> toJson() => {
         'display_status': displayStatus.toJson(),
         if (basis != null) 'basis': basis!.toJson(),
-        if (man != null) 'man': man!.map((e) => e).toList(),
         if (candidates != null) 'candidates': candidates!,
         if (asOf != null) 'as_of': asOf!,
         if (unpriced != null) 'unpriced': unpriced!,

@@ -135,7 +135,6 @@ test("decoders reject empty evidence and incomplete price lines", () => {
   const unavailable = plan.groups[1].price_line;
   for (const [price, key, path] of [
     [confirmed, "krw", "groups[0].price_line.krw"],
-    [confirmed, "man", "groups[0].price_line.man"],
     [confirmed, "as_of", "groups[0].price_line.as_of"],
     [confirmed, "basis", "groups[0].price_line.basis"],
     [unavailable, "price_unavailable_reason", "groups[1].price_line.price_unavailable_reason"],
@@ -147,6 +146,28 @@ test("decoders reject empty evidence and incomplete price lines", () => {
   }
   unavailable.krw = [0];
   rejects(parsePlanView, plan, "PlanView.groups[1].price_line.krw: forbidden in this state");
+});
+
+test("confirmed prices derive their display bounds from whole won alone", () => {
+  const plan = readFixture("PlanView");
+  const price = plan.groups[0].price_line;
+  for (const [krw, man] of [
+    [[21049], [0]],
+    [[21049, 21050], [2.1049, 2.1]],
+    [[21049], null],
+  ]) {
+    Object.assign(price, { krw, man });
+    rejects(parsePlanView, plan, "PlanView.groups[0].price_line.man: forbidden in this state");
+  }
+  delete price.man;
+  for (const krw of [[21049, 21050], [21050, 21049]]) {
+    price.krw = krw;
+    const decoded = parsePlanView(plan).groups[0].price_line;
+    assert.deepStrictEqual(decoded.krw, krw);
+    assert.deepStrictEqual([Math.min(...decoded.krw), Math.max(...decoded.krw)], [21049, 21050]);
+  }
+  plan.groups[1].price_line.man = [0];
+  rejects(parsePlanView, plan, "PlanView.groups[1].price_line.man: forbidden in this state");
 });
 
 test("decode JSON from another realm and validate its nested enums", () => {

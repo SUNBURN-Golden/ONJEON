@@ -43,11 +43,9 @@ fn absent_view_money_and_explicit_null_have_distinct_wire_shapes() {
         "price_unavailable_reason": "unqueried"
     });
     assert!(serde_json::from_value::<PriceLine>(unavailable.clone()).is_ok());
-    for key in ["krw", "man"] {
-        let mut null_field = unavailable.clone();
-        null_field[key] = Value::Null;
-        assert!(serde_json::from_value::<PriceLine>(null_field).is_err());
-    }
+    let mut null_krw = unavailable;
+    null_krw["krw"] = Value::Null;
+    assert!(serde_json::from_value::<PriceLine>(null_krw).is_err());
 }
 
 #[test]
@@ -179,42 +177,15 @@ fn plan_checks_displayed_and_unavailable_prices() {
             krw: None,
             ..price.clone()
         },
-        PriceLine {
-            man: None,
-            ..price.clone()
-        },
     ]
     .into_iter()
     .chain(
-        [
-            vec![],
-            vec![3.0, 2.0],
-            vec![1.0, 2.0, 3.0],
-            vec![-1.0],
-            vec![f64::INFINITY],
-        ]
-        .into_iter()
-        .map(|values| PriceLine {
-            man: Some(values),
-            ..price.clone()
-        }),
-    )
-    .chain(
-        [
-            (vec![], vec![]),
-            (vec![21_049, 21_048], vec![2.1, 2.1]), // Same rounded values, reversed exact range.
-            (vec![21_049, 21_050], vec![2.1049, 2.1]), // Mixed rounding reverses the display range.
-            (vec![21_000, 30_000], vec![2.1]),
-            (vec![21_000, 30_000], vec![2.1, 3.1]),
-            (vec![0, 1, 2], vec![0.0, 0.0, 0.0]),
-            (vec![-1], vec![0.0]),
-        ]
-        .into_iter()
-        .map(|(krw, man)| PriceLine {
-            krw: Some(krw),
-            man: Some(man),
-            ..price.clone()
-        }),
+        [vec![], vec![0, 1, 2], vec![-1]]
+            .into_iter()
+            .map(|krw| PriceLine {
+                krw: Some(krw),
+                ..price.clone()
+            }),
     ) {
         let mut plan = plan.clone();
         plan.groups[0].price_line = invalid;
@@ -223,15 +194,18 @@ fn plan_checks_displayed_and_unavailable_prices() {
             "plan_price_has_basis_or_unavailable_reason",
         );
     }
-    let mut exact_zero = plan.clone();
-    exact_zero.groups[0].price_line.krw = Some(vec![0]);
-    exact_zero.groups[0].price_line.man = Some(vec![0.0]);
-    assert!(check_plan_view(&exact_zero).is_empty());
-
-    let mut mixed_rounding = plan;
-    mixed_rounding.groups[0].price_line.krw = Some(vec![21_049, 21_050]);
-    mixed_rounding.groups[0].price_line.man = Some(vec![2.1, 2.105]);
-    assert!(check_plan_view(&mixed_rounding).is_empty());
+    for krw in [vec![0], vec![21_049, 21_050], vec![21_050, 21_049]] {
+        let mut plan = plan.clone();
+        let price = &mut plan.groups[0].price_line;
+        price.krw = Some(krw.clone());
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            wire["groups"][0]["price_line"]["krw"],
+            serde_json::json!(krw)
+        );
+        assert!(wire["groups"][0]["price_line"].get("man").is_none());
+        assert!(check_plan_view(&plan).is_empty());
+    }
 }
 
 #[test]
@@ -240,7 +214,6 @@ fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
     let krw = [MAX_KRW - 1, MAX_KRW];
     let price = &mut plan.groups[0].price_line;
     price.krw = Some(krw.to_vec());
-    price.man = Some(krw.map(|won| won as f64 / 10_000.0).to_vec());
     plan.budget.value_krw = MAX_KRW;
     plan.budget.value_man = MAX_KRW as f64 / 10_000.0;
     let decoded: PlanView = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
@@ -256,7 +229,6 @@ fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
     let price = &mut plan.groups[0].price_line;
     let unsafe_krw = [MAX_KRW + 1, MAX_KRW + 2];
     price.krw = Some(unsafe_krw.to_vec());
-    price.man = Some(unsafe_krw.map(|won| won as f64 / 10_000.0).to_vec());
     let violations = check_plan_view(&plan);
     assert_eq!(violations.len(), 2, "{violations:?}");
     assert_violation(violations.clone(), "plan_budget_uses_exact_krw");

@@ -610,15 +610,12 @@ pub struct ConditionMatch {
     pub not_in_source: Vec<String>,
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 표시용 만원, 근거와 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+/// 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PriceLine {
     pub display_status: DisplayStatus,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub basis: Option<PriceBasis>,
-    /// 만원, 보기용. 후보 범위면 두 값(최저·최고)
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
-    pub man: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub candidates: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
@@ -629,7 +626,7 @@ pub struct PriceLine {
     pub price_unavailable_reason: Option<PriceUnavailableReason>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub condition_match: Option<ConditionMatch>,
-    /// 정확한 원 단위 가격. 두 값은 서로 다른 후보의 최저·최고 가격이며 보간 값이 아니다.
+    /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub krw: Option<Vec<i64>>,
 }

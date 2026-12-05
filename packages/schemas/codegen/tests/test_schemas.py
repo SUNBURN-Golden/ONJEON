@@ -503,7 +503,7 @@ class Fixtures(unittest.TestCase):
     def test_plan_price_line_requires_priced_or_unavailable_shape(self):
         name = "PlanView.fixture.json"
         self.assertTrue(self.broken(name, lambda d: d["groups"][0].update(price_line={})))
-        for key in ("basis", "as_of", "krw", "man"):
+        for key in ("basis", "as_of", "krw"):
             self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].pop(key)))
         for bad in ([], [1, 2, 3], [20.5], [-1]):
             self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=bad)))
@@ -511,7 +511,25 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].pop("price_unavailable_reason")))
         for key in ("krw", "man"):
             self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].update({key: [0]})))
-        self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0], man=[0])))
+        self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0])))
+
+    def test_plan_price_has_a_single_source_for_display_and_sorting(self):
+        name = "PlanView.fixture.json"
+
+        def set_price(doc, **fields):
+            doc["groups"][0]["price_line"].update(fields)
+
+        for fields in (
+            {"krw": [21_049], "man": [0]},
+            {"krw": [21_049, 21_050], "man": [2.1049, 2.1]},
+            {"krw": [21_049], "man": None},
+        ):
+            with self.subTest(fields=fields):
+                errors = self.broken(name, lambda d: set_price(d, **fields))
+                self.assertIn("$.groups[0].price_line.man: forbidden in this state", errors)
+
+        for values in ([21_049, 21_050], [21_050, 21_049]):
+            self.assertFalse(self.broken(name, lambda d: set_price(d, krw=values)))
 
     def test_plan_krw_limit_preserves_adjacent_whole_won(self):
         name = "PlanView.fixture.json"
@@ -529,7 +547,6 @@ class Fixtures(unittest.TestCase):
         n = "PlanView.fixture.json"
         self.assertTrue(self.broken(n, lambda d: d["groups"][0].update(plan_action="maybe")))
         self.assertTrue(self.broken(n, lambda d: d["groups"][0]["price_line"].update(price_unavailable_reason="because")))
-        self.assertTrue(self.broken(n, lambda d: d["groups"][0]["price_line"].update(man=[1.0, 2.0, 3.0])))
 
     def test_pending_axes_are_closed_by_pattern_not_open_text(self):
         n = "NeedResult.fixture.json"

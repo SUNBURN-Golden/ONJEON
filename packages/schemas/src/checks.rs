@@ -237,12 +237,6 @@ fn man_matches_krw(krw: i64, man: f64) -> bool {
     man == krw as f64 / 10_000.0
 }
 
-fn price_man_matches_krw(krw: i64, man: f64) -> bool {
-    // List prices may be preformatted to one decimal place. Round in won first.
-    let tenths = krw / 1_000 + i64::from(krw % 1_000 >= 500);
-    man_matches_krw(krw, man) || man == tenths as f64 / 10.0
-}
-
 /// Checks the two-plan diff classification and the evidence for display rows.
 pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
     let mut out = Vec::new();
@@ -314,20 +308,15 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
     }
     for group in &plan.groups {
         let price = &group.price_line;
-        let valid_price = match (price.display_status, &price.krw, &price.man) {
-            (DisplayStatus::Confirmed, Some(krw), Some(man)) => {
+        let valid_price = match (price.display_status, &price.krw) {
+            (DisplayStatus::Confirmed, Some(krw)) => {
                 price.price_unavailable_reason.is_none()
                     && price.basis.is_some()
                     && price.as_of.as_deref().is_some_and(is_iso_date)
                     && (1..=2).contains(&krw.len())
-                    && krw.len() == man.len()
-                    && krw.windows(2).all(|pair| pair[0] <= pair[1])
-                    && man.windows(2).all(|pair| pair[0] <= pair[1])
-                    && krw.iter().zip(man).all(|(&won, &display)| {
-                        valid_krw(won) && price_man_matches_krw(won, display)
-                    })
+                    && krw.iter().copied().all(valid_krw)
             }
-            (status, None, None) => {
+            (status, None) => {
                 status != DisplayStatus::Confirmed && price.price_unavailable_reason.is_some()
             }
             _ => false,
@@ -335,7 +324,7 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         if !valid_price {
             out.push(v(
                 "plan_price_has_basis_or_unavailable_reason",
-                "a confirmed price needs ordered whole-won amounts within the wire range, ordered matching display values, basis and date. An unavailable price needs its reason alone for the amount",
+                "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs its reason alone for the amount",
             ));
         }
         for item in &group.unresolved_items {

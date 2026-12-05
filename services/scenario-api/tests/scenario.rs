@@ -4,7 +4,7 @@ use onjeon_contracts::{
     PublicScenarioResult, ResultState, Tri,
 };
 use onjeon_ontology::{freeze, Abox, Release};
-use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext};
+use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext, ScenarioError};
 use onjeon_twin_runtime::{evaluate_request, Request, Snapshot};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -173,7 +173,8 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
             } else {
                 "use_share"
             };
-            assert_eq!(evaluation.missing_inputs, [wanted]);
+            assert_eq!(evaluation.missing_inputs.len(), 1);
+            assert_eq!(evaluation.missing_inputs[0].as_str(), wanted);
             assert!(evaluation.amount_issues.is_none());
         }
 
@@ -207,7 +208,8 @@ fn event_list_confirmation_is_scoped_and_preserves_unknown_amounts() {
         let unknown = public(&ctx, facts, Value::Null);
         assert_eq!(unknown.display_status, DisplayStatus::InputMissing);
         let evaluation = unknown.evaluation.unwrap();
-        assert_eq!(evaluation.missing_inputs, ["events"]);
+        assert_eq!(evaluation.missing_inputs.len(), 1);
+        assert_eq!(evaluation.missing_inputs[0].as_str(), "events");
         assert!(evaluation.payout.amount.unwrap().krw.is_none());
     }
     let assumed = public(&ctx, json!({}), json!({"events": []}));
@@ -253,6 +255,54 @@ fn event_list_confirmation_is_scoped_and_preserves_unknown_amounts() {
     );
     assert_eq!(runtime.engine_calls, 1);
     assert_eq!(runtime.eval.unwrap().unwrap().missing_inputs, ["events"]);
+}
+
+#[test]
+fn public_scenario_rejects_private_ids_in_engine_trace() {
+    let snap = snapshot(
+        json!({"event": "string"}),
+        json!({
+            "if": {"eq": ["event", {"str": "example event"}]},
+            "then": {"krw": 100},
+            "else": {"krw": 200},
+        }),
+    );
+    let verified = BTreeMap::new();
+    let ctx = context(&snap, &verified);
+    let accepted = public(&ctx, json!({"event": "example event"}), Value::Null);
+    assert!(accepted
+        .evaluation
+        .unwrap()
+        .trace
+        .iter()
+        .any(|entry| { entry.result.as_str().contains("example event") }));
+
+    let private_id = "contract:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let request: ScenarioRequest = serde_json::from_value(json!({
+        "cov_id": COVERAGE,
+        "facts": {"event": format!("event reference {private_id}")},
+        "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_scenario(&ctx, &request),
+        Err(ScenarioError::PublicIdentifier(
+            "private identifier in public text"
+        ))
+    ));
+    let personal: EvaluationRequest = serde_json::from_value(json!({
+        "cov_ids": [COVERAGE],
+        "scenario": {"facts": request.facts},
+        "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    let response = evaluate_coverage(&ctx, COVERAGE, &personal).unwrap();
+    assert!(response
+        .evaluation
+        .unwrap()
+        .trace
+        .iter()
+        .any(|entry| { entry.result.contains(private_id) }));
 }
 
 #[test]

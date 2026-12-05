@@ -34,6 +34,11 @@ def ts_value(value, t, model, parsers):
         return f"{parsers[t.name]}({obj})" if t.name in parsers else obj
     if t.kind == "array":
         return "[" + ", ".join(ts_value(item, t.item, model, parsers) for item in value) + "]"
+    if t.kind == "map":
+        return "{" + ", ".join(
+            f"{json.dumps(key)}: {ts_value(item, t.item, model, parsers)}"
+            for key, item in value.items()
+        ) + "}"
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -79,6 +84,9 @@ def main(out_dir: str) -> int:
         "}",
         "export function checkPublicTypes(personal: ScenarioResult, need: NeedResult, coverage: CoverageDetail) {",
         "  const personalLine = { ...coverage.layers[0].lines[0], dependency: personal.dependency };",
+        '  // @ts-expect-error readonly lines cannot be aliased as an array with a wider element type',
+        '  const lines: Omit<ViewLine, "dependency">[] = coverage.layers[0].lines;',
+        "  lines.push(personalLine);",
         "  // @ts-expect-error an existing line with a personal dependency cannot become a public line",
         "  const publicLine: ViewLine = personalLine;",
         "  // @ts-expect-error a coverage detail cannot contain a line with a personal dependency",
@@ -88,6 +96,23 @@ def main(out_dir: str) -> int:
         "  // @ts-expect-error an existing personal need assessment may carry personal dependencies",
         "  const publicNeed: PublicNeedResult = { ...need, ...publicNeedFields(need) };",
         "  return [publicLine, publicCoverage, publicScenario, publicNeed];",
+        "}",
+        "export function checkPublicEvaluationTypes(scenario: PublicScenarioResult) {",
+        '  const issue = parsePublicCalculationIssue({ code: "zero_denominator", path: "amount.then" });',
+        "  if (!scenario.evaluation) return issue;",
+        "  // @ts-expect-error a parsed trace array cannot be widened to a mutable array",
+        '  const trace: { result: string }[] = scenario.evaluation.trace;',
+        '  trace.push({ result: "contract:synthetic" });',
+        "  return issue;",
+        "}",
+        "export function checkPremiumReferences() {",
+        '  // @ts-expect-error a raw private identifier cannot become a product reference',
+        '  const product: PremiumObservation["product_ref"] = "contract:synthetic";',
+        '  // @ts-expect-error a raw private identifier cannot become a comparison basis',
+        '  const basis: PremiumObservation["comparison_basis_id"] = "person:synthetic";',
+        '  // @ts-expect-error a raw private identifier cannot become a condition source',
+        '  const sources: PremiumObservation["condition_sources"] = { age: "upload:synthetic" };',
+        "  return [product, basis, sources];",
         "}",
         "function publicNeedFields(need: NeedResult) {",
         '  return { id: parsePublicIdentifier(need.id), reasons: [], dependency: undefined };',

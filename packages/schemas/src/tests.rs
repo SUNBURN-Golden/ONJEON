@@ -197,6 +197,37 @@ fn nested_calculation_identifiers_reject_private_ids_in_public_results() {
 }
 
 #[test]
+fn public_evaluation_checks_evidence_inputs_and_trace_without_changing_personal_results() {
+    let mut evaluated: Value =
+        serde_json::from_str(fixture!("PublicScenarioResult.evaluated")).unwrap();
+    evaluated["evaluation"]["missing_inputs"] = json!(["payment_count"]);
+    evaluated["evaluation"]["amount_issues"] =
+        json!([{"code": "zero_denominator", "path": "amount.then"}]);
+    let valid: PublicScenarioResult = serde_json::from_value(evaluated.clone()).unwrap();
+    assert_eq!(serde_json::to_value(valid).unwrap(), evaluated);
+
+    let private_id = "context:CoNtRaCt:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let private_text = format!("amount check\nresult: {private_id}");
+    for (pointer, value) in [
+        ("/evaluation/evidence_refs/0", private_id),
+        ("/evaluation/missing_inputs/0", private_id),
+        ("/evaluation/amount_issues/0/path", private_id),
+        ("/evaluation/trace/0/path", private_id),
+        ("/evaluation/trace/0/op", private_id),
+        ("/evaluation/trace/0/result", private_text.as_str()),
+    ] {
+        let mut input = evaluated.clone();
+        *input.pointer_mut(pointer).unwrap() = json!(value);
+        assert!(
+            serde_json::from_value::<PublicScenarioResult>(input.clone()).is_err(),
+            "{pointer}"
+        );
+        let personal: ScenarioResult = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(personal).unwrap(), input);
+    }
+}
+
+#[test]
 fn private_snapshot_sensitivity_and_public_price_basis_are_distinct_types() {
     let mut snapshot: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
     for sensitivity in ContractSnapshotSensitivity::ALL {
@@ -818,7 +849,6 @@ fn premium_rejects_invalid_references_and_duplicate_components() {
     let observation = eligible_premium_bundle();
     let json = serde_json::to_value(observation).unwrap();
     for (field, value, expected) in [
-        ("product_ref", "display name", "chk_premium_priced_subject"),
         ("sales_config_ref", "sc:wrong", "chk_premium_priced_subject"),
         ("coverage_ref", "rider label", "chk_premium_priced_subject"),
         (
@@ -849,6 +879,31 @@ fn premium_rejects_invalid_references_and_duplicate_components() {
         check_premium_observation(&observation)[0].rule,
         "chk_premium_priced_subject"
     );
+}
+
+#[test]
+fn public_premium_rejects_private_product_comparison_and_condition_references() {
+    let input: Value = serde_json::from_str(fixture!("PremiumObservation.full")).unwrap();
+    for invalid in [
+        "display name",
+        "contract:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "source/PeRsOn:synthetic",
+    ] {
+        for (field, value) in [
+            ("product_ref", json!(invalid)),
+            ("comparison_basis_id", json!(invalid)),
+            ("condition_sources", json!({"age": invalid})),
+        ] {
+            let mut malformed = input.clone();
+            malformed[field] = value;
+            assert!(
+                serde_json::from_value::<PremiumObservation>(malformed).is_err(),
+                "{field}"
+            );
+        }
+    }
+    let premium: PremiumObservation = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json::to_value(premium).unwrap(), input);
 }
 
 #[test]

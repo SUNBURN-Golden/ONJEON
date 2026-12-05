@@ -140,6 +140,12 @@ class Spec(unittest.TestCase):
                 ("judgements", 0, "input_name"),
                 ("explain", "template_id"),
                 *(("evaluation", key) for key in ("rule_id", "rule_version", "schema_version", "engine_version")),
+                ("evaluation", "evidence_refs", 0),
+                ("evaluation", "missing_inputs", 0),
+                ("evaluation", "amount_issues", 0, "path"),
+                ("evaluation", "trace", 0, "path"),
+                ("evaluation", "trace", 0, "op"),
+                ("evaluation", "trace", 0, "result"),
             ],
             ("/v1/need-assessments", "PublicNeedResult"): [
                 ("decisive_inputs", 0, "input"),
@@ -149,6 +155,9 @@ class Spec(unittest.TestCase):
         for (path, name), fields in cases.items():
             ref = om.ok_schema(self.docs["public"]["paths"][path]["post"])["$ref"].removeprefix("../json/")
             fixture = json.loads((CONTRACT_FIXTURES / f"{name}.fixture.json").read_text(encoding="utf-8"))
+            if name == "PublicScenarioResult.evaluated":
+                fixture["evaluation"]["missing_inputs"] = ["payment_count"]
+                fixture["evaluation"]["amount_issues"] = [{"code": "zero_denominator", "path": "amount.then"}]
             self.assertEqual(validator.validate_reference(fixture, ref), [])
             for field in fields:
                 with self.subTest(name=name, field=field):
@@ -156,11 +165,15 @@ class Spec(unittest.TestCase):
                     parent = body
                     for key in field[:-1]:
                         parent = parent[key]
-                    parent[field[-1]] = private_id
+                    parent[field[-1]] = f"amount check\nresult: {private_id}" if field[-1] == "result" else private_id
                     error_path = "$" + "".join(f"[{key}]" if isinstance(key, int) else f".{key}" for key in field)
                     errors = validator.validate_reference(body, ref)
                     self.assertEqual(len(errors), 1, errors)
                     self.assertTrue(errors[0].startswith(error_path + ":"), errors)
+                    if name == "PublicScenarioResult.evaluated" and field[0] == "evaluation" and field[1] not in (
+                        "rule_id", "rule_version", "schema_version", "engine_version"
+                    ):
+                        self.assertEqual(validator.validate(body, "ScenarioResult"), [])
 
     def test_public_need_assumption_reason_requires_a_request_key(self):
         operation = self.docs["public"]["paths"]["/v1/need-assessments"]["post"]
@@ -172,7 +185,7 @@ class Spec(unittest.TestCase):
         self.assertEqual(validator.validate_reference(fixture, ref),
                          ["$.reasons[1]: missing required 'request_assumption_key'"])
 
-    def test_rust_response_labels_preserve_public_body_types_in_the_model_and_clients(self):
+    def test_client_response_types_and_rust_operation_labels(self):
         for operation_id, body_type, rust_label in (
             ("create_scenario", "PublicScenarioResult", "ScenarioResult"),
             ("create_need_assessment", "PublicNeedResult", "NeedResult"),

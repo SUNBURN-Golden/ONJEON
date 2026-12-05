@@ -341,6 +341,19 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(name, lambda d: d["members"].update(nodes=[bad])), bad)
         self.assertFalse(self.broken(name, lambda d: d["members"].update(nodes=["model:v1"])))
 
+    def test_premium_references_exclude_private_ids(self):
+        name = "PremiumObservation.full.fixture.json"
+        for private_id in ("contract:01ARZ3NDEKTSV4RRFFQ69G5FAV", "source/PeRsOn:synthetic"):
+            for field, value in (
+                ("product_ref", private_id),
+                ("comparison_basis_id", private_id),
+                ("condition_sources", {"age": private_id}),
+            ):
+                with self.subTest(field=field, private_id=private_id):
+                    errors = self.broken(name, lambda d: d.update({field: value}))
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertTrue(errors[0].startswith(f"$.{field}"), errors)
+
     def test_release_member_criteria_reference_is_optional_and_uses_criteria_ids(self):
         name = "ReleaseManifest.fixture.json"
         for bad in ("person:01ARZ3NDEKTSV4RRFFQ69G5FAV", "crel:20261001-", "crel:20261001-1\n"):

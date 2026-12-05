@@ -89,6 +89,35 @@ void checkPublicAndPersonalBoundaries(String dir) {
   final privateId = (scenario['dependency']['excluded_contracts'] as List).first as String;
   scenario['blocked_by'][0]['held_conclusions'] = [privateId];
   rejects(() => PublicScenarioResult.fromJson(scenario), 'private held conclusion');
+  final evaluated = readFixture('PublicScenarioResult.evaluated');
+  final evaluation = evaluated['evaluation'] as Map<String, dynamic>;
+  evaluation['missing_inputs'] = ['payment_count'];
+  evaluation['amount_issues'] = [{'code': 'zero_denominator', 'path': 'amount.then'}];
+  final invalidText = 'amount check\nresult: context:${privateId.toUpperCase()}';
+  for (final (field, invalid) in <(String, Object)>[
+    ('evidence_refs', [privateId]),
+    ('missing_inputs', [privateId]),
+    ('amount_issues', [{'code': 'zero_denominator', 'path': privateId}]),
+    ('trace', [{'path': privateId, 'op': 'input', 'result': 'unknown'}]),
+    ('trace', [{'path': 'amount.then', 'op': privateId, 'result': 'unknown'}]),
+    ('trace', [{'path': 'amount.then', 'op': 'input', 'result': invalidText}]),
+  ]) {
+    final body = {...evaluated, 'evaluation': {...evaluation, field: invalid}};
+    rejects(() => PublicScenarioResult.fromJson(body), 'private evaluation ${field}');
+    if (!same(ScenarioResult.fromJson(body).toJson(), body)) {
+      throw StateError('personal evaluation changed');
+    }
+  }
+  final parsed = PublicScenarioResult.fromJson(evaluated);
+  if (!same(parsed.toJson(), evaluated)) {
+    throw StateError('public evaluation changed');
+  }
+  parsed.evaluation!.trace.add(PublicTraceEntry(
+    path: 'amount.then',
+    op: 'input',
+    result: invalidText,
+  ));
+  rejects(parsed.toJson, 'private trace at serialization');
   rejects(
     PublicDecisiveInput(input: privateId, whyItChangesVerdict: 'fixture').toJson,
     'private decisive input at serialization',
@@ -139,6 +168,16 @@ void checkPublicAndPersonalBoundaries(String dir) {
   }
 
   final premium = readFixture('PremiumObservation.raw');
+  for (final (field, value) in <(String, Object)>[
+    ('product_ref', privateId),
+    ('comparison_basis_id', privateId),
+    ('condition_sources', {'age': privateId}),
+  ]) {
+    rejects(() => PremiumObservation.fromJson({...premium, field: value}), 'private premium ${field}');
+  }
+  final decodedPremium = PremiumObservation.fromJson(readFixture('PremiumObservation.full'));
+  decodedPremium.conditionSources!['age'] = privateId;
+  rejects(decodedPremium.toJson, 'private premium condition source at serialization');
   for (final basis in ['contract_observed', 'quoted']) {
     premium['price_basis'] = basis;
     rejects(() => PremiumObservation.fromJson(premium), basis);

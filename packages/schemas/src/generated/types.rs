@@ -19,19 +19,45 @@ impl TryFrom<String> for PublicIdentifier {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
-        let has_private_id = value.match_indices(':').any(|(end, _)| {
-            let namespace = value[..end]
-                .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
-                .next()
-                .unwrap_or("");
-            PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
-        });
-        if has_private_id
+        if has_private_namespace(&value)
             || value.is_empty()
             || value.chars().any(|ch| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}' | '\u{feff}'))
         {
             return Err("expected a public identifier");
+        }
+        Ok(Self(value))
+    }
+}
+
+fn has_private_namespace(value: &str) -> bool {
+    const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
+    value.match_indices(':').any(|(end, _)| {
+        let namespace = value[..end]
+            .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .next()
+            .unwrap_or("");
+        PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
+    })
+}
+
+
+/// Evaluation trace text checked against the K8 private namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PublicText(String);
+
+impl PublicText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PublicText {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if has_private_namespace(&value) {
+            return Err("private identifier in public text");
         }
         Ok(Self(value))
     }
@@ -787,7 +813,7 @@ pub struct PremiumObservation {
     pub id: String,
     /// 공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub product_ref: Option<String>,
+    pub product_ref: Option<PublicIdentifier>,
     /// 가격이 적용되는 판매 구성 판(개정판·판매 채널 포함)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sales_config_ref: Option<String>,
@@ -829,14 +855,14 @@ pub struct PremiumObservation {
     pub conditions: Option<std::collections::BTreeMap<String, String>>,
     /// 조건마다 어디서 왔는지(차원 -> 출처)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition_sources: Option<std::collections::BTreeMap<String, String>>,
+    pub condition_sources: Option<std::collections::BTreeMap<String, PublicIdentifier>>,
     /// none, requires_main, source_bundle, requires_base_contract (PREMIUM_DATA_CONTRACT). 어휘 축 승격 대기
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_binding: Option<String>,
     /// 원문에 없는 조건 차원
     pub missing_dimensions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comparison_basis_id: Option<String>,
+    pub comparison_basis_id: Option<PublicIdentifier>,
     /// 금액, 가격 대상과 구성, 조건, 기준일을 덮는 적용 기간과 원문 판을 확인하고 accepted일 때만 true (K13)
     pub comparison_eligible: bool,
     pub value_state: ValueState,
@@ -916,6 +942,49 @@ pub struct PublicNeedResult {
     pub result_state: ResultState,
 }
 
+/// 공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicEvaluationResult {
+    pub rule_id: PublicIdentifier,
+    pub rule_version: PublicIdentifier,
+    /// 규칙이 속한 릴리스. fixture 규칙만 null
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub release_id: Option<String>,
+    pub rule_content_hash: String,
+    /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+    pub evidence_refs: Vec<PublicIdentifier>,
+    /// 규칙 DSL 판
+    pub schema_version: PublicIdentifier,
+    pub engine_version: PublicIdentifier,
+    pub eligibility: Tri,
+    pub payout: PayoutResult,
+    /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_effect: Option<ContractEffectResult>,
+    pub missing_inputs: Vec<PublicIdentifier>,
+    /// 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount_issues: Option<Vec<PublicCalculationIssue>>,
+    pub trace: Vec<PublicTraceEntry>,
+    pub input_snapshot_hash: String,
+}
+
+/// 평가 trace 한 노드
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicTraceEntry {
+    pub path: PublicIdentifier,
+    pub op: PublicIdentifier,
+    pub result: PublicText,
+}
+
+/// 금액을 결정할 수 없는 연산의 구조화된 사유
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicCalculationIssue {
+    pub code: CalculationIssueCode,
+    /// 원인이 발생한 연산의 평가 trace 경로
+    pub path: PublicIdentifier,
+}
+
 /// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicInputJudgement {
@@ -950,7 +1019,7 @@ pub struct PublicScenarioResult {
     pub cov_id: String,
     /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evaluation: Option<EvaluationResult>,
+    pub evaluation: Option<PublicEvaluationResult>,
     pub judgements: Vec<PublicInputJudgement>,
     pub blocked_by: Vec<PublicBlockedBy>,
     pub remaining_gaps: Vec<String>,

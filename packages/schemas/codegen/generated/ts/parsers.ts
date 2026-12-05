@@ -54,7 +54,9 @@ import type {
   PriceCaption,
   PriceLine,
   PublicBlockedBy,
+  PublicCalculationIssue,
   PublicDecisiveInput,
+  PublicEvaluationResult,
   PublicExplain,
   PublicIdentifier,
   PublicInputJudgement,
@@ -62,6 +64,8 @@ import type {
   PublicNeedReason,
   PublicNeedResult,
   PublicScenarioResult,
+  PublicText,
+  PublicTraceEntry,
   PublicUnknownOverlap,
   ReleaseManifest,
   ReleaseMembers,
@@ -194,6 +198,11 @@ function mapOf<T>(read: Reader<T>): Reader<Record<string, T>> {
   );
 }
 
+function frozenMapOf<T>(read: Reader<T>): Reader<Readonly<Record<string, T>>> {
+  const readMap = mapOf(read);
+  return (value, path) => Object.freeze(readMap(value, path));
+}
+
 function nullable<T>(read: Reader<T>): Reader<T | null> {
   return (value, path) => value === null ? null : read(value, path);
 }
@@ -224,6 +233,15 @@ export function parsePublicIdentifier(value: unknown, path = "PublicIdentifier")
   const text = readString(value, path);
   if (!publicIdentifierPattern.test(text)) throw new TypeError(`${path}: invalid identifier`);
   return text as PublicIdentifier;
+}
+
+const publicTextPattern = new RegExp("^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*");
+
+/** Validate and construct a PublicText. */
+export function parsePublicText(value: unknown, path = "PublicText"): PublicText {
+  const text = readString(value, path);
+  if (!publicTextPattern.test(text)) throw new TypeError(`${path}: private identifier in public text`);
+  return text as PublicText;
 }
 
 /** Decode a JSON value as AssertionValue. Throws on invalid field types or enum values. */
@@ -432,24 +450,18 @@ export function parseViewValue(value: unknown, path = "ViewValue"): ViewValue {
 /** Decode a JSON value as ViewLine. Throws on invalid field types or enum values. */
 export function parseViewLine(value: unknown, path = "ViewLine"): ViewLine {
   const fields = readObject(value, path);
-  const result: ViewLine = {
+  const result = {
     line: readField(fields, "line", path, readString),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
-    refs: readField(fields, "refs", path, arrayOf(readString)),
+    refs: readField(fields, "refs", path, frozenArrayOf(readString)),
   };
-  if (hasField(fields, "kind")) {
-    result.kind = readString(fields.kind, `${path}.kind`);
-  }
-  if (hasField(fields, "amounts")) {
-    result.amounts = arrayOf(parseAmount)(fields.amounts, `${path}.amounts`);
-  }
-  if (hasField(fields, "values")) {
-    result.values = arrayOf(parseViewValue)(fields.values, `${path}.values`);
-  }
-  if (hasField(fields, "gaps")) {
-    result.gaps = arrayOf(readString)(fields.gaps, `${path}.gaps`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "kind") ? { kind: readString(fields.kind, `${path}.kind`) } : {}),
+    ...(hasField(fields, "amounts") ? { amounts: frozenArrayOf(parseAmount)(fields.amounts, `${path}.amounts`) } : {}),
+    ...(hasField(fields, "values") ? { values: frozenArrayOf(parseViewValue)(fields.values, `${path}.values`) } : {}),
+    ...(hasField(fields, "gaps") ? { gaps: frozenArrayOf(readString)(fields.gaps, `${path}.gaps`) } : {}),
+  }) as ViewLine;
 }
 
 /** Decode a JSON value as ConclusionDeps. Throws on invalid field types or enum values. */
@@ -676,28 +688,29 @@ export function parseCapabilityStatus(value: unknown, path = "CapabilityStatus")
 /** Decode a JSON value as DetailLayer. Throws on invalid field types or enum values. */
 export function parseDetailLayer(value: unknown, path = "DetailLayer"): DetailLayer {
   const fields = readObject(value, path);
-  return {
+  const result = {
     layer: readField(fields, "layer", path, readString),
-    lines: readField(fields, "lines", path, arrayOf(parseViewLine)),
+    lines: readField(fields, "lines", path, frozenArrayOf(parseViewLine)),
   };
+  return Object.freeze(result) as DetailLayer;
 }
 
 /** Decode a JSON value as CoverageDetail. Throws on invalid field types or enum values. */
 export function parseCoverageDetail(value: unknown, path = "CoverageDetail"): CoverageDetail {
   const fields = readObject(value, path);
-  const result: CoverageDetail = {
+  const result = {
     release_id: readField(fields, "release_id", path, readString),
     cov_id: readField(fields, "cov_id", path, readString),
     title: readField(fields, "title", path, readString),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
-    capabilities: readField(fields, "capabilities", path, arrayOf(parseCapabilityStatus)),
-    layers: readField(fields, "layers", path, arrayOf(parseDetailLayer)),
+    capabilities: readField(fields, "capabilities", path, frozenArrayOf(parseCapabilityStatus)),
+    layers: readField(fields, "layers", path, frozenArrayOf(parseDetailLayer)),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
-  if (hasField(fields, "data_as_of")) {
-    result.data_as_of = readString(fields.data_as_of, `${path}.data_as_of`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "data_as_of") ? { data_as_of: readString(fields.data_as_of, `${path}.data_as_of`) } : {}),
+  }) as CoverageDetail;
 }
 
 /** Decode a JSON value as ErrorResponse. Throws on invalid field types or enum values. */
@@ -1073,72 +1086,38 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
 /** Decode a JSON value as PremiumObservation. Throws on invalid field types or enum values. */
 export function parsePremiumObservation(value: unknown, path = "PremiumObservation"): PremiumObservation {
   const fields = readObject(value, path);
-  const result: PremiumObservation = {
+  const result = {
     id: readField(fields, "id", path, readString),
-    evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink)),
+    evidence: readField(fields, "evidence", path, frozenArrayOf(parseEvidenceLink)),
     price_basis: readField(fields, "price_basis", path, vocabulary(parsePublicPriceBasis)),
     observed_at: readField(fields, "observed_at", path, readString),
-    missing_dimensions: readField(fields, "missing_dimensions", path, arrayOf(readString)),
+    missing_dimensions: readField(fields, "missing_dimensions", path, frozenArrayOf(readString)),
     comparison_eligible: readField(fields, "comparison_eligible", path, readBoolean),
     value_state: readField(fields, "value_state", path, vocabulary(parseValueState)),
     review_status: readField(fields, "review_status", path, vocabulary(parseReviewStatus)),
     origin: readField(fields, "origin", path, vocabulary(parseAssertionOrigin)),
   };
-  if (hasField(fields, "product_ref")) {
-    result.product_ref = readString(fields.product_ref, `${path}.product_ref`);
-  }
-  if (hasField(fields, "sales_config_ref")) {
-    result.sales_config_ref = readString(fields.sales_config_ref, `${path}.sales_config_ref`);
-  }
-  if (hasField(fields, "coverage_ref")) {
-    result.coverage_ref = readString(fields.coverage_ref, `${path}.coverage_ref`);
-  }
-  if (hasField(fields, "components")) {
-    result.components = arrayOf(parsePremiumComponent)(fields.components, `${path}.components`);
-  }
-  if (hasField(fields, "source_revision")) {
-    result.source_revision = readString(fields.source_revision, `${path}.source_revision`);
-  }
-  if (hasField(fields, "raw_amount")) {
-    result.raw_amount = readInteger(fields.raw_amount, `${path}.raw_amount`);
-  }
-  if (hasField(fields, "source_published_at")) {
-    result.source_published_at = readString(fields.source_published_at, `${path}.source_published_at`);
-  }
-  if (hasField(fields, "source_as_of")) {
-    result.source_as_of = readString(fields.source_as_of, `${path}.source_as_of`);
-  }
-  if (hasField(fields, "effective_from")) {
-    result.effective_from = readString(fields.effective_from, `${path}.effective_from`);
-  }
-  if (hasField(fields, "effective_to")) {
-    result.effective_to = readString(fields.effective_to, `${path}.effective_to`);
-  }
-  if (hasField(fields, "effective_open_ended")) {
-    result.effective_open_ended = readBoolean(fields.effective_open_ended, `${path}.effective_open_ended`);
-  }
-  if (hasField(fields, "payment_cycle")) {
-    result.payment_cycle = readString(fields.payment_cycle, `${path}.payment_cycle`);
-  }
-  if (hasField(fields, "conditions")) {
-    result.conditions = mapOf(readString)(fields.conditions, `${path}.conditions`);
-  }
-  if (hasField(fields, "condition_sources")) {
-    result.condition_sources = mapOf(readString)(fields.condition_sources, `${path}.condition_sources`);
-  }
-  if (hasField(fields, "package_binding")) {
-    result.package_binding = readString(fields.package_binding, `${path}.package_binding`);
-  }
-  if (hasField(fields, "comparison_basis_id")) {
-    result.comparison_basis_id = readString(fields.comparison_basis_id, `${path}.comparison_basis_id`);
-  }
-  if (hasField(fields, "unknown_reason")) {
-    result.unknown_reason = readString(fields.unknown_reason, `${path}.unknown_reason`);
-  }
-  if (hasField(fields, "review_decision_id")) {
-    result.review_decision_id = readString(fields.review_decision_id, `${path}.review_decision_id`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "product_ref") ? { product_ref: parsePublicIdentifier(fields.product_ref, `${path}.product_ref`) } : {}),
+    ...(hasField(fields, "sales_config_ref") ? { sales_config_ref: readString(fields.sales_config_ref, `${path}.sales_config_ref`) } : {}),
+    ...(hasField(fields, "coverage_ref") ? { coverage_ref: readString(fields.coverage_ref, `${path}.coverage_ref`) } : {}),
+    ...(hasField(fields, "components") ? { components: frozenArrayOf(parsePremiumComponent)(fields.components, `${path}.components`) } : {}),
+    ...(hasField(fields, "source_revision") ? { source_revision: readString(fields.source_revision, `${path}.source_revision`) } : {}),
+    ...(hasField(fields, "raw_amount") ? { raw_amount: readInteger(fields.raw_amount, `${path}.raw_amount`) } : {}),
+    ...(hasField(fields, "source_published_at") ? { source_published_at: readString(fields.source_published_at, `${path}.source_published_at`) } : {}),
+    ...(hasField(fields, "source_as_of") ? { source_as_of: readString(fields.source_as_of, `${path}.source_as_of`) } : {}),
+    ...(hasField(fields, "effective_from") ? { effective_from: readString(fields.effective_from, `${path}.effective_from`) } : {}),
+    ...(hasField(fields, "effective_to") ? { effective_to: readString(fields.effective_to, `${path}.effective_to`) } : {}),
+    ...(hasField(fields, "effective_open_ended") ? { effective_open_ended: readBoolean(fields.effective_open_ended, `${path}.effective_open_ended`) } : {}),
+    ...(hasField(fields, "payment_cycle") ? { payment_cycle: readString(fields.payment_cycle, `${path}.payment_cycle`) } : {}),
+    ...(hasField(fields, "conditions") ? { conditions: frozenMapOf(readString)(fields.conditions, `${path}.conditions`) } : {}),
+    ...(hasField(fields, "condition_sources") ? { condition_sources: frozenMapOf(parsePublicIdentifier)(fields.condition_sources, `${path}.condition_sources`) } : {}),
+    ...(hasField(fields, "package_binding") ? { package_binding: readString(fields.package_binding, `${path}.package_binding`) } : {}),
+    ...(hasField(fields, "comparison_basis_id") ? { comparison_basis_id: parsePublicIdentifier(fields.comparison_basis_id, `${path}.comparison_basis_id`) } : {}),
+    ...(hasField(fields, "unknown_reason") ? { unknown_reason: readString(fields.unknown_reason, `${path}.unknown_reason`) } : {}),
+    ...(hasField(fields, "review_decision_id") ? { review_decision_id: readString(fields.review_decision_id, `${path}.review_decision_id`) } : {}),
+  }) as PremiumObservation;
 }
 
 /** Decode a JSON value as PublicNeedReason. Throws on invalid field types or enum values. */
@@ -1213,6 +1192,51 @@ export function parsePublicNeedResult(value: unknown, path = "PublicNeedResult")
   return result;
 }
 
+/** Decode a JSON value as PublicEvaluationResult. Throws on invalid field types or enum values. */
+export function parsePublicEvaluationResult(value: unknown, path = "PublicEvaluationResult"): PublicEvaluationResult {
+  const fields = readObject(value, path);
+  const result = {
+    rule_id: readField(fields, "rule_id", path, parsePublicIdentifier),
+    rule_version: readField(fields, "rule_version", path, parsePublicIdentifier),
+    release_id: readField(fields, "release_id", path, nullable(readString)),
+    rule_content_hash: readField(fields, "rule_content_hash", path, readString),
+    evidence_refs: readField(fields, "evidence_refs", path, frozenArrayOf(parsePublicIdentifier)),
+    schema_version: readField(fields, "schema_version", path, parsePublicIdentifier),
+    engine_version: readField(fields, "engine_version", path, parsePublicIdentifier),
+    eligibility: readField(fields, "eligibility", path, vocabulary(parseTri)),
+    payout: readField(fields, "payout", path, parsePayoutResult),
+    missing_inputs: readField(fields, "missing_inputs", path, frozenArrayOf(parsePublicIdentifier)),
+    trace: readField(fields, "trace", path, frozenArrayOf(parsePublicTraceEntry)),
+    input_snapshot_hash: readField(fields, "input_snapshot_hash", path, readString),
+  };
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "contract_effect") ? { contract_effect: parseContractEffectResult(fields.contract_effect, `${path}.contract_effect`) } : {}),
+    ...(hasField(fields, "amount_issues") ? { amount_issues: frozenArrayOf(parsePublicCalculationIssue)(fields.amount_issues, `${path}.amount_issues`) } : {}),
+  }) as PublicEvaluationResult;
+}
+
+/** Decode a JSON value as PublicTraceEntry. Throws on invalid field types or enum values. */
+export function parsePublicTraceEntry(value: unknown, path = "PublicTraceEntry"): PublicTraceEntry {
+  const fields = readObject(value, path);
+  const result = {
+    path: readField(fields, "path", path, parsePublicIdentifier),
+    op: readField(fields, "op", path, parsePublicIdentifier),
+    result: readField(fields, "result", path, parsePublicText),
+  };
+  return Object.freeze(result) as PublicTraceEntry;
+}
+
+/** Decode a JSON value as PublicCalculationIssue. Throws on invalid field types or enum values. */
+export function parsePublicCalculationIssue(value: unknown, path = "PublicCalculationIssue"): PublicCalculationIssue {
+  const fields = readObject(value, path);
+  const result = {
+    code: readField(fields, "code", path, vocabulary(parseCalculationIssueCode)),
+    path: readField(fields, "path", path, parsePublicIdentifier),
+  };
+  return Object.freeze(result) as PublicCalculationIssue;
+}
+
 /** Decode a JSON value as PublicInputJudgement. Throws on invalid field types or enum values. */
 export function parsePublicInputJudgement(value: unknown, path = "PublicInputJudgement"): PublicInputJudgement {
   const fields = readObject(value, path);
@@ -1246,22 +1270,20 @@ export function parsePublicExplain(value: unknown, path = "PublicExplain"): Publ
 /** Decode a JSON value as PublicScenarioResult. Throws on invalid field types or enum values. */
 export function parsePublicScenarioResult(value: unknown, path = "PublicScenarioResult"): PublicScenarioResult {
   const fields = readObject(value, path);
-  const result: PublicScenarioResult = {
+  const result = {
     release_id: readField(fields, "release_id", path, readString),
     cov_id: readField(fields, "cov_id", path, readString),
-    judgements: readField(fields, "judgements", path, arrayOf(parsePublicInputJudgement)),
-    blocked_by: readField(fields, "blocked_by", path, arrayOf(parsePublicBlockedBy)),
-    remaining_gaps: readField(fields, "remaining_gaps", path, arrayOf(readString)),
+    judgements: readField(fields, "judgements", path, frozenArrayOf(parsePublicInputJudgement)),
+    blocked_by: readField(fields, "blocked_by", path, frozenArrayOf(parsePublicBlockedBy)),
+    remaining_gaps: readField(fields, "remaining_gaps", path, frozenArrayOf(readString)),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
-  if (hasField(fields, "evaluation")) {
-    result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
-  }
-  if (hasField(fields, "explain")) {
-    result.explain = parsePublicExplain(fields.explain, `${path}.explain`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(hasField(fields, "evaluation") ? { evaluation: parsePublicEvaluationResult(fields.evaluation, `${path}.evaluation`) } : {}),
+    ...(hasField(fields, "explain") ? { explain: parsePublicExplain(fields.explain, `${path}.explain`) } : {}),
+  }) as PublicScenarioResult;
 }
 
 /** Decode a JSON value as ReleaseMembers. Throws on invalid field types or enum values. */
@@ -1303,7 +1325,7 @@ export function parseReleaseManifest(value: unknown, path = "ReleaseManifest"): 
     created_at: readField(fields, "created_at", path, readString),
     frozen_at: readField(fields, "frozen_at", path, readString),
     members: readField(fields, "members", path, parseReleaseMembers),
-    rule_files: readField(fields, "rule_files", path, mapOf(readString)),
+    rule_files: readField(fields, "rule_files", path, frozenMapOf(readString)),
     input_stage_edition: readField(fields, "input_stage_edition", path, readString),
     content_sha256: readField(fields, "content_sha256", path, readString),
     onto_version: readField(fields, "onto_version", path, readString),

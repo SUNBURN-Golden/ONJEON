@@ -30,6 +30,7 @@ PUBLIC_ID_FORMAT = "onjeon-public-identifier"
 CRITERIA_RELEASE_ID_FORMAT = "onjeon-criteria-release-identifier"
 IDENTIFIER_TYPES = {
     PUBLIC_ID_FORMAT: "PublicIdentifier",
+    "onjeon-public-text": "PublicText",
     CRITERIA_RELEASE_ID_FORMAT: "CriteriaReleaseId",
 }
 

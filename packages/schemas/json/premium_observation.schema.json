@@ -9,7 +9,7 @@
       "$ref": "common.schema.json#/$defs/PremiumId"
     },
     "product_ref": {
-      "$ref": "common.schema.json#/$defs/Identifier",
+      "$ref": "common.schema.json#/$defs/PublicIdentifier",
       "description": "공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다"
     },
     "sales_config_ref": {
@@ -85,7 +85,7 @@
     "condition_sources": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "common.schema.json#/$defs/Identifier"
+        "$ref": "common.schema.json#/$defs/PublicIdentifier"
       },
       "description": "조건마다 어디서 왔는지(차원 -> 출처)"
     },
@@ -103,7 +103,7 @@
       "description": "원문에 없는 조건 차원"
     },
     "comparison_basis_id": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "comparison_eligible": {
       "type": "boolean",

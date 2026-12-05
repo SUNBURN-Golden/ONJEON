@@ -21,6 +21,15 @@ String _publicIdentifier(String value) {
   return value;
 }
 
+final _publicTextPattern = RegExp("^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*");
+
+String _publicText(String value) {
+  if (!_publicTextPattern.hasMatch(value)) {
+    throw const FormatException('invalid PublicText');
+  }
+  return value;
+}
+
 /// 속성 값 주장의 값 (02 §1.2)
 class AssertionValue {
   /// 원문 그대로의 값
@@ -2025,7 +2034,7 @@ class PremiumObservation {
 
   factory PremiumObservation.fromJson(Map<String, dynamic> json) => PremiumObservation(
         id: json['id'] as String,
-        productRef: json['product_ref'] == null ? null : json['product_ref'] as String,
+        productRef: json['product_ref'] == null ? null : _publicIdentifier(json['product_ref'] as String),
         salesConfigRef: json['sales_config_ref'] == null ? null : json['sales_config_ref'] as String,
         coverageRef: json['coverage_ref'] == null ? null : json['coverage_ref'] as String,
         components: json['components'] == null ? null : (json['components'] as List<dynamic>).map((e) => PremiumComponent.fromJson(e as Map<String, dynamic>)).toList(),
@@ -2041,10 +2050,10 @@ class PremiumObservation {
         effectiveOpenEnded: json['effective_open_ended'] == null ? null : json['effective_open_ended'] as bool,
         paymentCycle: json['payment_cycle'] == null ? null : json['payment_cycle'] as String,
         conditions: json['conditions'] == null ? null : (json['conditions'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
-        conditionSources: json['condition_sources'] == null ? null : (json['condition_sources'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
+        conditionSources: json['condition_sources'] == null ? null : (json['condition_sources'] as Map<String, dynamic>).map((k, v) => MapEntry(k, _publicIdentifier(v as String))),
         packageBinding: json['package_binding'] == null ? null : json['package_binding'] as String,
         missingDimensions: (json['missing_dimensions'] as List<dynamic>).map((e) => e as String).toList(),
-        comparisonBasisId: json['comparison_basis_id'] == null ? null : json['comparison_basis_id'] as String,
+        comparisonBasisId: json['comparison_basis_id'] == null ? null : _publicIdentifier(json['comparison_basis_id'] as String),
         comparisonEligible: json['comparison_eligible'] as bool,
         valueState: ValueState.fromJson(json['value_state'] as String),
         unknownReason: json['unknown_reason'] == null ? null : json['unknown_reason'] as String,
@@ -2055,7 +2064,7 @@ class PremiumObservation {
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        if (productRef != null) 'product_ref': productRef!,
+        if (productRef != null) 'product_ref': _publicIdentifier(productRef!),
         if (salesConfigRef != null) 'sales_config_ref': salesConfigRef!,
         if (coverageRef != null) 'coverage_ref': coverageRef!,
         if (components != null) 'components': components!.map((e) => e.toJson()).toList(),
@@ -2071,10 +2080,10 @@ class PremiumObservation {
         if (effectiveOpenEnded != null) 'effective_open_ended': effectiveOpenEnded!,
         if (paymentCycle != null) 'payment_cycle': paymentCycle!,
         if (conditions != null) 'conditions': conditions!.map((k, v) => MapEntry(k, v)),
-        if (conditionSources != null) 'condition_sources': conditionSources!.map((k, v) => MapEntry(k, v)),
+        if (conditionSources != null) 'condition_sources': conditionSources!.map((k, v) => MapEntry(k, _publicIdentifier(v))),
         if (packageBinding != null) 'package_binding': packageBinding!,
         'missing_dimensions': missingDimensions.map((e) => e).toList(),
-        if (comparisonBasisId != null) 'comparison_basis_id': comparisonBasisId!,
+        if (comparisonBasisId != null) 'comparison_basis_id': _publicIdentifier(comparisonBasisId!),
         'comparison_eligible': comparisonEligible,
         'value_state': valueState.toJson(),
         if (unknownReason != null) 'unknown_reason': unknownReason!,
@@ -2252,6 +2261,127 @@ class PublicNeedResult {
       };
 }
 
+/// 공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다
+class PublicEvaluationResult {
+  final String ruleId;
+  final String ruleVersion;
+  /// 규칙이 속한 릴리스. fixture 규칙만 null
+  final String? releaseId;
+  final String ruleContentHash;
+  /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+  final List<String> evidenceRefs;
+  /// 규칙 DSL 판
+  final String schemaVersion;
+  final String engineVersion;
+  final Tri eligibility;
+  final PayoutResult payout;
+  /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
+  final ContractEffectResult? contractEffect;
+  final List<String> missingInputs;
+  /// 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+  final List<PublicCalculationIssue>? amountIssues;
+  final List<PublicTraceEntry> trace;
+  final String inputSnapshotHash;
+
+  const PublicEvaluationResult({
+    required this.ruleId,
+    required this.ruleVersion,
+    required this.releaseId,
+    required this.ruleContentHash,
+    required this.evidenceRefs,
+    required this.schemaVersion,
+    required this.engineVersion,
+    required this.eligibility,
+    required this.payout,
+    this.contractEffect,
+    required this.missingInputs,
+    this.amountIssues,
+    required this.trace,
+    required this.inputSnapshotHash,
+  });
+
+  factory PublicEvaluationResult.fromJson(Map<String, dynamic> json) => PublicEvaluationResult(
+        ruleId: _publicIdentifier(json['rule_id'] as String),
+        ruleVersion: _publicIdentifier(json['rule_version'] as String),
+        releaseId: json['release_id'] == null ? null : json['release_id'] as String,
+        ruleContentHash: json['rule_content_hash'] as String,
+        evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        schemaVersion: _publicIdentifier(json['schema_version'] as String),
+        engineVersion: _publicIdentifier(json['engine_version'] as String),
+        eligibility: Tri.fromJson(json['eligibility'] as String),
+        payout: PayoutResult.fromJson(json['payout'] as Map<String, dynamic>),
+        contractEffect: json['contract_effect'] == null ? null : ContractEffectResult.fromJson(json['contract_effect'] as Map<String, dynamic>),
+        missingInputs: (json['missing_inputs'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        amountIssues: json['amount_issues'] == null ? null : (json['amount_issues'] as List<dynamic>).map((e) => PublicCalculationIssue.fromJson(e as Map<String, dynamic>)).toList(),
+        trace: (json['trace'] as List<dynamic>).map((e) => PublicTraceEntry.fromJson(e as Map<String, dynamic>)).toList(),
+        inputSnapshotHash: json['input_snapshot_hash'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'rule_id': _publicIdentifier(ruleId),
+        'rule_version': _publicIdentifier(ruleVersion),
+        'release_id': releaseId == null ? null : releaseId,
+        'rule_content_hash': ruleContentHash,
+        'evidence_refs': evidenceRefs.map((e) => _publicIdentifier(e)).toList(),
+        'schema_version': _publicIdentifier(schemaVersion),
+        'engine_version': _publicIdentifier(engineVersion),
+        'eligibility': eligibility.toJson(),
+        'payout': payout.toJson(),
+        if (contractEffect != null) 'contract_effect': contractEffect!.toJson(),
+        'missing_inputs': missingInputs.map((e) => _publicIdentifier(e)).toList(),
+        if (amountIssues != null) 'amount_issues': amountIssues!.map((e) => e.toJson()).toList(),
+        'trace': trace.map((e) => e.toJson()).toList(),
+        'input_snapshot_hash': inputSnapshotHash,
+      };
+}
+
+/// 평가 trace 한 노드
+class PublicTraceEntry {
+  final String path;
+  final String op;
+  final String result;
+
+  const PublicTraceEntry({
+    required this.path,
+    required this.op,
+    required this.result,
+  });
+
+  factory PublicTraceEntry.fromJson(Map<String, dynamic> json) => PublicTraceEntry(
+        path: _publicIdentifier(json['path'] as String),
+        op: _publicIdentifier(json['op'] as String),
+        result: _publicText(json['result'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'path': _publicIdentifier(path),
+        'op': _publicIdentifier(op),
+        'result': _publicText(result),
+      };
+}
+
+/// 금액을 결정할 수 없는 연산의 구조화된 사유
+class PublicCalculationIssue {
+  final CalculationIssueCode code;
+  /// 원인이 발생한 연산의 평가 trace 경로
+  final String path;
+
+  const PublicCalculationIssue({
+    required this.code,
+    required this.path,
+  });
+
+  factory PublicCalculationIssue.fromJson(Map<String, dynamic> json) => PublicCalculationIssue(
+        code: CalculationIssueCode.fromJson(json['code'] as String),
+        path: _publicIdentifier(json['path'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'code': code.toJson(),
+        'path': _publicIdentifier(path),
+      };
+}
+
 /// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
 class PublicInputJudgement {
   final String inputName;
@@ -2335,7 +2465,7 @@ class PublicScenarioResult {
   final String releaseId;
   final String covId;
   /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
-  final EvaluationResult? evaluation;
+  final PublicEvaluationResult? evaluation;
   final List<PublicInputJudgement> judgements;
   final List<PublicBlockedBy> blockedBy;
   final List<String> remainingGaps;
@@ -2359,7 +2489,7 @@ class PublicScenarioResult {
   factory PublicScenarioResult.fromJson(Map<String, dynamic> json) => PublicScenarioResult(
         releaseId: json['release_id'] as String,
         covId: json['cov_id'] as String,
-        evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
+        evaluation: json['evaluation'] == null ? null : PublicEvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
         judgements: (json['judgements'] as List<dynamic>).map((e) => PublicInputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
         blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => PublicBlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
         remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),

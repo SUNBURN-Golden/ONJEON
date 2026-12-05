@@ -99,6 +99,25 @@ test("public coverage strips personal dependencies and personal results keep the
   assert.deepStrictEqual(contracts.parsePublicNeedResult(withExcludedContracts), need);
 });
 
+test("parsed public coverage cannot serialize dependencies added through aliases", () => {
+  const input = readFixture("CoverageDetail");
+  const coverage = contracts.parseCoverageDetail(input);
+  const personal = readFixture("ScenarioResult.blocked");
+  const layers = coverage.layers;
+  const layer = layers[0];
+  const lines = layer.lines;
+  const line = lines[0];
+  const privateLine = { ...line, dependency: personal.dependency };
+  assert.throws(() => lines.push(privateLine), TypeError);
+  assert.throws(() => { lines[0] = privateLine; }, TypeError);
+  assert.throws(() => { line.dependency = personal.dependency; }, TypeError);
+  assert.throws(() => { layer.lines = [privateLine]; }, TypeError);
+  assert.throws(() => { layers[0] = { ...layer, lines: [privateLine] }; }, TypeError);
+  assert.throws(() => { coverage.layers = []; }, TypeError);
+  input.layers[0].lines.push(privateLine);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(coverage)), readFixture("CoverageDetail"));
+});
+
 test("public calculations reject private identifiers in nested response fields", () => {
   const privateId = "namespace:ConTract:01ARZ3NDEKTSV4RRFFQ69G5FAV";
   const blocked = readFixture("PublicScenarioResult.blocked");
@@ -121,6 +140,51 @@ test("public calculations reject private identifiers in nested response fields",
   need.decisive_inputs[0].input = privateId;
   rejects(contracts.parsePublicNeedResult, need,
     "PublicNeedResult.decisive_inputs[0].input: invalid identifier");
+});
+
+test("public evaluation rejects private references and trace text, while personal evaluation round-trips", () => {
+  const privateId = "context:CoNtRaCt:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const privateText = `amount check\nresult: ${privateId}`;
+  const scenario = readFixture("PublicScenarioResult.evaluated");
+  scenario.evaluation.missing_inputs = ["payment_count"];
+  scenario.evaluation.amount_issues = [{ code: "zero_denominator", path: "amount.then" }];
+  for (const [path, update, message] of [
+    ["evidence_refs[0]", e => { e.evidence_refs[0] = privateId; }, "invalid identifier"],
+    ["missing_inputs[0]", e => { e.missing_inputs[0] = privateId; }, "invalid identifier"],
+    ["amount_issues[0].path", e => { e.amount_issues[0].path = privateId; }, "invalid identifier"],
+    ["trace[0].path", e => { e.trace[0].path = privateId; }, "invalid identifier"],
+    ["trace[0].op", e => { e.trace[0].op = privateId; }, "invalid identifier"],
+    ["trace[0].result", e => { e.trace[0].result = privateText; }, "private identifier in public text"],
+  ]) {
+    const input = structuredClone(scenario);
+    update(input.evaluation);
+    rejects(contracts.parsePublicScenarioResult, input, `PublicScenarioResult.evaluation.${path}: ${message}`);
+    assert.deepStrictEqual(parseScenarioResult(input), input);
+  }
+  const parsed = contracts.parsePublicScenarioResult(scenario);
+  assert.throws(() => parsed.evaluation.evidence_refs.push(privateId), TypeError);
+  assert.throws(() => { parsed.evaluation.trace[0].result = privateText; }, TypeError);
+  assert.throws(() => { parsed.evaluation = { ...parsed.evaluation, evidence_refs: [privateId] }; }, TypeError);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(parsed)), scenario);
+});
+
+test("public premium references reject private namespaces", () => {
+  const premium = readFixture("PremiumObservation.full");
+  const privateId = "source:PeRsOn:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  for (const field of ["product_ref", "comparison_basis_id"]) {
+    rejects(parsePremiumObservation, { ...premium, [field]: privateId },
+      `PremiumObservation.${field}: invalid identifier`);
+  }
+  rejects(parsePremiumObservation, { ...premium, condition_sources: { age: privateId } },
+    'PremiumObservation.condition_sources["age"]: invalid identifier');
+  const parsed = parsePremiumObservation(premium);
+  const sources = parsed.condition_sources;
+  assert.throws(() => { parsed.product_ref = privateId; }, TypeError);
+  assert.throws(() => { parsed.comparison_basis_id = privateId; }, TypeError);
+  assert.throws(() => { parsed.condition_sources = { age: privateId }; }, TypeError);
+  assert.throws(() => { sources.age = privateId; }, TypeError);
+  premium.condition_sources.age = privateId;
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(parsed)), readFixture("PremiumObservation.full"));
 });
 
 test("release member IDs exclude private namespaces", () => {

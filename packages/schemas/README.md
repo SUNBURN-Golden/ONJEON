@@ -45,7 +45,7 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - 공유 계약은 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 새 enum 값은 §5에서 minor이며 구버전 클라이언트의 어휘 범위를 벗어난다.
 - 금액은 정수 원(`Krw`). 부동소수점은 화면 표시 전용 만원 값(`Budget.*_man`, `CurrentPaid.man`, `PriceLine.man`)에만 있고, 예산 판정과 정렬은 원 단위로 한다(화면 설계서 §11). 시험이 부동소수점 필드 목록을 고정한다.
 - `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
-- 공개 담보 상세·시나리오·필요성 판단 계약에서 개인 계약 의존 기록을 제한한다. 시나리오와 필요성 판단의 중첩 식별자와 공개 릴리스 구성원 ID는 K8 개인 접두어를 거부한다. 선택 기준 릴리스 참조는 `crel:<yyyymmdd>-<n>` 형식을 요구한다. 공개 `PremiumObservation`의 가격 근거는 `illustrative`와 `table_derived`, 개인 `ContractSnapshot`의 민감도는 `private_policy`와 `private_health`로 제한한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_public_private_type_leaks.md).
+- 공개 담보 상세·시나리오·필요성 판단 계약에서 개인 계약 의존 기록을 제한한다. TypeScript 파서는 공개 담보 상세의 층과 줄을 복사하고 동결한다. 공개 시나리오 평가의 근거·누락 입력·연산 경로·trace와 공개 릴리스 구성원 ID는 K8 개인 접두어를 거부한다. 선택 기준 릴리스 참조는 `crel:<yyyymmdd>-<n>` 형식을 요구한다. 공개 `PremiumObservation`의 상품·비교 기준·조건 출처도 K8 접두어를 거부한다. 가격 근거는 `illustrative`와 `table_derived`, 개인 `ContractSnapshot`의 민감도는 `private_policy`와 `private_health`로 제한한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_public_private_type_leaks.md).
 - 공개 필요성 판단은 보류 상태와 공개 미확인 근거를 담는다. `user_assumption` 이유는 동일 요청의 `explicit_assumptions`에 있는 키를 `request_assumption_key`에 기록한다. 응답을 만들 때 `check_public_need_result`에 결과와 요청의 가정 맵을 넘겨 키의 존재와 이유별 근거를 검사한다.
 - 스냅샷의 `special_conditions` 항목은 조건 코드 `kind`와 선택 담보·근거 참조를 담는다. `usage_counters` 항목은 `kind`와 0 이상의 정수 `count`를 담으며 이전 횟수 기록에 기준일·기간 기준·근거가 빠질 수 있다. 계산에는 세 항목이 모두 확인된 이력만 쓴다. [DEC-O12 S2](../../docs/decisions/DEC-O12.md).
 - `PremiumObservation`의 `raw_amount`와 `unknown_reason`은 생성 타입에서 선택 필드다. `check_premium_observation`은 `observed`·`derived`에 금액을, 그 밖의 상태에 공백이 아닌 사유를 요구한다. 두 필드는 함께 둘 수 없으며 금액이 없는 관측은 비교 자격을 얻을 수 없다.
@@ -65,7 +65,7 @@ const document: unknown = JSON.parse(body);
 const assertion = parseAssertion(document);
 ```
 
-JSON을 읽거나 새 릴리스 매니페스트를 만들 때 `parseReleaseManifest`를 호출한다. 파서는 구성원 ID와 선택 기준 릴리스 참조를 검증하고 매니페스트·구성원 객체·ID 배열을 복사해 동결한다. `ReleaseManifest`와 `ReleaseMembers`는 이 검증을 거친 값만 받는다.
+JSON을 읽거나 새 릴리스 매니페스트를 만들 때 `parseReleaseManifest`를 호출한다. 파서는 구성원 ID와 선택 기준 릴리스 참조를 검증하고 매니페스트·구성원 객체·ID 배열을 복사해 동결한다. `ReleaseManifest`와 `ReleaseMembers`는 이 검증을 거친 값만 받는다. 공개 가격 관측도 `parsePremiumObservation`으로 만들며, 관측 객체와 조건 출처 맵은 파싱한 뒤 동결된다.
 
 파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 오류는 필드 경로를 포함한 `TypeError`다. 정규식·최솟값·배열 길이 등 JSON Schema 제약과 교차 필드 불변식에는 각각 스키마 검증과 불변식 검사가 필요하다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
 
@@ -145,4 +145,4 @@ CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash 
 어휘 1.6.0의 나머지 새 축 `fact_kind`·`criterion_source_kind`와 `doc_role`의 새 값은 이 패키지의 스키마에 해당 필드가 없어 바뀐 것이 없다.
 
 - **정규식에 박힌 닫힌 집합.** `ErrorResponse.code`의 구역 2자(`CT|DT|KN|TW|PS|AP|OP`)와 클래스 글자(`VANSLUXT`)는 어휘 축이 아니라 패턴 안의 닫힌 목록이다. 클래스 글자와 `error_class` 낱말의 대응은 위 표대로 `checks.rs`에 있고, 구역 목록과 오류 코드 표는 T-CT-04가 흡수해야 한다.
-- **제약은 생성물이 강제하지 않는다.** `pattern`·`minimum`·`minItems`는 시험용 `validate.py`만 검사한다. 세 언어 클라이언트는 음수 `Krw`나 잘못된 ID도 역직렬화한다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.
+- `PublicIdentifier`·`PublicText`·`CriteriaReleaseId`의 제약은 생성 타입과 파서에서 검사한다. 일반 문자열의 `pattern`, 금액의 `minimum`, 배열의 `minItems`에는 스키마 검증이 필요하다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.

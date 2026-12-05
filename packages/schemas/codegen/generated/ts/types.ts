@@ -42,6 +42,9 @@ export type CriteriaReleaseId = string & { readonly [criteriaReleaseIdBrand]: tr
 declare const publicIdentifierBrand: unique symbol;
 export type PublicIdentifier = string & { readonly [publicIdentifierBrand]: true };
 
+declare const publicTextBrand: unique symbol;
+export type PublicText = string & { readonly [publicTextBrand]: true };
+
 /**
  * 속성 값 주장의 값 (02 §1.2)
  */
@@ -256,26 +259,30 @@ export interface ViewValue {
   unit_path?: string;
 }
 
+declare class ParsedViewLine {
+  private readonly parsedViewLine: void;
+}
+
 /**
  * 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
  */
-export interface ViewLine {
+export interface ViewLine extends ParsedViewLine {
   /**
    * 화면 문구
    */
-  line: string;
-  display_status: DisplayStatus;
+  readonly line: string;
+  readonly display_status: DisplayStatus;
   /**
    * 줄의 종류(예: 면책, 감액, 정의상 제외). 어휘 축 승격 대기
    */
-  kind?: string;
+  readonly kind?: string;
   /**
    * 근거 참조. 근거 사슬이 끊긴 줄은 사실로 표시하지 않는다(display_status=data_missing)
    */
-  refs: string[];
-  amounts?: Amount[];
-  values?: ViewValue[];
-  gaps?: string[];
+  readonly refs: readonly string[];
+  readonly amounts?: readonly Amount[];
+  readonly values?: readonly ViewValue[];
+  readonly gaps?: readonly string[];
   dependency?: never;
 }
 
@@ -495,35 +502,43 @@ export interface CapabilityStatus {
   state: CapabilityState;
 }
 
+declare class ParsedDetailLayer {
+  private readonly parsedDetailLayer: void;
+}
+
 /**
  * 담보 상세의 한 층
  */
-export interface DetailLayer {
+export interface DetailLayer extends ParsedDetailLayer {
   /**
    * what_is_covered, when_not_paid, limits_renewal, price, scenario, differences, source (02 §2.4). 결과를 뒤집는 제외는 layers[1]에 고정(R07). 어휘 축 승격 대기
    */
-  layer: string;
-  lines: ViewLine[];
+  readonly layer: string;
+  readonly lines: readonly ViewLine[];
+}
+
+declare class ParsedCoverageDetail {
+  private readonly parsedCoverageDetail: void;
 }
 
 /**
  * 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
  */
-export interface CoverageDetail {
-  release_id: string;
-  cov_id: string;
-  title: string;
-  data_as_of?: string;
-  display_status: DisplayStatus;
+export interface CoverageDetail extends ParsedCoverageDetail {
+  readonly release_id: string;
+  readonly cov_id: string;
+  readonly title: string;
+  readonly data_as_of?: string;
+  readonly display_status: DisplayStatus;
   /**
    * 필드별이 아니라 담보별 기능 자격. 필드별 상태는 ViewLine.display_status
    */
-  capabilities: CapabilityStatus[];
+  readonly capabilities: readonly CapabilityStatus[];
   /**
    * 무엇을 보장 / 언제 못 받나 / 한도·갱신 / 가격 / 만약에 줄 / 차이 / 원문
    */
-  layers: DetailLayer[];
-  result_state: ResultState;
+  readonly layers: readonly DetailLayer[];
+  readonly result_state: ResultState;
 }
 
 /**
@@ -895,94 +910,98 @@ export interface PremiumComponent {
   insured_amount_krw?: number;
 }
 
+declare class ParsedPremiumObservation {
+  private readonly parsedPremiumObservation: void;
+}
+
 /**
  * 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
-export interface PremiumObservation {
-  id: string;
+export interface PremiumObservation extends ParsedPremiumObservation {
+  readonly id: string;
   /**
    * 공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다
    */
-  product_ref?: string;
+  readonly product_ref?: PublicIdentifier;
   /**
    * 가격이 적용되는 판매 구성 판(개정판·판매 채널 포함)
    */
-  sales_config_ref?: string;
+  readonly sales_config_ref?: string;
   /**
    * 가격이 특정 담보 행을 가리킬 때 그 담보. 상품·묶음 전체 가격에는 생략한다
    */
-  coverage_ref?: string;
+  readonly coverage_ref?: string;
   /**
    * 가격이 포함하는 주계약·특약 담보와 담보별 가입금액. 구성을 모르는 원시 관측은 생략할 수 있다
    */
-  components?: PremiumComponent[];
+  readonly components?: readonly PremiumComponent[];
   /**
    * 근거 1개 이상
    */
-  evidence: EvidenceLink[];
+  readonly evidence: readonly EvidenceLink[];
   /**
    * 가격 원문 바이트의 불변 개정 식별자(raw:sha256). 같은 URL의 가격표 변경도 구분한다
    */
-  source_revision?: string;
+  readonly source_revision?: string;
   /**
    * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
    */
-  raw_amount?: number;
-  price_basis: PublicPriceBasis;
-  observed_at: string;
-  source_published_at?: string;
+  readonly raw_amount?: number;
+  readonly price_basis: PublicPriceBasis;
+  readonly observed_at: string;
+  readonly source_published_at?: string;
   /**
    * 소스가 밝힌 기준일
    */
-  source_as_of?: string;
+  readonly source_as_of?: string;
   /**
    * 원문 근거로 확인한 적용 시작일(포함)
    */
-  effective_from?: string;
+  readonly effective_from?: string;
   /**
    * 원문 근거로 확인한 적용 종료일(포함). 미확인 또는 종료기한이 없으면 생략
    */
-  effective_to?: string;
+  readonly effective_to?: string;
   /**
    * 종료기한 없이 적용됨이 확인된 경우 true. 종료일 미확인은 생략
    */
-  effective_open_ended?: boolean;
+  readonly effective_open_ended?: boolean;
   /**
    * 월납·연납 등. 연납÷12를 월납으로 쓰지 않는다. 어휘 축 승격 대기
    */
-  payment_cycle?: string;
+  readonly payment_cycle?: string;
   /**
    * 가격 조건(차원 -> 값). 조건 차원은 라벨 사전이 정의하는 열린 집합
    */
-  conditions?: Record<string, string>;
+  readonly conditions?: Readonly<Record<string, string>>;
   /**
    * 조건마다 어디서 왔는지(차원 -> 출처)
    */
-  condition_sources?: Record<string, string>;
+  readonly condition_sources?: Readonly<Record<string, PublicIdentifier>>;
   /**
    * none, requires_main, source_bundle, requires_base_contract (PREMIUM_DATA_CONTRACT). 어휘 축 승격 대기
    */
-  package_binding?: string;
+  readonly package_binding?: string;
   /**
    * 원문에 없는 조건 차원
    */
-  missing_dimensions: string[];
-  comparison_basis_id?: string;
+  readonly missing_dimensions: readonly string[];
+  readonly comparison_basis_id?: PublicIdentifier;
   /**
    * 금액, 가격 대상과 구성, 조건, 기준일을 덮는 적용 기간과 원문 판을 확인하고 accepted일 때만 true (K13)
    */
-  comparison_eligible: boolean;
-  value_state: ValueState;
+  readonly comparison_eligible: boolean;
+  readonly value_state: ValueState;
   /**
    * 금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
    */
-  unknown_reason?: string;
-  review_status: ReviewStatus;
-  review_decision_id?: string;
+  readonly unknown_reason?: string;
+  readonly review_status: ReviewStatus;
+  readonly review_decision_id?: string;
   /**
    * pipeline, fixture
    */
-  origin: AssertionOrigin;
+  readonly origin: AssertionOrigin;
 }
 
 /**
@@ -1074,6 +1093,73 @@ export interface PublicNeedResult {
   deps?: never;
 }
 
+declare class ParsedPublicEvaluationResult {
+  private readonly parsedPublicEvaluationResult: void;
+}
+
+/**
+ * 공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다
+ */
+export interface PublicEvaluationResult extends ParsedPublicEvaluationResult {
+  readonly rule_id: PublicIdentifier;
+  readonly rule_version: PublicIdentifier;
+  /**
+   * 규칙이 속한 릴리스. fixture 규칙만 null
+   */
+  readonly release_id: string | null;
+  readonly rule_content_hash: string;
+  /**
+   * 규칙이 인코딩한 근거 조항(불변 원칙 5)
+   */
+  readonly evidence_refs: readonly PublicIdentifier[];
+  /**
+   * 규칙 DSL 판
+   */
+  readonly schema_version: PublicIdentifier;
+  readonly engine_version: PublicIdentifier;
+  readonly eligibility: Tri;
+  readonly payout: PayoutResult;
+  /**
+   * 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
+   */
+  readonly contract_effect?: ContractEffectResult;
+  readonly missing_inputs: readonly PublicIdentifier[];
+  /**
+   * 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+   */
+  readonly amount_issues?: readonly PublicCalculationIssue[];
+  readonly trace: readonly PublicTraceEntry[];
+  readonly input_snapshot_hash: string;
+}
+
+declare class ParsedPublicTraceEntry {
+  private readonly parsedPublicTraceEntry: void;
+}
+
+/**
+ * 평가 trace 한 노드
+ */
+export interface PublicTraceEntry extends ParsedPublicTraceEntry {
+  readonly path: PublicIdentifier;
+  readonly op: PublicIdentifier;
+  readonly result: PublicText;
+}
+
+declare class ParsedPublicCalculationIssue {
+  private readonly parsedPublicCalculationIssue: void;
+}
+
+/**
+ * 금액을 결정할 수 없는 연산의 구조화된 사유
+ */
+export interface PublicCalculationIssue extends ParsedPublicCalculationIssue {
+  readonly code: CalculationIssueCode;
+  /**
+   * 원인이 발생한 연산의 평가 trace 경로
+   */
+  readonly path: PublicIdentifier;
+}
+
 /**
  * 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
  */
@@ -1107,28 +1193,32 @@ export interface PublicExplain {
   amounts: Amount[];
 }
 
+declare class ParsedPublicScenarioResult {
+  private readonly parsedPublicScenarioResult: void;
+}
+
 /**
  * 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
  */
-export interface PublicScenarioResult {
+export interface PublicScenarioResult extends ParsedPublicScenarioResult {
   /**
    * 모든 응답은 release_id를 echo한다
    */
-  release_id: string;
-  cov_id: string;
+  readonly release_id: string;
+  readonly cov_id: string;
   /**
    * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
    */
-  evaluation?: EvaluationResult;
-  judgements: PublicInputJudgement[];
-  blocked_by: PublicBlockedBy[];
-  remaining_gaps: string[];
-  explain?: PublicExplain;
+  readonly evaluation?: PublicEvaluationResult;
+  readonly judgements: readonly PublicInputJudgement[];
+  readonly blocked_by: readonly PublicBlockedBy[];
+  readonly remaining_gaps: readonly string[];
+  readonly explain?: PublicExplain;
   /**
    * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
    */
-  display_status: DisplayStatus;
-  result_state: ResultState;
+  readonly display_status: DisplayStatus;
+  readonly result_state: ResultState;
   dependency?: never;
 }
 
@@ -1183,7 +1273,7 @@ export interface ReleaseManifest extends ParsedReleaseManifest {
   /**
    * 규칙 파일 경로 -> 바이트 해시
    */
-  readonly rule_files: Record<string, string>;
+  readonly rule_files: Readonly<Record<string, string>>;
   /**
    * 입력 단계 판정 규칙의 판 (소속·시간·연결 검증)
    */

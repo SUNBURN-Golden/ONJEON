@@ -31,19 +31,47 @@ impl TryFrom<String> for PublicIdentifier {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
-        let has_private_id = value.match_indices(':').any(|(end, _)| {
-            let namespace = value[..end]
-                .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
-                .next()
-                .unwrap_or("");
-            PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
-        });
-        if has_private_id
+        if has_private_namespace(&value)
             || value.is_empty()
             || value.chars().any(|ch| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}' | '\u{feff}'))
         {
             return Err("expected a public identifier");
+        }
+        Ok(Self(value))
+    }
+}
+
+fn has_private_namespace(value: &str) -> bool {
+    const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
+    value.match_indices(':').any(|(end, _)| {
+        let namespace = value[..end]
+            .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .next()
+            .unwrap_or("");
+        PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
+    })
+}
+
+"""
+
+PUBLIC_TEXT = """
+/// Evaluation trace text checked against the K8 private namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PublicText(String);
+
+impl PublicText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PublicText {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if has_private_namespace(&value) {
+            return Err("private identifier in public text");
         }
         Ok(Self(value))
     }
@@ -218,6 +246,8 @@ def emit_types(model: Model, structs=None, preamble: str | None = None, header: 
     if structs is None:
         if "PublicIdentifier" in model.identifier_patterns:
             out.append(PUBLIC_IDENTIFIER)
+        if "PublicText" in model.identifier_patterns:
+            out.append(PUBLIC_TEXT)
         if "CriteriaReleaseId" in model.identifier_patterns:
             out.append(CRITERIA_RELEASE_ID)
     for st in (model.structs.values() if structs is None else structs):

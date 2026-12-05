@@ -38,4 +38,21 @@ Rust 연산 표의 두 공개 연산에는 기존 응답 계열 이름인 `Scena
 
 본 작업 트리에서 Rust·TypeScript·Dart 계약 빌드와 세 언어를 활성화한 코드 생성 Python 시험 167개가 통과했다. 증거 갱신 후 `cargo test --all --locked --offline`은 579개가 통과하고 픽스처 재생성 시험 1개를 건너뛰었다. 도구 Python은 1,902개가 통과하고 선택 시험 6개를 건너뛰었다. 시나리오 어댑터 4개, 순서 보존 2개, 온톨로지 실행기 4개, 실행기 검증 84개, 스켈레톤 기능을 켠 API 계약 17개와 Compose 정적 검사 41개가 통과했다. Docker Compose 기동 환경이 없어 실제 기동은 확인하지 못했다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
 
+## 재검토 4차
+
+- TypeScript 5.9.3의 엄격한 검사에서 기준 커밋 `35161d2b`는 `CoverageDetail.layers[].lines`를 `Omit<ViewLine, "dependency">[]` 별칭에 할당하는 코드가 컴파일됐고, 별칭으로 추가한 합성 계약 ID가 JSON에 실렸다. 갱신된 타입은 이 할당을 거부한다. 파서는 층 배열, 줄 배열, 각 층과 줄을 복사하고 동결한다. 런타임 시험은 별칭으로 줄 추가·대입, 의존 필드 추가, 층 교체를 시도한 뒤 직렬화 결과를 대조한다. [TypeScript 타입 시험](../../../packages/schemas/codegen/ts_fixtures.py) · [직렬화 시험](../../../packages/schemas/codegen/tests/ts_roundtrip.cjs)
+- 공개 시나리오의 `PublicEvaluationResult`는 근거·누락 입력·수치 계산 경로·trace 위치와 연산 및 결과에서 K8 개인 네임스페이스를 거부한다. trace 결과는 공백과 줄바꿈을 담을 수 있다. Draft 2020-12 검증으로 기준에서 허용되던 합성 입력 6개가 변경 뒤 거부되는 것을 대조했다. Rust 어댑터는 엔진 trace에 개인 ID가 있으면 공개 응답 생성 중 오류를 반환한다. 개인 평가에서는 동일 trace의 왕복을 확인했다. [OpenAPI 시험](../../../packages/schemas/codegen/tests/test_openapi.py) · [시나리오 어댑터 시험](../../../services/scenario-api/tests/scenario.rs)
+- 공개 가격 관측의 상품, 비교 기준, 조건 출처에 검증된 공개 식별자를 사용한다. 동일한 Draft 2020-12 검증으로 변경 전 허용된 슬롯 3개를 대조했고 Rust·TypeScript·Dart 왕복 시험에서 개인 접두어 거부 및 정상 공개 가격 관측의 보존을 확인했다. TypeScript 시험은 파싱한 관측과 조건 출처 맵의 별칭으로 참조를 바꾸려 해도 직렬화 결과가 유지되는지 검사한다. [스키마 시험](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 시험](../../../packages/schemas/src/tests.rs) · [TypeScript 시험](../../../packages/schemas/codegen/tests/ts_roundtrip.cjs) · [Dart 시험](../../../packages/schemas/codegen/tests/dart_roundtrip.dart)
+- Rust 생성기에서 공개 응답 이름을 개인 응답 이름으로 치환하던 코드를 제거했다. 생성한 Rust 연산 표를 컴파일해 공개·개인 연산 네 개의 응답 이름을 확인했다. OpenAPI 회귀 시험에서 두 공개 POST의 메타데이터로 선택한 스키마가 정상 응답을 받고 제외 계약이 담긴 응답을 거부했다. 작업 트리에 포함된 `packages/api-types/src/generated/operations.rs`는 노드의 수정 허용 경로 밖에 있다. 이 파일을 갱신하기 전에는 두 공개 POST의 Rust 메타데이터가 개인 응답 이름을 반환한다. [OpenAPI 시험](../../../packages/schemas/codegen/tests/test_openapi.py) · [Rust 생성물 차이](../../../tools/evidence/audit9-public-private-type-leaks/fix-round4/rust-operation-metadata.patch)
+
+재실행에서 Rust 컴파일, TypeScript 5.9.3 타입 검사와 런타임 시험 38개, Dart 3.13.5 분석·왕복과 시나리오 어댑터 시험 4개가 통과했다. 전체 계약 빌드 명령은 Rust 연산 표의 최신성 검사에서 실패했다. 코드 생성 Python 시험 168개 중 165개가 통과했고, 나머지 세 검사는 Rust 연산 표와 검증 증거의 스키마 해시가 이전 상태여서 실패했다. 작업 공간 Cargo 시험은 577개 통과, 4개 실패, 1개 제외였다. 실패한 네 검사는 같은 연산 표와 증거의 최신성을 검사한다. 도구 Python 시험은 1,902개가 통과했고 기존 선택 시험 6개를 건너뛰었다. 실행기 검증 84개, 순서 보존 2개, 온톨로지 실행기 4개와 Compose 정적 검사 41개도 통과했다. Docker Compose가 없어 실제 기동 시험은 실행하지 않았다.
+
+기준 커밋과의 스키마 구조 비교는 공개 시나리오의 평가 타입과 가격 관측의 세 참조 타입 변경을 호환성이 깨지는 변경으로 보고했다. 이전 계약 릴리스 태그는 이 체크아웃에 없다. [호환 검사 기록](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
+## 재검토 5차
+
+`gen.sh --check`의 유일한 불일치는 Rust 연산 표의 두 응답 이름이었다. 이 노드의 허용 경로에서 Rust 생성기의 기존 응답 계열 이름 `ScenarioResult`와 `NeedResult`를 복원했다. OpenAPI의 200 응답 및 TypeScript·Dart 연산 표는 공개 타입 `PublicScenarioResult`와 `PublicNeedResult`를 계속 사용한다. OpenAPI 회귀 시험은 연산별 타입과 응답 이름을 대조하고, 실제 공개 200 스키마에서 `excluded_contracts`가 포함된 응답을 거부하는지 확인한다. `gen.sh --check`는 생성물 31개의 일치를, OpenAPI 시험은 43개의 통과를 확인했다. [OpenAPI 회귀 시험](../../../packages/schemas/codegen/tests/test_openapi.py)
+
+2026-12-06 KST에 Rust·TypeScript·Dart 계약 빌드 및 왕복과 Python 코드 생성 시험 168개가 통과했다. 증거 갱신 뒤 작업 트리의 `target/`에서 `cargo test --all --locked --offline`을 실행해 581개가 통과하고 기존 픽스처 재생성 시험 1개를 건너뛰었다. 도구 Python 시험은 1,908개 중 1,902개가 통과했고 선택 시험 6개를 건너뛰었다. 실행기 검증 84개, 순서 보존 2개, 시나리오 어댑터 5개, 온톨로지 실행기 4개, 스켈레톤 기능을 켠 Rust API 계약 17개, Compose 정적 검사 41개도 통과했다. Docker Compose 기동 환경과 이전 계약 릴리스 태그는 없었다. [공유 계약 명령 및 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md)
+
 공유 계약의 합성 자료 검증은 I11·I12와 P20에 대한 부분 증거다. 서비스의 공개·개인 경로 연결, 로그·분석·외부 AI 누출 검증과 실제 자료의 동의·삭제 시험은 09 대응표의 출시 증거를 따른다. [BLUEPRINT §8](../../BLUEPRINT.md#8-설계-불변식) · [09 제품목적 대응표](../proposals/설계검토_결과/09_제품목적_대응표.md).

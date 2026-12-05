@@ -6,6 +6,8 @@ For an event list, an explicit empty assumption or user confirmation means no ev
 
 An amount calculation issue sets the display status to `hold`. The adapter builds the explanation from `CalculationIssueCode::screen_ko()` when the vocabulary supplies a screen label.
 
+The public adapter checks engine evidence, missing inputs, calculation paths, and trace entries against the K8 private namespaces. A match returns `ScenarioError::PublicIdentifier` before the adapter returns a public response. Personal evaluation retains the engine trace.
+
 Run the service tests from the repository root.
 
 ```sh

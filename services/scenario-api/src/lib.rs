@@ -4,8 +4,9 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    BlockedBy, DisplayStatus, Explain, InputJudgement, PublicBlockedBy, PublicExplain,
-    PublicInputJudgement, PublicScenarioResult, ResultState, ScenarioResult,
+    BlockedBy, DisplayStatus, EvaluationResult, Explain, InputJudgement, PublicBlockedBy,
+    PublicCalculationIssue, PublicEvaluationResult, PublicExplain, PublicInputJudgement,
+    PublicScenarioResult, PublicTraceEntry, ResultState, ScenarioResult,
 };
 use onjeon_rules_engine::confirmed_empty_class_money_list;
 use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
@@ -52,7 +53,11 @@ pub fn create_scenario(
     Ok(PublicScenarioResult {
         release_id: result.release_id,
         cov_id: result.cov_id,
-        evaluation: result.evaluation,
+        evaluation: result
+            .evaluation
+            .map(public_evaluation)
+            .transpose()
+            .map_err(ScenarioError::PublicIdentifier)?,
         judgements: result
             .judgements
             .into_iter()
@@ -95,6 +100,56 @@ pub fn create_scenario(
             .map_err(ScenarioError::PublicIdentifier)?,
         display_status: result.display_status,
         result_state: result.result_state,
+    })
+}
+
+fn public_evaluation(evaluation: EvaluationResult) -> Result<PublicEvaluationResult, &'static str> {
+    Ok(PublicEvaluationResult {
+        rule_id: evaluation.rule_id,
+        rule_version: evaluation.rule_version,
+        release_id: evaluation.release_id,
+        rule_content_hash: evaluation.rule_content_hash,
+        evidence_refs: evaluation
+            .evidence_refs
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?,
+        schema_version: evaluation.schema_version,
+        engine_version: evaluation.engine_version,
+        eligibility: evaluation.eligibility,
+        payout: evaluation.payout,
+        contract_effect: evaluation.contract_effect,
+        missing_inputs: evaluation
+            .missing_inputs
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<Result<_, _>>()?,
+        amount_issues: evaluation
+            .amount_issues
+            .map(|issues| {
+                issues
+                    .into_iter()
+                    .map(|issue| {
+                        Ok(PublicCalculationIssue {
+                            code: issue.code,
+                            path: issue.path.try_into()?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()
+            })
+            .transpose()?,
+        trace: evaluation
+            .trace
+            .into_iter()
+            .map(|entry| {
+                Ok(PublicTraceEntry {
+                    path: entry.path.try_into()?,
+                    op: entry.op.try_into()?,
+                    result: entry.result.try_into()?,
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        input_snapshot_hash: evaluation.input_snapshot_hash,
     })
 }
 

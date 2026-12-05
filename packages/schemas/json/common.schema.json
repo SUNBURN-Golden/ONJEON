@@ -36,6 +36,12 @@
       "pattern": "^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])",
       "description": "K8 공개 식별자. 개인 네임스페이스는 대소문자와 중첩 접두어를 포함해 금지"
     },
+    "PublicText": {
+      "type": "string",
+      "format": "onjeon-public-text",
+      "pattern": "^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*",
+      "description": "공개 평가 trace 결과. 공백과 줄바꿈을 허용하며 K8 개인 네임스페이스를 금지"
+    },
     "Krw": {
       "type": "integer",
       "minimum": 0,

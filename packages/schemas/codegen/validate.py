@@ -2,7 +2,7 @@
 
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
-items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
+items, minItems/maxItems, pattern, minLength, minimum/maximum, format date/date-time,
 enum, $ref (same file, other file, file root), and the conditional subset
 declared in schema_model.py.
 """
@@ -96,6 +96,8 @@ class Validator:
                 errors.append(f"{path}: expected integer")
             elif inst < schema.get("minimum", inst):
                 errors.append(f"{path}: below minimum")
+            elif inst > schema.get("maximum", inst):
+                errors.append(f"{path}: above maximum")
         elif kind == "number":
             if isinstance(inst, bool) or not isinstance(inst, (int, float)):
                 errors.append(f"{path}: expected number")

@@ -293,7 +293,12 @@ fn compat_check_selftest_detects_a_deleted_field() {
 fn contracts_version_matches_the_generated_clients() {
     let ts =
         std::fs::read_to_string(schemas_dir().join("codegen/generated/ts/package.json")).unwrap();
-    assert!(ts.contains(&format!("\"version\": \"{CONTRACTS_VERSION}\"")));
+    let ts: serde_json::Value = serde_json::from_str(&ts).unwrap();
+    assert_eq!(ts["version"], CONTRACTS_VERSION);
+    let dart =
+        std::fs::read_to_string(schemas_dir().join("codegen/generated/dart/pubspec.yaml")).unwrap();
+    let dart_version = format!("version: {CONTRACTS_VERSION}");
+    assert!(dart.lines().any(|line| line == dart_version));
 }
 
 // ---- wire compatibility with the real rule engine -----------------------

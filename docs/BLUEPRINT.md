@@ -174,7 +174,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 뷰모델의 `Amount`가 `confirmed`이면 정수 원 `krw`와 `source`를 함께 보낸다. 그 밖의 상태는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다. `ViewLine.refs`는 근거를 하나 이상 담고, 두 안 비교의 각 `DiffItem`은 영향받는 담보 판 `coverage_refs`와 증거 사슬의 진입점 `refs`를 각각 하나 이상 담는다.
 
-`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 만원 값은 표시용이다. 가격 줄이 `confirmed`이면 원·만원 값, 가격 기준(`basis`)과 기준일을 제공한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값은 생략한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
+`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 공유 `Krw`의 전송 범위는 0원부터 9,007,199,254,740,991원까지다. 만원 값은 표시용이다. 가격 줄이 `confirmed`이면 원·만원 값, 가격 기준(`basis`)과 기준일을 제공한다. 가격 범위는 원과 만원에서 각각 오름차순 또는 같은 값이어야 한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값은 생략한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 ### 5.2 근거 사슬
 

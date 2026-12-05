@@ -14,7 +14,7 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
     EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -80,6 +80,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "raw_amount is required for observed or derived and forbidden for other value states",
         ));
     }
+    if p.raw_amount.is_some_and(|amount| !valid_krw(amount)) {
+        out.push(v(
+            "chk_premium_amount_range",
+            "raw_amount must be within the whole-won wire range",
+        ));
+    }
     let reason_valid = match &p.unknown_reason {
         Some(reason) => !amount_known && !reason.trim().is_empty(),
         None => amount_known,
@@ -117,12 +123,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 || !component_refs.insert(&component.cov_ref)
                 || component
                     .insured_amount_krw
-                    .is_some_and(|amount| amount < 0)
+                    .is_some_and(|amount| !valid_krw(amount))
         })
     {
         out.push(v(
             "chk_premium_priced_subject",
-            "priced subject references must be valid and component coverage references must be unique with non-negative amounts",
+            "priced subject references must be valid and component coverage references must be unique with amounts within the whole-won wire range",
         ));
     }
     if p.source_revision
@@ -207,7 +213,7 @@ fn valid_refs(refs: &[String]) -> bool {
 fn valid_amount(amount: &Amount) -> bool {
     match (amount.display_status, amount.krw, amount.source.as_deref()) {
         (DisplayStatus::Confirmed, Some(krw), Some(source)) => {
-            krw >= 0
+            valid_krw(krw)
                 && source.split_once(':').is_some_and(|(kind, id)| {
                     matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
                 })
@@ -223,14 +229,18 @@ fn valid_display_amounts(amounts: &[Amount], status: DisplayStatus) -> bool {
     })
 }
 
+fn valid_krw(krw: i64) -> bool {
+    (0..=MAX_KRW).contains(&krw)
+}
+
 fn man_matches_krw(krw: i64, man: f64) -> bool {
-    krw >= 0 && man == krw as f64 / 10_000.0
+    man == krw as f64 / 10_000.0
 }
 
 fn price_man_matches_krw(krw: i64, man: f64) -> bool {
     // List prices may be preformatted to one decimal place. Round in won first.
     let tenths = krw / 1_000 + i64::from(krw % 1_000 >= 500);
-    man_matches_krw(krw, man) || (krw >= 0 && man == tenths as f64 / 10.0)
+    man_matches_krw(krw, man) || man == tenths as f64 / 10.0
 }
 
 /// Checks the two-plan diff classification and the evidence for display rows.
@@ -244,15 +254,15 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         (budget.step_krw, budget.step_man),
     ]
     .into_iter()
-    .all(|(krw, man)| man_matches_krw(krw, man))
+    .all(|(krw, man)| valid_krw(krw) && man_matches_krw(krw, man))
         || budget
             .current_paid
             .as_ref()
-            .is_some_and(|paid| !man_matches_krw(paid.krw, paid.man))
+            .is_some_and(|paid| !valid_krw(paid.krw) || !man_matches_krw(paid.krw, paid.man))
     {
         out.push(v(
             "plan_budget_uses_exact_krw",
-            "budget and current payments need non-negative exact won and corresponding display values",
+            "budget and current payments need whole-won values within the wire range and corresponding display values",
         ));
     }
     if let Some(diff) = &plan.diff {
@@ -312,10 +322,10 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
                     && (1..=2).contains(&krw.len())
                     && krw.len() == man.len()
                     && krw.windows(2).all(|pair| pair[0] <= pair[1])
-                    && krw
-                        .iter()
-                        .zip(man)
-                        .all(|(&won, &display)| price_man_matches_krw(won, display))
+                    && man.windows(2).all(|pair| pair[0] <= pair[1])
+                    && krw.iter().zip(man).all(|(&won, &display)| {
+                        valid_krw(won) && price_man_matches_krw(won, display)
+                    })
             }
             (status, None, None) => {
                 status != DisplayStatus::Confirmed && price.price_unavailable_reason.is_some()
@@ -325,7 +335,7 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         if !valid_price {
             out.push(v(
                 "plan_price_has_basis_or_unavailable_reason",
-                "a confirmed price needs ordered won, matching display values, basis and date. An unavailable price needs its reason alone for the amount",
+                "a confirmed price needs ordered whole-won amounts within the wire range, ordered matching display values, basis and date. An unavailable price needs its reason alone for the amount",
             ));
         }
         for item in &group.unresolved_items {
@@ -712,12 +722,12 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     }
     for component in &snapshot.components {
         if !is_coverage_ref(&component.cov_ref)
-            || component.insured_amount_krw < 0
+            || !valid_krw(component.insured_amount_krw)
             || !is_iso_date(&component.as_of)
         {
             out.push(v(
                 "contract_component_valid",
-                "a component needs a coverage reference, a non-negative amount and a valid date",
+                "a component needs a coverage reference, a whole-won amount within the wire range and a valid date",
             ));
         }
         if component.fact_source == FactSource::UserConfirmedExtract
@@ -886,14 +896,24 @@ fn check_amount_out(a: &AmountOut) -> Vec<Violation> {
         AmountKind::Range => !krw && min && max && a.min_krw <= a.max_krw,
         AmountKind::Unknown => !krw && !min && !max,
     };
-    if ok {
-        Vec::new()
-    } else {
-        vec![v(
+    let mut violations = Vec::new();
+    if !ok {
+        violations.push(v(
             "amount_fields_match_kind",
             "exact carries krw only, range min_krw <= max_krw only, unknown no amount",
-        )]
+        ));
     }
+    if [a.krw, a.min_krw, a.max_krw]
+        .into_iter()
+        .flatten()
+        .any(|amount| !valid_krw(amount))
+    {
+        violations.push(v(
+            "amount_out_krw_range",
+            "payout amounts must be within the whole-won wire range",
+        ));
+    }
+    violations
 }
 
 /// The class letter that an `error_class` value carries inside `code`

@@ -6,50 +6,51 @@ Rust: built
 Rust API: built (default and skeleton feature)
 == TypeScript: tsc + Node fixture decoding
 TypeScript: built, fixtures type-check (Version 5.9.3)
-✔ decode Assertion.relation.fixture.json (4.744593ms)
-✔ decode Assertion.value.fixture.json (0.366366ms)
-✔ decode CompareView.fixture.json (0.978286ms)
-✔ decode ContractSnapshot.fixture.json (0.415947ms)
-✔ decode CoverageDetail.fixture.json (1.042618ms)
-✔ decode ErrorResponse.fixture.json (0.229892ms)
-✔ decode EvaluationResult.payable.fixture.json (0.384351ms)
-✔ decode EvaluationResult.undetermined.fixture.json (0.153231ms)
-✔ decode EvidenceView.fixture.json (0.484884ms)
-✔ decode NeedResult.fixture.json (0.474017ms)
-✔ decode PlanView.fixture.json (0.85412ms)
-✔ decode PremiumObservation.full.fixture.json (0.425758ms)
-✔ decode PremiumObservation.raw.fixture.json (0.139728ms)
-✔ decode PremiumObservation.unavailable.fixture.json (0.146188ms)
-✔ decode ReleaseManifest.fixture.json (0.454313ms)
-✔ decode ScenarioResult.blocked.fixture.json (0.323609ms)
-✔ decode ScenarioResult.evaluated.fixture.json (0.331791ms)
-✔ decode ScenarioResult.zero_denominator.fixture.json (0.338569ms)
-✔ all vocabulary metadata matches the registry and cannot change wire decoding (3.407833ms)
-✔ two-plan comparison reads the screen text from the change group (0.424216ms)
-✔ plan decoder requires exact won, price status and two-plan comparison references (1.19116ms)
-✔ decoders distinguish a confirmed zero from an unknown amount (0.819282ms)
-✔ decoders reject empty evidence and incomplete price lines (1.208927ms)
-✔ decode JSON from another realm and validate its nested enums (1.538261ms)
-✔ reject unknown enums at a document field and inside nested objects and arrays (0.289732ms)
-✔ check present optional enum fields (0.126589ms)
-✔ require keys even for nullable fields and preserve explicit null where allowed (0.213778ms)
-✔ reject missing keys, wrong scalar types and wrong container shapes (1.048003ms)
-✔ ignore unknown struct fields and preserve open map keys (0.241026ms)
-ℹ tests 29
+✔ decode Assertion.relation.fixture.json (9.87021ms)
+✔ decode Assertion.value.fixture.json (0.384629ms)
+✔ decode CompareView.fixture.json (5.111111ms)
+✔ decode ContractSnapshot.fixture.json (0.487897ms)
+✔ decode CoverageDetail.fixture.json (0.583623ms)
+✔ decode ErrorResponse.fixture.json (0.197545ms)
+✔ decode EvaluationResult.payable.fixture.json (0.374542ms)
+✔ decode EvaluationResult.undetermined.fixture.json (0.173036ms)
+✔ decode EvidenceView.fixture.json (0.225223ms)
+✔ decode NeedResult.fixture.json (5.438093ms)
+✔ decode PlanView.fixture.json (0.965857ms)
+✔ decode PremiumObservation.full.fixture.json (0.427789ms)
+✔ decode PremiumObservation.raw.fixture.json (0.143045ms)
+✔ decode PremiumObservation.unavailable.fixture.json (0.118514ms)
+✔ decode ReleaseManifest.fixture.json (0.309558ms)
+✔ decode ScenarioResult.blocked.fixture.json (0.194329ms)
+✔ decode ScenarioResult.evaluated.fixture.json (0.237769ms)
+✔ decode ScenarioResult.zero_denominator.fixture.json (1.484904ms)
+✔ all vocabulary metadata matches the registry and cannot change wire decoding (9.645605ms)
+✔ two-plan comparison reads the screen text from the change group (0.337927ms)
+✔ plan decoder requires exact won, price status and two-plan comparison references (0.677919ms)
+✔ plan decoder preserves adjacent whole-won amounts through the safe-integer boundary (0.497687ms)
+✔ decoders distinguish a confirmed zero from an unknown amount (8.037483ms)
+✔ decoders reject empty evidence and incomplete price lines (0.796962ms)
+✔ decode JSON from another realm and validate its nested enums (10.345157ms)
+✔ reject unknown enums at a document field and inside nested objects and arrays (0.285572ms)
+✔ check present optional enum fields (0.162696ms)
+✔ require keys even for nullable fields and preserve explicit null where allowed (0.297523ms)
+✔ reject missing keys, wrong scalar types and wrong container shapes (1.95051ms)
+✔ ignore unknown struct fields and preserve open map keys (5.208709ms)
+ℹ tests 30
 ℹ suites 0
-ℹ pass 29
+ℹ pass 30
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 30.768645
+ℹ duration_ms 77.572382
 TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed
 TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
 == Dart: dart analyze + fixture round trip
 Analyzing ....
 No issues found!
 ok   vocabulary labels, aliases and typed mappings
-ok   view model amount states, price lines and evidence lengths
+ok   view model amount states, price lines, safe-integer bounds and evidence lengths
 ok   Assertion.relation.fixture.json
 ok   Assertion.value.fixture.json
 ok   CompareView.fixture.json

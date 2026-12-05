@@ -33,7 +33,8 @@
     "Krw": {
       "type": "integer",
       "minimum": 0,
-      "description": "정수 원(부동소수점 없음). 0 이상"
+      "maximum": 9007199254740991,
+      "description": "0 이상인 정수 원. 모든 클라이언트에서 원 단위 정밀도를 보존하는 범위"
     },
     "ReleaseId": {
       "type": "string",

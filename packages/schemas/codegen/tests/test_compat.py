@@ -82,6 +82,15 @@ class Diff(unittest.TestCase):
         mutate = prop("plan_view.schema.json", "PriceLine")(lambda t: t["then"]["required"].remove("as_of"))
         self.assertEqual(compat.diff(*models(mutate)), (["conditional constraints changed: PriceLine"], []))
 
+    def test_krw_bound_changes_are_breaking_for_scalars_and_range_items(self):
+        def remove_bound(jd):
+            edit(jd / "common.schema.json", lambda doc: doc["$defs"]["Krw"].pop("maximum"))
+
+        breaking, compatible = compat.diff(*models(remove_bound))
+        for field in ("Amount.krw", "Budget.value_krw", "PriceLine.krw"):
+            self.assertTrue(any(change.startswith(f"field type changed: {field}:") for change in breaking))
+        self.assertEqual(compatible, [])
+
     def test_field_deletion_is_breaking(self):
         def drop(t):
             del t["properties"]["created_by_run"]
@@ -163,6 +172,16 @@ class Diff(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
+    def test_invalid_wire_version_does_not_fall_back_to_the_crate_version(self):
+        with tempfile.TemporaryDirectory() as t:
+            manifest = Path(t) / "Cargo.toml"
+            manifest.write_text(
+                '[package]\nversion = "0.1.0"\n\n[package.metadata.onjeon]\ncontracts-version = "invalid"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(sm.SchemaError, "no valid contract version"):
+                sm.contracts_version(manifest)
+
     def test_version_rule(self):
         ok = compat.required_bump_ok
         self.assertIsNone(ok("0.1.0", "0.1.0", False, False))
@@ -290,14 +309,17 @@ class CheckCompatScript(unittest.TestCase):
             text=True,
         ).strip()
 
-    def repo(self, tagged=True, lockfile=True, generated=True, client_change=None):
+    def repo(self, tagged=True, lockfile=True, generated=True, client_change=None, legacy_version=False):
         root = Path(tempfile.mkdtemp(dir=self.target))
         dst = root / "packages" / "schemas"
         (dst).mkdir(parents=True)
         shutil.copytree(sm.JSON_DIR, dst / "json")
         shutil.copytree(sm.SCHEMAS_DIR / "codegen", dst / "codegen", ignore=shutil.ignore_patterns("tests", "generated", "evidence", "__pycache__"))
         shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
-        shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+        manifest = '[package]\nname = "onjeon-contracts"\nversion = "0.1.0"\n'
+        if not legacy_version:
+            manifest += '\n[package.metadata.onjeon]\ncontracts-version = "0.1.0"\n'
+        (dst / "Cargo.toml").write_text(manifest, encoding="utf-8")
         if generated:
             shutil.copytree(sm.SCHEMAS_DIR / "src" / "generated", dst / "src" / "generated")
             for lang in ("ts", "dart"):
@@ -328,7 +350,8 @@ class CheckCompatScript(unittest.TestCase):
     @staticmethod
     def bump(dst, version):
         p = dst / "Cargo.toml"
-        p.write_text(p.read_text(encoding="utf-8").replace('version = "0.1.0"', f'version = "{version}"', 1), encoding="utf-8")
+        text = p.read_text(encoding="utf-8").split("\n[package.metadata.onjeon]", 1)[0]
+        p.write_text(text + f'\n[package.metadata.onjeon]\ncontracts-version = "{version}"\n', encoding="utf-8")
 
     def test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe(self):
         root, dst = self.repo()
@@ -446,11 +469,14 @@ class CheckCompatScript(unittest.TestCase):
         self.assertIn("breaking change needs a new minor (0.x", out)
 
     def test_a_deleted_field_with_a_major_bump_is_accepted_as_declared(self):
-        root, dst = self.repo()
+        root, dst = self.repo(legacy_version=True)
         edit(dst / "json" / "assertion.schema.json", lambda d: (d["properties"].pop("created_by_run"), d["required"].remove("created_by_run")))
         self.bump(dst, "0.2.0")
+        package = tomllib.loads((dst / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+        self.assertEqual(package["version"], "0.1.0")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
+        self.assertIn("version 0.1.0 -> 0.2.0", out)
         self.assertIn("breaking, major bumped", out)
 
     def test_an_added_optional_field_needs_a_version_bump(self):

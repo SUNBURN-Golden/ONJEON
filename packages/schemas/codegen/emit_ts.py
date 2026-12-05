@@ -167,6 +167,16 @@ function readInteger(value: unknown, path: string): number {
   return value;
 }
 
+function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
+  return (value, path) => {
+    const integer = readInteger(value, path);
+    if (integer < minimum || integer > maximum) {
+      throw new TypeError(`${path}: integer outside the allowed range`);
+    }
+    return integer;
+  };
+}
+
 function readNumber(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new TypeError(`${path}: expected a finite number`);
@@ -270,6 +280,12 @@ def reader(t: Type) -> str:
         expr = f"arrayOf({', '.join(args)})"
     elif t.kind == "map":
         expr = f"mapOf({reader(t.item)})"
+    elif t.kind == "integer" and "maximum" in dict(t.constraints):
+        bounds = dict(t.constraints)
+        args = [str(bounds["maximum"])]
+        if "minimum" in bounds:
+            args.append(str(bounds["minimum"]))
+        expr = f"boundedInteger({', '.join(args)})"
     else:
         expr = f"read{pascal(t.kind)}"
     return f"nullable({expr})" if t.nullable and t.kind != "any" else expr

@@ -59,6 +59,16 @@ List<dynamic> _readBoundedList(Object? value, String path, int minItems, int? ma
 }
 '''
 
+DART_INTEGER_HELPER = '''
+int _readBoundedInteger(Object? value, String path, int maximum, int? minimum) {
+  final integer = value as int;
+  if (integer > maximum || (minimum != null && integer < minimum)) {
+    throw FormatException('$path: integer outside the allowed range');
+  }
+  return integer;
+}
+'''
+
 
 DART_CONDITIONAL_HELPERS = '''
 String? _branchError(Object? value, String path, Object? branch) {
@@ -128,6 +138,9 @@ def decode(t: Type, src: str, field: str | None = None) -> str:
     if t.kind == "string":
         return f"{src} as String"
     if t.kind == "integer":
+        bounds = dict(t.constraints)
+        if field and "maximum" in bounds:
+            return f"_readBoundedInteger({src}, '{field}', {bounds['maximum']}, {bounds.get('minimum', 'null')})"
         return f"{src} as int"
     if t.kind == "number":
         return f"({src} as num).toDouble()"
@@ -144,18 +157,18 @@ def decode(t: Type, src: str, field: str | None = None) -> str:
         items = f"({src} as List<dynamic>)"
         if field and ("minItems" in bounds or "maxItems" in bounds):
             items = f"_readBoundedList({src}, '{field}', {bounds.get('minItems', 0)}, {bounds.get('maxItems', 'null')})"
-        return f"{items}.map((e) => {decode_nullable(t.item, 'e')}).toList()"
+        return f"{items}.map((e) => {decode_nullable(t.item, 'e', field)}).toList()"
     if t.kind == "map":
-        return f"({src} as Map<String, dynamic>).map((k, v) => MapEntry(k, {decode_nullable(t.item, 'v')}))"
+        return f"({src} as Map<String, dynamic>).map((k, v) => MapEntry(k, {decode_nullable(t.item, 'v', field)}))"
     raise AssertionError(t.kind)
 
 
-def decode_nullable(t: Type, src: str) -> str:
+def decode_nullable(t: Type, src: str, field: str | None = None) -> str:
     if t.kind == "any":
         return src
     if t.nullable:
-        return f"{src} == null ? null : {decode(t, src)}"
-    return decode(t, src)
+        return f"{src} == null ? null : {decode(t, src, field)}"
+    return decode(t, src, field)
 
 
 def encode(t: Type, src: str) -> str:
@@ -229,6 +242,7 @@ def emit_types(model: Model, structs=None, imports: str | None = None, header: s
     shared_contracts = structs is None
     if shared_contracts:
         out.append(DART_LIST_HELPER)
+        out.append(DART_INTEGER_HELPER)
         if any(st.conditional for st in model.structs.values()):
             out.append(DART_CONDITIONAL_HELPERS)
     for st in (model.structs.values() if structs is None else structs):

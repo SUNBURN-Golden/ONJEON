@@ -513,6 +513,18 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].update({key: [0]})))
         self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0], man=[0])))
 
+    def test_plan_krw_limit_preserves_adjacent_whole_won(self):
+        name = "PlanView.fixture.json"
+        maximum = 9_007_199_254_740_991
+        self.assertFalse(self.broken(name, lambda d: d["budget"].update(value_krw=maximum)))
+        self.assertIn("$.budget.value_krw: above maximum",
+                      self.broken(name, lambda d: d["budget"].update(value_krw=maximum + 1)))
+        self.assertFalse(self.broken(
+            name, lambda d: d["groups"][0]["price_line"].update(krw=[maximum - 1, maximum])))
+        self.assertEqual(self.broken(
+            name, lambda d: d["groups"][0]["price_line"].update(krw=[maximum + 1, maximum + 2])),
+            ["$.groups[0].price_line.krw[0]: above maximum", "$.groups[0].price_line.krw[1]: above maximum"])
+
     def test_unknown_states_are_not_silently_accepted(self):
         n = "PlanView.fixture.json"
         self.assertTrue(self.broken(n, lambda d: d["groups"][0].update(plan_action="maybe")))

@@ -3,6 +3,9 @@
 use super::vocabulary::*;
 use serde::{Deserialize, Serialize};
 
+/// Largest whole-won amount that all wire clients can represent exactly.
+pub const MAX_KRW: i64 = 9_007_199_254_740_991;
+
 fn deserialize_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,

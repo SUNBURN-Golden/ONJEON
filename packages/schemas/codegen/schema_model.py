@@ -7,7 +7,8 @@ a schema means.
 Supported JSON Schema subset (anything else is a lint error, never ignored):
   type string|integer|number|boolean|array|object (or a list with "null"),
   properties/required/additionalProperties (false for structs, a schema for
-  maps), items, pattern, format, minimum, minLength, minItems, $ref, {} (any).
+  maps), items, pattern, format, minimum, maximum (integers), minLength,
+  minItems/maxItems, $ref, {} (any).
   `enum` exists only in vocabulary.schema.json, which is generated from
   packages/schemas/vocabulary.json. Named objects may use if/then/else with
   properties, required, items, pattern and false subschemas. TypeScript and
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,11 +33,11 @@ STRUCT_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ALLOWED_KEYS = {
     "$schema", "$id", "$ref", "$defs", "title", "description", "type", "properties",
-    "required", "additionalProperties", "items", "pattern", "format", "minimum",
+    "required", "additionalProperties", "items", "pattern", "format", "minimum", "maximum",
     "minLength", "minItems", "maxItems", PENDING_KEY, "x-onjeon-vocabulary-version",
     "x-onjeon-invariants", "enum",
 }
-CONSTRAINT_KEYS = ("pattern", "format", "minimum", "minLength", "minItems", "maxItems")
+CONSTRAINT_KEYS = ("pattern", "format", "minimum", "maximum", "minLength", "minItems", "maxItems")
 CONDITIONAL_KEYS = ("if", "then", "else")
 BRANCH_KEYS = {"properties", "required", "items", "pattern"}
 
@@ -208,6 +210,8 @@ class _Loader:
                 self.err(where, f"unsupported type list {t!r}")
                 t = None
         constraints = tuple(sorted((k, s[k]) for k in CONSTRAINT_KEYS if k in s))
+        if "maximum" in s and (t != "integer" or type(s["maximum"]) is not int):
+            self.err(where, "maximum requires an integer bound on an integer type")
         if "pattern" in s:
             try:
                 re.compile(s["pattern"])
@@ -328,13 +332,18 @@ def build_model(json_dir: Path = JSON_DIR, vocab_path: Path = VOCAB_PATH, strict
 
 
 def contracts_version(cargo_toml: Path) -> str:
-    in_package = False
-    for line in cargo_toml.read_text(encoding="utf-8").splitlines():
-        s = line.strip()
-        if s.startswith("["):
-            in_package = s == "[package]"
-        elif in_package:
-            m = re.match(r'version\s*=\s*"(\d+\.\d+\.\d+)"', s)
-            if m:
-                return m.group(1)
-    raise SchemaError(f"no package version in {cargo_toml}")
+    try:
+        manifest = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise SchemaError(f"{cargo_toml}: {e}") from e
+    package = manifest.get("package", {})
+    metadata = package.get("metadata", {})
+    # Historical baselines recorded the wire version as the crate version.
+    if "onjeon" in metadata:
+        onjeon = metadata["onjeon"]
+        version = onjeon.get("contracts-version") if isinstance(onjeon, dict) else None
+    else:
+        version = package.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise SchemaError(f"no valid contract version in {cargo_toml}")
+    return version

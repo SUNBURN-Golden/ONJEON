@@ -5,22 +5,26 @@
 | `Amount` (I1) | `confirmed`는 0원을 포함한 정수 원과 출처를 함께 받는다. 나머지 상태에는 금액과 출처가 없어야 한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 개별 금액을 `confirmed`로 표시해도 금액을 담을 수 없다. `DiffItem`에도 같은 금액 상태 규칙을 적용한다. |
 | `ViewLine.refs` (I6) | 기존 스키마의 필수 키와 최소 길이 1을 확인했다. `confirmed` 줄의 누락·빈 배열을 스키마에서 거부하고, Rust 검사에서 구획의 범위를 벗어난 조항 쪽도 거부한다. |
 | `DiffItem` (I6·I9) | 담보 판 `coverage_refs`와 근거 `refs`를 각각 한 개 이상 요구한다. 확인된 금액 차이와 금액 없는 새 제외를 같은 감소 묶음에서 왕복한다. 빈 목록·잘못된 담보 ID·근거 형식·구획 밖 조항 쪽을 거부하고, 15개 차이 유형과 4개 묶음의 대응을 시험한다. |
-| `PlanView` 가격·예산 (I4) | 예산 값·최소·최대·간격, 현재 납입액과 가격 줄은 정수 원을 보존한다. 가격 `confirmed`에는 원·만원 값, 가격 기준(`basis`)과 기준일을 요구한다. 다른 상태에는 미확인 사유를 요구하고 원·만원 값을 거부한다. 같은 만원 값으로 반올림되더라도 역순인 원 가격 범위를 거부한다. |
+| `PlanView` 가격·예산 (I4) | 예산 값·최소·최대·간격, 현재 납입액과 가격 줄은 정수 원을 보존한다. 가격 `confirmed`에는 원·만원 값, 가격 기준(`basis`)과 기준일을 요구한다. 다른 상태에는 미확인 사유를 요구하고 원·만원 값을 거부한다. 원 범위가 역순이면 만원 값이 같아도 거부한다. 원 범위가 오름차순이어도 혼합 반올림으로 만원 범위가 역순이면 거부한다. |
+| 공유 `Krw` 정밀도 | 9,007,199,254,740,990원과 9,007,199,254,740,991원이 서로 다른 값으로 왕복한다. 9,007,199,254,740,992원과 9,007,199,254,740,993원이 든 범위는 거부한다. |
 
-만원 표시는 예산·현재 납입액에서 원을 10,000으로 나눈 값이다. 가격 줄은 원을 10,000으로 나눈 값 또는 목록 표시용으로 1,000원 단위 반올림한 값과 대응해야 한다. 정수 원으로 후보 최저·최고의 순서를 검사한다.
+만원 표시는 예산·현재 납입액에서 원을 10,000으로 나눈 값이다. 가격 줄은 원을 10,000으로 나눈 값 또는 목록 표시용으로 1,000원 단위 반올림한 값과 대응해야 한다. 예를 들어 원 범위 `[21049, 21050]`에서 만원 `[2.1, 2.105]`를 허용하고 `[2.1049, 2.1]`을 거부한다.
 
-JSON Schema 문서 검증과 TypeScript·Dart 디코더는 상태별 필드와 배열 길이를 검사한다. Rust는 명시적 `null` 금액을 역직렬화 단계에서 거부하고, `checks::check_*`에서 교차 필드 관계와 근거 문법을 검사한다. 세 언어는 같은 합성 픽스처를 왕복한다. [스키마 회귀](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 회귀](../../../packages/schemas/src/view_model_tests.rs) · [빌드와 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md).
+JSON Schema 문서 검증과 TypeScript·Dart 디코더는 상태별 필드, 배열 길이와 공유 `Krw`의 안전 정수 범위를 검사한다. Rust는 명시적 `null` 금액을 역직렬화 단계에서 거부하고, `checks::check_*`에서 교차 필드 관계, 근거 문법과 공유 `Krw` 범위를 검사한다. 세 언어는 같은 합성 픽스처를 왕복한다. [스키마 회귀](../../../packages/schemas/codegen/tests/test_schemas.py) · [Rust 회귀](../../../packages/schemas/src/view_model_tests.rs) · [빌드와 실행 로그](../../../packages/schemas/codegen/evidence/EVIDENCE.md).
 
-필수 필드와 조건 변경은 배포 전 계약의 호환성 단절이다. 이전 `contracts-*` 태그가 없는 이력에서 태그 검사 자체 시험이 통과했다. 작업 시작 커밋과 직접 비교해 호환성 단절 16건과 선택 필드 추가 1건을 확인했다.
+호환성이 깨지는 필수 필드·조건·금액 범위 변경에 따라 전송 계약 버전을 0.1.0에서 0.2.0으로 올렸다. `Cargo.toml`의 `package.metadata.onjeon.contracts-version`을 생성 클라이언트, 오류·이벤트 검사와 태그 호환 검사에 사용한다. 비공개 Rust 크레이트의 `package.version`은 0.1.0이며, 이전 기준판에는 이 항목에 계약 버전도 기록돼 있었다. 작업 시작 커밋 `a432f9bd`의 `packages/schemas`를 `compat.py --prev`로 지정한 직접 비교에서 호환성 단절 23건과 선택 필드 추가 1건을 확인했다. 버전 검사는 0.2.0에서 종료 코드 0, 전송 계약 버전을 0.1.0으로 고정한 대조 시험에서 종료 코드 1을 반환했다. 기존 `contracts-*` 태그가 없는 이력에서는 별도로 태그 검사 자체 시험이 통과했다.
 
 ## 로컬 재실행
 
+워크스페이스의 잠금 시험과 세 언어 빌드는 실제 작업 트리에서 커밋된 루트 `Cargo.lock`으로 실행했다. 시나리오 API도 커밋된 자체 잠금 파일을 사용했다.
+
 | 명령 또는 도구 | 결과 |
 |---|---|
-| `cargo test -p onjeon-contracts --locked --offline view_model_tests` | 19개 통과 |
-| `python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py` | 40개 통과 |
-| Python `jsonschema` Draft 2020-12 검사 | 스키마 14개와 픽스처 18개 검증. 확인된 0원·누락 상태만 있는 금액을 허용하고 미확인 아래 0원·빈 가격 줄·빈 근거를 거부했다. |
-| `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` | 생성물 31개와 Rust·TypeScript·Dart 계약 및 API 빌드·픽스처 검사 통과. TypeScript·Dart에서 미확인 0원, 빈 근거, 불완전한 가격 줄을 거부했다. |
+| `cargo test -p onjeon-contracts --locked --offline view_model_tests` | 21개 통과. 혼합 반올림과 안전 정수 상한을 포함한다. |
+| `python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py` | 41개 통과 |
+| Python `jsonschema` Draft 2020-12 검사 | 스키마 14개와 픽스처 18개 검증. 상한에 닿는 원화 범위를 허용하고 상한을 넘은 양 끝점을 각각 거부했다. |
+| `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` | 생성물 31개와 Rust·TypeScript·Dart 계약 및 API 빌드·픽스처 검사 통과. TypeScript·Dart에서 미확인 0원, 빈 근거, 불완전한 가격 줄, 안전 정수 범위 밖 원을 거부했다. |
+| 작업 공간 Rust 및 도구 Python 시험 | Rust 작업 공간 시험 통과. 도구 Python 시험 1,908개 중 1,902개 통과, 6개 건너뜀. |
 | 별도 Rust 매니페스트 시험 | 시나리오 API 4개, 규칙 해시 순서 2개, 온톨로지 실행기 4개 통과 |
 | `python -m unittest discover -s tools/daemon/runner_verify/tests -v` | 실행기 검증 84개 통과 |
 | `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | ShellCheck를 포함한 정적 시험 41개 통과. 이 환경에 Docker Compose가 없어 실제 기동 시험을 건너뛰었다. |

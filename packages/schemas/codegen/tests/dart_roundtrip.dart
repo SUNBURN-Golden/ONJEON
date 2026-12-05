@@ -158,13 +158,26 @@ void checkViewModels(String fixtures) {
     rejects(() => PlanView.fromJson(plan), 'PriceLine.$key: missing required field');
     confirmed[key] = value;
   }
+  const maximum = 9007199254740991;
+  plan['budget']['value_krw'] = maximum;
+  confirmed['krw'] = [maximum - 1, maximum];
+  final boundedPlan = PlanView.fromJson(plan).toJson();
+  if (!same(boundedPlan, plan)) {
+    throw StateError('PlanView changed whole-won amounts at the safe-integer boundary');
+  }
+  confirmed['krw'] = jsonDecode('[9007199254740992,9007199254740993]');
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: integer outside the allowed range');
+  confirmed['krw'] = [maximum - 1, maximum];
+  plan['budget']['value_krw'] = maximum + 1;
+  rejects(() => PlanView.fromJson(plan), 'Budget.value_krw: integer outside the allowed range');
+  plan['budget']['value_krw'] = maximum;
   final unavailable = plan['groups'][1]['price_line'] as Map<String, dynamic>;
   final reason = unavailable.remove('price_unavailable_reason');
   rejects(() => PlanView.fromJson(plan), 'PriceLine.price_unavailable_reason: missing required field');
   unavailable['price_unavailable_reason'] = reason;
   unavailable['krw'] = [0];
   rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: forbidden in this state');
-  print('ok   view model amount states, price lines and evidence lengths');
+  print('ok   view model amount states, price lines, safe-integer bounds and evidence lengths');
 }
 
 void main(List<String> args) {

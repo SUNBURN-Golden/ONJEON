@@ -148,6 +148,16 @@ function readInteger(value: unknown, path: string): number {
   return value;
 }
 
+function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
+  return (value, path) => {
+    const integer = readInteger(value, path);
+    if (integer < minimum || integer > maximum) {
+      throw new TypeError(`${path}: integer outside the allowed range`);
+    }
+    return integer;
+  };
+}
+
 function readNumber(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new TypeError(`${path}: expected a finite number`);
@@ -378,7 +388,7 @@ export function parseAmount(value: unknown, path = "Amount"): Amount {
     {"properties": {"krw": false, "source": false}},
   );
   if (hasField(fields, "krw")) {
-    result.krw = readInteger(fields.krw, `${path}.krw`);
+    result.krw = boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
   }
   if (hasField(fields, "source")) {
     result.source = readString(fields.source, `${path}.source`);
@@ -627,7 +637,7 @@ export function parseSnapshotComponent(value: unknown, path = "SnapshotComponent
   const fields = readObject(value, path);
   return {
     cov_ref: readField(fields, "cov_ref", path, readString),
-    insured_amount_krw: readField(fields, "insured_amount_krw", path, readInteger),
+    insured_amount_krw: readField(fields, "insured_amount_krw", path, boundedInteger(9007199254740991, 0)),
     fact_source: readField(fields, "fact_source", path, vocabulary(parseFactSource)),
     confirm_party: readField(fields, "confirm_party", path, vocabulary(parseConfirmParty)),
     as_of: readField(fields, "as_of", path, readString),
@@ -711,13 +721,13 @@ export function parseAmountOut(value: unknown, path = "AmountOut"): AmountOut {
     kind: readField(fields, "kind", path, vocabulary(parseAmountKind)),
   };
   if (hasField(fields, "krw")) {
-    result.krw = readInteger(fields.krw, `${path}.krw`);
+    result.krw = boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
   }
   if (hasField(fields, "min_krw")) {
-    result.min_krw = readInteger(fields.min_krw, `${path}.min_krw`);
+    result.min_krw = boundedInteger(9007199254740991, 0)(fields.min_krw, `${path}.min_krw`);
   }
   if (hasField(fields, "max_krw")) {
-    result.max_krw = readInteger(fields.max_krw, `${path}.max_krw`);
+    result.max_krw = boundedInteger(9007199254740991, 0)(fields.max_krw, `${path}.max_krw`);
   }
   return result;
 }
@@ -887,7 +897,7 @@ export function parseNeedResult(value: unknown, path = "NeedResult"): NeedResult
 export function parseCurrentPaid(value: unknown, path = "CurrentPaid"): CurrentPaid {
   const fields = readObject(value, path);
   return {
-    krw: readField(fields, "krw", path, readInteger),
+    krw: readField(fields, "krw", path, boundedInteger(9007199254740991, 0)),
     man: readField(fields, "man", path, readNumber),
     basis: readField(fields, "basis", path, vocabulary(parsePriceBasis)),
     as_of: readField(fields, "as_of", path, readString),
@@ -898,14 +908,14 @@ export function parseCurrentPaid(value: unknown, path = "CurrentPaid"): CurrentP
 export function parseBudget(value: unknown, path = "Budget"): Budget {
   const fields = readObject(value, path);
   const result: Budget = {
-    value_krw: readField(fields, "value_krw", path, readInteger),
+    value_krw: readField(fields, "value_krw", path, boundedInteger(9007199254740991, 0)),
     value_man: readField(fields, "value_man", path, readNumber),
     set_by_user: readField(fields, "set_by_user", path, readBoolean),
-    min_krw: readField(fields, "min_krw", path, readInteger),
+    min_krw: readField(fields, "min_krw", path, boundedInteger(9007199254740991, 0)),
     min_man: readField(fields, "min_man", path, readNumber),
-    max_krw: readField(fields, "max_krw", path, readInteger),
+    max_krw: readField(fields, "max_krw", path, boundedInteger(9007199254740991, 0)),
     max_man: readField(fields, "max_man", path, readNumber),
-    step_krw: readField(fields, "step_krw", path, readInteger),
+    step_krw: readField(fields, "step_krw", path, boundedInteger(9007199254740991, 0)),
     step_man: readField(fields, "step_man", path, readNumber),
   };
   if (hasField(fields, "current_paid")) {
@@ -966,7 +976,7 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
     result.condition_match = parseConditionMatch(fields.condition_match, `${path}.condition_match`);
   }
   if (hasField(fields, "krw")) {
-    result.krw = arrayOf(readInteger, 1, 2)(fields.krw, `${path}.krw`);
+    result.krw = arrayOf(boundedInteger(9007199254740991, 0), 1, 2)(fields.krw, `${path}.krw`);
   }
   return result;
 }
@@ -1073,7 +1083,7 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
     cov_ref: readField(fields, "cov_ref", path, readString),
   };
   if (hasField(fields, "insured_amount_krw")) {
-    result.insured_amount_krw = readInteger(fields.insured_amount_krw, `${path}.insured_amount_krw`);
+    result.insured_amount_krw = boundedInteger(9007199254740991, 0)(fields.insured_amount_krw, `${path}.insured_amount_krw`);
   }
   return result;
 }
@@ -1108,7 +1118,7 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
     result.source_revision = readString(fields.source_revision, `${path}.source_revision`);
   }
   if (hasField(fields, "raw_amount")) {
-    result.raw_amount = readInteger(fields.raw_amount, `${path}.raw_amount`);
+    result.raw_amount = boundedInteger(9007199254740991, 0)(fields.raw_amount, `${path}.raw_amount`);
   }
   if (hasField(fields, "source_published_at")) {
     result.source_published_at = readString(fields.source_published_at, `${path}.source_published_at`);

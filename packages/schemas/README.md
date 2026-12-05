@@ -44,7 +44,8 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - **어휘에 아직 없는 축은 `x-onjeon-pending-axis` 문자열이다.** 02_구현계약이 값을 정했지만 어휘(1.6.0)에 축이 없는 것(아래 표)은 닫힌 enum처럼 쓰지 않고 소문자 snake_case 패턴의 문자열로 둔다. 어휘 정본을 이 패키지의 과제가 바꿀 수 없기 때문이다. 어휘에 그 축이 들어오는 순간 lint가 실패해서 `$ref`로 바꾸게 한다. 어휘 1.6.0(T-CT-02)에서 아홉 축·열한 필드가 그렇게 `$ref`로 옮겨갔다(아래 '1.6.0에서 승격된 축').
 - 공유 계약은 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 새 enum 값은 §5에서 minor이며 구버전 클라이언트의 어휘 범위를 벗어난다.
 - `Amount`는 `display_status=confirmed`일 때 정수 `krw`와 `source`를 함께 요구한다. 다른 상태에는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다.
-- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 대응하는 만원 필드는 표시용이다. 가격 줄의 `confirmed`는 원·만원 값, 가격 기준(`basis`)과 기준일을 요구한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값을 생략한다. Rust 검사는 가격 범위의 순서와 표시 값의 대응을 검증한다.
+- 공유 `Krw`는 0원부터 9,007,199,254,740,991원까지 허용한다. JSON Schema와 TypeScript·Dart 디코더가 이 범위를 검사한다. Rust의 `checks::check_*`는 스키마에서 생성한 `MAX_KRW`를 사용한다.
+- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 대응하는 만원 필드는 표시용이다. 가격 줄의 `confirmed`는 원·만원 값, 가격 기준(`basis`)과 기준일을 요구한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값을 생략한다. Rust 검사는 원과 만원 범위 각각의 순서와 단위 간 대응을 검증한다.
 - `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
 - 두 안 비교의 `DiffItem`은 영향받는 담보 판을 `coverage_refs`, 근거 사슬의 진입점을 `refs`에 각각 하나 이상 둔다. 면책·제외처럼 금액이 없는 차이에도 적용한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 - 공유 TypeScript·Dart 디코더는 상태별 필드 제약과 배열 길이도 검사한다. Rust는 상태에 따라 생략하는 금액 필드의 명시적 `null`을 역직렬화에서 거부하고, `checks::check_*`에서 상태 제약과 참조 문법을 검사한다.
@@ -65,7 +66,7 @@ const document: unknown = JSON.parse(body);
 const assertion = parseAssertion(document);
 ```
 
-파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 오류는 필드 경로를 포함한 `TypeError`다. 정규식·최솟값·배열 길이·조건 분기는 JSON Schema 문서 검증에서 적용한다. Rust의 `checks::check_*`는 교차 필드 불변식과 근거 참조를 검사한다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
+파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 배열 길이, 공유 `Krw` 범위와 상태별 필드 제약도 적용한다. 오류는 필드 경로를 포함한 `TypeError`다. 필드의 정규식 등 전체 스키마 제약은 JSON Schema 문서 검증에서 적용한다. Rust의 `checks::check_*`는 교차 필드 불변식과 근거 참조를 검사한다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
 
 ## 화면 문구와 어휘 메타데이터
 
@@ -83,7 +84,11 @@ const assertion = parseAssertion(document);
 
 어휘 1.9.1에서 공시 URL 접근을 원문 확보로 잘못 집계하던 `host_access.reachable.maps_to`를 `unqueried`로 정정했다. 이전 기준판과 대조할 때도 이 필드에만 정정을 적용한다. [Audit 9 결정](../../docs/decisions/audit9-acquisition-status-fetched-not-archived.md)
 
-패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제(major, `0.x`에서는 minor를 올려야 한다). 선택 필드·타입·enum 값 추가는 버전을 올리면 된다. 스키마가 바뀌었는데 버전이 그대로면 실패한다.
+전송 계약 버전은 이 디렉터리 `Cargo.toml`의 `package.metadata.onjeon.contracts-version`이며 태그는 `contracts-x.y.z`다. 생성 Rust의 `CONTRACTS_VERSION`, 생성 TypeScript·Dart 패키지와 오류·이벤트 검사가 이 버전을 사용한다. 이전 기준판에 이 메타데이터가 없으면 당시 계약 버전이었던 `package.version`을 읽는다. 현재 비공개 Rust 크레이트의 `package.version`은 로컬 Cargo 의존성과 잠금 파일에 사용된다.
+
+깨지는 변경에는 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제가 포함된다. 이 경우 major를 올린다(`0.x`에서는 minor). 선택 필드·타입·enum 값 추가에는 버전을 올려야 한다. 비교 기준판과 스키마가 다르고 계약 버전이 그대로면 실패한다.
+
+계약 0.2.0은 Audit 9의 뷰모델 필수 필드·조건과 공유 `Krw` 상한을 적용한다. [작업 시작점 대비 버전 검사](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 `check_compat.sh <prev_tag>`는 태그의 JSON Schema 구조와 조건 제약을 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 구조 탐침을 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. 선언된 호환성 단절은 구조 비교에 기록하고 탐침을 건너뛴다. 탐침은 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 사용한다. 이전 판에 없던 축은 새 어휘의 첫 값을 사용한다.
 
@@ -143,4 +148,4 @@ CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash 
 어휘 1.6.0의 나머지 새 축 `fact_kind`·`criterion_source_kind`와 `doc_role`의 새 값은 이 패키지의 스키마에 해당 필드가 없어 바뀐 것이 없다.
 
 - **정규식에 박힌 닫힌 집합.** `ErrorResponse.code`의 구역 2자(`CT|DT|KN|TW|PS|AP|OP`)와 클래스 글자(`VANSLUXT`)는 어휘 축이 아니라 패턴 안의 닫힌 목록이다. 클래스 글자와 `error_class` 낱말의 대응은 위 표대로 `checks.rs`에 있고, 구역 목록과 오류 코드 표는 T-CT-04가 흡수해야 한다.
-- **생성 타입은 필드 구조를 검사한다.** 스키마 시험용 `validate.py`는 `pattern`·`minimum`·`minItems`와 조건 제약을 검사한다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.
+- **생성 타입은 필드 구조를 검사한다.** 스키마 시험용 `validate.py`는 `pattern`·`minimum`·`maximum`·`minItems`와 조건 제약을 검사한다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.

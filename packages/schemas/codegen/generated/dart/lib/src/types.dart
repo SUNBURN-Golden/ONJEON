@@ -11,6 +11,14 @@ List<dynamic> _readBoundedList(Object? value, String path, int minItems, int? ma
   return items;
 }
 
+int _readBoundedInteger(Object? value, String path, int maximum, int? minimum) {
+  final integer = value as int;
+  if (integer > maximum || (minimum != null && integer < minimum)) {
+    throw FormatException('$path: integer outside the allowed range');
+  }
+  return integer;
+}
+
 String? _branchError(Object? value, String path, Object? branch) {
   if (branch == false) return '$path: forbidden in this state';
   final rules = branch as Map;
@@ -349,7 +357,7 @@ class Amount {
     );
     return Amount(
       displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
-      krw: json.containsKey('krw') ? json['krw'] as int : null,
+      krw: json.containsKey('krw') ? _readBoundedInteger(json['krw'], 'Amount.krw', 9007199254740991, 0) : null,
       source: json.containsKey('source') ? json['source'] as String : null,
       evidenceKind: json.containsKey('evidence_kind') ? json['evidence_kind'] as String : null,
       applicability: json.containsKey('applicability') ? json['applicability'] as String : null,
@@ -930,7 +938,7 @@ class SnapshotComponent {
 
   factory SnapshotComponent.fromJson(Map<String, dynamic> json) => SnapshotComponent(
         covRef: json['cov_ref'] as String,
-        insuredAmountKrw: json['insured_amount_krw'] as int,
+        insuredAmountKrw: _readBoundedInteger(json['insured_amount_krw'], 'SnapshotComponent.insured_amount_krw', 9007199254740991, 0),
         factSource: FactSource.fromJson(json['fact_source'] as String),
         confirmParty: ConfirmParty.fromJson(json['confirm_party'] as String),
         asOf: json['as_of'] as String,
@@ -1141,9 +1149,9 @@ class AmountOut {
 
   factory AmountOut.fromJson(Map<String, dynamic> json) => AmountOut(
         kind: AmountKind.fromJson(json['kind'] as String),
-        krw: json['krw'] == null ? null : json['krw'] as int,
-        minKrw: json['min_krw'] == null ? null : json['min_krw'] as int,
-        maxKrw: json['max_krw'] == null ? null : json['max_krw'] as int,
+        krw: json['krw'] == null ? null : _readBoundedInteger(json['krw'], 'AmountOut.krw', 9007199254740991, 0),
+        minKrw: json['min_krw'] == null ? null : _readBoundedInteger(json['min_krw'], 'AmountOut.min_krw', 9007199254740991, 0),
+        maxKrw: json['max_krw'] == null ? null : _readBoundedInteger(json['max_krw'], 'AmountOut.max_krw', 9007199254740991, 0),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1543,7 +1551,7 @@ class CurrentPaid {
   });
 
   factory CurrentPaid.fromJson(Map<String, dynamic> json) => CurrentPaid(
-        krw: json['krw'] as int,
+        krw: _readBoundedInteger(json['krw'], 'CurrentPaid.krw', 9007199254740991, 0),
         man: (json['man'] as num).toDouble(),
         basis: PriceBasis.fromJson(json['basis'] as String),
         asOf: json['as_of'] as String,
@@ -1584,14 +1592,14 @@ class Budget {
   });
 
   factory Budget.fromJson(Map<String, dynamic> json) => Budget(
-        valueKrw: json['value_krw'] as int,
+        valueKrw: _readBoundedInteger(json['value_krw'], 'Budget.value_krw', 9007199254740991, 0),
         valueMan: (json['value_man'] as num).toDouble(),
         setByUser: json['set_by_user'] as bool,
-        minKrw: json['min_krw'] as int,
+        minKrw: _readBoundedInteger(json['min_krw'], 'Budget.min_krw', 9007199254740991, 0),
         minMan: (json['min_man'] as num).toDouble(),
-        maxKrw: json['max_krw'] as int,
+        maxKrw: _readBoundedInteger(json['max_krw'], 'Budget.max_krw', 9007199254740991, 0),
         maxMan: (json['max_man'] as num).toDouble(),
-        stepKrw: json['step_krw'] as int,
+        stepKrw: _readBoundedInteger(json['step_krw'], 'Budget.step_krw', 9007199254740991, 0),
         stepMan: (json['step_man'] as num).toDouble(),
         currentPaid: json['current_paid'] == null ? null : CurrentPaid.fromJson(json['current_paid'] as Map<String, dynamic>),
       );
@@ -1697,7 +1705,7 @@ class PriceLine {
       unpriced: json.containsKey('unpriced') ? json['unpriced'] as int : null,
       priceUnavailableReason: json.containsKey('price_unavailable_reason') ? PriceUnavailableReason.fromJson(json['price_unavailable_reason'] as String) : null,
       conditionMatch: json.containsKey('condition_match') ? ConditionMatch.fromJson(json['condition_match'] as Map<String, dynamic>) : null,
-      krw: json.containsKey('krw') ? _readBoundedList(json['krw'], 'PriceLine.krw', 1, 2).map((e) => e as int).toList() : null,
+      krw: json.containsKey('krw') ? _readBoundedList(json['krw'], 'PriceLine.krw', 1, 2).map((e) => _readBoundedInteger(e, 'PriceLine.krw', 9007199254740991, 0)).toList() : null,
     );
   }
 
@@ -1976,7 +1984,7 @@ class PremiumComponent {
 
   factory PremiumComponent.fromJson(Map<String, dynamic> json) => PremiumComponent(
         covRef: json['cov_ref'] as String,
-        insuredAmountKrw: json['insured_amount_krw'] == null ? null : json['insured_amount_krw'] as int,
+        insuredAmountKrw: json['insured_amount_krw'] == null ? null : _readBoundedInteger(json['insured_amount_krw'], 'PremiumComponent.insured_amount_krw', 9007199254740991, 0),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2072,7 +2080,7 @@ class PremiumObservation {
         components: json['components'] == null ? null : _readBoundedList(json['components'], 'PremiumObservation.components', 1, null).map((e) => PremiumComponent.fromJson(e as Map<String, dynamic>)).toList(),
         evidence: _readBoundedList(json['evidence'], 'PremiumObservation.evidence', 1, null).map((e) => EvidenceLink.fromJson(e as Map<String, dynamic>)).toList(),
         sourceRevision: json['source_revision'] == null ? null : json['source_revision'] as String,
-        rawAmount: json['raw_amount'] == null ? null : json['raw_amount'] as int,
+        rawAmount: json['raw_amount'] == null ? null : _readBoundedInteger(json['raw_amount'], 'PremiumObservation.raw_amount', 9007199254740991, 0),
         priceBasis: PriceBasis.fromJson(json['price_basis'] as String),
         observedAt: json['observed_at'] as String,
         sourcePublishedAt: json['source_published_at'] == null ? null : json['source_published_at'] as String,

@@ -203,6 +203,7 @@ fn plan_checks_displayed_and_unavailable_prices() {
         [
             (vec![], vec![]),
             (vec![21_049, 21_048], vec![2.1, 2.1]), // Same rounded values, reversed exact range.
+            (vec![21_049, 21_050], vec![2.1049, 2.1]), // Mixed rounding reverses the display range.
             (vec![21_000, 30_000], vec![2.1]),
             (vec![21_000, 30_000], vec![2.1, 3.1]),
             (vec![0, 1, 2], vec![0.0, 0.0, 0.0]),
@@ -226,6 +227,72 @@ fn plan_checks_displayed_and_unavailable_prices() {
     exact_zero.groups[0].price_line.krw = Some(vec![0]);
     exact_zero.groups[0].price_line.man = Some(vec![0.0]);
     assert!(check_plan_view(&exact_zero).is_empty());
+
+    let mut mixed_rounding = plan;
+    mixed_rounding.groups[0].price_line.krw = Some(vec![21_049, 21_050]);
+    mixed_rounding.groups[0].price_line.man = Some(vec![2.1, 2.105]);
+    assert!(check_plan_view(&mixed_rounding).is_empty());
+}
+
+#[test]
+fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
+    let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let krw = [MAX_KRW - 1, MAX_KRW];
+    let price = &mut plan.groups[0].price_line;
+    price.krw = Some(krw.to_vec());
+    price.man = Some(krw.map(|won| won as f64 / 10_000.0).to_vec());
+    plan.budget.value_krw = MAX_KRW;
+    plan.budget.value_man = MAX_KRW as f64 / 10_000.0;
+    let decoded: PlanView = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+    assert_eq!(
+        decoded.groups[0].price_line.krw.as_deref(),
+        Some(krw.as_slice())
+    );
+    assert_eq!(decoded.budget.value_krw, MAX_KRW);
+    assert!(check_plan_view(&decoded).is_empty());
+
+    plan.budget.value_krw = MAX_KRW + 1;
+    plan.budget.value_man = plan.budget.value_krw as f64 / 10_000.0;
+    let price = &mut plan.groups[0].price_line;
+    let unsafe_krw = [MAX_KRW + 1, MAX_KRW + 2];
+    price.krw = Some(unsafe_krw.to_vec());
+    price.man = Some(unsafe_krw.map(|won| won as f64 / 10_000.0).to_vec());
+    let violations = check_plan_view(&plan);
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert_violation(violations.clone(), "plan_budget_uses_exact_krw");
+    assert_violation(violations, "plan_price_has_basis_or_unavailable_reason");
+}
+
+#[test]
+fn shared_krw_limit_applies_to_amounts_outside_plan_prices() {
+    let mut detail: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    detail.layers[1].lines[0].amounts.as_mut().unwrap()[0].krw = Some(MAX_KRW + 1);
+    assert_violation(
+        check_coverage_detail(&detail),
+        "coverage_line_values_have_sources",
+    );
+
+    let mut scenario: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let evaluation = scenario.evaluation.as_mut().unwrap();
+    evaluation.payout.amount.as_mut().unwrap().krw = Some(MAX_KRW + 1);
+    assert_violation(check_scenario_result(&scenario), "amount_out_krw_range");
+
+    let mut snapshot: ContractSnapshot =
+        serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    snapshot.components[0].insured_amount_krw = MAX_KRW + 1;
+    assert_violation(
+        check_contract_snapshot(&snapshot),
+        "contract_component_valid",
+    );
+
+    let mut premium: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.full")).unwrap();
+    premium.raw_amount = Some(MAX_KRW + 1);
+    premium.components.as_mut().unwrap()[0].insured_amount_krw = Some(MAX_KRW + 1);
+    let violations = check_premium_observation(&premium);
+    assert_violation(violations.clone(), "chk_premium_amount_range");
+    assert_violation(violations, "chk_premium_priced_subject");
 }
 
 #[test]

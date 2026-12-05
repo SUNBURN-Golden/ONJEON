@@ -76,6 +76,22 @@ test("plan decoder requires exact won, price status and two-plan comparison refe
   rejects(parsePlanView, plan, "PlanView.groups[0].price_line.krw[0]: expected an integer");
 });
 
+test("plan decoder preserves adjacent whole-won amounts through the safe-integer boundary", () => {
+  const plan = readFixture("PlanView");
+  const price = plan.groups[0].price_line;
+  const maximum = Number.MAX_SAFE_INTEGER;
+  plan.budget.value_krw = maximum;
+  price.krw = JSON.parse("[9007199254740990,9007199254740991]");
+  assert.deepStrictEqual(parsePlanView(plan), plan);
+  assert.equal(parsePlanView(plan).groups[0].price_line.krw[1] - price.krw[0], 1);
+
+  price.krw = JSON.parse("[9007199254740992,9007199254740993]");
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.krw[0]: integer outside the allowed range");
+  price.krw = [maximum - 1, maximum];
+  plan.budget.value_krw = maximum + 1;
+  rejects(parsePlanView, plan, "PlanView.budget.value_krw: integer outside the allowed range");
+});
+
 test("decoders distinguish a confirmed zero from an unknown amount", () => {
   const { parseAmount, parseCompareView, parseCoverageDetail } = contracts;
   const zero = { display_status: "confirmed", krw: 0, source: "scenario:fixture" };

@@ -6,7 +6,7 @@
 
 Breaking (needs a new major; 0.x counts the minor as major):
   type removed, field removed, field type/constraint changed, field becomes required,
-  required field becomes optional, enum value removed, enum axis removed.
+  required field becomes optional, conditional constraints changed, enum value removed, enum axis removed.
 Compatible (needs a version bump, minor is enough):
   new type, new optional field, new enum value, new enum axis.
 
@@ -28,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import schema_model as sm  # noqa: E402
+from validate import matching_branch  # noqa: E402
 
 
 PROBE_VERSION = "0.0.0"
@@ -65,6 +66,8 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
         if ns is None:
             breaking.append(f"type removed: {name}")
             continue
+        if ps.conditional != ns.conditional:
+            breaking.append(f"conditional constraints changed: {name}")
         pf = {f.name: f for f in ps.fields}
         nf = {f.name: f for f in ns.fields}
         for fname, f in pf.items():
@@ -110,9 +113,25 @@ def required_bump_ok(prev_v: str, new_v: str, breaking: bool, changed: bool) -> 
 
 # ---- probe crate -------------------------------------------------------------
 
-def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev: sm.Model | None = None):
-    """Smallest valid value for a type, all optional fields filled once so every field is read.
+def omit_forbidden(value, branch):
+    if branch is False:
+        raise RuntimeError("probe sampled a state that forbids the whole object")
+    if isinstance(value, dict):
+        for key, child in branch.get("properties", {}).items():
+            if child is False:
+                value.pop(key, None)
+            elif key in value:
+                omit_forbidden(value[key], child)
+    if isinstance(value, list) and "items" in branch:
+        if branch["items"] is False:
+            value.clear()
+        else:
+            for item in value:
+                omit_forbidden(item, branch["items"])
 
+
+def minimal_value(model: sm.Model, t: sm.Type, depth: int = 0, prev: sm.Model | None = None):
+    """Sample a type, filling optional fields allowed in the sampled state.
     `prev` is the model the probe documents will be READ with (the previous client). Enum values are
     then chosen from the codes both versions share (see `enum_sample`); without `prev` the first code
     of `model` is used."""
@@ -130,14 +149,21 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
     if t.kind == "enum":
         return enum_sample(model, prev, t.name)
     if t.kind == "array":
-        return [minimal_value(model, t.item, files, depth + 1, prev)]
+        bounds = dict(t.constraints)
+        count = max(1, bounds.get("minItems", 0))
+        count = min(count, bounds.get("maxItems", count))
+        return [minimal_value(model, t.item, depth + 1, prev) for _ in range(count)]
     if t.kind == "map":
-        return {"k": minimal_value(model, t.item, files, depth + 1, prev)}
+        return {"k": minimal_value(model, t.item, depth + 1, prev)}
     if t.kind == "ref":
         if depth > 12:
             raise RuntimeError(f"recursive type {t.name}")
         st = model.structs[t.name]
-        return {f.name: minimal_value(model, f.type, files, depth + 1, prev) for f in st.fields}
+        value = {f.name: minimal_value(model, f.type, depth + 1, prev) for f in st.fields}
+        if st.conditional:
+            branch = matching_branch(value, st.conditional, st.name)
+            omit_forbidden(value, branch)
+        return value
     raise AssertionError(t.kind)
 
 
@@ -258,7 +284,7 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
     for st in roots:
         if st.name not in prev.structs:
             continue  # new in this version: no previous client exists
-        doc = minimal_value(new, sm.Type("ref", name=st.name), None, prev=prev)
+        doc = minimal_value(new, sm.Type("ref", name=st.name), prev=prev)
         (out / "docs" / f"{st.name}.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
         arms.append(st.name)
     body = "\n".join(

@@ -57,6 +57,82 @@ test("two-plan comparison reads the screen text from the change group", () => {
   assert.equal(DiffGroupMetadata[diff.group].screenKo, "줄어드는 것");
 });
 
+test("plan decoder requires exact won, price status and two-plan comparison references", () => {
+  const plan = readFixture("PlanView");
+  const item = plan.diff.groups[0].items[0];
+  for (const [object, key, path] of [
+    [plan.budget, "value_krw", "budget.value_krw"],
+    [plan.groups[0].price_line, "display_status", "groups[0].price_line.display_status"],
+    [item, "coverage_refs", "diff.groups[0].items[0].coverage_refs"],
+    [item, "refs", "diff.groups[0].items[0].refs"],
+    [item.amounts[0], "display_status", "diff.groups[0].items[0].amounts[0].display_status"],
+  ]) {
+    const value = object[key];
+    delete object[key];
+    rejects(parsePlanView, plan, `PlanView.${path}: missing required field`);
+    object[key] = value;
+  }
+  plan.groups[0].price_line.krw[0] = 21049.5;
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.krw[0]: expected an integer");
+});
+
+test("decoders distinguish a confirmed zero from an unknown amount", () => {
+  const { parseAmount, parseCompareView, parseCoverageDetail } = contracts;
+  const zero = { display_status: "confirmed", krw: 0, source: "scenario:fixture" };
+  const unknown = { display_status: "data_missing" };
+  assert.deepStrictEqual(parseAmount(zero), zero);
+  assert.deepStrictEqual(parseAmount(unknown), unknown);
+  rejects(parseAmount, { ...zero, ...unknown }, "Amount.krw: forbidden in this state");
+  rejects(parseAmount, { display_status: "confirmed" }, "Amount.krw: missing required field");
+
+  const coverage = readFixture("CoverageDetail");
+  const comparison = readFixture("CompareView");
+  const scenario = readFixture("ScenarioResult.evaluated");
+  for (const [parse, doc, parent, owner, path] of [
+    [parseCoverageDetail, coverage, coverage.layers[0].lines[0], coverage.layers[0].lines[0],
+      "CoverageDetail.layers[0].lines[0].amounts[0]"],
+    [parseCompareView, comparison, comparison.axes[0].per_column[0], comparison.axes[0].per_column[0],
+      "CompareView.axes[0].per_column[0].amounts[0]"],
+    [parseScenarioResult, scenario, scenario, scenario.explain, "ScenarioResult.explain.amounts[0]"],
+  ]) {
+    parent.display_status = "data_missing";
+    owner.amounts = [zero];
+    rejects(parse, doc, `${path}.krw: forbidden in this state`);
+    owner.amounts = [unknown];
+    assert.deepStrictEqual(parse(doc), doc);
+  }
+});
+
+test("decoders reject empty evidence and incomplete price lines", () => {
+  const coverage = readFixture("CoverageDetail");
+  coverage.layers[0].lines[0].refs = [];
+  rejects(contracts.parseCoverageDetail, coverage, "CoverageDetail.layers[0].lines[0].refs: invalid array length");
+  const plan = readFixture("PlanView");
+  const item = plan.diff.groups[0].items[1];
+  for (const key of ["coverage_refs", "refs"]) {
+    const value = item[key];
+    item[key] = [];
+    rejects(parsePlanView, plan, `PlanView.diff.groups[0].items[1].${key}: invalid array length`);
+    item[key] = value;
+  }
+  const confirmed = plan.groups[0].price_line;
+  const unavailable = plan.groups[1].price_line;
+  for (const [price, key, path] of [
+    [confirmed, "krw", "groups[0].price_line.krw"],
+    [confirmed, "man", "groups[0].price_line.man"],
+    [confirmed, "as_of", "groups[0].price_line.as_of"],
+    [confirmed, "basis", "groups[0].price_line.basis"],
+    [unavailable, "price_unavailable_reason", "groups[1].price_line.price_unavailable_reason"],
+  ]) {
+    const value = price[key];
+    delete price[key];
+    rejects(parsePlanView, plan, `PlanView.${path}: missing required field`);
+    price[key] = value;
+  }
+  unavailable.krw = [0];
+  rejects(parsePlanView, plan, "PlanView.groups[1].price_line.krw: forbidden in this state");
+});
+
 test("decode JSON from another realm and validate its nested enums", () => {
   const body = readFileSync(join(fixtures, "Assertion.relation.fixture.json"), "utf8");
   const input = runInNewContext("JSON.parse(body)", { body });

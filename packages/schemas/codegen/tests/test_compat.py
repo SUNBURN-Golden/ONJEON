@@ -19,6 +19,7 @@ REPO_LOCK = HERE.parents[3] / "Cargo.lock"
 import compat  # noqa: E402
 import schema_model as sm  # noqa: E402
 from test_schemas import copy_schemas, edit  # noqa: E402
+from validate import Validator  # noqa: E402
 
 
 def models(mutate_json=None, mutate_vocab=None):
@@ -76,6 +77,10 @@ def prop(file, type_name=None):
 class Diff(unittest.TestCase):
     def test_identical_schemas_have_no_changes(self):
         self.assertEqual(compat.diff(*models()), ([], []))
+
+    def test_conditional_constraint_changes_are_breaking(self):
+        mutate = prop("plan_view.schema.json", "PriceLine")(lambda t: t["then"]["required"].remove("as_of"))
+        self.assertEqual(compat.diff(*models(mutate)), (["conditional constraints changed: PriceLine"], []))
 
     def test_field_deletion_is_breaking(self):
         def drop(t):
@@ -210,6 +215,20 @@ class Probe(unittest.TestCase):
             self.assertIn("contract_effect", doc)  # optional fields are filled so the old client reads them too
             for path in (sm.SCHEMAS_DIR / "src" / "generated").glob("*.rs"):
                 self.assertEqual((Path(t) / "src" / "generated" / path.name).read_bytes(), path.read_bytes())
+
+    def test_plan_probe_always_lifts_only_fields_allowed_in_the_sampled_state(self):
+        def choose_missing_first(vocab):
+            axis = next(axis for axis in vocab["axes"] if axis["id"] == "display_status")
+            axis["values"].sort(key=lambda value: value["code"] != "data_missing")
+
+        with tempfile.TemporaryDirectory() as t:
+            baseline = compat.model_of(sm.SCHEMAS_DIR)
+            reordered = compat.model_of(mutated_copy(Path(t) / "reordered", choose_missing_first))
+            for model, expected in ((baseline, "confirmed"), (reordered, "data_missing")):
+                plan = compat.minimal_value(model, sm.Type("ref", name="PlanView"), prev=baseline)
+                with self.subTest(state=expected):
+                    self.assertEqual(plan["groups"][0]["price_line"]["display_status"], expected)
+                    self.assertEqual(Validator().validate(plan, "PlanView"), [])
 
     def test_probe_documents_use_enum_values_the_previous_client_knows(self):
         """A new enum value inserted FIRST is a compatible change; the probe must not feed it to the old client."""

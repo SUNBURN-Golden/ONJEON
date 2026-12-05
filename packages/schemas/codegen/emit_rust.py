@@ -144,12 +144,27 @@ def emit_vocabulary(model: Model) -> str:
     return "".join(out).rstrip() + "\n"
 
 
+def conditional_non_null(st, f) -> bool:
+    return bool(st.conditional) and not f.required and not f.type.nullable and f.type.kind != "any"
+
+
 def emit_types(model: Model, structs=None, preamble: str | None = None, header: str = HEADER, cfg: dict | None = None) -> str:
     """`structs`/`preamble`/`header`/`cfg` let emit_api reuse this for the API crate (cfg: struct name -> attribute line)."""
     if preamble is None:
         preamble = "use super::vocabulary::*;\nuse serde::{Deserialize, Serialize};\n\n"
     out = [header, preamble]
-    for st in (model.structs.values() if structs is None else structs):
+    selected = model.structs.values() if structs is None else structs
+    if any(conditional_non_null(st, f) for st in selected for f in st.fields):
+        out.append("""fn deserialize_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+""")
+    for st in selected:
         out.append(doc(st.description or st.name))
         if cfg and st.name in cfg:
             out.append(cfg[st.name] + "\n")
@@ -169,6 +184,8 @@ def emit_types(model: Model, structs=None, preamble: str | None = None, header: 
             if optional:
                 attrs.append("default")
                 attrs.append('skip_serializing_if = "Option::is_none"')
+                if conditional_non_null(st, f):
+                    attrs.append('deserialize_with = "deserialize_non_null"')
             elif f.type.nullable and f.type.kind != "any":
                 # required but nullable: the key must be present (null is fine). serde's derive
                 # would otherwise treat a missing Option key as None.

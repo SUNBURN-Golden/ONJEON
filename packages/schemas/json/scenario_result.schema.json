@@ -62,6 +62,32 @@
     "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
     "evaluation.amount_issues가 있으면 display_status=hold"
   ],
+  "if": {
+    "properties": {
+      "display_status": {
+        "pattern": "^data_missing$"
+      }
+    },
+    "required": [
+      "display_status"
+    ]
+  },
+  "then": {
+    "properties": {
+      "explain": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "properties": {
+                "krw": false,
+                "source": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "$defs": {
     "InputJudgement": {
       "type": "object",

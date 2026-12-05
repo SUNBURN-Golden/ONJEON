@@ -84,6 +84,16 @@ class Lint(unittest.TestCase):
         errors = self.lint_errors(add_enum)
         self.assertTrue(any("enum outside vocabulary.schema.json" in e for e in errors), errors)
 
+    def test_conditionals_do_not_allow_inline_enums_or_orphan_branches(self):
+        def mutate(d):
+            def change(doc):
+                doc["$defs"]["PriceLine"]["if"]["properties"]["display_status"] = {"enum": ["confirmed"]}
+                del doc["$defs"]["PriceLine"]["then"]
+            edit(d / "plan_view.schema.json", change)
+        errors = self.lint_errors(mutate)
+        self.assertTrue(any("unsupported conditional keyword 'enum'" in e for e in errors), errors)
+        self.assertTrue(any("need both if and then" in e for e in errors), errors)
+
     def test_a_hand_edited_vocabulary_schema_is_a_lint_error(self):
         def tamper(d):
             edit(d / sm.VOCAB_FILE, lambda doc: doc["$defs"]["tri"]["enum"].append("maybe"))
@@ -145,7 +155,12 @@ class Lint(unittest.TestCase):
         for st in sm.build_model().structs.values():
             for f in st.fields:
                 if "krw" in f.name or f.name in ("raw_amount",):
-                    self.assertEqual(f.type.kind, "integer", f"{st.name}.{f.name}")
+                    label = f"{st.name}.{f.name}"
+                    if label == "PriceLine.krw":
+                        self.assertEqual(f.type.kind, "array", label)
+                        self.assertEqual(f.type.item.kind, "integer", label)
+                    else:
+                        self.assertEqual(f.type.kind, "integer", label)
         self.assertNotIn("float", json.dumps([p.read_text(encoding="utf-8") for p in sm.JSON_DIR.glob("*.json")]).lower())
 
 
@@ -364,6 +379,7 @@ class Fixtures(unittest.TestCase):
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"
         line = lambda doc: doc["layers"][0]["lines"][0]
+        self.assertEqual(line(self.docs[name])["display_status"], "confirmed")
         self.assertEqual(
             self.broken(name, lambda doc: line(doc).pop("refs")),
             ["$.layers[0].lines[0]: missing required 'refs'"],
@@ -432,6 +448,70 @@ class Fixtures(unittest.TestCase):
         n = "ScenarioResult.evaluated.fixture.json"
         self.assertTrue(self.broken(n, lambda d: d["explain"]["amounts"][0].update(krw=5000000.5)))
         self.assertTrue(self.broken(n, lambda d: d["explain"]["amounts"][0].update(source="free text")))
+
+    def test_amount_state_rejects_fake_zero_and_distinguishes_confirmed_zero(self):
+        name = "ScenarioResult.evaluated.fixture.json"
+        source = "scenario:fixture"
+        confirmed = {"display_status": "confirmed", "krw": 0, "source": source}
+        states = next(a["values"] for a in sm.load_vocab()["axes"] if a["id"] == "display_status")
+        for entry in states:
+            status = entry["code"]
+            self.assertEqual(bool(self.broken(name, lambda d: d["explain"].update(amounts=[{
+                **confirmed, "display_status": status,
+            }]))), status != "confirmed", status)
+            self.assertEqual(bool(self.broken(name, lambda d: d["explain"].update(amounts=[{
+                "display_status": status,
+            }]))), status == "confirmed", status)
+        for amount in ({"krw": 0}, {"display_status": "confirmed", "krw": 0},
+                       {"display_status": "confirmed", "source": source},
+                       {"display_status": "data_missing", "source": source},
+                       {"display_status": "data_missing", "krw": None}):
+            with self.subTest(amount=amount):
+                self.assertTrue(self.broken(name, lambda d: d["explain"].update(amounts=[amount])))
+
+    def test_data_missing_parent_rejects_a_numeric_amount_even_if_marked_confirmed(self):
+        for name, parent, owner in (
+            ("CoverageDetail.fixture.json", lambda d: d["layers"][0]["lines"][0], lambda d: d["layers"][0]["lines"][0]),
+            ("CompareView.fixture.json", lambda d: d["axes"][0]["per_column"][0], lambda d: d["axes"][0]["per_column"][0]),
+            ("ScenarioResult.evaluated.fixture.json", lambda d: d, lambda d: d["explain"]),
+        ):
+            def with_amount(d, amount):
+                parent(d)["display_status"] = "data_missing"
+                owner(d)["amounts"] = [amount]
+            with self.subTest(name=name):
+                self.assertTrue(any("krw: forbidden" in error for error in self.broken(name, lambda d: with_amount(d, {
+                    "display_status": "confirmed", "krw": 0, "source": "scenario:fixture",
+                }))))
+                self.assertFalse(self.broken(name, lambda d: with_amount(d, {"display_status": "data_missing"})))
+
+    def test_plan_diff_requires_typed_nonempty_coverage_and_evidence_refs(self):
+        name = "PlanView.fixture.json"
+        item = lambda d: d["diff"]["groups"][0]["items"][1]  # Exclusions need evidence without a monetary amount.
+        for key, bad in (("coverage_refs", "cov:latest"), ("refs", "unresolved")):
+            self.assertTrue(self.broken(name, lambda d: item(d).pop(key)))
+            self.assertTrue(self.broken(name, lambda d: item(d).update({key: []})))
+            self.assertTrue(self.broken(name, lambda d: item(d).update({key: [bad]})))
+
+    def test_plan_budget_and_current_payment_require_integer_krw(self):
+        name = "PlanView.fixture.json"
+        for key in ("value_krw", "min_krw", "max_krw", "step_krw"):
+            self.assertTrue(self.broken(name, lambda d: d["budget"].pop(key)))
+            self.assertTrue(self.broken(name, lambda d: d["budget"].update({key: 5.5})))
+        self.assertTrue(self.broken(name, lambda d: d["budget"]["current_paid"].pop("krw")))
+        self.assertTrue(self.broken(name, lambda d: d["budget"]["current_paid"].update(krw=5.5)))
+
+    def test_plan_price_line_requires_priced_or_unavailable_shape(self):
+        name = "PlanView.fixture.json"
+        self.assertTrue(self.broken(name, lambda d: d["groups"][0].update(price_line={})))
+        for key in ("basis", "as_of", "krw", "man"):
+            self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].pop(key)))
+        for bad in ([], [1, 2, 3], [20.5], [-1]):
+            self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=bad)))
+        self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].update(price_unavailable_reason="unqueried")))
+        self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].pop("price_unavailable_reason")))
+        for key in ("krw", "man"):
+            self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].update({key: [0]})))
+        self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0], man=[0])))
 
     def test_unknown_states_are_not_silently_accepted(self):
         n = "PlanView.fixture.json"

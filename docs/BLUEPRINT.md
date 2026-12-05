@@ -168,9 +168,13 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 | EvaluationResult | 지급 판정, 금액, 누락 입력, trace, 규칙 식별 정보 | L6 | 엔진 코드 |
 | ReleaseManifest | 원문 해시, 스키마·사전·모델·프롬프트·엔진·규칙 버전 | L7 | DATA_PIPELINE_CONTRACT §7 |
 | PersonalPolicy / Profile / Consent | 가입내역 상태, 확인 여부, 민감도 | 개인 영역 | 제3부 §46~47 |
-| PlanView 등 뷰모델 | plan_id, input_hash, release_id, plan_action, unresolved_items | L8 | 화면 설계서 §11 |
+| PlanView 등 뷰모델 | `plan_id`, `input_hash`, `release_id`, `plan_action`, `unresolved_items`, 정수 원 예산·가격, 차이별 담보·근거 참조 | L8 | [공유 스키마](../packages/schemas/README.md), 화면 설계서 §11 |
 
 M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공유 스키마와 생성 타입은 S0의 T-CT-10이 맡는다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
+
+뷰모델의 `Amount`가 `confirmed`이면 정수 원 `krw`와 `source`를 함께 보낸다. 그 밖의 상태는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다. `ViewLine.refs`는 근거를 하나 이상 담고, 두 안 비교의 각 `DiffItem`은 영향받는 담보 판 `coverage_refs`와 증거 사슬의 진입점 `refs`를 각각 하나 이상 담는다.
+
+`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 만원 값은 표시용이다. 가격 줄이 `confirmed`이면 원·만원 값, 가격 기준(`basis`)과 기준일을 제공한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값은 생략한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 ### 5.2 근거 사슬
 
@@ -286,15 +290,15 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 
 | ID | 불변식 | 강제 위치 | 상태 |
 |---|---|---|---|
-| I1 | 미확인은 0원·없음·거짓이 되지 않는다 | 엔진 골든·건전성 테스트(실제 조항 7개, `null`·키 누락, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·온톨로지 금액 표시·비교 자체 시험([Audit 4 증거](blueprint/audits/2026-10-30_ontology_check_unknown_as_zero.md))·공유 보험료 관측 계약 시험([Audit 8 증거](blueprint/audits/2026-11-25_premium_unknown_as_zero.md))·일부 수익자 고의 시 교보 검증 규칙의 지급 판정 보류([Audit 8 G11 증거](blueprint/audits/2026-11-27_beneficiary_partial_harm_unknown.md)) | 구현(엔진·공유 가격 계약) |
+| I1 | 미확인은 0원·없음·거짓이 되지 않는다 | 엔진 골든·건전성 테스트(실제 조항 7개, `null`·키 누락, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·온톨로지 금액 표시·비교 자체 시험([Audit 4 증거](blueprint/audits/2026-10-30_ontology_check_unknown_as_zero.md))·공유 보험료 관측 계약 시험([Audit 8 증거](blueprint/audits/2026-11-25_premium_unknown_as_zero.md))·일부 수익자 고의 시 교보 검증 규칙의 지급 판정 보류([Audit 8 G11 증거](blueprint/audits/2026-11-27_beneficiary_partial_harm_unknown.md))·공유 뷰모델 금액 상태 시험([Audit 9 증거](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md)) | 구현(엔진·공유 가격·뷰모델 금액 계약) |
 | I2 | 계산 결과는 규칙 버전·릴리스·내용 해시·근거를 갖는다 | 엔진 `review_fixes`·키 삽입 순서를 보존하는 JSON 맵의 규칙 내용 해시 회귀 시험([Audit 8 증거](../tools/evidence/audit8-hash-canonicalization-test/README.md)) | 구현(엔진) |
 | I3 | 로드된 규칙은 바뀌지 않고, 바꾸려면 재검증·재해시 | `compile_fail,E0616` 문서 테스트·`immutable_rule_doctests`의 실제 진단 코드 검사([Audit 6 재검증](blueprint/audits/2026-11-14_engine_loader_tightening.md)) | 구현(엔진) |
-| I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더 | 구현(엔진) |
+| I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더·공유 뷰모델 시험 | 엔진과 내 설계 뷰모델의 정수 원 필드를 검증한다. [Audit 9 증거](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md) |
 | I5 | 허용 목록 밖 연산과 타입이 맞지 않는 식은 로드되지 않는다 | 엔진 로더·`static_types`(#40: 로드 단계 타입 검사)·`range_comparisons`(범위 가능 금액 비교의 로드 거부, [Audit 4 재검증](blueprint/audits/2026-12-04_engine_range_compare_load_check.md)) | 구현(엔진) |
-| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
+| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 확인된 줄·두 안 비교 항목의 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) · [Audit 9 증거](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md) |
 | I7 | 가격은 조건·특약 구성·기준일·근거 없이 저장되지 않는다 | DB 제약, 테스트 | 공유 계약에서 비교 자격 검증. DB 저장 불변식은 미완료 |
 | I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | 뷰모델 테스트 | 공유 계약에서 가격 대상·적용 기간·원문 판 구분. 뷰모델 합산 검증은 미완료 |
-| I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
+| I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 차이 유형의 묶음을 어휘 정본과 대조하고 항목마다 담보 판과 근거를 요구한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 9 증거](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | 정적 검사 | 미구현 |
 | I11 | private_health·genetic_private는 로그·분석에 나가지 않는다. 외부 AI는 별도 동의·최소화·처리 조건 게이트, DNA의 보험사·설계사 전달은 금지 | 누출 테스트 | 미구현 |
 | I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크 | 부분 구현. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |

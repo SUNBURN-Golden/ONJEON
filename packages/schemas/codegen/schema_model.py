@@ -9,8 +9,10 @@ Supported JSON Schema subset (anything else is a lint error, never ignored):
   properties/required/additionalProperties (false for structs, a schema for
   maps), items, pattern, format, minimum, minLength, minItems, $ref, {} (any).
   `enum` exists only in vocabulary.schema.json, which is generated from
-  packages/schemas/vocabulary.json. `const`, oneOf/anyOf/allOf/if/not are not
-  supported. Objects are named: inline objects must live in $defs.
+  packages/schemas/vocabulary.json. Named objects may use if/then/else with
+  properties, required, items, pattern and false subschemas. TypeScript and
+  Dart decoders apply these branches. Rust callers use the typed checks.
+  Objects are named: inline objects must live in $defs.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ ALLOWED_KEYS = {
     "x-onjeon-invariants", "enum",
 }
 CONSTRAINT_KEYS = ("pattern", "format", "minimum", "minLength", "minItems", "maxItems")
+CONDITIONAL_KEYS = ("if", "then", "else")
+BRANCH_KEYS = {"properties", "required", "items", "pattern"}
 
 
 class SchemaError(Exception):
@@ -78,6 +82,7 @@ class Struct:
     fields: list = field(default_factory=list)
     description: str = ""
     root: bool = False  # the file's top-level schema (a wire document)
+    conditional: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -227,10 +232,35 @@ class _Loader:
         return Type("any")
 
     # ---- structs ----------------------------------------------------------
+    def check_branch(self, branch, where: str):
+        if branch is False:
+            return
+        if not isinstance(branch, dict):
+            self.err(where, "expected a conditional subschema or false")
+            return
+        for key in branch.keys() - BRANCH_KEYS:
+            self.err(where, f"unsupported conditional keyword {key!r}")
+        if "pattern" in branch:
+            try:
+                re.compile(branch["pattern"])
+            except (TypeError, re.error) as e:
+                self.err(where, f"bad conditional pattern: {e}")
+        required = branch.get("required", [])
+        if not isinstance(required, list) or not all(isinstance(name, str) for name in required):
+            self.err(where, "conditional required must be a list of field names")
+        props = branch.get("properties", {})
+        if not isinstance(props, dict):
+            self.err(where, "conditional properties must be an object")
+        else:
+            for name, child in props.items():
+                self.check_branch(child, f"{where}.{name}")
+        if "items" in branch:
+            self.check_branch(branch["items"], f"{where}[]")
+
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
         where = f"{file}#{name}"
         for k in s:
-            if k not in ALLOWED_KEYS:
+            if k not in ALLOWED_KEYS and k not in CONDITIONAL_KEYS:
                 self.err(where, f"unsupported keyword {k!r}")
         if not STRUCT_NAME_RE.match(name):
             self.err(where, "struct names must be PascalCase")
@@ -246,7 +276,12 @@ class _Loader:
                 self.err(where, f"required field {r!r} is not a property")
         if len(set(required)) != len(required):
             self.err(where, "duplicate required entries")
-        st = Struct(name, file, description=s.get("description", ""), root=root)
+        conditional = {key: s[key] for key in CONDITIONAL_KEYS if key in s}
+        if conditional and ("if" not in conditional or "then" not in conditional):
+            self.err(where, "conditional structs need both if and then")
+        for key, branch in conditional.items():
+            self.check_branch(branch, f"{where}.{key}")
+        st = Struct(name, file, description=s.get("description", ""), root=root, conditional=conditional)
         for fname, fs in props.items():
             if not SNAKE_RE.match(fname):
                 self.err(where, f"field {fname!r} must be lower snake_case")
@@ -265,7 +300,7 @@ class _Loader:
             if file == VOCAB_FILE:
                 continue
             for key in doc:
-                if key not in ALLOWED_KEYS:
+                if key not in ALLOWED_KEYS and key not in CONDITIONAL_KEYS:
                     self.err(file, f"unsupported top-level keyword {key!r}")
             for name, d in doc.get("$defs", {}).items():
                 if d.get("type") == "object" and "properties" in d:

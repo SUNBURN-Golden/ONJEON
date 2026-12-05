@@ -95,8 +95,81 @@ void checkVocabulary(String path) {
   print('ok   vocabulary labels, aliases and typed mappings');
 }
 
+void rejects(void Function() decode, String message) {
+  try {
+    decode();
+  } on FormatException catch (error) {
+    if (error.message != message) rethrow;
+    return;
+  }
+  throw StateError('Decoder accepted invalid data: $message');
+}
+
+void checkViewModels(String fixtures) {
+  Map<String, dynamic> read(String name) =>
+      jsonDecode(File('$fixtures/$name.fixture.json').readAsStringSync())
+          as Map<String, dynamic>;
+
+  const zero = {'display_status': 'confirmed', 'krw': 0, 'source': 'scenario:fixture'};
+  const unknown = {'display_status': 'data_missing'};
+  if (!same(Amount.fromJson(zero).toJson(), zero) ||
+      !same(Amount.fromJson(unknown).toJson(), unknown)) {
+    throw StateError('Amount changed a confirmed zero or an unknown value');
+  }
+  rejects(() => Amount.fromJson({...zero, ...unknown}),
+      'Amount.krw: forbidden in this state');
+  rejects(() => Amount.fromJson({'display_status': 'confirmed'}),
+      'Amount.krw: missing required field');
+
+  final coverage = read('CoverageDetail');
+  final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
+  final refs = line['refs'];
+  line['refs'] = [];
+  rejects(() => CoverageDetail.fromJson(coverage), 'ViewLine.refs: invalid array length');
+  line['refs'] = refs;
+
+  final comparison = read('CompareView');
+  final cell = comparison['axes'][0]['per_column'][0] as Map<String, dynamic>;
+  final scenario = read('ScenarioResult.evaluated');
+  for (final (parent, owner, parse, path) in [
+    (line, line, () => CoverageDetail.fromJson(coverage), 'ViewLine'),
+    (cell, cell, () => CompareView.fromJson(comparison), 'CompareCell'),
+    (scenario, scenario['explain'] as Map<String, dynamic>,
+      () => ScenarioResult.fromJson(scenario), 'ScenarioResult.explain'),
+  ]) {
+    parent['display_status'] = 'data_missing';
+    owner['amounts'] = [zero];
+    rejects(parse, '$path.amounts[0].krw: forbidden in this state');
+    owner['amounts'] = [unknown];
+    parse();
+  }
+
+  final plan = read('PlanView');
+  final item = plan['diff']['groups'][0]['items'][1] as Map<String, dynamic>;
+  for (final key in ['coverage_refs', 'refs']) {
+    final refs = item[key];
+    item[key] = [];
+    rejects(() => PlanView.fromJson(plan), 'DiffItem.$key: invalid array length');
+    item[key] = refs;
+  }
+  final confirmed = plan['groups'][0]['price_line'] as Map<String, dynamic>;
+  for (final key in ['krw', 'man', 'basis', 'as_of']) {
+    final value = confirmed.remove(key);
+    rejects(() => PlanView.fromJson(plan), 'PriceLine.$key: missing required field');
+    confirmed[key] = value;
+  }
+  final unavailable = plan['groups'][1]['price_line'] as Map<String, dynamic>;
+  final reason = unavailable.remove('price_unavailable_reason');
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.price_unavailable_reason: missing required field');
+  unavailable['price_unavailable_reason'] = reason;
+  unavailable['krw'] = [0];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: forbidden in this state');
+  print('ok   view model amount states, price lines and evidence lengths');
+}
+
 void main(List<String> args) {
   checkVocabulary(args[1]);
+  checkViewModels(args[0]);
   final dir = Directory(args.first);
   final files = dir
       .listSync()

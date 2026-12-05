@@ -181,9 +181,12 @@ function readBoolean(value: unknown, path: string): boolean {
 
 const readAny: Reader<unknown> = (value) => value;
 
-function arrayOf<T>(read: Reader<T>): Reader<T[]> {
+function arrayOf<T>(read: Reader<T>, minItems = 0, maxItems = Infinity): Reader<T[]> {
   return (value, path) => {
     if (!Array.isArray(value)) throw new TypeError(`${path}: expected an array`);
+    if (value.length < minItems || value.length > maxItems) {
+      throw new TypeError(`${path}: invalid array length`);
+    }
     return Array.from(value, (item, index) => read(item, `${path}[${index}]`));
   };
 }
@@ -210,13 +213,61 @@ function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
 '''
 
 
+CONDITIONAL_HELPERS = '''
+type Branch = false | {
+  properties?: Record<string, Branch>;
+  required?: readonly string[];
+  items?: Branch;
+  pattern?: string;
+};
+
+function branchError(value: unknown, path: string, branch: Branch): string | undefined {
+  if (branch === false) return `${path}: forbidden in this state`;
+  if (typeof value === "string" && branch.pattern !== undefined &&
+      !new RegExp(branch.pattern).test(value)) {
+    return `${path}: does not match the state condition`;
+  }
+  if (Array.isArray(value) && branch.items !== undefined) {
+    for (const [index, item] of value.entries()) {
+      const error = branchError(item, `${path}[${index}]`, branch.items);
+      if (error) return error;
+    }
+  } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const fields = value as Record<string, unknown>;
+    for (const key of branch.required ?? []) {
+      if (!hasField(fields, key)) return `${path}.${key}: missing required field`;
+    }
+    for (const [key, child] of Object.entries(branch.properties ?? {})) {
+      if (hasField(fields, key)) {
+        const error = branchError(fields[key], `${path}.${key}`, child);
+        if (error) return error;
+      }
+    }
+  }
+}
+
+function checkConditional(fields: Record<string, unknown>, path: string,
+                          condition: Branch, whenTrue: Branch, whenFalse: Branch = {}): void {
+  const branch = branchError(fields, path, condition) ? whenFalse : whenTrue;
+  const error = branchError(fields, path, branch);
+  if (error) throw new TypeError(error);
+}
+'''
+
+
 def reader(t: Type) -> str:
     if t.kind == "enum":
         expr = f"vocabulary(parse{pascal(t.name)})"
     elif t.kind == "ref":
         expr = f"parse{t.name}"
     elif t.kind == "array":
-        expr = f"arrayOf({reader(t.item)})"
+        bounds = dict(t.constraints)
+        args = [reader(t.item)]
+        if "minItems" in bounds or "maxItems" in bounds:
+            args.append(str(bounds.get("minItems", 0)))
+        if "maxItems" in bounds:
+            args.append(str(bounds["maxItems"]))
+        expr = f"arrayOf({', '.join(args)})"
     elif t.kind == "map":
         expr = f"mapOf({reader(t.item)})"
     else:
@@ -231,6 +282,8 @@ def emit_parsers(model: Model) -> str:
     if enums:
         out.append(f'import {{\n{enums}}} from "./vocabulary";\n')
     out.append(PARSER_HELPERS)
+    if any(st.conditional for st in model.structs.values()):
+        out.append(CONDITIONAL_HELPERS)
     for st in model.structs.values():
         out.append(f'\n/** Decode a JSON value as {st.name}. Throws on invalid field types or enum values. */\n')
         out.append(f'export function parse{st.name}(value: unknown, path = "{st.name}"): {st.name} {{\n')
@@ -238,17 +291,21 @@ def emit_parsers(model: Model) -> str:
             out.append("  readObject(value, path);\n  return {};\n}\n")
             continue
         out.append("  const fields = readObject(value, path);\n")
-        has_optional = any(not f.required for f in st.fields)
-        out.append(f"  const result: {st.name} = {{\n" if has_optional else "  return {\n")
+        has_result = st.conditional or any(not f.required for f in st.fields)
+        out.append(f"  const result: {st.name} = {{\n" if has_result else "  return {\n")
         for f in st.fields:
             if f.required:
                 out.append(f'    {f.name}: readField(fields, "{f.name}", path, {reader(f.type)}),\n')
         out.append("  };\n")
+        if st.conditional:
+            out.append("  checkConditional(fields, path,\n")
+            branches = ",\n".join(f"    {json.dumps(branch)}" for branch in st.conditional.values())
+            out.append(f"{branches},\n  );\n")
         for f in st.fields:
             if not f.required:
                 out.append(f'  if (hasField(fields, "{f.name}")) {{\n')
                 out.append(f'    result.{f.name} = {reader(f.type)}(fields.{f.name}, `${{path}}.{f.name}`);\n  }}\n')
-        if has_optional:
+        if has_result:
             out.append("  return result;\n")
         out.append("}\n")
     return "".join(out)

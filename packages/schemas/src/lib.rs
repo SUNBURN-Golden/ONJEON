@@ -10,9 +10,8 @@
 //! (vocabulary rule 4). Unknown struct fields are ignored so that additive
 //! (minor) schema changes do not break older clients.
 //!
-//! [`checks`] holds the cross-field invariants that JSON Schema cannot state
-//! without repeating vocabulary values (for example `accepted` needs a review
-//! decision).
+//! [`checks`] validates cross-field invariants at the typed boundary,
+//! including amount states, evidence references and review decisions.
 //!
 //! T-CT-04 adds [`evidence_ref`] (grammar parser, validator and fixture-id converter,
 //! 02 §6.1), [`errors`] (`errors.json`, 02 §4), [`allowlist`] (`analytics-events.json`,

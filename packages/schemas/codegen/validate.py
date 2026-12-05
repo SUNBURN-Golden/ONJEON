@@ -3,7 +3,8 @@
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
 items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root).
+enum, $ref (same file, other file, file root), and the conditional subset
+declared in schema_model.py.
 """
 from __future__ import annotations
 
@@ -13,6 +14,29 @@ from pathlib import Path
 import schema_model as sm
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def branch_errors(inst, schema, path: str):
+    if schema is False:
+        yield f"{path}: forbidden in this state"
+        return
+    if isinstance(inst, dict):
+        for name in schema.get("required", []):
+            if name not in inst:
+                yield f"{path}: missing required {name!r}"
+        for name, child in schema.get("properties", {}).items():
+            if name in inst:
+                yield from branch_errors(inst[name], child, f"{path}.{name}")
+    if isinstance(inst, list) and "items" in schema:
+        for index, item in enumerate(inst):
+            yield from branch_errors(item, schema["items"], f"{path}[{index}]")
+    if isinstance(inst, str) and "pattern" in schema and not re.search(schema["pattern"], inst):
+        yield f"{path}: does not match {schema['pattern']}"
+
+
+def matching_branch(inst, conditional, path: str):
+    branch = "else" if next(branch_errors(inst, conditional["if"], path), None) is not None else "then"
+    return conditional.get(branch, {})
 
 
 class Validator:
@@ -105,3 +129,5 @@ class Validator:
                     errors.append(f"{path}: unknown field {k!r}")
                 else:
                     self._check(v, props[k], file, f"{path}.{k}", errors)
+            if "if" in schema:
+                errors.extend(branch_errors(inst, matching_branch(inst, schema, path), path))

@@ -3,6 +3,7 @@
 
 import type { Operation } from "./operations";
 
+import * as readers from "../ts/readers";
 
 /** Reserved skeleton operations (제3부 §58). Not exported from index.ts; every flag is off by default. */
 export const skeletonOperations: readonly Operation[] = [
@@ -78,4 +79,40 @@ export interface QuoteRequestReceipt {
    */
   release_id: string;
   quote_request_id: string;
+}
+
+/** Decode a JSON value as ConsultationRequestCreate. Throws on invalid field types or enum values. */
+export function parseConsultationRequestCreate(value: unknown, path = "ConsultationRequestCreate"): ConsultationRequestCreate {
+  const fields = readers.readObject(value, path);
+  return {
+    profile_id: readers.readField(fields, "profile_id", path, readers.readString),
+    idempotency_key: readers.readField(fields, "idempotency_key", path, readers.readString),
+  };
+}
+
+/** Decode a JSON value as ConsultationRequestReceipt. Throws on invalid field types or enum values. */
+export function parseConsultationRequestReceipt(value: unknown, path = "ConsultationRequestReceipt"): ConsultationRequestReceipt {
+  const fields = readers.readObject(value, path);
+  return {
+    release_id: readers.readField(fields, "release_id", path, readers.readString),
+    consultation_request_id: readers.readField(fields, "consultation_request_id", path, readers.readString),
+  };
+}
+
+/** Decode a JSON value as QuoteRequestCreate. Throws on invalid field types or enum values. */
+export function parseQuoteRequestCreate(value: unknown, path = "QuoteRequestCreate"): QuoteRequestCreate {
+  const fields = readers.readObject(value, path);
+  return {
+    profile_id: readers.readField(fields, "profile_id", path, readers.readString),
+    idempotency_key: readers.readField(fields, "idempotency_key", path, readers.readString),
+  };
+}
+
+/** Decode a JSON value as QuoteRequestReceipt. Throws on invalid field types or enum values. */
+export function parseQuoteRequestReceipt(value: unknown, path = "QuoteRequestReceipt"): QuoteRequestReceipt {
+  const fields = readers.readObject(value, path);
+  return {
+    release_id: readers.readField(fields, "release_id", path, readers.readString),
+    quote_request_id: readers.readField(fields, "quote_request_id", path, readers.readString),
+  };
 }

@@ -2,6 +2,7 @@
 
 Input is the ApiModel (openapi_model.py). Contract structs and vocabulary enums are not repeated: the
 API code imports them from the contracts packages (onjeon_contracts / ../ts / ../dart).
+TypeScript API parsers call the shared parsers for contract structs and vocabulary enums.
 
 Skeleton operations (x-onjeon-skeleton: true) and the structs only they use are written to separate
 places that the default surface does not export:
@@ -178,6 +179,19 @@ def ts_imports(structs, api_names_in_other_file: set | None = None) -> str:
     return out or "\n"
 
 
+def ts_parser_imports(structs, live_names=()) -> str:
+    if not structs:
+        return ""
+    refs, enums = refs_and_enums(structs)
+    own = {s.name for s in structs}
+    live = refs.intersection(live_names)
+    return (
+        'import * as readers from "../ts/readers";\n'
+        + emit_ts.named_import((f"parse{name}" for name in (refs - own - live) | enums), "../ts/index")
+        + emit_ts.named_import((f"parse{name}" for name in live), "./parsers")
+    )
+
+
 def ts_op(o: Operation) -> str:
     def opt(v):
         return lit(v) if v else "null"
@@ -238,21 +252,28 @@ def ts_files(am: ApiModel) -> dict:
     ops += f"export const API_VERSION = {lit(am.docs['public']['info']['version'])};\n"
     ops += "export const operations: readonly Operation[] = [\n" + "".join(ts_op(o) for o in lops) + "];\n"
     skel_ts = (HEADER_TS + '\nimport type { Operation } from "./operations";\n' + ts_imports(skel, live_names)
+               + ts_parser_imports(skel, live_names)
                + "\n/** Reserved skeleton operations (제3부 §58). Not exported from index.ts; every flag is off by default. */\n"
                + "export const skeletonOperations: readonly Operation[] = [\n" + "".join(ts_op(o) for o in sops) + "];\n"
-               + emit_ts.emit_types(am.model, structs=skel, imports="", header="").rstrip() + "\n")
+               + emit_ts.emit_types(am.model, structs=skel, imports="", header="")
+               + emit_ts.emit_struct_parsers(skel))
+    parsers = (
+        HEADER_TS + "\n" + emit_ts.named_import(live_names, "./types", type_only=True)
+        + ts_parser_imports(live) + emit_ts.emit_struct_parsers(live)
+    )
     cfg = {
         "compilerOptions": {"target": "ES2020", "module": "ES2020", "moduleResolution": "Bundler", "strict": True,
                             "noUnusedLocals": True, "noEmit": True, "skipLibCheck": False, "types": []},
-        "files": ["index.ts", "types.ts", "operations.ts", "skeleton.ts"],
+        "files": ["index.ts", "types.ts", "parsers.ts", "operations.ts", "skeleton.ts"],
     }
     pkg = {"name": "onjeon-api", "version": am.docs["public"]["info"]["version"], "private": True,
-           "description": "Generated ONJEON API types (default surface; skeleton.ts is opt-in)", "types": "index.ts"}
+           "description": "Generated ONJEON API types and parsers (default surface; skeleton.ts is opt-in)", "types": "index.ts"}
     return {
         "types.ts": emit_ts.emit_types(am.model, structs=live, imports=ts_imports(live), header=HEADER_TS),
+        "parsers.ts": parsers,
         "operations.ts": ops,
         "skeleton.ts": skel_ts,
-        "index.ts": HEADER_TS + 'export * from "./types";\nexport * from "./operations";\n',
+        "index.ts": HEADER_TS + 'export * from "./types";\nexport * from "./parsers";\nexport * from "./operations";\n',
         "tsconfig.json": json.dumps(cfg, indent=2) + "\n",
         "package.json": json.dumps(pkg, indent=2) + "\n",
     }

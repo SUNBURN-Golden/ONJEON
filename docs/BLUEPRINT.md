@@ -220,7 +220,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 어휘 확장 과제는 정본과 함께 계약 생성물·스키마 README를 갱신한다. 대기 축별 담당 과제는 [계약 패키지의 대기 축 표](../packages/schemas/README.md#어휘-승격-대기-축-x-onjeon-pending-axis)에서 확인한다. T-CT-02의 재생성 경로와 잔여 축 배정은 [Audit 8 검증 기록](blueprint/audits/2026-11-20_t_ct_02_allowed_paths.md)을 따른다.
 
-TypeScript 공유 계약의 생성 문서 파서는 읽는 시점에 중첩 필드까지 어휘 값을 검사하고, 미등록 값은 필드 경로와 함께 거부한다. [Audit 8 런타임 회귀 증거](blueprint/audits/2026-11-28_ts_runtime_enum_reject.md).
+TypeScript 공유 계약과 OpenAPI 구조체의 생성 문서 파서(`parse<Type>`)는 중첩 필드까지 어휘 값을 검사하고 미등록 값을 필드 경로와 함께 거부한다. 웹 구현은 HTTP 응답의 JSON을 읽을 때 이 파서를 호출한다. 현재 검증 범위는 생성 패키지의 공개 진입점까지이며 웹 화면·HTTP 연결은 개발 대기다. [Audit 9 런타임 회귀 증거](blueprint/audits/2026-12-06_ts_api_struct_decoders.md)
 
 Rust·TypeScript·Dart 공유 계약에서 축과 정본 코드별 `screen_ko`를 조회한다. `null`인 값은 화면에 직접 표시하지 않는다. `deprecated_aliases`는 과거 표기 조회용이며 역직렬화는 정본 코드만 허용한다. 생성물은 `maps_to`와 `diff_type`의 `group`도 제공한다. 시나리오 API의 계산 보류 설명과 모바일의 가입내역 상태 표시는 각 언어의 생성 문구를 사용한다. [Audit 8 어휘 생성 회귀 증거](blueprint/audits/2026-11-28_codegen_vocabulary_metadata.md).
 

@@ -60,6 +60,7 @@ class EvidenceFiles(unittest.TestCase):
         self.assertIn("ONJ_REQUIRE_TOOLCHAINS=1", text.splitlines()[0])
         self.assertIn("Rust: built", text)
         self.assertIn("TypeScript: built, fixtures type-check", text)
+        self.assertIn("TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed", text)
         self.assertIn("Dart: analyzed, round-tripped and checked vocabulary", text)
         self.assertIn("RESULT: all three languages build", text)
         self.assertNotIn("SKIPPED", text)

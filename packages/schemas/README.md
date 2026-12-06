@@ -51,6 +51,8 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
 - `cargo test -p onjeon-contracts`는 현재 엔진으로 규칙을 평가하고 `EvaluationResult`를 왕복 검증한다. rule-0.1 픽스처는 모든 결과에 `contract_effect.kind=none`을 반환한다. `rule_02_contract_effects_round_trip`은 rule-0.2 규칙을 로드하여 자격이 참·거짓·모름일 때 각각 `applies`·`none`·`undetermined`와 효과 필드를 검사한다. 규칙을 로드하거나 평가하지 못하면 시험이 실패한다. 공유 계약의 `contract_effect`는 이전 응답을 읽기 위한 선택 필드다. 생략은 엔진이 효과를 보고하지 않았음을 뜻하고, `kind=none`은 엔진이 효과 없음을 보고했음을 뜻한다. `legacy_evaluation_result_without_contract_effect_round_trips`가 생략된 응답의 왕복을 확인한다.
 
+- 엔진 `0.2.2+snapshot-json-1`부터 `EvaluationResult`에 평가한 규칙의 `publication_state`를 기록한다. 공유 계약은 이전 응답을 위해 이 필드의 생략을 허용한다. 값이 있으면 `check_evaluation_result`는 `fixture_only`의 `release_id=null`과 `candidate`·`released`의 릴리스 ID를 검사한다.
+
 ## TypeScript 문서 읽기
 
 생성된 `codegen/generated/ts/index.ts`는 구조체마다 `parse<Type>(value: unknown)`을 제공한다. 저장소 루트에서 JSON을 읽고 `Assertion`으로 파싱하는 예는 다음과 같다.

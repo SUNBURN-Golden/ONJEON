@@ -1,6 +1,6 @@
 # Audit 9 입력 스냅샷 해시 재현성
 
-`audit9-engine-snapshot-hash-fragility`의 기준판은 Audit 2에서 도입한 타입 태그·키 정렬·compact UTF-8 JSON의 SHA-256을 사용한다. Audit 4는 문자열 trace의 이스케이프도 JSON으로 통일했다. 이번 검증은 `0.2.1+snapshot-json-1` 형식의 평가 결과에 골든을 추가한다. [해시 계약](2026-10-26_engine_snapshot_hash_encoding.md) · [문자열 검증](2026-12-04_engine_input_hash_canonical.md) · [해시 구현](../../../packages/rules-engine/src/eval.rs).
+`audit9-engine-snapshot-hash-fragility`의 기준판은 Audit 2에서 도입한 타입 태그·키 정렬·compact UTF-8 JSON의 SHA-256을 사용한다. Audit 4는 문자열 trace의 이스케이프도 JSON으로 통일했다. `0.2.1+snapshot-json-1`에서 추가한 골든을 병합 결과 `0.2.2+snapshot-json-1`에서도 검증한다. [해시 계약](2026-10-26_engine_snapshot_hash_encoding.md) · [문자열 검증](2026-12-04_engine_input_hash_canonical.md) · [해시 구현](../../../packages/rules-engine/src/eval.rs).
 
 `rule-0.2` 골든은 윤년 날짜 `2028-02-29`, 한글·개행·NUL·따옴표·역슬래시·Unicode를 포함한 문자열, 분류명과 금액 `null`, `0`, `3000000000`을 순서대로 담는 목록을 평가 입력으로 넘긴다. 테스트는 `Rule::evaluate`가 반환한 `input_snapshot_hash`를 독립 계산한 고정값과 비교한다. [골든 픽스처](../../../packages/rules-engine/tests/fixtures/snapshot-json-1.mixed-inputs.golden.json) · [회귀 시험](../../../packages/rules-engine/tests/snapshot_hash.rs).
 
@@ -63,3 +63,22 @@ PY
 Rust `1.98.1`에서 `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline`을 재실행해 Rust 571개 통과·기존 무시 1개를 확인했다. 그중 API 타입 시험 17개와 입력 스냅샷 시험 9개가 모두 통과했다. 별도 사본에서 기존 `이름=값\n` 해시와 문자열·목록의 Rust Debug 표시를 모두 복원하자 새 골든 시험이 `d508932bd2f661b03c476f015cfc11112d2ca870098fc6bb34f1520c8aff9f35`를 반환해 실패했다. Python 독립 계산은 픽스처의 고정값과 다시 일치했다.
 
 작업 트리 내부의 `TMPDIR`를 지정한 첫 Python 도구 시험에서는 온톨로지 임시 파일이 저장소 바깥에 있는지 확인하는 시험 3개가 실패했다. `TMPDIR`, `TEMP`, `TMP`를 해제해 시스템 임시 디렉터리를 사용하자 해당 모듈의 시험 6개가 모두 통과했다. 같은 환경에서 전체 도구 시험은 1,909개 실행·실패 0개·기존 건너뜀 6개였다. 데몬 실행기 검증은 작업 트리 내부 임시 디렉터리에서 84개 모두 통과했다.
+
+## 수정 2차 병합 검증
+
+`main`의 픽스처 공개 상태 변경과 이 작업의 날짜·문자열·목록 골든 및 Rust 버전 고정을 함께 반영했다. 유일한 충돌은 BLUEPRINT §11의 자동 생성 표였다. 병합된 소스에서 `python3 -I tools/blueprint_counts.py --write`로 `0.2.2+snapshot-json-1`, 엔진 단위·통합 시험 282개, doctest 3개를 기록하고 읽기 전용 검사로 대조했다. [BLUEPRINT §11](../../BLUEPRINT.md#11-현재-위치) · [픽스처 공개 상태 검증](2026-12-06_engine_fixture_publication_state.md).
+
+Rust `1.98.1`과 이 작업 트리 전용 Cargo 산출물 경로로 다시 검증했다. 위 Python 독립 계산은 병합된 골든의 SHA-256과 일치했다. `snapshot_hash`·`loader_rejections`·`loader_tightening` 시험 33개가 통과했다. 순서 보존 시험 2개, 시나리오 API 시험 4개, 온톨로지 실행기 시험 4개와 온톨로지 사례 검증도 통과했다.
+
+| 실행 | 결과 |
+|---|---|
+| `ONJ_COMPAT_ALL_CLIENTS=1 ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline` | Rust 574개 통과, 기존 무시 1개. 내장 Python 39개와 코드 생성 Python 158개 모두 통과 |
+| `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` | Rust·TypeScript·Dart 계약 빌드와 픽스처 검증 통과 |
+| `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest` | 호환 검사 자체 시험 통과. 로컬에 이전 `contracts-*` 태그가 없어 태그 비교 생략 |
+| `cargo fmt --all -- --check`, `cargo clippy --locked --offline --all-targets -- -D warnings` | 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | ShellCheck 포함 정적 시험 41개 통과. Docker Compose 미설치로 실기동 생략 |
+| 문서·원장 검사와 데몬 모의 실행 | BLUEPRINT 수치·제품목적 대응·설계 명세·기관 원장·어휘·검증 자료 검사 통과. 자료 변조 40건 검출, 데몬 필수 모의 시험 ID 33개 실행 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,909개 실행, 실패 0개, 기존 건너뜀 6개 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 84개 통과 |
+
+도구 Python 시험의 첫 실행에서는 `tools/target/` 심볼릭 링크 경로와 해석된 경로를 비교한 크롤러·보관·재현 시험에서 실패 7건이 발생했다. 저장소 밖 임시 파일을 요구하는 온톨로지 시험 3개도 실패했다. 시스템 임시 디렉터리에서 해당 시험을 다시 실행해 모두 통과했다.

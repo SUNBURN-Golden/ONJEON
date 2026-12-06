@@ -26,6 +26,7 @@ import type {
   PlanAction,
   PriceBasis,
   PriceUnavailableReason,
+  PublicationState,
   ReviewStatus,
   RowLabel,
   ScopeRelation,
@@ -585,6 +586,10 @@ export interface ContractEffectResult {
 export interface EvaluationResult {
   rule_id: string;
   rule_version: string;
+  /**
+   * 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+   */
+  publication_state?: PublicationState;
   /**
    * 규칙이 속한 릴리스. fixture 규칙만 null
    */

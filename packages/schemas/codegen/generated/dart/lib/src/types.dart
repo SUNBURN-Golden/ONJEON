@@ -1193,6 +1193,8 @@ class ContractEffectResult {
 class EvaluationResult {
   final String ruleId;
   final String ruleVersion;
+  /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+  final PublicationState? publicationState;
   /// 규칙이 속한 릴리스. fixture 규칙만 null
   final String? releaseId;
   final String ruleContentHash;
@@ -1214,6 +1216,7 @@ class EvaluationResult {
   const EvaluationResult({
     required this.ruleId,
     required this.ruleVersion,
+    this.publicationState,
     required this.releaseId,
     required this.ruleContentHash,
     required this.evidenceRefs,
@@ -1231,6 +1234,7 @@ class EvaluationResult {
   factory EvaluationResult.fromJson(Map<String, dynamic> json) => EvaluationResult(
         ruleId: json['rule_id'] as String,
         ruleVersion: json['rule_version'] as String,
+        publicationState: json['publication_state'] == null ? null : PublicationState.fromJson(json['publication_state'] as String),
         releaseId: json['release_id'] == null ? null : json['release_id'] as String,
         ruleContentHash: json['rule_content_hash'] as String,
         evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => e as String).toList(),
@@ -1248,6 +1252,7 @@ class EvaluationResult {
   Map<String, dynamic> toJson() => {
         'rule_id': ruleId,
         'rule_version': ruleVersion,
+        if (publicationState != null) 'publication_state': publicationState!.toJson(),
         'release_id': releaseId == null ? null : releaseId,
         'rule_content_hash': ruleContentHash,
         'evidence_refs': evidenceRefs.map((e) => e).toList(),

@@ -5,7 +5,8 @@ use serde_json::{json, Value as J};
 fn rule(version: &str, state: &str) -> J {
     json!({
         "rule_id": "identity-evidence", "rule_version": "1", "schema_version": version,
-        "release_id": "rel-1", "publication_state": state,
+        "release_id": if state == "fixture_only" { J::Null } else { json!("rel-1") },
+        "publication_state": state,
         "inputs": {}, "eligibility": true, "amount": {"krw": 1},
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": ["clause-2", "clause-1"]

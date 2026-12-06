@@ -320,6 +320,8 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
         let wire = serde_json::to_string(&result).unwrap();
         let typed = round_trip::<EvaluationResult>(&wire);
         assert_eq!(typed.engine_version, manifest.engine_version);
+        assert_eq!(typed.publication_state, Some(PublicationState::FixtureOnly));
+        assert_eq!(typed.release_id, None);
         assert_eq!(
             check_evaluation_result(&typed),
             vec![],
@@ -853,6 +855,37 @@ fn legacy_evaluation_result_without_contract_effect_round_trips() {
 }
 
 #[test]
+fn evaluation_publication_state_round_trips_and_matches_the_release() {
+    let mut wire: Value = serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();
+    for state in PublicationState::ALL {
+        for release_id in [Value::Null, json!("rel:20261001-1")] {
+            wire["publication_state"] = json!(state);
+            wire["release_id"] = release_id.clone();
+            let result = round_trip::<EvaluationResult>(&wire.to_string());
+            assert_eq!(result.publication_state, Some(*state));
+            let errors = check_evaluation_result(&result);
+            if (*state == PublicationState::FixtureOnly) == release_id.is_null() {
+                assert!(errors.is_empty());
+            } else {
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].rule, "release_matches_publication_state");
+            }
+        }
+    }
+
+    wire["publication_state"] = json!("published");
+    assert!(serde_json::from_value::<EvaluationResult>(wire.clone()).is_err());
+
+    wire.as_object_mut().unwrap().remove("publication_state");
+    for release_id in [Value::Null, json!("rel:20261001-1")] {
+        wire["release_id"] = release_id;
+        let legacy = round_trip::<EvaluationResult>(&wire.to_string());
+        assert_eq!(legacy.publication_state, None);
+        assert!(check_evaluation_result(&legacy).is_empty());
+    }
+}
+
+#[test]
 fn every_fixture_satisfies_the_cross_field_checks_and_is_test_only() {
     for src in [fixture!("Assertion.relation"), fixture!("Assertion.value")] {
         let a: Assertion = serde_json::from_str(src).unwrap();
@@ -873,17 +906,28 @@ fn every_fixture_satisfies_the_cross_field_checks_and_is_test_only() {
     }
     for src in [
         fixture!("ScenarioResult.evaluated"),
+        fixture!("ScenarioResult.zero_denominator"),
         fixture!("ScenarioResult.blocked"),
     ] {
         let s: ScenarioResult = serde_json::from_str(src).unwrap();
         assert_eq!(check_scenario_result(&s), vec![]);
+        if let Some(e) = s.evaluation {
+            assert_eq!(e.publication_state, Some(PublicationState::FixtureOnly));
+            assert_eq!(e.release_id, None);
+        }
     }
+    let manifest: ReleaseManifest = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
     for src in [
         fixture!("EvaluationResult.payable"),
         fixture!("EvaluationResult.undetermined"),
     ] {
         let e: EvaluationResult = serde_json::from_str(src).unwrap();
         assert_eq!(check_evaluation_result(&e), vec![]);
+        assert_eq!(e.publication_state, Some(PublicationState::FixtureOnly));
+        assert_eq!(e.release_id, None);
+        assert!(!manifest
+            .rule_files
+            .contains_key(&format!("rules/{}.json", e.rule_id)));
         assert!(
             e.contract_effect.is_some(),
             "fixtures show the rule-0.2 shape"

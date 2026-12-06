@@ -16,6 +16,11 @@
       "$ref": "evaluation_result.schema.json",
       "description": "엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다"
     },
+    "result_code": {
+      "type": "string",
+      "pattern": "^ONJ-TW-U-011$",
+      "description": "필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열"
+    },
     "judgements": {
       "type": "array",
       "items": {
@@ -60,7 +65,8 @@
   "additionalProperties": false,
   "x-onjeon-invariants": [
     "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
-    "evaluation.amount_issues가 있으면 display_status=hold"
+    "evaluation.amount_issues가 있으면 display_status=hold",
+    "result_code가 있으면 display_status=hold, evaluation은 없고 blocked_by는 비어 있다"
   ],
   "$defs": {
     "InputJudgement": {

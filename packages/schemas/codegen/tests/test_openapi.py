@@ -431,6 +431,28 @@ class ApiFixtures(unittest.TestCase):
         for name, doc in self.docs.items():
             self.assertEqual(self.check(doc, name.split(".")[0]), [], name)
 
+    def test_calculation_http_responses_match_the_adapter_fixtures(self):
+        # scenario-api compares both calculation entry points with these exact bodies.
+        for surface, path in [("public", "/v1/scenarios"), ("personal", "/v1/evaluations")]:
+            spec = self.am.docs[surface]
+            responses = spec["paths"][path]["post"]["responses"]
+            for status, fixture in [("200", "ScenarioResult.date_out_of_range"),
+                                    ("400", "ErrorResponse.engine_validation"),
+                                    ("500", "ErrorResponse.engine_internal")]:
+                with self.subTest(surface=surface, status=status):
+                    body = json.loads((HERE / "fixtures" / f"{fixture}.fixture.json").read_text())
+                    if surface == "personal" and status == "200":
+                        envelope = copy.deepcopy(self.docs["EvaluationResponse.fixture.json"])
+                        envelope.update(release_id=body["release_id"], results=[{"result": body}])
+                        body = envelope
+                    response = responses[status]
+                    if "$ref" in response:
+                        response = spec["components"]["responses"][response["$ref"].rsplit("/", 1)[1]]
+                    errors = []
+                    schema = om.rewrite_refs(response["content"]["application/json"]["schema"], path, errors)
+                    self.v._check(body, schema, f"api_{surface}.schema.json", "$", errors)
+                    self.assertEqual(errors, [])
+
     def test_fixtures_are_test_only_and_use_no_real_looking_data(self):
         for name, doc in self.docs.items():
             text = json.dumps(doc)

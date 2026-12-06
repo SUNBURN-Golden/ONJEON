@@ -2292,6 +2292,8 @@ class ScenarioResult {
   final String covId;
   /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
   final EvaluationResult? evaluation;
+  /// 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+  final String? resultCode;
   final List<InputJudgement> judgements;
   final List<BlockedBy> blockedBy;
   final List<String> remainingGaps;
@@ -2305,6 +2307,7 @@ class ScenarioResult {
     required this.releaseId,
     required this.covId,
     this.evaluation,
+    this.resultCode,
     required this.judgements,
     required this.blockedBy,
     required this.remainingGaps,
@@ -2318,6 +2321,7 @@ class ScenarioResult {
         releaseId: json['release_id'] as String,
         covId: json['cov_id'] as String,
         evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
+        resultCode: json['result_code'] == null ? null : json['result_code'] as String,
         judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
         blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
         remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
@@ -2331,6 +2335,7 @@ class ScenarioResult {
         'release_id': releaseId,
         'cov_id': covId,
         if (evaluation != null) 'evaluation': evaluation!.toJson(),
+        if (resultCode != null) 'result_code': resultCode!,
         'judgements': judgements.map((e) => e.toJson()).toList(),
         'blocked_by': blockedBy.map((e) => e.toJson()).toList(),
         'remaining_gaps': remainingGaps.map((e) => e).toList(),

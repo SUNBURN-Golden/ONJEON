@@ -22,9 +22,12 @@ pub enum EvalError {
         name: String,
         expected: &'static str,
     },
+    // Keep diagnostics compact on the evaluation stack at the maximum DSL depth.
     Type {
-        path: String,
-        message: String,
+        path: Box<str>,
+        message: Box<str>,
+        /// Direct operands a caller can correct. Empty for rule-computed failures.
+        input_names: Box<[String]>,
     },
     Overflow {
         path: String,
@@ -45,7 +48,7 @@ impl fmt::Display for EvalError {
             EvalError::BadInput { name, expected } => {
                 write!(f, "input `{name}` must be {expected} or null")
             }
-            EvalError::Type { path, message } => write!(f, "type error at {path}: {message}"),
+            EvalError::Type { path, message, .. } => write!(f, "type error at {path}: {message}"),
             EvalError::Overflow { path } => write!(f, "arithmetic overflow at {path}"),
             EvalError::DateOutOfRange { path } => write!(
                 f,
@@ -187,10 +190,29 @@ struct Ctx<'a> {
     trace: Vec<TraceEntry>,
 }
 
-fn type_err(path: &str, message: impl Into<String>) -> EvalError {
+fn type_err(path: &str, message: impl Into<Box<str>>) -> EvalError {
     EvalError::Type {
-        path: path.to_string(),
+        path: path.into(),
         message: message.into(),
+        input_names: Box::default(),
+    }
+}
+
+// An input constrained by another input or a literal can be corrected by the
+// caller. A failed constraint on a rule-computed operand needs rule review.
+fn operand_error(path: &str, message: impl Into<Box<str>>, operands: &[&Expr]) -> EvalError {
+    let mut input_names = Vec::new();
+    for operand in operands {
+        match operand {
+            Expr::Input(name) => input_names.push(name.clone()),
+            Expr::Lit(_) => {}
+            _ => return type_err(path, message),
+        }
+    }
+    EvalError::Type {
+        path: path.into(),
+        message: message.into(),
+        input_names: input_names.into_boxed_slice(),
     }
 }
 
@@ -582,7 +604,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     // before counting: either a negative gap or clamping it to zero could
                     // incorrectly satisfy an elapsed-time threshold such as `lt 90`.
                     if diff < 0 {
-                        return Err(type_err(
+                        return Err(operand_error(
                             path,
                             format!(
                                 "days_between needs the first date on or before the second, \
@@ -590,6 +612,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                                  lt/gt instead",
                                 -diff
                             ),
+                            &[a, b],
                         ));
                     }
                     let n =
@@ -616,7 +639,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
             let n = match &c.v {
                 Value::Int(n) if *n >= 0 => *n,
                 Value::Int(n) => {
-                    return Err(type_err(path, format!("count must be >= 0, found {n}")))
+                    return Err(operand_error(
+                        path,
+                        format!("count must be >= 0, found {n}"),
+                        &[count],
+                    ))
                 }
                 other => {
                     return Err(type_err(
@@ -680,15 +707,25 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     ))
                 }
             };
-            if pn < 0 || wn < 0 {
-                return Err(type_err(path, "part and whole must be non-negative"));
+            for (value, operand) in [(pn, part), (wn, whole)] {
+                if value < 0 {
+                    return Err(operand_error(
+                        path,
+                        "part and whole must be non-negative",
+                        &[operand],
+                    ));
+                }
             }
             // A zero whole has no share: the answer is unknown, not an error and not zero.
             if wn == 0 {
                 return Ok(Ev::zero_denominator(path));
             }
             if pn > wn {
-                return Err(type_err(path, format!("part {pn} exceeds whole {wn}")));
+                return Err(operand_error(
+                    path,
+                    format!("part {pn} exceeds whole {wn}"),
+                    &[part, whole],
+                ));
             }
             Ok(Ev::known(scale_money(
                 &m.v, pn, wn, *rounding, *unit, path,
@@ -711,7 +748,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
             let n = match &c.v {
                 Value::Int(n) if *n >= 0 => *n,
                 Value::Int(n) => {
-                    return Err(type_err(path, format!("count must be >= 0, found {n}")))
+                    return Err(operand_error(
+                        path,
+                        format!("count must be >= 0, found {n}"),
+                        &[count],
+                    ))
                 }
                 other => {
                     return Err(type_err(
@@ -747,12 +788,13 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                 ));
             };
             if ad < fd {
-                return Err(type_err(
+                return Err(operand_error(
                     path,
                     format!(
                         "anniversary_band needs `at` on or after `from`, found {} day(s) earlier",
                         fd - ad
                     ),
+                    &[from, at],
                 ));
             }
             let (years, exact) = completed_years(*fd, *ad);

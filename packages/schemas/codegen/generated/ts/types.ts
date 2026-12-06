@@ -1087,6 +1087,10 @@ export interface ScenarioResult {
    * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
    */
   evaluation?: EvaluationResult;
+  /**
+   * 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+   */
+  result_code?: string;
   judgements: InputJudgement[];
   blocked_by: BlockedBy[];
   remaining_gaps: string[];

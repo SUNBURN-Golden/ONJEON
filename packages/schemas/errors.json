@@ -99,7 +99,31 @@
       "screen_state": "undeterminable",
       "screen_ko": "판단 불가",
       "message_key": "err.date_out_of_range",
-      "note_ko": "정상 결과의 상태로 전달한다(02 §4.1)"
+      "note_ko": "필수 날짜 계산이 지원 범위를 벗어나면 ScenarioResult.result_code에 싣고 display_status=hold로 표시한다"
+    },
+    {
+      "code": "ONJ-TW-X-012",
+      "error_class": "X",
+      "zone": "TW",
+      "meaning_ko": "필수 계산의 산술 오버플로 또는 규칙·엔진 결함",
+      "delivery": "http_error",
+      "http_status": 500,
+      "retryable": false,
+      "screen_state": "error",
+      "screen_ko": "계산 오류",
+      "message_key": "err.engine_evaluation_failed"
+    },
+    {
+      "code": "ONJ-TW-V-013",
+      "error_class": "V",
+      "zone": "TW",
+      "meaning_ko": "요청의 계산 입력 형식·값·순서 오류",
+      "delivery": "http_error",
+      "http_status": 400,
+      "retryable": false,
+      "screen_state": "error",
+      "screen_ko": "계산 입력 확인",
+      "message_key": "err.invalid_evaluation_input"
     },
     {
       "code": "ONJ-AP-L-020",

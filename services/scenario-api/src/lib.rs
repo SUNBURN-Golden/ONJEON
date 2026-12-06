@@ -4,9 +4,10 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    BlockedBy, DisplayStatus, Explain, InputJudgement, ResultState, ScenarioResult,
+    errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
+    BlockedBy, DisplayStatus, ErrorResponse, Explain, InputJudgement, ResultState, ScenarioResult,
 };
-use onjeon_rules_engine::confirmed_empty_class_money_list;
+use onjeon_rules_engine::{confirmed_empty_class_money_list, EvalError};
 use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -14,6 +15,8 @@ use std::collections::BTreeMap;
 type Facts = BTreeMap<String, Value>;
 
 pub struct ScenarioContext<'a> {
+    /// Request trace identifier supplied by the calling API.
+    pub trace_id: &'a str,
     pub snapshot: &'a Snapshot,
     pub candidates: &'a [&'a str],
     pub contract_date: &'a str,
@@ -29,10 +32,20 @@ pub struct ScenarioContext<'a> {
 pub enum ScenarioError {
     ReleaseRequired,
     Integrity,
-    Request(String),
     InputStage(String),
-    Evaluation(onjeon_rules_engine::EvalError),
-    Contract(serde_json::Error),
+    Http { status: u16, body: ErrorResponse },
+}
+
+fn http_error(code: &str, trace_id: &str) -> ScenarioError {
+    let catalog = catalog();
+    let body = catalog
+        .error_response(code, trace_id)
+        .expect("registered HTTP error");
+    let status = catalog
+        .get(code)
+        .and_then(|entry| entry.http_status)
+        .expect("registered HTTP status");
+    ScenarioError::Http { status, body }
 }
 
 /// Calculation for `POST /v1/scenarios` after release and scenario selection.
@@ -49,7 +62,7 @@ pub fn create_scenario(
     evaluate(ctx, &req.cov_id, &facts)
 }
 
-/// Calculation for one selected coverage in `POST /v1/me/evaluations`.
+/// Calculation for one selected coverage in `POST /v1/evaluations`.
 pub fn evaluate_coverage(
     ctx: &ScenarioContext<'_>,
     coverage: &str,
@@ -119,8 +132,8 @@ fn evaluate(
     if !outcome.integrity_findings.is_empty() {
         return Err(ScenarioError::Integrity);
     }
-    if let Some(error) = outcome.request_error {
-        return Err(ScenarioError::Request(error));
+    if outcome.request_error.is_some() {
+        return Err(http_error(INVALID_EVALUATION_INPUT, ctx.trace_id));
     }
     if let Some(error) = outcome.pre_engine_error {
         return Err(ScenarioError::InputStage(error));
@@ -130,6 +143,7 @@ fn evaluate(
         release_id,
         cov_id: coverage.to_owned(),
         evaluation: None,
+        result_code: None,
         judgements: outcome
             .judgements
             .into_iter()
@@ -155,10 +169,41 @@ fn evaluate(
         });
     }
     if let Some(evaluation) = outcome.eval {
-        let evaluation = evaluation.map_err(ScenarioError::Evaluation)?;
-        let wire = serde_json::to_value(evaluation).map_err(ScenarioError::Contract)?;
+        // The runtime overrides contract_date and judged inputs. The caller can
+        // correct ordinary facts, assumptions and confirmations that survived fill.
+        let request_input = |name: &str| {
+            facts.contains_key(name)
+                && name != "contract_date"
+                && !ctx.verified_facts.contains_key(name)
+                && !result.judgements.iter().any(|j| j.input_name == name)
+        };
+        let evaluation = match evaluation {
+            Ok(evaluated) => evaluated,
+            Err(EvalError::DateOutOfRange { .. }) => {
+                result.display_status = DisplayStatus::Hold;
+                result.result_code = Some(DATE_OUT_OF_RANGE.to_owned());
+                return Ok(result);
+            }
+            Err(error) => {
+                let invalid_input = match error {
+                    EvalError::BadInput { name, .. } => request_input(&name),
+                    EvalError::Type { input_names, .. } => {
+                        input_names.iter().any(|n| request_input(n))
+                    }
+                    _ => false,
+                };
+                let code = if invalid_input {
+                    INVALID_EVALUATION_INPUT
+                } else {
+                    ENGINE_EVALUATION_FAILED
+                };
+                return Err(http_error(code, ctx.trace_id));
+            }
+        };
+        let projection_error = |_| http_error(ENGINE_EVALUATION_FAILED, ctx.trace_id);
+        let wire = serde_json::to_value(evaluation).map_err(projection_error)?;
         let evaluation: onjeon_contracts::EvaluationResult =
-            serde_json::from_value(wire).map_err(ScenarioError::Contract)?;
+            serde_json::from_value(wire).map_err(projection_error)?;
         if let Some(issue) = evaluation
             .amount_issues
             .as_ref()

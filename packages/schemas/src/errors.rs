@@ -13,6 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SOURCE: &str = include_str!("../errors.json");
 
+pub const DATE_OUT_OF_RANGE: &str = "ONJ-TW-U-011";
+pub const ENGINE_EVALUATION_FAILED: &str = "ONJ-TW-X-012";
+pub const INVALID_EVALUATION_INPUT: &str = "ONJ-TW-V-013";
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Catalog {
     pub contracts_version: String,
@@ -211,7 +215,7 @@ mod tests {
         }
     }
 
-    /// The twelve codes 02 §4.2 lists, with their screen states from the same table.
+    /// The codes from 02 §4.2 and the Audit 9 calculation decision.
     #[test]
     fn errors_catalog_has_the_codes_of_the_contract() {
         let c = catalog();
@@ -220,6 +224,8 @@ mod tests {
             ("ONJ-AP-N-002", "changed"),
             ("ONJ-TW-U-010", "partial"),
             ("ONJ-TW-U-011", "undeterminable"),
+            ("ONJ-TW-X-012", "error"),
+            ("ONJ-TW-V-013", "error"),
             ("ONJ-AP-L-020", "error"),
             ("ONJ-PS-A-030", "error"),
             ("ONJ-PS-S-031", "error"),

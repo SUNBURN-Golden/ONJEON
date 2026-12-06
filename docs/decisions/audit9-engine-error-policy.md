@@ -1,11 +1,35 @@
-# Decision: `all`/`any` evaluate every child with `?` (`eval.rs:346-358`), so `all([false, <date overflow>])` re
+# Audit 9 결정 · 시나리오 계산 오류의 처리
 
-Decided by Claude Sonnet 5.5 xhigh (ONJEON autoloop, 2026-12-06 18:59 KST); reversible.
+2026-12-06 가역 결정. 공개 시나리오와 개인 평가의 담보별 계산에 같은 정책을 적용한다.
 
-**Decision:** 결과에 영향을 줄 수 없는 오류만 흡수하고 trace에 남긴다. all은 false가 하나라도 있으면 false, any는 true가 하나라도 있으면 true다. 자식 순서는 무관하며, 결론을 확정할 자식이 없고 오류가 있으면 첫 오류를 반환한다. if 조건이 미정이고 한쪽 가지만 실패하면 결과는 unknown이다. 선택된 가지가 실패하거나 양쪽 모두 실패하면 오류를 반환한다. 자격이 미정일 때 금액 계산이 실패하면 undetermined와 conditional_amount=unknown을 반환하고 자격의 missing_inputs를 보존한다. 자격이 거짓이면 금액 계산을 건너뛰고, 참이면 금액 오류를 전파한다. API에서는 잘못된 요청 입력을 HTTP 400·validation으로, 지원 범위를 벗어난 날짜 계산을 기존 ONJ-TW-U-011의 HTTP 200·판단 불가로 전달한다. 유효한 입력과 지원 규칙에서 발생한 필수 계산의 산술 오버플로·엔진 내부 결함은 HTTP 500 ErrorResponse로 전달한다. 이때 error_class=internal, code=ONJ-TW-X-012(신규), message_key=err.engine_evaluation_failed, retryable=false와 요청의 trace_id를 사용한다.
+## 엔진에서 결과를 확정할 수 있는 경우
 
-**Why:** 현재 eval.rs에는 이 평가 정책이 이미 구현돼 있다. 저장소의 Audit 6 회귀 로그와 캐시된 시험 바이너리에서 all_any_errors 11개, unknown_branch_errors 8개, soundness 10개의 통과를 확인했다. 공개·개인 계산 OpenAPI 양쪽의 500 응답이 공통 ErrorResponse를 참조하고, 제안한 오류 본문이 해당 스키마를 통과함도 확인했다. 남은 구현은 errors.json의 신규 코드 등록과 services/scenario-api/src/lib.rs:158에서 반환하는 ScenarioError::Evaluation의 API 매핑 및 계약 시험이다. 09의 P08·P14 완료 판정은 열려 있다.
+`all`의 자식에 거짓이 있으면 거짓, `any`의 자식에 참이 있으면 참이다. 모든 자식을 평가해 흡수한 오류도 trace에 남긴다. 확정 자식이 없고 오류가 있으면 식 순서상 첫 오류를 전파한다. `if`는 선택된 가지의 오류를 전파한다. 조건이 미정이면 한 가지만 실패할 때는 모름으로, 두 가지 모두 실패할 때는 첫 오류로 처리한다.
 
-**Options:** ['첫 오류에서 즉시 중단하면 all([false, 날짜 범위 오류])처럼 이미 확정된 결론도 사라진다.', '모든 오류를 unknown으로 바꾸면 자격이 참인 규칙의 금액 오버플로까지 정상적인 판단 보류로 표시된다.', '결론에 필요한 오류만 전파하면 확정 가능한 결과를 보존하면서 입력 부족과 엔진 결함을 구분할 수 있다. 이 방식을 채택한다.']
+자격이 거짓이면 금액을 평가하지 않는다. 자격 미정에서 금액 계산이 실패하면 `undetermined`와 `conditional_amount.kind=unknown`을 반환하며 자격의 `missing_inputs`를 보존한다. 자격이 참이면 금액이 필요하므로 계산 오류를 전파한다. 이 규칙은 엔진의 두 DSL 버전에 적용한다.
 
-**Revisit if:** 검수된 약관이 현재의 계산 실패에 별도 지급 의미를 부여하거나, 공개·개인 API 계약 시험에서 입력 검증 실패·지원 범위 초과·엔진 내부 결함을 구분할 수 없음이 확인될 때 재검토한다.
+## 필수 계산이 실패한 경우
+
+| 원인 | HTTP | 소비자 응답 |
+|---|---|---|
+| 요청의 날짜 형식·지원 연도·입력 타입 또는 직접 입력 간 제약 위반 | 400 | `ErrorResponse`의 `error_class=validation`, `code=ONJ-TW-V-013`, `message_key=err.invalid_evaluation_input` |
+| 유효한 날짜로 시작한 필수 날짜 계산이 1900~2199년을 벗어남 | 200 | `ScenarioResult.result_code=ONJ-TW-U-011`, `display_status=hold`, `blocked_by=[]`. 엔진이 반환한 지급 판정이 없어 `evaluation`을 생략한다 |
+| 유효한 입력에서 필수 금액 계산 오버플로, 규칙이 만든 잘못된 값 또는 엔진 내부 결함 | 500 | `ErrorResponse`의 `error_class=internal`, `code=ONJ-TW-X-012`, `message_key=err.engine_evaluation_failed` |
+
+400·500 응답은 모두 `retryable=false`와 호출자의 요청 `trace_id`를 싣는다. 공개 응답은 `ScenarioResult`를 직접 반환하고 개인 응답은 담보별로 `results[].result`에 싣는다. 오류 코드와 문구 키는 [오류 카탈로그](../../packages/schemas/errors.json)에 등록한다.
+
+### 역순 날짜의 귀속
+
+`days_between`의 시작일이 종료일보다 늦으면 두 피연산자를 본다. 둘 다 직접 입력 또는 리터럴이고 적어도 하나가 요청에서 실제로 채택된 직접 입력이면 400이다. 시작일·종료일이 모두 리터럴이거나 한쪽이라도 규칙에서 계산한 식이면 500이다. 예를 들어 입력이 없는 규칙에서 상수 날짜에 하루를 더한 뒤 원래 날짜까지의 일수를 구하면 규칙 결함이다. 다른 요청 필드의 유무는 이 판단에 영향을 주지 않는다.
+
+엔진은 위 제약을 위반한 직접 입력 이름을 오류에 싣는다. 어댑터는 일반 사실·가정·확인 입력의 우선순위를 적용한 뒤, 서버 검증값·입력 단계 판정·컨텍스트의 계약일로 덮인 필드를 요청 귀속에서 제외한다. 같은 기준을 기념일 구간의 순서, 음수 개수, 비례 계산의 분자·분모 제약에도 적용한다.
+
+## 선택 이유와 재검토 조건
+
+첫 오류에서 중단하면 이미 확정된 면책이나 지급 조건도 자식 순서에 따라 사라진다. 모든 실패를 모름으로 흡수하면 자격이 확정된 건의 금액 오버플로까지 정상적인 판단 보류로 보인다. 결과에 필요한 계산인지 먼저 판단하고, 필수 계산의 실패에만 위 응답 정책을 적용한다. 검수된 약관이 계산 실패에 별도 지급 의미를 부여하면 이 결정을 재검토한다.
+
+## 검증 범위
+
+[어댑터 통합 시험](../../services/scenario-api/tests/scenario.rs)은 릴리스에 고정한 시험 규칙을 두 계산 진입점으로 실행해 HTTP 상태, 직렬화한 본문, 요청별 trace ID를 확인한다. [OpenAPI 시험](../../packages/schemas/codegen/tests/test_openapi.py)은 같은 본문 픽스처를 각 POST의 200·400·500 응답 스키마에 대조한다. 엔진 회귀 시험은 결정적인 논리 자식의 순서, 미정 가지, 자격 미정 시 금액 오류, 역순 날짜의 경로와 직접 입력 이름을 검사한다. HTTP 라우팅과 제품 완료 기준 P08·P14는 별도 범위다.
+
+작업 트리에서 `cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api`로 단위 시험 1개와 통합 시험 6개가 통과했다. 같은 픽스처를 두 OpenAPI 응답에 대조하는 시험은 `python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_openapi.py -k calculation_http_responses`로 재실행할 수 있다. 작업 공간 회귀 결과와 세 언어 계약 빌드는 [공유 계약 검증 기록](../../packages/schemas/codegen/evidence/EVIDENCE.md)에 있다.

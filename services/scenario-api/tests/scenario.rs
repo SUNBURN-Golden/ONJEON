@@ -4,7 +4,7 @@ use onjeon_contracts::{
     ScenarioResult, Tri,
 };
 use onjeon_ontology::{freeze, Abox, Release};
-use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext};
+use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext, ScenarioError};
 use onjeon_twin_runtime::{evaluate_request, Request, Snapshot};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -14,6 +14,10 @@ const COVERAGE: &str = "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7";
 const CONFIG: &str = "sc:hana_2601_3d_v20260701";
 
 fn snapshot(inputs: Value, amount: Value) -> Snapshot {
+    rule_snapshot(inputs, json!(true), amount)
+}
+
+fn rule_snapshot(inputs: Value, eligibility: Value, amount: Value) -> Snapshot {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
     let mut abox = Abox::from_dir(&path).unwrap();
     // Use the wire contract's identifier format without changing the shared A-box.
@@ -28,7 +32,7 @@ fn snapshot(inputs: Value, amount: Value) -> Snapshot {
     let rule = json!({
         "example_kind": "ontology_case_validation",
         "rule_id": "hana-2601-3d-cancer-dx", "rule_version": "audit-7", "schema_version": "rule-0.2",
-        "inputs": inputs, "eligibility": true, "amount": amount,
+        "inputs": inputs, "eligibility": eligibility, "amount": amount,
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
@@ -63,6 +67,7 @@ fn context<'a>(
     verified: &'a BTreeMap<String, Value>,
 ) -> ScenarioContext<'a> {
     ScenarioContext {
+        trace_id: "trace-scenario-test",
         snapshot,
         candidates: &[CONFIG],
         contract_date: "2026-08-20",
@@ -264,4 +269,207 @@ fn pre_engine_link_block_retains_its_distinct_wire_shape() {
     assert_eq!(result.blocked_by.len(), 1);
     assert!(result.evaluation.is_none());
     assert!(result.explain.is_none());
+}
+
+const INVALID_INPUT: &str = include_str!(
+    "../../../packages/schemas/codegen/tests/fixtures/ErrorResponse.engine_validation.fixture.json"
+);
+const INTERNAL: &str = include_str!(
+    "../../../packages/schemas/codegen/tests/fixtures/ErrorResponse.engine_internal.fixture.json"
+);
+const DATE_RANGE: &str = include_str!("../../../packages/schemas/codegen/tests/fixtures/ScenarioResult.date_out_of_range.fixture.json");
+
+/// Both routes must emit the same contract fixture, with their own request trace on errors.
+fn assert_contract(mut ctx: ScenarioContext<'_>, facts: Value, status: u16, fixture: &str) {
+    let request: ScenarioRequest = serde_json::from_value(json!({
+        "cov_id": COVERAGE, "facts": facts, "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    let personal: EvaluationRequest = serde_json::from_value(json!({
+        "cov_ids": [COVERAGE], "scenario": {"facts": facts}, "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    let public = create_scenario(&ctx, &request);
+    let public_trace = ctx.trace_id;
+    ctx.trace_id = "trace-personal-test";
+    let personal = evaluate_coverage(&ctx, COVERAGE, &personal);
+    for (response, trace_id) in [(public, public_trace), (personal, ctx.trace_id)] {
+        let mut expected: Value = serde_json::from_str(fixture).unwrap();
+        let body = match response {
+            Ok(result) => {
+                assert_eq!(status, 200);
+                assert!(check_scenario_result(&result).is_empty());
+                serde_json::to_value(result).unwrap()
+            }
+            Err(ScenarioError::Http {
+                status: actual,
+                body,
+            }) => {
+                assert_eq!(actual, status);
+                expected["trace_id"] = json!(trace_id);
+                serde_json::to_value(body).unwrap()
+            }
+            Err(other) => panic!("expected a wire response, got {other:?}"),
+        };
+        assert_eq!(body, expected);
+    }
+}
+
+#[test]
+fn invalid_input_date_range_and_required_overflow_have_distinct_wire_responses() {
+    let eligible = json!({"gte":[{"date_add":["event", {"value":1, "unit":"day"}]}, "event"]});
+    let rule = rule_snapshot(
+        json!({"event":"date", "amount":"money_krw"}),
+        eligible,
+        json!({"add":["amount", {"krw":1}]}),
+    );
+    let verified = BTreeMap::new();
+    for date in ["2026-02-30", "2200-01-01"] {
+        assert_contract(
+            context(&rule, &verified),
+            json!({"event":date}),
+            400,
+            INVALID_INPUT,
+        );
+    }
+    assert_contract(
+        context(&rule, &verified),
+        json!({"event":"2199-12-31"}),
+        200,
+        DATE_RANGE,
+    );
+    assert_contract(
+        context(&rule, &verified),
+        json!({"event":"2026-12-01","amount":i64::MAX}),
+        500,
+        INTERNAL,
+    );
+    let mut bad_date = context(&rule, &verified);
+    bad_date.contract_date = "invalid";
+    assert_contract(bad_date, json!({}), 400, INVALID_INPUT);
+
+    let trusted = BTreeMap::from([("event".into(), json!("invalid"))]);
+    assert_contract(
+        context(&rule, &trusted),
+        json!({"event":"2026-12-01"}),
+        500,
+        INTERNAL,
+    );
+}
+
+#[test]
+fn reversed_dates_are_attributed_to_the_operands_that_failed() {
+    let request_dates = json!({"start":"2026-12-02", "end":"2026-12-01"});
+    let start = json!({"date":"2026-12-02"});
+    let end = json!({"date":"2026-12-01"});
+    let verified = BTreeMap::new();
+    for (a, b, status, expected) in [
+        (json!("start"), json!("end"), 400, INVALID_INPUT),
+        (json!("start"), end.clone(), 400, INVALID_INPUT),
+        (start.clone(), end.clone(), 500, INTERNAL),
+        (
+            json!({"date_add":[end.clone(), {"value":1,"unit":"day"}]}),
+            end.clone(),
+            500,
+            INTERNAL,
+        ),
+        (
+            json!({"date_add":["start", {"value":1,"unit":"day"}]}),
+            json!("end"),
+            500,
+            INTERNAL,
+        ),
+    ] {
+        let condition = json!({"lt":[{"days_between":[a, b, {"inclusive_start":true, "inclusive_end":true}]}, 90]});
+        let rule = rule_snapshot(
+            json!({"start":"date","end":"date"}),
+            condition,
+            json!({"krw":1}),
+        );
+        // Even unrelated request facts cannot turn a constant rule defect into a 400.
+        assert_contract(
+            context(&rule, &verified),
+            request_dates.clone(),
+            status,
+            expected,
+        );
+    }
+    let constant_interval =
+        json!({"days_between":[start,end,{"inclusive_start":true,"inclusive_end":true}]});
+    let rule = rule_snapshot(
+        json!({}),
+        json!({"lt":[constant_interval,90]}),
+        json!({"krw":1}),
+    );
+    assert_contract(context(&rule, &verified), json!({}), 500, INTERNAL);
+    let cond = json!({"lt":[{"days_between":["start","end", {"inclusive_start":false, "inclusive_end":true}]}, 90]});
+    let rule = rule_snapshot(json!({"start":"date","end":"date"}), cond, json!({"krw":1}));
+    let verified_end = BTreeMap::from([("end".into(), json!("2026-12-01"))]);
+    assert_contract(
+        context(&rule, &verified_end),
+        request_dates.clone(),
+        400,
+        INVALID_INPUT,
+    );
+    let trusted = serde_json::from_value(request_dates.clone()).unwrap();
+    assert_contract(
+        context(&rule, &trusted),
+        request_dates.clone(),
+        500,
+        INTERNAL,
+    );
+
+    let band = json!({"anniversary_band":["start","end",[[0,"1"]],{"boundary":"lower_inclusive"}]});
+    let rule = snapshot(
+        json!({"start":"date","end":"date"}),
+        json!({"multiply_rate":[{"krw":10},band,{"rounding":"floor","unit":1}]}),
+    );
+    assert_contract(context(&rule, &verified), request_dates, 400, INVALID_INPUT);
+}
+
+#[test]
+fn numeric_operand_constraints_identify_only_correctable_request_facts() {
+    let round = json!({"rounding":"floor","unit":1});
+    let verified = BTreeMap::new();
+    for (amount, n, status, expected) in [
+        (
+            json!({"multiply_count":[{"krw":10}, "n"]}),
+            -1,
+            400,
+            INVALID_INPUT,
+        ),
+        (
+            json!({"divide_count":[{"krw":10}, "n", round]}),
+            -1,
+            400,
+            INVALID_INPUT,
+        ),
+        (
+            json!({"pro_rata":[{"krw":10}, "n", 3, round]}),
+            -1,
+            400,
+            INVALID_INPUT,
+        ),
+        (
+            json!({"pro_rata":[{"krw":10}, 1, "n", round]}),
+            -1,
+            400,
+            INVALID_INPUT,
+        ),
+        (
+            json!({"pro_rata":[{"krw":10}, "n", 3, round]}),
+            4,
+            400,
+            INVALID_INPUT,
+        ),
+        (
+            json!({"pro_rata":[{"krw":10}, -1, "n", round]}),
+            3,
+            500,
+            INTERNAL,
+        ),
+    ] {
+        let rule = snapshot(json!({"n":"int"}), amount);
+        assert_contract(context(&rule, &verified), json!({"n":n}), status, expected);
+    }
 }

@@ -8,6 +8,7 @@ label (`checksum`, `content_hash`, `tree_hash`, ...) is the assignment that imme
 value. A digest elsewhere on the line does not exempt an unrelated value: minified JSON such as
 {"checksum": "<digest>", "value": "<key>"} must still be detected.
 """
+import json
 import re
 
 from .ports import SpecGap
@@ -55,27 +56,42 @@ def _is_digest_value(text, match):
                 and _DIGEST_ASSIGNMENT.search(text, 0, match.start()))
 
 
-def count_in(pats, value):
-    """Matches in every string value of a nested value."""
+def _count_string(pats, value, field):
+    hits = count(pats, value)
+    # A structured credential assignment can be recognized by the same rules as file text.
+    if not hits and isinstance(field, str):
+        hits = count(pats, f"{json.dumps(field)}: {json.dumps(value)}")
+    return hits
+
+
+def count_in(pats, value, *, field=None):
+    """Matches in string keys, values and credential assignments in a nested value."""
     if isinstance(value, str):
-        return count(pats, value)
+        return _count_string(pats, value, field)
     if isinstance(value, dict):
-        return sum(count_in(pats, v) for v in value.values())
+        hits = 0
+        for key, item in value.items():
+            key_hits = count(pats, key)
+            hits += key_hits + count_in(pats, item, field=None if key_hits else key)
+        return hits
     if isinstance(value, (list, tuple)):
         return sum(count_in(pats, v) for v in value)
     return 0
 
 
-def redact(pats, value):
-    """(value with every matching string replaced, match count)."""
+def redact(pats, value, *, field=None):
+    """Redact matching string values and drop matching keys without overwriting siblings."""
     if isinstance(value, str):
-        n = count(pats, value)
+        n = _count_string(pats, value, field)
         return (REDACTED if n else value), n
     if isinstance(value, dict):
         out, n = {}, 0
-        for k, v in value.items():
-            out[k], m = redact(pats, v)
-            n += m
+        for key, item in value.items():
+            key_hits = count(pats, key)
+            clean, value_hits = redact(pats, item, field=None if key_hits else key)
+            if not key_hits:
+                out[key] = clean
+            n += key_hits + value_hits
         return out, n
     if isinstance(value, (list, tuple)):
         out, n = [], 0

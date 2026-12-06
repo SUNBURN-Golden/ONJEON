@@ -103,6 +103,23 @@ fn escaped_strings_match_golden_hash_and_trace() {
 }
 
 #[test]
+fn date_string_and_ordered_list_match_golden_snapshot() {
+    let golden: J = serde_json::from_str(include_str!(
+        "fixtures/snapshot-json-1.mixed-inputs.golden.json"
+    ))
+    .unwrap();
+    let rule = rule(
+        "rule-0.2",
+        json!({"event_code": "string", "events": "class_money_list", "service_date": "date"}),
+    );
+    // Pin the public evaluation result to a digest computed independently of the engine.
+    assert_eq!(
+        hash(&rule, &golden["inputs"]),
+        golden["input_snapshot_hash"].as_str().unwrap()
+    );
+}
+
+#[test]
 fn delimiter_injection_no_longer_collides() {
     for version in ["rule-0.1", "rule-0.2"] {
         let split = rule(version, json!({"a": "bool", "b": "bool"}));

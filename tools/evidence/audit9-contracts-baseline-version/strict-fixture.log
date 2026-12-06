@@ -1,7 +1,7 @@
-Round 4 local reproduction of PR #786 using its full Git history.
+Round 5 local replay of the reviewed PR #786 head (CI run 47654207111).
 The origin below is a disposable local repository.
 $ git rev-parse HEAD
-c19dea7a28f7987e6748586b2a67c55dbd203bb7
+9f71050b2f53eee310379e8b66dce220cadbe7fe
 exit code: 0
 $ git rev-parse --is-shallow-repository
 false
@@ -9,6 +9,91 @@ exit code: 0
 $ git merge-base --is-ancestor 0d45a936b10b914f5f661078c54cb666ea0f2b9d HEAD
 exit code: 0
 $ git tag --list contracts-\*
+exit code: 0
+$ env ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh
+== generated files are up to date
+ok: 31 generated files are up to date
+== Rust: cargo build --locked -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)
+Rust: built
+Rust API: built (default and skeleton feature)
+== TypeScript: tsc + Node fixture decoding
+TypeScript: built, fixtures type-check (Version 5.9.3)
+✔ decode Assertion.relation.fixture.json (2.719672ms)
+✔ decode Assertion.value.fixture.json (0.353552ms)
+✔ decode CompareView.fixture.json (0.480202ms)
+✔ decode ContractSnapshot.fixture.json (0.312979ms)
+✔ decode CoverageDetail.fixture.json (0.473926ms)
+✔ decode ErrorResponse.fixture.json (0.208556ms)
+✔ decode EvaluationResult.payable.fixture.json (0.379872ms)
+✔ decode EvaluationResult.undetermined.fixture.json (0.134472ms)
+✔ decode EvidenceView.fixture.json (0.453737ms)
+✔ decode NeedResult.fixture.json (3.965985ms)
+✔ decode PlanView.fixture.json (0.676332ms)
+✔ decode PremiumObservation.full.fixture.json (0.361832ms)
+✔ decode PremiumObservation.raw.fixture.json (0.130773ms)
+✔ decode PremiumObservation.unavailable.fixture.json (0.092798ms)
+✔ decode ReleaseManifest.fixture.json (0.323212ms)
+✔ decode ScenarioResult.blocked.fixture.json (0.193378ms)
+✔ decode ScenarioResult.evaluated.fixture.json (0.186973ms)
+✔ decode ScenarioResult.zero_denominator.fixture.json (0.196842ms)
+✔ all vocabulary metadata matches the registry and cannot change wire decoding (2.802847ms)
+✔ two-plan comparison reads the screen text from the change group (0.323696ms)
+✔ decode JSON from another realm and validate its nested enums (1.332255ms)
+✔ reject unknown enums at a document field and inside nested objects and arrays (0.299592ms)
+✔ check present optional enum fields (0.14465ms)
+✔ require keys even for nullable fields and preserve explicit null where allowed (0.30601ms)
+✔ reject missing keys, wrong scalar types and wrong container shapes (1.109196ms)
+✔ ignore unknown struct fields and preserve open map keys (0.26675ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24.437775
+TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed
+TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
+== Dart: dart analyze + fixture round trip
+Analyzing ....
+No issues found!
+ok   vocabulary labels, aliases and typed mappings
+ok   Assertion.relation.fixture.json
+ok   Assertion.value.fixture.json
+ok   CompareView.fixture.json
+ok   ContractSnapshot.fixture.json
+ok   CoverageDetail.fixture.json
+ok   ErrorResponse.fixture.json
+ok   EvaluationResult.payable.fixture.json
+ok   EvaluationResult.undetermined.fixture.json
+ok   EvidenceView.fixture.json
+ok   NeedResult.fixture.json
+ok   PlanView.fixture.json
+ok   PremiumObservation.full.fixture.json
+ok   PremiumObservation.raw.fixture.json
+ok   PremiumObservation.unavailable.fixture.json
+ok   ReleaseManifest.fixture.json
+ok   ScenarioResult.blocked.fixture.json
+ok   ScenarioResult.evaluated.fixture.json
+ok   ScenarioResult.zero_denominator.fixture.json
+ok   unknown criticality rejected
+ok   missing required field rejected
+Dart: analyzed, round-tripped and checked vocabulary (Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "linux_x64")
+Analyzing lib, api_roundtrip.dart...
+No issues found!
+ok   CurrentReleaseResponse.fixture.json
+ok   DeletionJobResponse.fixture.json
+ok   EvaluationResponse.fixture.json
+ok   ListProductsQuery.fixture.json
+ok   PolicyImportDetail.fixture.json
+ok   PolicyUpdateRequest.fixture.json
+ok   ProductListResponse.fixture.json
+ok   ReleaseListResponse.fixture.json
+ok   body without release_id rejected
+ok   unknown sale_status rejected
+ok   default operations contain no skeleton operation
+Dart API: analyzed, round-tripped, skeleton not exported by onjeon_api.dart
+RESULT: all three languages build
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 error: no previous contracts-* tag in HEAD history; ONJ_REQUIRE_BASELINE=1 requires a previous release
@@ -57,4 +142,15 @@ ok   PremiumObservation
 ok   ReleaseManifest
 ok   ScenarioResult
 compatible with contracts-0.1.0
+exit code: 0
+$ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 ONJ_REQUIRE_TOOLCHAINS=1 python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -k stale_probe_lockfile -v
+test_all_clients_read_compatible_documents_from_a_tagged_baseline (test_compat.CheckCompatScript.test_all_clients_read_compatible_documents_from_a_tagged_baseline) ... ok
+test_all_clients_read_the_current_release_with_a_required_baseline (test_compat.CheckCompatScript.test_all_clients_read_the_current_release_with_a_required_baseline) ... ok
+test_all_clients_surface_tagged_typescript_and_dart_rejections (test_compat.CheckCompatScript.test_all_clients_surface_tagged_typescript_and_dart_rejections) ... ok
+test_stale_probe_lockfile_is_rejected_by_cargo_in_both_paths (test_compat.CheckCompatScript.test_stale_probe_lockfile_is_rejected_by_cargo_in_both_paths) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 18.048s
+
+OK
 exit code: 0

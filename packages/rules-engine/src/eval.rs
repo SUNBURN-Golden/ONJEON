@@ -185,9 +185,61 @@ impl Ev {
     }
 }
 
+// The snapshot preserves the cause of a failed judgement even if a decisive
+// branch absorbs it. Ordinary inputs keep their existing typed JSON encoding.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum InputValue {
+    DateOutOfRange,
+    #[serde(untagged)]
+    Value(Value),
+}
+
 struct Ctx<'a> {
-    inputs: &'a BTreeMap<String, Value>,
+    inputs: &'a BTreeMap<String, InputValue>,
     trace: Vec<TraceEntry>,
+}
+
+impl Ctx<'_> {
+    fn input(&self, name: &str, path: &str) -> Result<&Value, EvalError> {
+        match self.inputs.get(name) {
+            Some(InputValue::Value(value)) => Ok(value),
+            Some(InputValue::DateOutOfRange) => Err(EvalError::DateOutOfRange {
+                path: path.to_owned(),
+            }),
+            None => Err(EvalError::UnknownInput(name.to_owned())),
+        }
+    }
+
+    fn max_over(&self, name: &str, path: &str) -> Result<Ev, EvalError> {
+        let list = match self.input(name, path)? {
+            Value::List(items) => items,
+            Value::Unknown => return Ok(Ev::missing_input(name)),
+            other => {
+                return Err(type_err(
+                    path,
+                    format!("max_over needs a list, found {}", other.type_name()),
+                ))
+            }
+        };
+        // An event with an unknown amount may be the largest of its class, so the total is unknown.
+        if list.iter().any(|it| it.krw.is_none()) {
+            return Ok(Ev::missing_input(name));
+        }
+        let mut best: BTreeMap<&str, i64> = BTreeMap::new();
+        for it in list {
+            let k = it.krw.expect("checked above");
+            let slot = best.entry(it.class.as_str()).or_insert(0);
+            *slot = (*slot).max(k);
+        }
+        let mut total = 0_i64;
+        for v in best.values() {
+            total = total.checked_add(*v).ok_or_else(|| EvalError::Overflow {
+                path: path.to_string(),
+            })?;
+        }
+        Ok(Ev::known(Value::Money(total)))
+    }
 }
 
 fn type_err(path: &str, message: impl Into<Box<str>>) -> EvalError {
@@ -398,11 +450,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
     match expr {
         Expr::Lit(v) => Ok(Ev::known(v.clone())),
         Expr::Input(name) => {
-            let v = ctx.inputs.get(name).cloned().unwrap_or(Value::Unknown);
+            let v = ctx.input(name, path)?;
             if v.is_unknown() {
                 Ok(Ev::missing_input(name))
             } else {
-                Ok(Ev::known(v))
+                Ok(Ev::known(v.clone()))
             }
         }
         Expr::All(children) | Expr::Any(children) => {
@@ -815,35 +867,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                 .expect("the first band always applies");
             Ok(Ev::known(value))
         }
-        Expr::MaxOver(name) => {
-            let list = match ctx.inputs.get(name) {
-                Some(Value::List(items)) => items,
-                Some(Value::Unknown) | None => return Ok(Ev::missing_input(name)),
-                Some(other) => {
-                    return Err(type_err(
-                        path,
-                        format!("max_over needs a list, found {}", other.type_name()),
-                    ))
-                }
-            };
-            // An event with an unknown amount may be the largest of its class, so the total is unknown.
-            if list.iter().any(|it| it.krw.is_none()) {
-                return Ok(Ev::missing_input(name));
-            }
-            let mut best: BTreeMap<&str, i64> = BTreeMap::new();
-            for it in list {
-                let k = it.krw.expect("checked above");
-                let slot = best.entry(it.class.as_str()).or_insert(0);
-                *slot = (*slot).max(k);
-            }
-            let mut total = 0_i64;
-            for v in best.values() {
-                total = total.checked_add(*v).ok_or_else(|| EvalError::Overflow {
-                    path: path.to_string(),
-                })?;
-            }
-            Ok(Ev::known(Value::Money(total)))
-        }
+        Expr::MaxOver(name) => ctx.max_over(name, path),
         Expr::DateAdd { date, value, unit } => {
             let d = eval(date, &format!("{path}.date_add[0]"), ctx)?;
             if d.v.is_unknown() {
@@ -892,7 +916,7 @@ pub fn confirmed_empty_class_money_list() -> J {
     serde_json::json!({"confirmed_empty": true})
 }
 
-fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, EvalError> {
+fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, InputValue>, EvalError> {
     let obj = inputs.as_object().ok_or(EvalError::InputsNotObject)?;
     for k in obj.keys() {
         if !rule.inputs.contains_key(k) {
@@ -963,12 +987,12 @@ fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, Ev
                 }
             }
         };
-        out.insert(name.clone(), v);
+        out.insert(name.clone(), InputValue::Value(v));
     }
     Ok(out)
 }
 
-fn snapshot_hash(inputs: &BTreeMap<String, Value>) -> String {
+fn snapshot_hash(inputs: &BTreeMap<String, InputValue>) -> String {
     // Hash the typed inputs as canonical UTF-8 JSON. Missing and null inputs are both
     // Unknown. List order, input names and string contents are preserved.
     let json = serde_json::to_value(inputs).expect("runtime input values always serialize");
@@ -982,9 +1006,33 @@ impl Rule {
     /// Evaluate against a JSON object. Missing or null inputs are unknown. For a class-money
     /// list, an empty array is also unknown unless supplied as a confirmed empty list.
     pub fn evaluate(&self, inputs: &J) -> Result<EvaluationResult, EvalError> {
-        let values = convert_inputs(self, inputs)?;
+        self.evaluate_with_date_range_errors(inputs, std::iter::empty())
+    }
+
+    /// Evaluates with date-range failures reported by the input stage. A read of
+    /// a failed input follows the same branch and eligibility rules as a failed
+    /// DSL date calculation. Only the trusted stage supplies these names.
+    pub fn evaluate_with_date_range_errors<'a>(
+        &self,
+        inputs: &J,
+        failed_inputs: impl IntoIterator<Item = &'a str>,
+    ) -> Result<EvaluationResult, EvalError> {
+        let mut values = convert_inputs(self, inputs)?;
+        for name in failed_inputs {
+            let value = values
+                .get_mut(name)
+                .ok_or_else(|| EvalError::UnknownInput(name.to_owned()))?;
+            *value = InputValue::DateOutOfRange;
+        }
+        self.evaluate_inputs(&values)
+    }
+
+    fn evaluate_inputs(
+        &self,
+        values: &BTreeMap<String, InputValue>,
+    ) -> Result<EvaluationResult, EvalError> {
         let mut ctx = Ctx {
-            inputs: &values,
+            inputs: values,
             trace: Vec::new(),
         };
         let elig = eval(&self.eligibility, "eligibility", &mut ctx)?;
@@ -1037,7 +1085,7 @@ impl Rule {
             missing_inputs: causes.blockers.into_iter().collect(),
             amount_issues: causes.issues.into_iter().collect(),
             trace: ctx.trace,
-            input_snapshot_hash: snapshot_hash(&values),
+            input_snapshot_hash: snapshot_hash(values),
         })
     }
 }

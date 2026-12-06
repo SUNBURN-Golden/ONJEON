@@ -22,6 +22,8 @@
 
 입력 단계가 판정에 쓰는 날짜도 출처에 따라 처리한다. 어댑터는 규칙의 `as_of_fact`, `anchor_fact`, `dates_facts` 선언에서 사실 이름을 가져와 입력 단계에 넘길 날짜를 검사한다. 규칙의 DSL 입력 목록에 없는 날짜도 같은 검사를 받는다. 채택된 요청 날짜가 잘못됐으면 400, 서버 검증값이 그 날짜를 덮어썼고 그 값이 잘못됐으면 500이다. 진단 코드가 없으면 온톨로지 판정은 기준일을 읽기 전에 모름을 반환한다.
 
+시간 구간 판정에는 기산일과 비교일이 모두 필요하다. 필수 요청 날짜를 생략하면 400이다. 두 날짜가 유효하고 구간 끝이 지원 범위를 벗어나면 `judgements`에 시간 판정의 `unknown`을 보존한다. 엔진은 그 판정값을 읽는 식에서 날짜 범위 오류를 처리한다. 자격 결정에 그 값이 필요하면 `ONJ-TW-U-011`로 보류하고, 다른 논리 자식이 자격을 확정하면 그 결과를 반환한다. 자격 미정으로 조건부 금액에서만 오류를 흡수한 경우에는 자격의 누락 입력을 유지한다. 고정된 규칙의 기간이 0일이거나 기간 단위를 읽을 수 없으면 두 어댑터 모두 요청 trace ID와 함께 `ONJ-TW-X-012`를 반환한다.
+
 ### 역순 날짜의 귀속
 
 `days_between`의 시작일이 종료일보다 늦으면 두 피연산자를 본다. 둘 다 직접 입력 또는 리터럴이고 적어도 하나가 요청에서 실제로 채택된 직접 입력이면 400이다. 시작일·종료일이 모두 리터럴이거나 한쪽이라도 규칙에서 계산한 식이면 500이다. 예를 들어 입력이 없는 규칙에서 상수 날짜에 하루를 더한 뒤 원래 날짜까지의 일수를 구하면 규칙 결함이다. 다른 요청 필드의 유무는 이 판단에 영향을 주지 않는다.
@@ -36,4 +38,6 @@
 
 [어댑터 통합 시험](../../services/scenario-api/tests/scenario.rs)은 릴리스에 고정한 시험 규칙을 두 계산 진입점으로 실행해 HTTP 상태, 직렬화한 본문, 요청별 trace ID를 확인한다. [OpenAPI 시험](../../packages/schemas/codegen/tests/test_openapi.py)은 같은 본문 픽스처를 각 POST의 200·400·500 응답 스키마에 대조한다. 엔진 회귀 시험은 결정적인 논리 자식의 순서, 미정 가지, 자격 미정 시 금액 오류, 역순 날짜의 경로와 직접 입력 이름을 검사한다. HTTP 라우팅과 제품 완료 기준 P08·P14는 별도 범위다.
 
-작업 트리에서 `cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api`로 단위 시험 1개와 통합 시험 9개가 통과했다. 두 진입점에서 스칼라에 보낸 빈 배열, 입력 단계 날짜의 형식·타입 오류, 서버 검증 날짜가 요청값을 덮어쓴 경우의 응답 본문을 확인했다. 같은 픽스처를 두 OpenAPI 응답에 대조하는 시험은 `python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_openapi.py -k calculation_http_responses`로 재실행할 수 있다. 작업 공간 회귀 결과와 세 언어 계약 빌드는 [공유 계약 검증 기록](../../packages/schemas/codegen/evidence/EVIDENCE.md)에 있다.
+어댑터 시험은 `cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api`로 실행한다. 두 진입점에 같은 1일 규칙을 고정해 기산일 `2199-12-30`과 `2199-12-31`의 응답을 대조하고, 0일 규칙에는 요청별 trace ID까지 500 본문 전체를 검사한다. 같은 200·400·500 계약의 OpenAPI 시험은 `python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_openapi.py`로 재실행할 수 있다. 이전 작업 공간 회귀와 세 언어 계약 빌드는 [공유 계약 검증 기록](../../packages/schemas/codegen/evidence/EVIDENCE.md)에 있다.
+
+수정 전 `1ac77c2c`에서 경계 초과는 `input_missing`, 0일 규칙은 `InputStage` 오류로 두 회귀 시험이 실패했다. 수정한 작업 트리에서는 어댑터 시험 14개와 OpenAPI 시험 40개가 통과했다.

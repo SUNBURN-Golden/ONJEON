@@ -12,6 +12,8 @@ For invalid calculation input the adapter returns `ScenarioError::Http` with sta
 
 The same source check applies to dates consumed by an ontology or time-stage judgement, including dates that appear only in the rule’s outside-input declaration. A malformed request date returns 400. If a server-verified value overrides the request date and that value is malformed, the adapter returns 500.
 
+A time window requires its anchor and event dates. Omitting a required request date returns 400. With valid dates, a window ending beyond 2199 retains its unknown time-stage judgement. Reading that judgement raises the same date-range error as a DSL date calculation, so a required window gives a held result and a decisive boolean sibling can still determine eligibility. A pinned rule with an invalid duration (for example, zero days) returns the internal 500 response.
+
 Run the service tests from the repository root.
 
 ```sh

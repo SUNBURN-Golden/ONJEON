@@ -310,8 +310,10 @@ const INTERNAL: &str = include_str!(
 );
 const DATE_RANGE: &str = include_str!("../../../packages/schemas/codegen/tests/fixtures/ScenarioResult.date_out_of_range.fixture.json");
 
-/// Both routes must emit the same contract fixture, with their own request trace on errors.
-fn assert_contract(mut ctx: ScenarioContext<'_>, facts: Value, status: u16, fixture: &str) {
+fn calculate_both<'a>(
+    mut ctx: ScenarioContext<'a>,
+    facts: Value,
+) -> [(Result<ScenarioResult, ScenarioError>, &'a str); 2] {
     let request: ScenarioRequest = serde_json::from_value(json!({
         "cov_id": COVERAGE, "facts": facts, "idempotency_key": "audit9"
     }))
@@ -324,7 +326,12 @@ fn assert_contract(mut ctx: ScenarioContext<'_>, facts: Value, status: u16, fixt
     let public_trace = ctx.trace_id;
     ctx.trace_id = "trace-personal-test";
     let personal = evaluate_coverage(&ctx, COVERAGE, &personal);
-    for (response, trace_id) in [(public, public_trace), (personal, ctx.trace_id)] {
+    [(public, public_trace), (personal, ctx.trace_id)]
+}
+
+/// Both routes must emit the same contract fixture, with their own request trace on errors.
+fn assert_contract(ctx: ScenarioContext<'_>, facts: Value, status: u16, fixture: &str) {
+    for (response, trace_id) in calculate_both(ctx, facts) {
         let mut expected: Value = serde_json::from_str(fixture).unwrap();
         let body = match response {
             Ok(result) => {
@@ -343,6 +350,131 @@ fn assert_contract(mut ctx: ScenarioContext<'_>, facts: Value, status: u16, fixt
             Err(other) => panic!("expected a wire response, got {other:?}"),
         };
         assert_eq!(body, expected);
+    }
+}
+
+fn window_rule(duration: Value, eligibility: Value, amount: Value) -> Snapshot {
+    rule_snapshot_with_outside(
+        json!({"in_window":"bool", "eligible":"bool"}),
+        eligibility,
+        amount,
+        json!([{
+            "name":"in_window", "judged_by":"time_stage", "anchor_fact":"start",
+            "duration":duration, "anchor_day_counted":false, "dates_facts":["event"]
+        }]),
+    )
+}
+
+#[test]
+fn required_time_stage_date_overflow_returns_a_held_result() {
+    let mut held: Value = serde_json::from_str(DATE_RANGE).unwrap();
+    held["judgements"] = json!([{
+        "input_name":"in_window", "value":"unknown", "judged_by":"time_stage",
+        "evidence_assertion_ids":[]
+    }]);
+    let verified = BTreeMap::new();
+    for (eligibility, amount) in [
+        (json!("in_window"), json!({"krw":1})),
+        (
+            json!(true),
+            json!({"if":"in_window", "then":{"krw":1}, "else":{"krw":2}}),
+        ),
+    ] {
+        let rule = window_rule(json!({"value":1,"unit":"day"}), eligibility, amount);
+        assert_contract(
+            context(&rule, &verified),
+            json!({"start":"2199-12-31", "event":"2199-12-31"}),
+            200,
+            &held.to_string(),
+        );
+        for (response, _) in calculate_both(
+            context(&rule, &verified),
+            json!({"start":"2199-12-30", "event":"2199-12-31"}),
+        ) {
+            let result = response.unwrap();
+            assert_eq!(result.display_status, DisplayStatus::Confirmed);
+            let evaluation = result.evaluation.unwrap();
+            assert_eq!(evaluation.eligibility, Tri::True);
+            assert_eq!(evaluation.payout.amount.unwrap().krw, Some(1));
+        }
+    }
+}
+
+#[test]
+fn invalid_pinned_time_stage_duration_returns_the_internal_error() {
+    let dates = json!({"start":"2026-12-01", "event":"2026-12-02"});
+    for duration in [
+        json!({"value":0,"unit":"day"}),
+        json!({"value":1,"unit":"bad_unit"}),
+    ] {
+        let rule = window_rule(duration, json!("in_window"), json!({"krw":1}));
+        assert_contract(
+            context(&rule, &BTreeMap::new()),
+            dates.clone(),
+            500,
+            INTERNAL,
+        );
+    }
+}
+
+#[test]
+fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
+    let dates = json!({"start":"2199-12-31", "event":"2199-12-31"});
+    let day = json!({"value":1,"unit":"day"});
+    let verified = BTreeMap::new();
+    for (eligibility, expected) in [
+        (json!({"all":["in_window", false]}), Tri::False),
+        (json!({"any":[true, "in_window"]}), Tri::True),
+    ] {
+        let rule = window_rule(day.clone(), eligibility, json!({"krw":1}));
+        for (response, _) in calculate_both(context(&rule, &verified), dates.clone()) {
+            let result = response.unwrap();
+            assert_eq!(result.display_status, DisplayStatus::Confirmed);
+            assert!(result.result_code.is_none());
+            let evaluation = result.evaluation.unwrap();
+            assert_eq!(evaluation.eligibility, expected);
+            assert!(evaluation.missing_inputs.is_empty());
+            assert!(evaluation
+                .trace
+                .iter()
+                .any(|t| t.result.starts_with("error:")));
+        }
+    }
+
+    let amount = json!({"if":"in_window", "then":{"krw":1}, "else":{"krw":2}});
+    let rule = window_rule(day, json!("eligible"), amount);
+    for (response, _) in calculate_both(context(&rule, &verified), dates) {
+        let result = response.unwrap();
+        assert_eq!(result.display_status, DisplayStatus::InputMissing);
+        assert!(result.result_code.is_none());
+        let evaluation = result.evaluation.unwrap();
+        assert_eq!(evaluation.missing_inputs, ["eligible"]);
+        assert_eq!(
+            serde_json::to_value(evaluation.payout).unwrap(),
+            json!({
+                "kind":"undetermined", "conditional_amount":{"kind":"unknown"}
+            })
+        );
+    }
+}
+
+#[test]
+fn time_stage_requires_both_dates_from_the_effective_fact_source() {
+    let rule = window_rule(
+        json!({"value":1,"unit":"day"}),
+        json!("in_window"),
+        json!({"krw":1}),
+    );
+    for (given, missing) in [("start", "event"), ("event", "start")] {
+        let facts = json!({given:"2199-12-31"});
+        assert_contract(
+            context(&rule, &BTreeMap::new()),
+            facts.clone(),
+            400,
+            INVALID_INPUT,
+        );
+        let verified = BTreeMap::from([(missing.to_owned(), Value::Null)]);
+        assert_contract(context(&rule, &verified), facts, 500, INTERNAL);
     }
 }
 

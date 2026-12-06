@@ -11,7 +11,8 @@ use onjeon_rules_engine::{
     confirmed_empty_class_money_list, date::parse_date, rule::InputType, EvalError,
 };
 use onjeon_twin_runtime::{
-    fill, load_rule_artifact, resolve_request, Chain, FillRequest, JudgedBy, OutsideInput, Snapshot,
+    fill, load_rule_artifact, resolve_request, Chain, FillError, FillRequest, JudgedBy,
+    OutsideInput, Snapshot,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -113,15 +114,16 @@ fn prepare_facts(
 }
 
 /// Keep the declared fact key while validating dates read by a judgement. Stage-only
-/// facts may have no DSL input type. Missing dates retain the runtime's fill semantics.
+/// facts may have no DSL input type. A time window requires an anchor and event
+/// dates, while an absent ontology as-of date leaves its judgement unknown.
 fn validate_stage_dates<'a>(
     outside: &'a [OutsideInput],
     facts: &Map<String, Value>,
 ) -> Result<(), &'a str> {
-    let validate = |key: &'a str| match facts.get(key) {
-        None | Some(Value::Null) => Ok(()),
+    let validate = |key: &'a str, required: bool| match facts.get(key) {
+        None | Some(Value::Null) if !required => Ok(()),
         Some(value) if value.as_str().and_then(parse_date).is_some() => Ok(()),
-        Some(_) => Err(key),
+        _ => Err(key),
     };
     for input in outside {
         match input.judged_by {
@@ -134,13 +136,13 @@ fn validate_stage_dates<'a>(
                     .is_some_and(Value::is_string)
                 {
                     if let Some(key) = &input.as_of_fact {
-                        validate(key)?;
+                        validate(key, false)?;
                     }
                 }
             }
             JudgedBy::TimeStage => {
                 for key in input.anchor_fact.iter().chain(&input.dates_facts) {
-                    validate(key)?;
+                    validate(key, true)?;
                 }
             }
             _ => {}
@@ -192,12 +194,12 @@ fn evaluate(
         }
         Chain::Linked(linked) => linked,
     };
-    let path = &linked.rule_path;
-    let bytes = ctx.snapshot.rule_bytes(path).ok_or_else(|| {
-        ScenarioError::InputStage(format!("{path}: rule file absent from snapshot"))
-    })?;
-    let (rule, outside) = load_rule_artifact(bytes)
-        .map_err(|e| ScenarioError::InputStage(format!("{path}: rule load failed: {e}")))?;
+    let internal_error = || http_error(ENGINE_EVALUATION_FAILED, ctx.trace_id);
+    let bytes = ctx
+        .snapshot
+        .rule_bytes(&linked.rule_path)
+        .ok_or_else(internal_error)?;
+    let (rule, outside) = load_rule_artifact(bytes).map_err(|_| internal_error())?;
     let mut facts = prepare_facts(
         rule.input_types(),
         facts,
@@ -206,11 +208,8 @@ fn evaluate(
         ctx.verified_facts,
     );
     facts.insert("contract_date".into(), Value::from(ctx.contract_date));
-    let request_fact = |name: &str| {
-        facts.contains_key(name)
-            && name != "contract_date"
-            && !ctx.verified_facts.contains_key(name)
-    };
+    let request_source =
+        |name: &str| name != "contract_date" && !ctx.verified_facts.contains_key(name);
     let calculation_error = |from_request| {
         let code = if from_request {
             INVALID_EVALUATION_INPUT
@@ -219,7 +218,7 @@ fn evaluate(
         };
         http_error(code, ctx.trace_id)
     };
-    validate_stage_dates(&outside, &facts).map_err(|key| calculation_error(request_fact(key)))?;
+    validate_stage_dates(&outside, &facts).map_err(|key| calculation_error(request_source(key)))?;
     let filled = fill(
         &outside,
         &FillRequest {
@@ -229,7 +228,21 @@ fn evaluate(
             facts: &facts,
         },
     )
-    .map_err(|e| ScenarioError::InputStage(format!("fill: {e}")))?;
+    .map_err(|e| match e {
+        FillError::Ontology(_) => ScenarioError::InputStage(format!("fill: {e}")),
+        // All dates consumed by fill have been checked. A rejected time window
+        // or outside-input declaration comes from the pinned artifact.
+        _ => internal_error(),
+    })?;
+    // judge_time leaves the boundary absent when its date arithmetic exceeds
+    // the supported range. Preserve that cause before projecting the judgements.
+    let date_range_errors = filled
+        .judgements
+        .iter()
+        .filter(|j| j.judged_by == JudgedBy::TimeStage && j.boundary.is_none())
+        .map(|j| j.input_name.as_str());
+    let evaluated =
+        rule.evaluate_with_date_range_errors(&Value::Object(filled.inputs), date_range_errors);
     result.judgements = filled
         .judgements
         .into_iter()
@@ -240,9 +253,12 @@ fn evaluate(
             evidence_assertion_ids: j.evidence_assertion_ids,
         })
         .collect();
-    let request_input =
-        |name: &str| request_fact(name) && !result.judgements.iter().any(|j| j.input_name == name);
-    let evaluation = match rule.evaluate(&Value::Object(filled.inputs)) {
+    let request_input = |name: &str| {
+        facts.contains_key(name)
+            && request_source(name)
+            && !result.judgements.iter().any(|j| j.input_name == name)
+    };
+    let evaluation = match evaluated {
         Ok(evaluated) => evaluated,
         Err(EvalError::DateOutOfRange { .. }) => {
             result.display_status = DisplayStatus::Hold;
@@ -258,7 +274,7 @@ fn evaluate(
             return Err(calculation_error(invalid_input));
         }
     };
-    let projection_error = |_| http_error(ENGINE_EVALUATION_FAILED, ctx.trace_id);
+    let projection_error = |_| internal_error();
     let wire = serde_json::to_value(evaluation).map_err(projection_error)?;
     let evaluation: onjeon_contracts::EvaluationResult =
         serde_json::from_value(wire).map_err(projection_error)?;

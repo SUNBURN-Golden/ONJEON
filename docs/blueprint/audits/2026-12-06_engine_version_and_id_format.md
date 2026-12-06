@@ -4,13 +4,13 @@
 
 두 DSL 판과 세 공개 상태에서 공백·비ASCII 문자·근거 구분자·잘못된 릴리스 접두어와 숫자 그룹을 거부한다. JSON 이스케이프를 해석한 값도 같은 검사를 받는다. 정상 식별자는 지급·부지급·미확정 결과 및 재로딩에서 원본과 일치한다. `fixture_only`의 릴리스 ID는 생략 또는 `null`이어야 하며, 형식이 유효한 문자열도 공개 상태 규칙에 따라 거부한다. 기존 로더로 되돌린 초기 임시 복사본에서는 새 형식 거부 시험 세 개가 실패했다. [식별자 회귀 시험](../../../packages/rules-engine/tests/identity_evidence.rs) · [픽스처 공개 상태 검증](2026-12-06_engine_fixture_publication_state.md)
 
-`main` 병합 후 직렬화된 rule-0.2 계산 결과와 릴리스 매니페스트 픽스처의 `engine_version`은 `0.2.2+snapshot-json-1`이다. 골든 시험은 이 값과 매니페스트의 DSL 판 목록을 대조한다. [스냅샷 골든](../../../packages/rules-engine/tests/snapshot_hash.rs) · [릴리스 픽스처](../../../packages/schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json)
+두 DSL의 직렬화된 계산 결과와 릴리스 매니페스트 픽스처의 `engine_version`은 `0.2.2+snapshot-json-1`이다. 골든 시험은 이 값을 고정하고, 매니페스트의 DSL 판 목록 및 두 계산 결과·두 시나리오 픽스처의 버전 필드를 현재 엔진 출력과 대조한다. [스냅샷 골든](../../../packages/rules-engine/tests/snapshot_hash.rs) · [릴리스 픽스처](../../../packages/schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json)
 
 ## Cargo 패키지 버전 확인
 
-`0.2.0` 패키지 변경 및 `env!("CARGO_PKG_VERSION")` 골든은 임시 복사본에서 검증했다. 골든은 기존 `0.1.0`에서 실패했다. 매니페스트만 올렸을 때 `cargo metadata --locked --offline --format-version 1`은 루트 잠금 파일 갱신이 필요해 종료 코드 101을 반환했다. 루트·키 순서 시험·시나리오 API·온톨로지 실행기의 잠금 파일에서 `onjeon-rules-engine` 버전을 각각 한 줄씩 올리면 네 작업 공간의 잠금 검사와 식별자·스냅샷 시험 17개가 통과했다.
+수정 라운드 4에서 허용 경로 밖의 루트 `Cargo.lock` 변경을 제거했다. 패키지 매니페스트만 `0.2.0`을 가리킨 상태에서 `cargo metadata --locked --offline --format-version 1`은 루트 잠금 파일의 갱신을 요구하며 종료 코드 101을 반환했다. 매니페스트와 키 순서 시험·시나리오 API·온톨로지 실행기의 잠금 파일을 `0.1.0`으로 맞춘 뒤 같은 명령이 통과했다. [패키지 매니페스트](../../../packages/rules-engine/Cargo.toml)
 
-루트 `Cargo.lock`은 이 작업의 허용 경로 밖이다. 패키지 변경과 패키지 버전 골든의 적용은 해당 파일 변경 승인 대기 중이다.
+Cargo 패키지 버전 `0.2.0`은 미적용 상태다. 적용하려면 패키지 매니페스트와 루트·키 순서 시험·시나리오 API·온톨로지 실행기의 잠금 파일에서 `onjeon-rules-engine` 항목을 함께 갱신하고 `env!("CARGO_PKG_VERSION")`이 `0.2.0`인지를 확인하는 골든을 추가해야 한다. 같은 루트 잠금 제약은 Audit 7에서도 확인했다. [Audit 7 잠금 파일 검증](../../../tools/evidence/audit7-engine-version-bump/README.md#수정-라운드-4-빌드-식별과-잠금-파일-경로-제약)
 
 ## 초기 작업 트리 실행 결과
 
@@ -51,5 +51,37 @@
 | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` | Rust·TypeScript·Dart 빌드와 픽스처 검사 통과 |
 | `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest` | 이전 릴리스 태그가 없어 필드 삭제 자체 시험 실행 및 통과 |
 | Rust 포맷·Clippy, 설계도·제품 목적·설계 묶음·기관 원장·V1 표본 검사 | 통과 |
+| 온톨로지 검증 | 질문 11/11, 제약 15/15, 릴리스·문서 모델 25/25, 금액 표시·비교 10/10 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 시험 40개 통과, ShellCheck 시험 1개 건너뜀. Docker Compose 부재로 기동 시험 생략 |
+
+## 수정 라운드 3 패키지 버전 검증
+
+라운드 3에서 `cargo_package_version_golden`이 `0.1.0`에서 실패함을 확인했다. `0.2.0` 매니페스트와 `0.2.0` 잠금 파일을 갖춘 임시 복사본에서 아래 루트 Cargo 명령을 실행했다.
+
+| 시험 | 결과 |
+|---|---|
+| 네 작업 공간의 `cargo metadata --locked --offline --format-version 1` | 루트는 임시 복사본, 나머지 세 곳은 작업 트리에서 통과 |
+| `ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline --no-fail-fast` | 임시 복사본에서 Rust 575개 통과, 기존 무시 1개. 식별자·스냅샷 시험 17개와 공유 스키마 Python 시험 158개 통과 |
+| 키 순서·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 작업 트리에서 각각 2·4·4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 작업 트리에서 1,908개 실행, 6개 건너뜀, 실패 0개 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests` | 작업 트리에서 84개 통과 |
+| `cargo fmt --all -- --check`, 루트 Clippy, 설계도 수치 검사 | 통과. 설계도 Rust 단위·통합 시험 등록 수 283개 |
+| 계약 빌드·호환성 | Rust·TypeScript·Dart 빌드와 픽스처 검사 통과. 태그가 없어 호환성 검사에서는 필드 삭제 자체 시험 통과 |
+| 설계도 상태·제품 목적·설계 묶음·기관 원장·어휘·V1 표본·온톨로지 검사 | 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 시험 40개 통과. ShellCheck와 Docker Compose 부재로 해당 시험 생략 |
+
+## 수정 라운드 4 잠금 파일 복원 후 재검증
+
+저장소 기준판과 대조해 루트 `Cargo.lock` 변경이 없으며 모든 변경 경로가 허용 범위에 있음을 확인했다. 작업 트리 내 임시 워크스페이스에서 엔진 패키지를 `0.2.0`으로 올리고 그 복사본의 잠금 파일을 생성하니 패키지 골든을 포함한 스냅샷 시험 10개가 통과했다. 복사본에서 패키지 판을 `0.1.0`으로 낮추자 패키지 골든이 실패했고, 시나리오 픽스처의 `engine_version`만 `0.1.0`으로 낮추자 직렬화 버전 대조 시험이 실패했다. 이전 로더로 바꾸면 식별자 형식 회귀 시험 3개가 실패했다.
+
+| 시험 | 작업 트리 결과 |
+|---|---|
+| `ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline --no-fail-fast` | Rust 575개 통과, 기존 무시 1개. 식별자·스냅샷 집중 시험 17개 통과 |
+| 키 순서·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 각각 2·4·4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,908개 실행, 6개 건너뜀, 실패 0개 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 84개 통과 |
+| 공유 스키마 Python 시험과 계약 빌드 | Python 158개 통과. Rust·TypeScript·Dart 빌드와 픽스처 검사 통과. 이전 릴리스 태그가 없어 호환성 검사에서는 필드 삭제 자체 시험 통과 |
+| `cargo fmt --all -- --check`, 루트 Clippy, 설계도 수치 검사 | 통과. 설계도 Rust 단위·통합 시험 등록 수 283개 |
+| 설계 묶음·기관 원장·어휘·V1 표본 검사와 데몬 모의 전이 | 통과 |
 | 온톨로지 검증 | 질문 11/11, 제약 15/15, 릴리스·문서 모델 25/25, 금액 표시·비교 10/10 통과 |
 | `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 시험 40개 통과, ShellCheck 시험 1개 건너뜀. Docker Compose 부재로 기동 시험 생략 |

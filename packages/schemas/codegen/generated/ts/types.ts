@@ -750,7 +750,7 @@ export interface ConditionMatch {
 }
 
 /**
- * 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+ * 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
  */
 export interface PriceLine {
   display_status: DisplayStatus;
@@ -761,9 +761,13 @@ export interface PriceLine {
   price_unavailable_reason?: PriceUnavailableReason;
   condition_match?: ConditionMatch;
   /**
-   * 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
+   * 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
    */
   krw?: number[];
+  /**
+   * 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+   */
+  premium_observation_ids?: string[];
 }
 
 /**
@@ -786,10 +790,6 @@ export interface PlanGroup {
   row_label: RowLabel;
   price_line: PriceLine;
   coverage_occurrence_ids: string[];
-  /**
-   * 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
-   */
-  premium_observation_ids: string[];
   unresolved_items: UnresolvedItem[];
   need?: NeedSummary;
 }
@@ -822,7 +822,7 @@ export interface DiffItem {
 }
 
 /**
- * 차이 묶음
+ * 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
  */
 export interface PlanDiffGroup {
   group: DiffGroup;

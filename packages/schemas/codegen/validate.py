@@ -31,13 +31,20 @@ def branch_errors(inst, schema, path: str, resolve=None):
         for name, child in schema.get("properties", {}).items():
             if name in inst:
                 yield from branch_errors(inst[name], child, f"{path}.{name}", resolve)
-    if isinstance(inst, list) and len(inst) < schema.get("minItems", 0):
-        yield f"{path}: fewer than minItems"
-    if isinstance(inst, list) and "items" in schema:
-        for index, item in enumerate(inst):
-            yield from branch_errors(item, schema["items"], f"{path}[{index}]", resolve)
+    if isinstance(inst, list):
+        if len(inst) < schema.get("minItems", 0):
+            yield f"{path}: fewer than minItems"
+        if len(inst) > schema.get("maxItems", len(inst)):
+            yield f"{path}: more than maxItems"
+        if schema.get("uniqueItems") and any(item in inst[:index] for index, item in enumerate(inst)):
+            yield f"{path}: duplicate items"
+        if "items" in schema:
+            for index, item in enumerate(inst):
+                yield from branch_errors(item, schema["items"], f"{path}[{index}]", resolve)
     if isinstance(inst, str) and "pattern" in schema and not re.search(schema["pattern"], inst):
         yield f"{path}: does not match {schema['pattern']}"
+    if "if" in schema:
+        yield from branch_errors(inst, matching_branch(inst, schema, path, resolve), path, resolve)
 
 
 def matching_branch(inst, conditional, path: str, resolve=None):

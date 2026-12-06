@@ -49,6 +49,48 @@ fn absent_view_money_and_explicit_null_have_distinct_wire_shapes() {
 }
 
 #[test]
+fn serde_rejects_invalid_amount_view_line_and_price_line() {
+    let mut amount: Amount =
+        serde_json::from_value(json!({"display_status": "data_missing"})).unwrap();
+    amount.krw = Some(0);
+    assert!(serde_json::to_value(&amount).is_err());
+    assert!(serde_json::from_value::<Amount>(json!({
+        "display_status": "data_missing",
+        "krw": 0
+    }))
+    .is_err());
+    amount.display_status = DisplayStatus::Confirmed;
+    amount.source = Some("scenario:fixture".into());
+    assert_eq!(
+        serde_json::from_value::<Amount>(serde_json::to_value(&amount).unwrap()).unwrap(),
+        amount
+    );
+
+    let detail: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let mut line = detail.layers[0].lines[0].clone();
+    assert_eq!(line.display_status, DisplayStatus::Confirmed);
+    let mut wire = serde_json::to_value(&line).unwrap();
+    line.refs.clear();
+    wire["refs"] = json!([]);
+    assert!(serde_json::to_value(&line).is_err());
+    assert!(serde_json::from_value::<ViewLine>(wire.clone()).is_err());
+    let mut nested: Value = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    nested["layers"][0]["lines"][0] = wire;
+    assert!(serde_json::from_value::<CoverageDetail>(nested).is_err());
+
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let mut price = plan.groups[0].price_line.clone();
+    let mut wire = serde_json::to_value(&price).unwrap();
+    price.krw = None;
+    wire.as_object_mut().unwrap().remove("krw");
+    assert!(serde_json::to_value(&price).is_err());
+    assert!(serde_json::from_value::<PriceLine>(wire.clone()).is_err());
+    let mut nested: Value = serde_json::from_str(fixture!("PlanView")).unwrap();
+    nested["groups"][0]["price_line"] = wire;
+    assert!(serde_json::from_value::<PlanView>(nested).is_err());
+}
+
+#[test]
 fn every_diff_type_must_use_its_vocabulary_group() {
     let vocabulary: Value = serde_json::from_str(include_str!("../vocabulary.json")).unwrap();
     let diff_types = vocabulary["axes"]
@@ -196,8 +238,11 @@ fn budget_and_current_payment_use_only_exact_krw() {
 #[test]
 fn confirmed_zero_price_requires_candidates_and_premium_observations() {
     let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
-    plan.groups[0].price_line.krw = Some(vec![0]);
-    let observations = plan.groups[0].premium_observation_ids.clone();
+    let price = &mut plan.groups[0].price_line;
+    price.krw = Some(vec![0]);
+    let observations = price.premium_observation_ids.as_mut().unwrap();
+    observations.truncate(1);
+    let observations = observations.clone();
     for count in [None, Some(0), Some(-1)] {
         plan.groups[0].price_line.candidates = count;
         assert_violation(check_plan_view(&plan), "plan_price_candidate_count");
@@ -208,12 +253,60 @@ fn confirmed_zero_price_requires_candidates_and_premium_observations() {
         vec!["premium:malformed".into()],
         vec!["a:01ARZ3NDEKTSV4RRFFQ69G5FAV".into()],
     ] {
-        plan.groups[0].premium_observation_ids = refs;
+        plan.groups[0].price_line.premium_observation_ids = Some(refs);
         assert_violation(check_plan_view(&plan), "plan_price_observation_refs");
     }
-    plan.groups[0].premium_observation_ids = observations;
+    plan.groups[0].price_line.premium_observation_ids = Some(observations);
     plan.groups[1].price_line.candidates = Some(0);
     assert!(check_plan_view(&plan).is_empty());
+    assert!(serde_json::to_value(&plan).is_ok());
+}
+
+#[test]
+fn price_wire_requires_distinct_observations_and_enough_candidates_for_a_range() {
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let price = &plan.groups[0].price_line;
+    let refs = price.premium_observation_ids.as_ref().unwrap();
+    for (count, refs, rule) in [
+        (1, refs.clone(), "plan_price_candidate_count"),
+        (2, vec![refs[0].clone()], "plan_price_observation_refs"),
+        (2, vec![refs[0].clone(); 2], "plan_price_observation_refs"),
+        (
+            3,
+            vec![
+                refs[0].clone(),
+                refs[1].clone(),
+                "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDX".into(),
+            ],
+            "plan_price_observation_refs",
+        ),
+        (
+            2,
+            vec![refs[0].clone(), "premium:malformed".into()],
+            "plan_price_observation_refs",
+        ),
+    ] {
+        let mut wire = serde_json::to_value(price).unwrap();
+        wire["candidates"] = json!(count);
+        wire["premium_observation_ids"] = json!(refs);
+        let invalid_price = PriceLine {
+            candidates: Some(count),
+            premium_observation_ids: Some(refs),
+            ..price.clone()
+        };
+        let incoming = serde_json::from_value::<PriceLine>(wire).unwrap_err();
+        assert!(incoming.to_string().contains(rule), "{incoming}");
+        let outgoing = serde_json::to_value(&invalid_price).unwrap_err();
+        assert!(outgoing.to_string().contains(rule), "{outgoing}");
+    }
+    let mut price = price.clone();
+    price.candidates = Some(2);
+    price.krw.as_mut().unwrap().reverse();
+    price.premium_observation_ids.as_mut().unwrap().reverse();
+    assert_eq!(
+        serde_json::from_value::<PriceLine>(serde_json::to_value(&price).unwrap()).unwrap(),
+        price
+    );
 }
 
 #[test]
@@ -257,6 +350,7 @@ fn plan_checks_displayed_and_unavailable_prices() {
     ) {
         let mut plan = plan.clone();
         plan.groups[0].price_line = invalid;
+        assert!(serde_json::to_value(&plan).is_err());
         assert_violation(
             check_plan_view(&plan),
             "plan_price_has_basis_or_unavailable_reason",
@@ -266,6 +360,11 @@ fn plan_checks_displayed_and_unavailable_prices() {
         let mut plan = plan.clone();
         let price = &mut plan.groups[0].price_line;
         price.krw = Some(krw.clone());
+        price
+            .premium_observation_ids
+            .as_mut()
+            .unwrap()
+            .truncate(krw.len());
         let wire = serde_json::to_value(&plan).unwrap();
         assert_eq!(
             wire["groups"][0]["price_line"]["krw"],

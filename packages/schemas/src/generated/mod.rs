@@ -6,4 +6,4 @@ pub mod types;
 pub mod vocabulary;
 
 /// Wire contract version from Cargo.toml (tag `contracts-x.y.z`).
-pub const CONTRACTS_VERSION: &str = "0.3.0";
+pub const CONTRACTS_VERSION: &str = "0.4.0";

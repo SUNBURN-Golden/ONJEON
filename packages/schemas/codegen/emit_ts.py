@@ -233,6 +233,11 @@ type Branch = false | {
   pattern?: string;
   minimum?: number;
   minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
+  if?: Branch;
+  then?: Branch;
+  else?: Branch;
 };
 
 function branchError(value: unknown, path: string, branch: Branch): string | undefined {
@@ -240,8 +245,13 @@ function branchError(value: unknown, path: string, branch: Branch): string | und
   if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
     return `${path}: below minimum`;
   }
-  if (Array.isArray(value) && branch.minItems !== undefined && value.length < branch.minItems) {
-    return `${path}: invalid array length`;
+  if (Array.isArray(value)) {
+    if (value.length < (branch.minItems ?? 0) || value.length > (branch.maxItems ?? Infinity)) {
+      return `${path}: invalid array length`;
+    }
+    if (branch.uniqueItems && new Set(value).size !== value.length) {
+      return `${path}: duplicate items`;
+    }
   }
   if (typeof value === "string" && branch.pattern !== undefined &&
       !new RegExp(branch.pattern).test(value)) {
@@ -263,6 +273,10 @@ function branchError(value: unknown, path: string, branch: Branch): string | und
         if (error) return error;
       }
     }
+  }
+  if (branch.if !== undefined) {
+    const matched = branchError(value, path, branch.if) ? branch.else : branch.then;
+    if (matched !== undefined) return branchError(value, path, matched);
   }
 }
 

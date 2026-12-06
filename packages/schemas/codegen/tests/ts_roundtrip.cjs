@@ -125,10 +125,12 @@ test("decoders reject empty evidence and incomplete price lines", () => {
   rejects(contracts.parseCoverageDetail, coverage, "CoverageDetail.layers[0].lines[0].refs: invalid array length");
   const plan = readFixture("PlanView");
   const item = plan.diff.groups[0].items[1];
-  for (const key of ["coverage_refs", "refs"]) {
+  for (const [key, malformed] of [["coverage_refs", "cov:latest"], ["refs", "unresolved"]]) {
     const value = item[key];
     item[key] = [];
     rejects(parsePlanView, plan, `PlanView.diff.groups[0].items[1].${key}: invalid array length`);
+    item[key] = [malformed];
+    rejects(parsePlanView, plan, `PlanView.diff.groups[0].items[1].${key}[0]: invalid format`);
     item[key] = value;
   }
   const confirmed = plan.groups[0].price_line;
@@ -188,21 +190,60 @@ test("budget and current payment reject duplicate display values", () => {
 
 test("confirmed zero prices require a positive count and premium observation evidence", () => {
   const plan = readFixture("PlanView");
-  const group = plan.groups[0];
-  const refs = group.premium_observation_ids;
-  group.price_line.krw = [0];
-  delete group.price_line.candidates;
+  const price = plan.groups[0].price_line;
+  const [ref] = price.premium_observation_ids;
+  price.krw = [0];
+  price.premium_observation_ids = [ref];
+  delete price.candidates;
   rejects(parsePlanView, plan, "PlanView.groups[0].price_line.candidates: missing required field");
-  group.price_line.candidates = 0;
+  price.candidates = 0;
   rejects(parsePlanView, plan, "PlanView.groups[0].price_line.candidates: below minimum");
-  group.price_line.candidates = 1;
-  group.premium_observation_ids = [];
-  rejects(parsePlanView, plan, "PlanView.groups[0].premium_observation_ids: invalid array length");
-  group.premium_observation_ids = ["premium:malformed"];
-  rejects(parsePlanView, plan, "PlanView.groups[0].premium_observation_ids[0]: invalid format");
-  group.premium_observation_ids = refs;
+  price.candidates = 1;
+  price.premium_observation_ids = [];
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.premium_observation_ids: invalid array length");
+  price.premium_observation_ids = ["premium:malformed"];
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.premium_observation_ids[0]: invalid format");
+  price.premium_observation_ids = [ref];
   plan.groups[1].price_line.candidates = 0;
   assert.deepStrictEqual(parsePlanView(plan), plan);
+});
+
+test("each range endpoint has a distinct observation and candidate", () => {
+  const { parsePriceLine } = contracts;
+  const plan = readFixture("PlanView");
+  const price = plan.groups[0].price_line;
+  const [first, second] = price.premium_observation_ids;
+  rejects(parsePriceLine, { ...price, candidates: 1 }, "PriceLine.candidates: below minimum");
+  for (const [observations, error] of [
+    [[first], ": invalid array length"],
+    [[first, first], ": duplicate items"],
+    [[first, "premium:malformed"], "[1]: invalid format"],
+    [[first, second, "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDX"], ": invalid array length"],
+  ]) {
+    rejects(parsePriceLine, { ...price, premium_observation_ids: observations },
+      `PriceLine.premium_observation_ids${error}`);
+  }
+  rejects(parsePriceLine, { ...price, krw: [0] }, "PriceLine.premium_observation_ids: invalid array length");
+  const unavailable = plan.groups[1].price_line;
+  rejects(parsePriceLine, { ...unavailable, premium_observation_ids: [first] },
+    "PriceLine.premium_observation_ids: forbidden in this state");
+  const reversed = { ...price, candidates: 2, krw: [...price.krw].reverse(), premium_observation_ids: [second, first] };
+  assert.deepStrictEqual(parsePriceLine(reversed), reversed);
+});
+
+test("diff groups match every vocabulary classification", () => {
+  const { DiffGroup, DiffTypeMetadata, parsePlanDiff } = contracts;
+  const item = readFixture("PlanView").diff.groups[0].items[1];
+  for (const [diff_type, { group: expected }] of Object.entries(DiffTypeMetadata)) {
+    for (const group of DiffGroup) {
+      const diff = { groups: [{ group, items: [{ ...item, diff_type }] }] };
+      if (group === expected) {
+        assert.deepStrictEqual(parsePlanDiff(diff), diff);
+      } else {
+        rejects(parsePlanDiff, diff, "PlanDiff.groups[0].items[0].diff_type: invalid format");
+      }
+    }
+  }
 });
 
 test("unknown and incomparable differences allow placeholders and forbid confirmed money", () => {

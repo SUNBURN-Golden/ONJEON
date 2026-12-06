@@ -128,6 +128,8 @@ def omit_forbidden(value, branch):
         else:
             for item in value:
                 omit_forbidden(item, branch["items"])
+    if "if" in branch:
+        omit_forbidden(value, matching_branch(value, branch, "probe"))
 
 
 def minimal_value(model: sm.Model, t: sm.Type, depth: int = 0, prev: sm.Model | None = None):

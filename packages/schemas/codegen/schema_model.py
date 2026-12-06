@@ -10,9 +10,10 @@ Supported JSON Schema subset (anything else is a lint error, never ignored):
   maps), items, pattern, format, minimum, maximum (integers), minLength,
   minItems/maxItems, $ref, {} (any).
   `enum` exists only in vocabulary.schema.json, which is generated from
-  packages/schemas/vocabulary.json. Named objects may use if/then/else with
-  properties, required, items, pattern and false subschemas. TypeScript and
-  Dart decoders apply these branches. Rust callers use the typed checks.
+  packages/schemas/vocabulary.json. Named objects may use nested if/then/else
+  with properties, required, items, pattern, minimum, array bounds,
+  uniqueItems (string lists) and false subschemas. TypeScript and Dart
+  decoders apply these branches. Rust uses typed checks.
   Objects are named: inline objects must live in $defs.
 """
 from __future__ import annotations
@@ -39,7 +40,10 @@ ALLOWED_KEYS = {
 }
 CONSTRAINT_KEYS = ("pattern", "format", "minimum", "maximum", "minLength", "minItems", "maxItems")
 CONDITIONAL_KEYS = ("if", "then", "else")
-BRANCH_KEYS = {"properties", "required", "items", "pattern", "minimum", "minItems"}
+BRANCH_KEYS = {
+    "properties", "required", "items", "pattern", "minimum", "minItems",
+    "maxItems", "uniqueItems", *CONDITIONAL_KEYS,
+}
 
 
 class SchemaError(Exception):
@@ -251,11 +255,14 @@ class _Loader:
         normalized = branch.copy()
         for key in branch.keys() - BRANCH_KEYS:
             self.err(where, f"unsupported conditional keyword {key!r}")
-        for key in ("minimum", "minItems"):
+        for key in ("minimum", "minItems", "maxItems"):
             if key in branch and type(branch[key]) is not int:
                 self.err(where, f"conditional {key} must be an integer")
-        if type(branch.get("minItems")) is int and branch["minItems"] < 0:
-            self.err(where, "conditional minItems must be nonnegative")
+        for key in ("minItems", "maxItems"):
+            if type(branch.get(key)) is int and branch[key] < 0:
+                self.err(where, f"conditional {key} must be nonnegative")
+        if "uniqueItems" in branch and type(branch["uniqueItems"]) is not bool:
+            self.err(where, "conditional uniqueItems must be a boolean")
         if "pattern" in branch:
             try:
                 re.compile(branch["pattern"])
@@ -274,7 +281,18 @@ class _Loader:
             }
         if "items" in branch:
             normalized["items"] = self.parse_branch(branch["items"], file, f"{where}[]")
+        conditional = self.parse_conditional(branch, file, where)
+        normalized.update(conditional)
         return normalized
+
+    def parse_conditional(self, schema: dict, file: str, where: str) -> dict:
+        conditional = {
+            key: self.parse_branch(schema[key], file, f"{where}.{key}")
+            for key in CONDITIONAL_KEYS if key in schema
+        }
+        if conditional and ("if" not in conditional or "then" not in conditional):
+            self.err(where, "conditional schemas need both if and then")
+        return conditional
 
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
         where = f"{file}#{name}"
@@ -295,12 +313,7 @@ class _Loader:
                 self.err(where, f"required field {r!r} is not a property")
         if len(set(required)) != len(required):
             self.err(where, "duplicate required entries")
-        conditional = {
-            key: self.parse_branch(s[key], file, f"{where}.{key}")
-            for key in CONDITIONAL_KEYS if key in s
-        }
-        if conditional and ("if" not in conditional or "then" not in conditional):
-            self.err(where, "conditional structs need both if and then")
+        conditional = self.parse_conditional(s, file, where)
         st = Struct(name, file, description=s.get("description", ""), root=root, conditional=conditional)
         for fname, fs in props.items():
             if not SNAKE_RE.match(fname):

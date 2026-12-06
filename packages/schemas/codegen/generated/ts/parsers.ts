@@ -202,6 +202,11 @@ type Branch = false | {
   pattern?: string;
   minimum?: number;
   minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
+  if?: Branch;
+  then?: Branch;
+  else?: Branch;
 };
 
 function branchError(value: unknown, path: string, branch: Branch): string | undefined {
@@ -209,8 +214,13 @@ function branchError(value: unknown, path: string, branch: Branch): string | und
   if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
     return `${path}: below minimum`;
   }
-  if (Array.isArray(value) && branch.minItems !== undefined && value.length < branch.minItems) {
-    return `${path}: invalid array length`;
+  if (Array.isArray(value)) {
+    if (value.length < (branch.minItems ?? 0) || value.length > (branch.maxItems ?? Infinity)) {
+      return `${path}: invalid array length`;
+    }
+    if (branch.uniqueItems && new Set(value).size !== value.length) {
+      return `${path}: duplicate items`;
+    }
   }
   if (typeof value === "string" && branch.pattern !== undefined &&
       !new RegExp(branch.pattern).test(value)) {
@@ -232,6 +242,10 @@ function branchError(value: unknown, path: string, branch: Branch): string | und
         if (error) return error;
       }
     }
+  }
+  if (branch.if !== undefined) {
+    const matched = branchError(value, path, branch.if) ? branch.else : branch.then;
+    if (matched !== undefined) return branchError(value, path, matched);
   }
 }
 
@@ -956,8 +970,8 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   };
   checkConditional(fields, path,
     {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
-    {"required": ["krw", "basis", "as_of", "candidates"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false}},
-    {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
+    {"required": ["krw", "basis", "as_of", "candidates", "premium_observation_ids"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false, "premium_observation_ids": {"minItems": 1, "uniqueItems": true, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}$"}}}, "if": {"properties": {"krw": {"minItems": 2}}, "required": ["krw"]}, "then": {"properties": {"candidates": {"minimum": 2}, "premium_observation_ids": {"minItems": 2, "maxItems": 2}}}, "else": {"properties": {"premium_observation_ids": {"maxItems": 1}}}},
+    {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false, "premium_observation_ids": false}},
   );
   if (hasField(fields, "basis")) {
     result.basis = vocabulary(parsePriceBasis)(fields.basis, `${path}.basis`);
@@ -979,6 +993,9 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   }
   if (hasField(fields, "krw")) {
     result.krw = arrayOf(boundedInteger(9007199254740991, 0), 1, 2)(fields.krw, `${path}.krw`);
+  }
+  if (hasField(fields, "premium_observation_ids")) {
+    result.premium_observation_ids = arrayOf(readString)(fields.premium_observation_ids, `${path}.premium_observation_ids`);
   }
   return result;
 }
@@ -1003,13 +1020,8 @@ export function parsePlanGroup(value: unknown, path = "PlanGroup"): PlanGroup {
     row_label: readField(fields, "row_label", path, vocabulary(parseRowLabel)),
     price_line: readField(fields, "price_line", path, parsePriceLine),
     coverage_occurrence_ids: readField(fields, "coverage_occurrence_ids", path, arrayOf(readString)),
-    premium_observation_ids: readField(fields, "premium_observation_ids", path, arrayOf(readString)),
     unresolved_items: readField(fields, "unresolved_items", path, arrayOf(parseUnresolvedItem)),
   };
-  checkConditional(fields, path,
-    {"properties": {"price_line": {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]}}, "required": ["price_line"]},
-    {"properties": {"premium_observation_ids": {"minItems": 1, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}$"}}}},
-  );
   if (hasField(fields, "subtitle")) {
     result.subtitle = readString(fields.subtitle, `${path}.subtitle`);
   }
@@ -1038,8 +1050,8 @@ export function parseDiffItem(value: unknown, path = "DiffItem"): DiffItem {
     refs: readField(fields, "refs", path, arrayOf(readString, 1)),
   };
   checkConditional(fields, path,
-    {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)$"}}, "required": ["diff_type"]},
-    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+    {},
+    {"properties": {"coverage_refs": {"items": {"pattern": "^cov:ted:[0-9A-HJKMNP-TV-Z]{26}/\\S+$"}}, "refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$"}}}, "if": {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)$"}}, "required": ["diff_type"]}, "then": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}},
   );
   return result;
 }
@@ -1047,10 +1059,16 @@ export function parseDiffItem(value: unknown, path = "DiffItem"): DiffItem {
 /** Decode a JSON value as PlanDiffGroup. Throws on invalid field types or enum values. */
 export function parsePlanDiffGroup(value: unknown, path = "PlanDiffGroup"): PlanDiffGroup {
   const fields = readObject(value, path);
-  return {
+  const result: PlanDiffGroup = {
     group: readField(fields, "group", path, vocabulary(parseDiffGroup)),
     items: readField(fields, "items", path, arrayOf(parseDiffItem)),
   };
+  checkConditional(fields, path,
+    {"properties": {"group": {"pattern": "^added$"}}, "required": ["group"]},
+    {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(gain_coverage|gain_amount)$"}}}}}},
+    {"if": {"properties": {"group": {"pattern": "^reduced$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(lose_coverage|lose_amount|new_waiting|new_reduction|new_exclusion|term_change|limit_change|surrender_loss)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^unchanged$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(unchanged)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^cost_and_unknown$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(renewal_change|price_basis_diff|underwriting_unknown|unknown)$"}}}}}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiff. Throws on invalid field types or enum values. */

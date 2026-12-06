@@ -126,19 +126,48 @@ pub struct RuleIdentity {
 }
 
 /// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Amount {
     pub display_status: DisplayStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub krw: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub source: Option<String>,
     /// 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub evidence_kind: Option<String>,
     /// 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub applicability: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Amount")]
+struct AmountWire {
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    krw: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    evidence_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    applicability: Option<String>,
+}
+
+impl Serialize for Amount {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_amount(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        AmountWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = AmountWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_amount(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 결과 상태 네 축 (02 §1.4). 입력 최신성·지식 최신성·사용 제한·재현 가능
@@ -194,24 +223,56 @@ pub struct ViewValue {
 }
 
 /// 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ViewLine {
     /// 화면 문구
     pub line: String,
     pub display_status: DisplayStatus,
     /// 줄의 종류(예: 면책, 감액, 정의상 제외). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub kind: Option<String>,
     /// 근거 참조. 근거 사슬이 끊긴 줄은 사실로 표시하지 않는다(display_status=data_missing)
     pub refs: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub amounts: Option<Vec<Amount>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub values: Option<Vec<ViewValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub gaps: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub dependency: Option<DependencyInfo>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ViewLine")]
+struct ViewLineWire {
+    line: String,
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    kind: Option<String>,
+    refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    amounts: Option<Vec<Amount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    values: Option<Vec<ViewValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    gaps: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    dependency: Option<DependencyInfo>,
+}
+
+impl Serialize for ViewLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_view_line(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        ViewLineWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ViewLine {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = ViewLineWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_view_line(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 결론이 의존하는 집합 (02 §1.6)
@@ -604,25 +665,61 @@ pub struct ConditionMatch {
     pub not_in_source: Vec<String>,
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PriceLine {
     pub display_status: DisplayStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub basis: Option<PriceBasis>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub candidates: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub as_of: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub unpriced: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub price_unavailable_reason: Option<PriceUnavailableReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub condition_match: Option<ConditionMatch>,
-    /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
     pub krw: Option<Vec<i64>>,
+    /// 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+    pub premium_observation_ids: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "PriceLine")]
+struct PriceLineWire {
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    basis: Option<PriceBasis>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    candidates: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    as_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    unpriced: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    price_unavailable_reason: Option<PriceUnavailableReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    condition_match: Option<ConditionMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    krw: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    premium_observation_ids: Option<Vec<String>>,
+}
+
+impl Serialize for PriceLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_price_line(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        PriceLineWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PriceLine {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = PriceLineWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_price_line(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 해소되지 않은 항목. 행의 hold_count·data_missing_count는 이 목록에서 센다
@@ -638,16 +735,14 @@ pub struct UnresolvedItem {
 pub struct PlanGroup {
     pub id: String,
     pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     pub plan_action: PlanAction,
     pub row_label: RowLabel,
     pub price_line: PriceLine,
     pub coverage_occurrence_ids: Vec<String>,
-    /// 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
-    pub premium_observation_ids: Vec<String>,
     pub unresolved_items: Vec<UnresolvedItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<NeedSummary>,
 }
 
@@ -670,7 +765,7 @@ pub struct DiffItem {
     pub refs: Vec<String>,
 }
 
-/// 차이 묶음
+/// 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanDiffGroup {
     pub group: DiffGroup,

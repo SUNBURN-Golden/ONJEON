@@ -174,9 +174,9 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 뷰모델의 `Amount`가 `confirmed`이면 정수 원 `krw`와 `source`를 함께 보낸다. 그 밖의 상태는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다. `ViewLine.refs`는 근거를 하나 이상 담고, 두 안 비교의 각 `DiffItem`은 영향받는 담보 판 `coverage_refs`와 증거 사슬의 진입점 `refs`를 각각 하나 이상 담는다.
 
-`unknown`과 `price_basis_diff` 차이 항목에는 확정 금액을 둘 수 없다. Rust 공유 계약은 내장 차이와 `POST /v1/plans/{id}/diff`의 독립 응답에 같은 차이 검사를 적용한다.
+`unknown`과 `price_basis_diff` 차이 항목에는 확정 금액을 둘 수 없다. JSON Schema와 생성 클라이언트는 담보·근거 참조 형식 및 어휘 정본의 차이 유형과 묶음 대응을 검사한다. 내장 차이와 `POST /v1/plans/{id}/diff`의 독립 응답은 같은 공유 차이 계약을 사용한다.
 
-`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 전송 금액은 0원부터 9,007,199,254,740,991원까지의 정수다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. 가격 줄이 `confirmed`이면 원 단위 후보 가격을 한 개 또는 두 개, 가격 기준(`basis`), 기준일, 1 이상의 후보 수와 해당 행의 가격 관측 참조 한 개 이상을 제공한다. 소비자는 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값은 생략한다. 시나리오 API는 반환 전에 공유 계약을 검사하고 범위 밖 지급액은 계약 오류로 처리한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
+`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 전송 금액은 0원부터 9,007,199,254,740,991원까지의 정수다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. 가격 줄이 `confirmed`이면 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`), 기준일과 후보 수를 제공한다. 각 `PriceLine.krw` 값은 같은 배열 위치의 `PriceLine.premium_observation_ids`에 대응한다. 범위에는 서로 다른 관측 ID와 후보 두 개 이상이 필요하다. 생성자는 각 관측의 대상 후보와 금액을 대조한다. 소비자는 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값과 끝점 관측 ID는 생략한다. 시나리오 API는 반환 전에 공유 계약을 검사하고 범위 밖 지급액은 계약 오류로 처리한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 ### 5.2 근거 사슬
 

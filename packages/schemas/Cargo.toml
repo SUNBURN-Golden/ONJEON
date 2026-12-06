@@ -7,7 +7,7 @@ publish = false
 
 [package.metadata.onjeon]
 # Wire contract version used by code generation and contracts-* tags.
-contracts-version = "0.3.0"
+contracts-version = "0.4.0"
 
 [lib]
 path = "src/lib.rs"

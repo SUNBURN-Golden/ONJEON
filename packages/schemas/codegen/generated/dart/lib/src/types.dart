@@ -27,8 +27,15 @@ String? _branchError(Object? value, String path, Object? branch) {
     return '$path: below minimum';
   }
   final minItems = rules['minItems'] as int?;
-  if (value is List && minItems != null && value.length < minItems) {
-    return '$path: invalid array length';
+  final maxItems = rules['maxItems'] as int?;
+  if (value is List) {
+    if ((minItems != null && value.length < minItems) ||
+        (maxItems != null && value.length > maxItems)) {
+      return '$path: invalid array length';
+    }
+    if (rules['uniqueItems'] == true && value.toSet().length != value.length) {
+      return '$path: duplicate items';
+    }
   }
   final pattern = rules['pattern'] as String?;
   if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
@@ -52,6 +59,10 @@ String? _branchError(Object? value, String path, Object? branch) {
         if (error != null) return error;
       }
     }
+  }
+  if (rules.containsKey('if')) {
+    final matched = _branchError(value, path, rules['if']) == null ? 'then' : 'else';
+    if (rules.containsKey(matched)) return _branchError(value, path, rules[matched]);
   }
   return null;
 }
@@ -1663,7 +1674,7 @@ class ConditionMatch {
       };
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+/// 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 class PriceLine {
   final DisplayStatus displayStatus;
   final PriceBasis? basis;
@@ -1672,8 +1683,10 @@ class PriceLine {
   final int? unpriced;
   final PriceUnavailableReason? priceUnavailableReason;
   final ConditionMatch? conditionMatch;
-  /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 후보의 최저·최고 가격이다. 소비자는 최솟값과 최댓값을 구한 뒤 같은 방식으로 만원 표시를 계산한다.
+  /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
   final List<int>? krw;
+  /// 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+  final List<String>? premiumObservationIds;
 
   const PriceLine({
     required this.displayStatus,
@@ -1684,13 +1697,14 @@ class PriceLine {
     this.priceUnavailableReason,
     this.conditionMatch,
     this.krw,
+    this.premiumObservationIds,
   });
 
   factory PriceLine.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'PriceLine',
       const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
-      const {"required": ["krw", "basis", "as_of", "candidates"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false}},
-      const {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
+      const {"required": ["krw", "basis", "as_of", "candidates", "premium_observation_ids"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false, "premium_observation_ids": {"minItems": 1, "uniqueItems": true, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}\$"}}}, "if": {"properties": {"krw": {"minItems": 2}}, "required": ["krw"]}, "then": {"properties": {"candidates": {"minimum": 2}, "premium_observation_ids": {"minItems": 2, "maxItems": 2}}}, "else": {"properties": {"premium_observation_ids": {"maxItems": 1}}}},
+      const {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false, "premium_observation_ids": false}},
     );
     return PriceLine(
       displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
@@ -1701,6 +1715,7 @@ class PriceLine {
       priceUnavailableReason: json.containsKey('price_unavailable_reason') ? PriceUnavailableReason.fromJson(json['price_unavailable_reason'] as String) : null,
       conditionMatch: json.containsKey('condition_match') ? ConditionMatch.fromJson(json['condition_match'] as Map<String, dynamic>) : null,
       krw: json.containsKey('krw') ? _readBoundedList(json['krw'], 'PriceLine.krw', 1, 2).map((e) => _readBoundedInteger(e, 'PriceLine.krw', 9007199254740991, 0)).toList() : null,
+      premiumObservationIds: json.containsKey('premium_observation_ids') ? (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList() : null,
     );
   }
 
@@ -1713,6 +1728,7 @@ class PriceLine {
         if (priceUnavailableReason != null) 'price_unavailable_reason': priceUnavailableReason!.toJson(),
         if (conditionMatch != null) 'condition_match': conditionMatch!.toJson(),
         if (krw != null) 'krw': krw!.map((e) => e).toList(),
+        if (premiumObservationIds != null) 'premium_observation_ids': premiumObservationIds!.map((e) => e).toList(),
       };
 }
 
@@ -1750,8 +1766,6 @@ class PlanGroup {
   final RowLabel rowLabel;
   final PriceLine priceLine;
   final List<String> coverageOccurrenceIds;
-  /// 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
-  final List<String> premiumObservationIds;
   final List<UnresolvedItem> unresolvedItems;
   final NeedSummary? need;
 
@@ -1763,29 +1777,21 @@ class PlanGroup {
     required this.rowLabel,
     required this.priceLine,
     required this.coverageOccurrenceIds,
-    required this.premiumObservationIds,
     required this.unresolvedItems,
     this.need,
   });
 
-  factory PlanGroup.fromJson(Map<String, dynamic> json) {
-    _checkConditional(json, 'PlanGroup',
-      const {"properties": {"price_line": {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]}}, "required": ["price_line"]},
-      const {"properties": {"premium_observation_ids": {"minItems": 1, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}\$"}}}},
-    );
-    return PlanGroup(
-      id: json['id'] as String,
-      title: json['title'] as String,
-      subtitle: json.containsKey('subtitle') ? json['subtitle'] as String : null,
-      planAction: PlanAction.fromJson(json['plan_action'] as String),
-      rowLabel: RowLabel.fromJson(json['row_label'] as String),
-      priceLine: PriceLine.fromJson(json['price_line'] as Map<String, dynamic>),
-      coverageOccurrenceIds: (json['coverage_occurrence_ids'] as List<dynamic>).map((e) => e as String).toList(),
-      premiumObservationIds: (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList(),
-      unresolvedItems: (json['unresolved_items'] as List<dynamic>).map((e) => UnresolvedItem.fromJson(e as Map<String, dynamic>)).toList(),
-      need: json.containsKey('need') ? NeedSummary.fromJson(json['need'] as Map<String, dynamic>) : null,
-    );
-  }
+  factory PlanGroup.fromJson(Map<String, dynamic> json) => PlanGroup(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+        planAction: PlanAction.fromJson(json['plan_action'] as String),
+        rowLabel: RowLabel.fromJson(json['row_label'] as String),
+        priceLine: PriceLine.fromJson(json['price_line'] as Map<String, dynamic>),
+        coverageOccurrenceIds: (json['coverage_occurrence_ids'] as List<dynamic>).map((e) => e as String).toList(),
+        unresolvedItems: (json['unresolved_items'] as List<dynamic>).map((e) => UnresolvedItem.fromJson(e as Map<String, dynamic>)).toList(),
+        need: json['need'] == null ? null : NeedSummary.fromJson(json['need'] as Map<String, dynamic>),
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -1795,7 +1801,6 @@ class PlanGroup {
         'row_label': rowLabel.toJson(),
         'price_line': priceLine.toJson(),
         'coverage_occurrence_ids': coverageOccurrenceIds.map((e) => e).toList(),
-        'premium_observation_ids': premiumObservationIds.map((e) => e).toList(),
         'unresolved_items': unresolvedItems.map((e) => e.toJson()).toList(),
         if (need != null) 'need': need!.toJson(),
       };
@@ -1841,8 +1846,8 @@ class DiffItem {
 
   factory DiffItem.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'DiffItem',
-      const {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)\$"}}, "required": ["diff_type"]},
-      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+      const {},
+      const {"properties": {"coverage_refs": {"items": {"pattern": "^cov:ted:[0-9A-HJKMNP-TV-Z]{26}/\\S+\$"}}, "refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)\$"}}}, "if": {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)\$"}}, "required": ["diff_type"]}, "then": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}},
     );
     return DiffItem(
       diffType: DiffType.fromJson(json['diff_type'] as String),
@@ -1860,7 +1865,7 @@ class DiffItem {
       };
 }
 
-/// 차이 묶음
+/// 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
 class PlanDiffGroup {
   final DiffGroup group;
   final List<DiffItem> items;
@@ -1870,10 +1875,17 @@ class PlanDiffGroup {
     required this.items,
   });
 
-  factory PlanDiffGroup.fromJson(Map<String, dynamic> json) => PlanDiffGroup(
-        group: DiffGroup.fromJson(json['group'] as String),
-        items: (json['items'] as List<dynamic>).map((e) => DiffItem.fromJson(e as Map<String, dynamic>)).toList(),
-      );
+  factory PlanDiffGroup.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PlanDiffGroup',
+      const {"properties": {"group": {"pattern": "^added\$"}}, "required": ["group"]},
+      const {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(gain_coverage|gain_amount)\$"}}}}}},
+      const {"if": {"properties": {"group": {"pattern": "^reduced\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(lose_coverage|lose_amount|new_waiting|new_reduction|new_exclusion|term_change|limit_change|surrender_loss)\$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^unchanged\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(unchanged)\$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^cost_and_unknown\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(renewal_change|price_basis_diff|underwriting_unknown|unknown)\$"}}}}}}}}},
+    );
+    return PlanDiffGroup(
+      group: DiffGroup.fromJson(json['group'] as String),
+      items: (json['items'] as List<dynamic>).map((e) => DiffItem.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'group': group.toJson(),

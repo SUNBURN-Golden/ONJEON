@@ -469,6 +469,9 @@ class ApiFixtures(unittest.TestCase):
         route = next(operation for operation in self.am.ops if operation.id == "diff_plan")
         self.assertEqual(route.path, "/v1/plans/{id}/diff")
         self.assertEqual(route.response, "PlanDiffResponse")
+        invalid = copy.deepcopy(doc)
+        invalid["diff"]["groups"][0]["group"] = "added"
+        self.assertTrue(self.check(invalid, route.response))
         for key, value in (
             ("coverage_refs", []),
             ("coverage_refs", ["cov:latest"]),

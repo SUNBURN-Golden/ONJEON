@@ -8,10 +8,10 @@ Audit 9 뷰모델 계약 보완을 반영해 어휘 1.9.1과 T-CT-01·T-CT-02 �
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `34aa8e569c465c1544803235e68a619ff8262591` |
+| 수집 시작 시 HEAD | `838fdc6dad3160bdd9db6e3e57661fcfc8624ab1` |
 | 작업 트리 | 위 커밋과 이 노드의 변경을 적용한 실제 작업 트리. Cargo 잠금 시험에는 커밋된 루트 `Cargo.lock`을 사용했다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `9f9a8495e301c19cc80027dbef3e081506899e4788bc4f33b3b0672800d77d6e` |
-| 로그 묶음 sha256 | `32bd0454daeeaeaaed206db2a8efd0329060873a1a9b0ee18d553beee4d02853` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `4363d7ca9c252e4a248dde99c8018a7241a7fe03cc4992314b5bd8c33a881047` |
+| 로그 묶음 sha256 | `cd343a45ea938aedb2cacca08f69b27fc577a3d028bf3759609266eb508a81ac` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

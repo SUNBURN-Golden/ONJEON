@@ -196,6 +196,20 @@ class Readme(unittest.TestCase):
             self.assertEqual(table[axis], (", ".join(sorted(fields)), owners[axis]), axis)
 
 
+class DartPathDependency(unittest.TestCase):
+    def test_mobile_lockfile_matches_the_generated_contract_package(self):
+        mobile = sm.SCHEMAS_DIR.parents[1] / "apps/mobile"
+        lock = (mobile / "pubspec.lock").read_text(encoding="utf-8")
+        package = re.search(r"^  onjeon_contracts:\n((?:^ {4}.*\n)+)", lock, re.M)
+        self.assertIsNotNone(package)
+        path = re.search(r'^ +path: "([^"]+)"$', package[1], re.M)
+        version = re.search(r'^    version: "([^"]+)"$', package[1], re.M)
+        self.assertIsNotNone(path)
+        self.assertIsNotNone(version)
+        pubspec = (mobile / path[1] / "pubspec.yaml").read_text(encoding="utf-8")
+        self.assertIn(f"\nversion: {version[1]}\n", pubspec)
+
+
 class Generated(unittest.TestCase):
     def test_generated_files_are_up_to_date(self):
         self.assertEqual(gen.stale(gen.expected_outputs()), [])
@@ -356,6 +370,7 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(set(with_origin), {
             "Assertion.relation.fixture.json", "Assertion.value.fixture.json",
             "PremiumObservation.full.fixture.json", "PremiumObservation.raw.fixture.json",
+            "PremiumObservation.plan_low.fixture.json", "PremiumObservation.plan_high.fixture.json",
             "PremiumObservation.unavailable.fixture.json",
         })
         for name, doc in with_origin.items():
@@ -492,6 +507,21 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(name, lambda d: item(d).update({key: []})))
             self.assertTrue(self.broken(name, lambda d: item(d).update({key: [bad]})))
 
+    def test_plan_diff_grouping_matches_all_vocabulary_types(self):
+        name = "PlanView.fixture.json"
+        axes = {axis["id"]: axis["values"] for axis in sm.load_vocab()["axes"]}
+        for entry in axes["diff_type"]:
+            for group in axes["diff_group"]:
+                with self.subTest(diff_type=entry["code"], group=group["code"]):
+                    def classify(doc):
+                        result = doc["diff"]["groups"][0]
+                        result["group"] = group["code"]
+                        item = result["items"][1]
+                        item["diff_type"] = entry["code"]
+                        result["items"] = [item]
+
+                    self.assertEqual(bool(self.broken(name, classify)), entry["group"] != group["code"])
+
     def test_unknown_and_incomparable_diffs_reject_known_amounts(self):
         name = "PlanView.fixture.json"
         for diff_type in ("unknown", "price_basis_diff"):
@@ -529,33 +559,64 @@ class Fixtures(unittest.TestCase):
     def test_plan_price_line_requires_priced_or_unavailable_shape(self):
         name = "PlanView.fixture.json"
         self.assertTrue(self.broken(name, lambda d: d["groups"][0].update(price_line={})))
-        for key in ("basis", "as_of", "krw"):
+        for key in ("basis", "as_of", "krw", "premium_observation_ids"):
             self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].pop(key)))
         for bad in ([], [1, 2, 3], [20.5], [-1]):
             self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=bad)))
         self.assertTrue(self.broken(name, lambda d: d["groups"][0]["price_line"].update(price_unavailable_reason="unqueried")))
         self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].pop("price_unavailable_reason")))
-        for key in ("krw", "man"):
+        for key in ("krw", "man", "premium_observation_ids"):
             self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].update({key: [0]})))
-        self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0])))
 
     def test_confirmed_zero_price_requires_candidates_and_observations(self):
         name = "PlanView.fixture.json"
 
         def zero_price(doc):
-            group = doc["groups"][0]
-            group["price_line"]["krw"] = [0]
-            return group
+            price = doc["groups"][0]["price_line"]
+            price["krw"] = [0]
+            price["premium_observation_ids"] = price["premium_observation_ids"][:1]
+            return price
 
-        self.assertTrue(self.broken(name, lambda d: zero_price(d)["price_line"].pop("candidates")))
+        self.assertTrue(self.broken(name, lambda d: zero_price(d).pop("candidates")))
         for count in (0, -1):
             self.assertIn("$.groups[0].price_line.candidates: below minimum",
-                          self.broken(name, lambda d: zero_price(d)["price_line"].update(candidates=count)))
+                          self.broken(name, lambda d: zero_price(d).update(candidates=count)))
         for refs in ([], ["premium:malformed"], ["a:01ARZ3NDEKTSV4RRFFQ69G5FAV"]):
             self.assertTrue(any("premium_observation_ids" in error for error in
                                 self.broken(name, lambda d: zero_price(d).update(premium_observation_ids=refs))))
-        self.assertFalse(self.broken(name, lambda d: zero_price(d)["price_line"].update(candidates=1)))
+        self.assertFalse(self.broken(name, lambda d: zero_price(d).update(candidates=1)))
         self.assertFalse(self.broken(name, lambda d: d["groups"][1]["price_line"].update(candidates=0)))
+
+    def test_price_range_requires_distinct_observations_and_enough_candidates(self):
+        name = "PlanView.fixture.json"
+        first, second = self.docs[name]["groups"][0]["price_line"]["premium_observation_ids"]
+        for changes, invalid_field in (
+            ({"candidates": 1}, "candidates"),
+            ({"premium_observation_ids": [first]}, "premium_observation_ids"),
+            ({"premium_observation_ids": [first, first]}, "premium_observation_ids"),
+            ({"premium_observation_ids": [first, "premium:malformed"]}, "premium_observation_ids"),
+            ({"premium_observation_ids": [first, second, "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDX"]}, "premium_observation_ids"),
+            ({"krw": [0]}, "premium_observation_ids"),
+        ):
+            with self.subTest(changes=changes):
+                errors = self.broken(name, lambda d: d["groups"][0]["price_line"].update(changes))
+                self.assertTrue(any(invalid_field in error for error in errors), errors)
+
+        self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(
+            candidates=2, krw=[30_000, 21_049], premium_observation_ids=[second, first],
+        )))
+
+    def test_price_fixture_links_each_amount_to_its_own_candidate_observation(self):
+        plan = self.docs["PlanView.fixture.json"]
+        price = plan["groups"][0]["price_line"]
+        observations = {doc["id"]: doc for name, doc in self.docs.items()
+                        if name.startswith("PremiumObservation.plan_")}
+        endpoints = [observations[ref] for ref in price["premium_observation_ids"]]
+        self.assertEqual([obs["raw_amount"] for obs in endpoints], price["krw"])
+        self.assertEqual(len({obs["product_ref"] for obs in endpoints}), 2)
+        self.assertTrue(all(obs["price_basis"] == price["basis"] for obs in endpoints))
+        self.assertTrue(all(obs["source_as_of"] == price["as_of"] for obs in endpoints))
+        self.assertTrue(all(obs["comparison_basis_id"] == plan["comparison_basis_id"] for obs in endpoints))
 
     def test_plan_price_has_a_single_source_for_display_and_sorting(self):
         name = "PlanView.fixture.json"

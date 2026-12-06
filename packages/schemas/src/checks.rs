@@ -14,8 +14,8 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DiffType, DisplayStatus, ErrorClass, ErrorResponse,
     EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanDiff,
-    PlanDiffGroup, PlanView, PremiumObservation, ReleaseManifest, ReviewStatus, ScenarioResult,
-    Sensitivity, Tri, ValueState, MAX_KRW,
+    PlanDiffGroup, PlanView, PremiumObservation, PriceLine, ReleaseManifest, ReviewStatus,
+    ScenarioResult, Sensitivity, Tri, ValueState, ViewLine, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -224,6 +224,16 @@ fn valid_amount(amount: &Amount) -> bool {
     }
 }
 
+pub(crate) fn check_amount(amount: &Amount) -> Vec<Violation> {
+    if valid_amount(amount) {
+        return Vec::new();
+    }
+    vec![v(
+        "amount_matches_display_status",
+        "a confirmed amount needs whole won and a source; other states omit both",
+    )]
+}
+
 fn valid_display_amounts(amounts: &[Amount], status: DisplayStatus) -> bool {
     amounts.iter().all(|amount| {
         valid_amount(amount) && (status != DisplayStatus::DataMissing || amount.krw.is_none())
@@ -346,44 +356,7 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         out.extend(check_plan_diff(diff));
     }
     for group in &plan.groups {
-        let price = &group.price_line;
-        let confirmed = price.display_status == DisplayStatus::Confirmed;
-        let valid_price = match (price.display_status, &price.krw) {
-            (DisplayStatus::Confirmed, Some(krw)) => {
-                price.price_unavailable_reason.is_none()
-                    && price.basis.is_some()
-                    && price.as_of.as_deref().is_some_and(is_iso_date)
-                    && (1..=2).contains(&krw.len())
-                    && krw.iter().copied().all(valid_krw)
-            }
-            (status, None) => {
-                status != DisplayStatus::Confirmed && price.price_unavailable_reason.is_some()
-            }
-            _ => false,
-        };
-        if !valid_price {
-            out.push(v(
-                "plan_price_has_basis_or_unavailable_reason",
-                "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs its reason alone for the amount",
-            ));
-        }
-        if price.candidates.unwrap_or_default() < if confirmed { 1 } else { 0 } {
-            out.push(v(
-                "plan_price_candidate_count",
-                "candidate count must be nonnegative and a confirmed price needs at least one candidate",
-            ));
-        }
-        if (confirmed && group.premium_observation_ids.is_empty())
-            || !group
-                .premium_observation_ids
-                .iter()
-                .all(|id| kind_of(id) == Some(RefKind::Premium))
-        {
-            out.push(v(
-                "plan_price_observation_refs",
-                "premium observation references must be valid and a confirmed price needs at least one",
-            ));
-        }
+        out.extend(check_price_line(&group.price_line));
         for item in &group.unresolved_items {
             if !valid_refs(&item.refs) {
                 out.push(v(
@@ -395,6 +368,86 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         if let Some(need) = &group.need {
             check_need_reasons(&need.reasons, &mut out);
         }
+    }
+    out
+}
+
+pub(crate) fn check_price_line(price: &PriceLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let confirmed = price.display_status == DisplayStatus::Confirmed;
+    let krw = price.krw.as_deref().unwrap_or_default();
+    let valid_price = if confirmed {
+        price.price_unavailable_reason.is_none()
+            && price.basis.is_some()
+            && price.as_of.as_deref().is_some_and(is_iso_date)
+            && (1..=2).contains(&krw.len())
+            && krw.iter().copied().all(valid_krw)
+    } else {
+        price.krw.is_none() && price.price_unavailable_reason.is_some()
+    };
+    if !valid_price {
+        out.push(v(
+            "plan_price_has_basis_or_unavailable_reason",
+            "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs a reason and omits amounts",
+        ));
+    }
+
+    let min_candidates = if !confirmed {
+        0
+    } else if krw.len() == 2 {
+        2
+    } else {
+        1
+    };
+    if price.candidates.unwrap_or_default() < min_candidates {
+        out.push(v(
+            "plan_price_candidate_count",
+            "candidate count must be nonnegative and cover each confirmed price",
+        ));
+    }
+
+    let valid_refs = if confirmed {
+        match price.premium_observation_ids.as_deref() {
+            Some(refs) => {
+                refs.len() == krw.len()
+                    && refs.iter().all(|id| kind_of(id) == Some(RefKind::Premium))
+                    && refs.iter().collect::<HashSet<_>>().len() == refs.len()
+            }
+            None => false,
+        }
+    } else {
+        price.premium_observation_ids.is_none()
+    };
+    if !valid_refs {
+        out.push(v(
+            "plan_price_observation_refs",
+            "each confirmed price needs its own premium observation ID at the corresponding position",
+        ));
+    }
+    out
+}
+
+pub(crate) fn check_view_line(line: &ViewLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if line.refs.is_empty() || !valid_refs(&line.refs) {
+        out.push(v(
+            "coverage_line_has_evidence",
+            "each view line needs valid evidence",
+        ));
+    }
+    if !valid_display_amounts(
+        line.amounts.as_deref().unwrap_or_default(),
+        line.display_status,
+    ) || !line
+        .values
+        .iter()
+        .flatten()
+        .all(|value| no_ws(&value.source))
+    {
+        out.push(v(
+            "coverage_line_values_have_sources",
+            "values need sources and amounts must match their display state",
+        ));
     }
     out
 }
@@ -412,26 +465,7 @@ pub fn check_coverage_detail(detail: &CoverageDetail) -> Vec<Violation> {
             ));
         }
         for line in &layer.lines {
-            if line.refs.is_empty() || !valid_refs(&line.refs) {
-                out.push(v(
-                    "coverage_line_has_evidence",
-                    "each view line needs valid evidence",
-                ));
-            }
-            if !valid_display_amounts(
-                line.amounts.as_deref().unwrap_or_default(),
-                line.display_status,
-            ) || !line
-                .values
-                .iter()
-                .flatten()
-                .all(|value| no_ws(&value.source))
-            {
-                out.push(v(
-                    "coverage_line_values_have_sources",
-                    "values need sources and amounts must match their display state",
-                ));
-            }
+            out.extend(check_view_line(line));
         }
     }
     out

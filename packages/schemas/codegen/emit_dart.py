@@ -79,8 +79,15 @@ String? _branchError(Object? value, String path, Object? branch) {
     return '$path: below minimum';
   }
   final minItems = rules['minItems'] as int?;
-  if (value is List && minItems != null && value.length < minItems) {
-    return '$path: invalid array length';
+  final maxItems = rules['maxItems'] as int?;
+  if (value is List) {
+    if ((minItems != null && value.length < minItems) ||
+        (maxItems != null && value.length > maxItems)) {
+      return '$path: invalid array length';
+    }
+    if (rules['uniqueItems'] == true && value.toSet().length != value.length) {
+      return '$path: duplicate items';
+    }
   }
   final pattern = rules['pattern'] as String?;
   if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
@@ -104,6 +111,10 @@ String? _branchError(Object? value, String path, Object? branch) {
         if (error != null) return error;
       }
     }
+  }
+  if (rules.containsKey('if')) {
+    final matched = _branchError(value, path, rules['if']) == null ? 'then' : 'else';
+    if (rules.containsKey(matched)) return _branchError(value, path, rules[matched]);
   }
   return null;
 }

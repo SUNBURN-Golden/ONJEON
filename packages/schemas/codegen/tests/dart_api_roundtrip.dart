@@ -64,6 +64,26 @@ void main(List<String> args) {
       print('FAIL $name: round trip changed the document');
       failed++;
     }
+    if (name == 'PlanDiffResponse.fixture.json') {
+      final group = original['diff']['groups'][0] as Map<String, dynamic>;
+      final item = group['items'][0] as Map<String, dynamic>;
+      for (final (owner, key, invalid) in [
+        (group, 'group', 'added'),
+        (item, 'coverage_refs', ['cov:latest']),
+        (item, 'refs', ['unresolved']),
+      ]) {
+        final valid = owner[key];
+        owner[key] = invalid;
+        try {
+          PlanDiffResponse.fromJson(original);
+          print('FAIL invalid PlanDiffResponse.$key accepted');
+          failed++;
+        } on FormatException {
+          print('ok   invalid PlanDiffResponse.$key rejected');
+        }
+        owner[key] = valid;
+      }
+    }
   }
   // a response without release_id must not parse
   final noRelease = jsonDecode(

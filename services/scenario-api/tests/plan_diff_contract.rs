@@ -1,5 +1,5 @@
 use onjeon_api_types::PlanDiffResponse;
-use onjeon_contracts::{checks::check_plan_diff, DiffType, DisplayStatus};
+use onjeon_contracts::{checks::check_plan_diff, DiffGroup, DiffType, DisplayStatus};
 use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!(
@@ -52,5 +52,23 @@ fn standalone_plan_diff_rejects_confirmed_amounts_for_unknown_differences() {
         item.amounts[0].source = Some("scenario:fixture".to_owned());
         let error = serde_json::to_value(&response).unwrap_err();
         assert!(error.to_string().contains("plan_diff_amount_unavailable"));
+    }
+}
+
+#[test]
+fn standalone_plan_diff_rejects_misclassified_items_when_reading_and_writing() {
+    let mut wire: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut response: PlanDiffResponse = serde_json::from_value(wire.clone()).unwrap();
+    let rule = "plan_diff_type_matches_group";
+    for diff_type in [DiffType::LoseAmount, DiffType::NewExclusion] {
+        let group = &mut response.diff.groups[0];
+        group.group = DiffGroup::Added;
+        group.items[0].diff_type = diff_type;
+        wire["diff"]["groups"][0]["group"] = json!("added");
+        wire["diff"]["groups"][0]["items"][0]["diff_type"] = json!(diff_type);
+        let incoming = serde_json::from_value::<PlanDiffResponse>(wire.clone()).unwrap_err();
+        assert!(incoming.to_string().contains(rule), "{incoming}");
+        let outgoing = serde_json::to_value(&response).unwrap_err();
+        assert!(outgoing.to_string().contains(rule), "{outgoing}");
     }
 }

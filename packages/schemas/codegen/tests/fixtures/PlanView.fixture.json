@@ -31,7 +31,7 @@
       "row_label": "from_plan_action",
       "price_line": {
         "basis": "illustrative",
-        "candidates": 3,
+        "candidates": 2,
         "as_of": "2026-10-01",
         "unpriced": 0,
         "condition_match": {
@@ -48,13 +48,14 @@
         "krw": [
           21049,
           30000
+        ],
+        "premium_observation_ids": [
+          "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDW",
+          "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDZ"
         ]
       },
       "coverage_occurrence_ids": [
         "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
-      ],
-      "premium_observation_ids": [
-        "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDY"
       ],
       "unresolved_items": [],
       "need": {
@@ -83,7 +84,6 @@
         "display_status": "data_missing"
       },
       "coverage_occurrence_ids": [],
-      "premium_observation_ids": [],
       "unresolved_items": [
         {
           "display_status": "hold",

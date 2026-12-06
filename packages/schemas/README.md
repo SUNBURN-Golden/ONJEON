@@ -45,9 +45,9 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - 공유 계약은 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 새 enum 값은 §5에서 minor이며 구버전 클라이언트의 어휘 범위를 벗어난다.
 - `Amount`는 `display_status=confirmed`일 때 정수 `krw`와 `source`를 함께 요구한다. 다른 상태에는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다.
 - 공유 `Krw`는 0원부터 9,007,199,254,740,991원까지 허용한다. JSON Schema와 TypeScript·Dart 디코더가 이 범위를 검사한다. Rust의 `checks::check_*`는 스키마에서 생성한 `MAX_KRW`를 사용한다.
-- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. JSON Schema와 TypeScript·Dart 디코더는 예산, 현재 납입액과 가격 줄에서 별도 만원 필드를 거부한다. 가격 줄의 `confirmed`는 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`), 기준일, 1 이상의 `candidates`와 해당 행의 유효한 `premium_observation_ids`를 한 개 이상 요구한다. 소비자는 가격 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값을 생략한다.
-- `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
-- 두 안 비교의 `DiffItem`은 영향받는 담보 판을 `coverage_refs`, 근거 사슬의 진입점을 `refs`에 각각 하나 이상 둔다. 면책·제외처럼 금액이 없는 차이에도 적용한다. `unknown`과 `price_basis_diff`는 확인된 금액 없이 전송하고 미확인 상태를 나타내는 자리표시자를 담을 수 있다. Rust `PlanDiff`는 `PlanView`와 독립 `PlanDiffResponse` 양쪽에서 직렬화·역직렬화 시 공유 차이 검사를 적용한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
+- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. JSON Schema와 TypeScript·Dart 디코더는 예산, 현재 납입액과 가격 줄에서 별도 만원 필드를 거부한다. 가격 줄의 `confirmed`는 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`), 기준일과 `candidates`를 요구한다. 가격 줄의 `krw`와 `premium_observation_ids`는 같은 배열 위치에서 대응한다. 양쪽 길이는 같고 ID는 서로 달라야 하며 후보 수는 끝점 수 이상이어야 한다. 생성자는 각 관측을 조회해 해당 후보와 금액을 대조한다. 소비자는 가격 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값과 끝점 관측 ID를 생략한다.
+- `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust의 `Amount`, `ViewLine`, `PriceLine`은 Serde 입출력에서 공유 검사를 실행한다. 다른 뷰모델의 추가 교차 필드 제약은 호출부가 [`checks::check_*`](src/checks.rs)로 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
+- 두 안 비교의 `DiffItem`은 영향받는 담보 판을 `coverage_refs`, 근거 사슬의 진입점을 `refs`에 각각 하나 이상 둔다. 면책·제외처럼 금액이 없는 차이에도 적용한다. JSON Schema와 생성 디코더는 참조 형식과 어휘 정본의 차이 유형별 묶음을 검사한다. `unknown`과 `price_basis_diff`는 확인된 금액 없이 전송하고 미확인 상태를 나타내는 자리표시자를 담을 수 있다. Rust `PlanDiff`는 `PlanView`와 독립 `PlanDiffResponse` 양쪽에서 직렬화·역직렬화 시 공유 차이 검사를 적용한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 - 공유 TypeScript·Dart 디코더는 상태별 필드 제약과 배열 길이도 검사한다. Rust는 상태에 따라 생략하는 금액 필드의 명시적 `null`을 역직렬화에서 거부하고, `checks::check_*`에서 상태 제약과 참조 문법을 검사한다.
 - `PremiumObservation`의 `raw_amount`와 `unknown_reason`은 생성 타입에서 선택 필드다. `check_premium_observation`은 `observed`·`derived`에 금액을, 그 밖의 상태에 공백이 아닌 사유를 요구한다. 두 필드는 함께 둘 수 없으며 금액이 없는 관측은 비교 자격을 얻을 수 없다.
 - 가격 대상은 `product_ref`, `sales_config_ref`, `components`에 기록한다. 특정 담보 가격은 `coverage_ref`에 해당 담보를 지정하고, 상품·묶음 전체 가격은 구성으로 표현한다. `source_revision`은 원문 바이트의 `raw:sha256` 참조다. 원시 관측의 새 필드는 선택이며, 비교 자격에는 대상·가입금액·원문 판과 `source_as_of`를 포함하는 적용 기간이 필요하다. 적용 기간의 양 끝은 포함하며, 문서가 종료기한 없음을 명시하면 `effective_open_ended=true`를 쓴다.
@@ -66,7 +66,7 @@ const document: unknown = JSON.parse(body);
 const assertion = parseAssertion(document);
 ```
 
-파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 배열 길이, 공유 `Krw` 범위와 상태별 필드 제약도 적용한다. 오류는 필드 경로를 포함한 `TypeError`다. 필드의 정규식 등 전체 스키마 제약은 JSON Schema 문서 검증에서 적용한다. Rust의 `checks::check_*`는 교차 필드 불변식과 근거 참조를 검사한다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
+파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 배열 길이, 공유 `Krw` 범위와 상태별 필드 제약도 적용한다. 오류는 필드 경로를 포함한 `TypeError`다. 두 안 비교 참조와 가격 관측 참조의 정규식도 검사한다. 전체 필드 제약은 JSON Schema 문서 검증에서 적용한다. Rust의 `checks::check_*`는 교차 필드 불변식과 근거 참조를 검사한다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
 
 ## 화면 문구와 어휘 메타데이터
 
@@ -88,7 +88,7 @@ const assertion = parseAssertion(document);
 
 깨지는 변경에는 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제가 포함된다. 이 경우 major를 올린다(`0.x`에서는 minor). 선택 필드·타입·enum 값 추가에는 버전을 올려야 한다. 비교 기준판과 스키마가 다르고 계약 버전이 그대로면 실패한다.
 
-계약 0.3.0은 Audit 9의 뷰모델 필수 필드·조건과 공유 `Krw` 상한을 적용한다. 0.2.0의 예산·현재 납입액 만원 표시 필드를 삭제하고, 확인된 가격과 차이 항목의 조건을 강화했다. [버전 검사](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
+Audit 9의 계약 0.3.0은 예산·현재 납입액의 만원 전송 필드를 삭제하고 공유 `Krw` 상한을 적용했다. 계약 0.4.0은 가격 관측 ID를 행에서 가격 줄로 옮겨 가격 끝점과 대응시키고, 뷰모델 Serde 검사와 차이 유형별 묶음 규칙을 강화했다. [버전 검사](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 `check_compat.sh <prev_tag>`는 태그의 JSON Schema 구조와 조건 제약을 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물과 공유 검사를 사용해 새 스키마에서 만든 구조 탐침을 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. 선언된 호환성 단절은 구조 비교에 기록하고 탐침을 건너뛴다. 탐침은 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 사용한다. 이전 판에 없던 축은 새 어휘의 첫 값을 사용한다.
 

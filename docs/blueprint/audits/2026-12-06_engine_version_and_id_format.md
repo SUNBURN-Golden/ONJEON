@@ -85,3 +85,19 @@ Cargo 패키지 버전 `0.2.0`은 미적용 상태다. 적용하려면 패키지
 | 설계 묶음·기관 원장·어휘·V1 표본 검사와 데몬 모의 전이 | 통과 |
 | 온톨로지 검증 | 질문 11/11, 제약 15/15, 릴리스·문서 모델 25/25, 금액 표시·비교 10/10 통과 |
 | `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 시험 40개 통과, ShellCheck 시험 1개 건너뜀. Docker Compose 부재로 기동 시험 생략 |
+
+## 수정 라운드 5 병합 검증
+
+루트와 엔진 README에 작업 트리별 Cargo 빌드 경로와 디렉터리별 Rust `1.98.1` 고정을 함께 기록했다. 식별자·직렬화 버전 회귀 시험과 `main`의 날짜·문자열·목록 스냅샷 골든을 함께 실행했다. `tools/blueprint_counts.py --write`로 §11을 갱신하고 읽기 전용 검사에서 단위·통합 시험 284개와 doctest 3개를 확인했다. [로컬 시험 안내](../../../README.md#로컬-시험) · [엔진 시험 안내](../../../packages/rules-engine/README.md#테스트) · [BLUEPRINT §11](../../BLUEPRINT.md#11-현재-위치)
+
+`cargo metadata --locked --offline --format-version 1`은 엔진 Cargo 패키지 버전 `0.1.0`을 반환했다. 패키지 버전 상향은 허용 경로 밖의 루트 `Cargo.lock` 갱신이 필요하다. 계산 결과와 픽스처의 `ENGINE_VERSION` 골든은 `0.2.2+snapshot-json-1`이다.
+
+| 시험 | 병합 트리 결과 |
+|---|---|
+| `ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline --no-fail-fast` | Rust 576개 통과, 기존 무시 1개. 내장 OpenAPI Python 시험 39개와 스키마 Python 시험 158개 통과 |
+| 엔진 `identity_evidence`·`snapshot_hash` 집중 실행 | 18개 통과. Python으로 독립 계산한 날짜·문자열·목록의 SHA-256도 골든과 일치 |
+| 키 순서·시나리오 API·온톨로지 실행기 `cargo test --locked --offline` | 각각 2·4·4개 통과. 온톨로지 질문·제약·릴리스 및 문서 모델·금액 표시 및 비교 검증 통과 |
+| Python `tools/tests`, `tools/daemon/runner_verify/tests` | 도구 시험 1,909개 실행, 기존 건너뜀 6개, 실패 0개. 데몬 실행기 검증 시험 84개 통과 |
+| 공유 계약 빌드 및 호환성 검사 | Rust·TypeScript·Dart 빌드와 픽스처 통과. 이전 릴리스 태그가 없어 필드 삭제 자체 시험을 실행했고, 합성 태그 호환 시험 3개도 통과 |
+| `cargo fmt --all -- --check`, 루트 Clippy, 설계도 수치·상태, 제품 목적·설계 묶음·기관 원장·어휘·V1 표본, 데몬 모의 전이 | 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | ShellCheck를 포함한 정적 시험 41개 통과. Docker Compose 부재로 기동 시험 생략 |

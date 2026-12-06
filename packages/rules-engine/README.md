@@ -65,7 +65,7 @@
 
 ## 테스트
 
-`cargo test`
+`packages/rules-engine` 디렉터리에서 `CARGO_TARGET_DIR="$PWD/../../target" cargo test --locked`를 실행한다. 이 디렉터리와 하위 디렉터리는 [`rust-toolchain.toml`](rust-toolchain.toml)의 Rust 버전을 사용한다. 저장소 루트에서 실행하는 시험은 [루트 README의 로컬 시험](../../README.md#로컬-시험)을 따른다.
 
 키 삽입 순서를 보존하는 JSON 맵으로 규칙 해시를 검증하려면 저장소 루트에서 `cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --target-dir target/order-tests`를 실행한다. CI도 이 시험을 실행한다. 두 시험은 각각 최상위 키와 배열 속 객체 키의 순서를 바꾸고, 로드된 두 JSON의 직렬화 바이트가 서로 다른 상태에서 규칙 내용 해시가 일치하는지 확인한다. [Audit 8 검증 증거](../../tools/evidence/audit8-hash-canonicalization-test/README.md).
 
@@ -75,7 +75,7 @@
 |---|---|
 | `ontology_rules` | 제안 원본 `docs/blueprint/proposals/온톨로지/규칙/*.json` 2개를 직접 로드한다. 파일 목록과 `rule_content_hashes.json`의 엔진 내용 해시를 고정하고, 90일 면책·1년 감액·만기·기지급·제외·갱신 경계, 누락/null의 미확인 보존, 결과 식별 정보와 재로딩 결정성, 동일 버전의 로직·근거 변경 해시 불일치를 검사한다. `fixture_only` 설계 검증이며 서비스 릴리스 검증이 아니다 |
 | `golden` | §34.1 경계표 확장 15건(공유 `packages/fixtures/rules/*.cases.json` + 엔진 `tests/fixtures/cases/*.cases.json`), 재현성, trace. 합성 규칙과 실제 조항 규칙 7개·123사례에서 파일 재로딩, 규칙·입력의 중첩 객체 키 순서를 독립적으로 정순/역순 조합 4개로 바꾼 새 JSON 로딩 뒤 전체 결과 바이트(trace·누락 입력·버전·근거·두 해시 포함)를 비교한다(I18). 고정된 7개 규칙 목록과 실제 사례 수로 검사 누락을 거부한다. 케이스별 `trace`는 `fixture-rule-001.golden.json`과 추가 반올림 케이스의 `tests/fixtures/fixture-rule-001.rounding.golden.json`, 현재 형식의 `input_snapshot_hash`는 엔진 소유 `tests/fixtures/fixture-rule-001.snapshot-json-1.hashes.json`(공유 파일의 이전 해시를 대체), `rule_content_hash`는 `fixture-rule-001.content_hash`와 공유·엔진 소유 `real.content_hashes.json`(실규칙 전체)에 고정되어 회귀를 잡는다. 의도한 변경일 때만 갱신 |
-| `snapshot_hash` | 두 DSL 버전에서 구분자 주입 충돌 방지, 특수 입력 이름·문자열, 전체 입력 타입·타입 구분·정수 경계, 수기 정규 JSON의 SHA-256 대조, 객체 키 순서 독립, 누락/null 동등성, 목록 class·금액·순서 보존, 엔진 버전 고정, 계산 결과·시나리오·릴리스 매니페스트 픽스처의 버전 대조, 직렬화 재현성 |
+| `snapshot_hash` | 두 DSL 버전에서 구분자 주입 충돌 방지, 특수 입력 이름·문자열, 전체 입력 타입·타입 구분·정수 경계, 수기 정규 JSON의 SHA-256 대조, 객체 키 순서 독립, 누락/null 동등성, 목록 class·금액·순서 보존, 직렬화 재현성, 엔진 버전 고정 및 계산 결과·시나리오·릴리스 매니페스트 픽스처와 대조, 윤년 날짜·이스케이프 문자열·순서 있는 목록을 함께 넣은 [SHA-256 골든](tests/fixtures/snapshot-json-1.mixed-inputs.golden.json) |
 | `mutation` | 합성 규칙을 손으로 망가뜨린 11개 변이 + 모든 규칙(합성 1개, 엔진 개정본을 포함한 현행 실제 조항 규칙 7개)에서 기계적으로 만든 변이 345개가 골든 표에 모두 잡히는지. 변이기: 비교 연산자 뒤집기(`eq↔ne`, `lt↔lte`, `gt↔gte`, `lt↔gt`, `lte↔gte`), 정수·`krw`·`date_add` 값·요율 소수 끝자리 ±1, 불리언 리터럴 반전, `multiply_rate` 반올림 방식을 다른 4가지로 교체, `all`/`any` 자식 하나 제거, `all↔any`, `if`의 then/else 교체. 변이가 로드되지 않거나, 원본이 자기 케이스를 통과하지 못하거나, 케이스가 없으면 실패한다. 살아남은 변이는 `EQUIVALENT` 허용 목록(규칙·변이·사유, 현재 비어 있음)에 없으면 실패하며, 목록에 낡은 항목이 있어도 실패한다. 변이기가 항상 "죽었다"고 답하지 않는지(무변이 규칙·근거만 바뀐 규칙은 살아남음)도 음성 대조로 본다. 별도 실제 조항 시험은 규칙별 제거 수를 고정하고, `all`·`any` 자식 제거 68건마다 자격·지급·누락 입력이 골든 기대값과 어긋나는 사례를 보고한다. 단항식에서 자식을 제거한 결과는 각각 `true`·`false`로 표현한다. 공유 사례 47개만 사용하는 음성 대조에서는 39건이 살아남는다. [Audit 8 증거](../../docs/blueprint/audits/2026-11-27_engine_real_logical_child_mutations.md) |
 | `fixture_supplements` | 공유 사례를 그대로 보존하면서 엔진 소유 경계 사례 77개를 추가하는지, 공유 기본 입력·규칙 ID와 사례별 덮어쓰기를 유지하는지, 공유/추가 사례의 ID 충돌을 거부하는지 |
 | `harness_guards` | 실제 규칙 파일명(`rule_id.json`) 불일치·중복 ID를 거부하고, 공유·추가 사례의 알 수 없는 키(예: `Set`)와 객체가 아닌 `set`을 로드 시점에 거부한다. 합성 `inputs`와 실제 조항 `base`/`set` 형식을 구분하고 정상 입력·메타데이터·null 덮어쓰기를 보존한다. [Audit 5 검증 증거](../../docs/blueprint/audits/2026-11-10_engine_test_harness_guards.md). Audit 6은 맵의 중복 삽입을 명시적으로 거부하고, 선택적 `rule_ids`가 중복·빈 값 없이 각 사례 파일에서 실제 선택한 규칙 집합과 같은지 검사한다. 추가 사례도 공유 목록 밖의 규칙을 선택할 수 없다. [Audit 6 검증 증거](../../docs/blueprint/audits/2026-11-14_engine_fixture_ruleid_uniqueness.md) |

@@ -155,22 +155,24 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 |---|---|---|---|
 | SourceRegistry / DiscoveryManifest | 소스, 조회 조합, 종료 증거, 차단 구간 | L0 | DATA_PIPELINE_CONTRACT §1 |
 | ExpectedDocument / ExpectedPrice | 기대 문서·가격 지점, 발견 상태, 누락 사유 | L0 | 위와 가격 수집 명세 §4.4 |
-| RawAsset | 바이트 해시(=보관 키), URL, 관측 시각, 응답 증거. R2 원본 버킷, 덮어쓰기 없음 | L1 | 제2부 §24, DATA_PIPELINE_CONTRACT §3.1, [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) |
-| SourceObservation | 한 번의 수집: URL, 시각, 받은 바이트의 해시·크기·형식, 변경 감지 결과 | L0~L1 | DATA_PIPELINE_CONTRACT §3.1 |
+| RawAsset | 바이트 해시·크기, 불변 보관 키, 관측 참조. R2 원본 버킷, 덮어쓰기 없음 | L1 | DATA_PIPELINE_CONTRACT §3.1, [공유 계약](../packages/schemas/json/raw_asset.schema.json), [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) |
+| SourceObservation | 한 번의 수집 URL·관측 시각, 출처 ID, 받은 바이트의 해시·크기·형식 | L0~L1 | DATA_PIPELINE_CONTRACT §3.1, [공유 계약](../packages/schemas/json/source_observation.schema.json) |
 | DerivedOutput | 원본 해시별 추출·OCR 결과와 도구·버전. 원본과 다른 버킷 | L2 | DATA_PIPELINE_CONTRACT §3.1 |
-| ClauseOccurrence | 문서 버전, 조항 경로, 페이지, 좌표, 정확 인용 | L2 | DATA_PIPELINE_CONTRACT §3 |
+| DocumentSegment | 원본 참조, 물리 쪽 범위, 문서 역할, 구획 경계, 본문 지문 | L2 | [공유 계약](../packages/schemas/json/document_segment.schema.json) |
+| ClauseOccurrence | 구획·원본, 조항 경로, 페이지, 좌표, 정확 인용, 추출 판 | L2 | DATA_PIPELINE_CONTRACT §3, [공유 계약](../packages/schemas/json/clause_occurrence.schema.json) |
 | FieldAssertion | raw·정규화 값, 단위, value_state, 근거, 적용 범위, 추출·검증 이력 | L3~L4 | 제2부 §29 |
 | PremiumObservation | `value_state`와 금액 또는 미확인 사유, 상품·판매 구성 판·담보 참조, 가입금액을 포함한 주계약·특약 구성과 묶음, 조건·조건 출처, 기준일·적용 기간, 가격 근거·원문 판, 비교 기준 | L3~L5 | PREMIUM_DATA_CONTRACT, 가격 수집 명세 |
 | CodeSet | 코드 체계, 개정차수, 고시·시행일, 판정 시점 규칙 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
 | ParameterTable | 약관이 밖으로 위임한 값의 공시 표: 키 구간, 열린 구간 관측 시각, 원문 해시 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
+| TermsEdition | 약관 본문 판 ID, 참조 별표·정의까지의 구성, 판 동일성 상태 | L5 | [공유 계약](../packages/schemas/json/terms_edition.schema.json) |
 | ProductVersion / CoverageOccurrence | 회사, 채널, 판매 기간, 문서 묶음, 담보 발생본 | L5 | 제2부 §27 |
-| Rule | rule_id, rule_version, release_id, 내용 해시, 근거, DSL | L6 | 엔진 README, 제3부 §49 |
+| Rule | rule_id, rule_version, release_id, 근거·trace 경로별 근거, DSL. 내용 해시는 엔진이 계산 | L6 | [공유 계약](../packages/schemas/json/rule.schema.json), 엔진 README, 제3부 §49 |
 | EvaluationResult | 지급 판정, 금액, 누락 입력, trace, 규칙 식별 정보 | L6 | 엔진 코드 |
 | ReleaseManifest | 원문 해시, 스키마·사전·모델·프롬프트·엔진·규칙 버전 | L7 | DATA_PIPELINE_CONTRACT §7 |
 | PersonalPolicy / Profile / Consent | 가입내역 상태, 확인 여부, 민감도 | 개인 영역 | 제3부 §46~47 |
 | PlanView 등 뷰모델 | plan_id, input_hash, release_id, plan_action, unresolved_items | L8 | 화면 설계서 §11 |
 
-M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공유 스키마와 생성 타입은 S0의 T-CT-10이 맡는다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
+M1의 RawAsset·SourceObservation·ClauseOccurrence 공유 스키마와 생성 타입은 Audit 9에서 구현했다. T-CT-10에는 CodeSet·ParameterTable과 작업별 완료 증거가 남아 있다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
 
 ### 5.2 근거 사슬
 
@@ -179,15 +181,20 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 ```text
 화면의 숫자·문장
  → 뷰모델 (release_id, input_hash)
- → EvaluationResult (rule_id, rule_version, rule_content_hash, evidence_refs, trace)
- → Rule (DSL, evidence_refs)
- → FieldAssertion (값, 상태, 검수 결정)
- → ClauseOccurrence (페이지, 좌표, 정확 인용)
- → RawAsset (바이트 해시)
- → SourceRegistry (URL, 관측 시각)
+ → EvaluationResult (release_id, rule_id, rule_version, rule_content_hash, evidence_refs, trace)
+ → Rule (DSL, evidence_refs, trace_evidence_refs)
+ → FieldAssertion (Assertion.id, 값, 상태, 검수 결정)
+ → ClauseOccurrence (페이지, 좌표, 정확 인용, 추출 판)
+ → DocumentSegment
+   ├─ accepted realizes → TermsEdition
+   └→ RawAsset (바이트 해시, 보관 키)
+     → SourceObservation (원본 해시, URL, 관측 시각)
+     → SourceRegistry (출처 ID)
 ```
 
-가격은 PremiumObservation → RawAsset 경로로 같은 방식이다. 사슬이 한 칸이라도 끊긴 정보는 화면에 사실로 나가지 않는다(I6).
+규칙과 평가는 릴리스 ID, 규칙 ID·판·전체 내용 SHA-256으로 잇는다. 근거 참조 `assertion:<ulid>`는 접두어만 바꿔 같은 ULID의 `Assertion.id = a:<ulid>`를 찾는다. 규칙이 조항을 직접 인용하면 해당 담보의 승인된 C0 주장에 같은 `basis` 참조가 있어야 한다. 조항의 좌표 접미어가 있으면 저장된 좌표와 대조한다. 구획은 승인된 `realizes` 및 해당 릴리스에서 `confirmed`인 본문 판으로, 원본은 전체 해시와 관측 참조로 잇는다.
+
+`trace[].evidence_ref`에는 규칙이 해당 경로에 명시한 근거만 싣는다. 경로 근거가 없으면 규칙 수준 근거를 쓰고 화면에 ‘조항별 설명 없음’을 표시한다. 가격은 PremiumObservation → RawAsset 경로를 사용한다. 사슬이 한 칸이라도 끊긴 정보는 화면에 사실로 나가지 않는다(I6). [조인 규칙](../packages/schemas/evidence_ref.md)
 
 설명·조건 비교·가격 비교·계산 자격은 별도 capability다. 아래 이용 등급이 높다는 이유로 다른 기능을 자동 활성화하지 않는다(ADR-0012). 검증된 설명은 계산 불가 상품에도 제공한다.
 
@@ -291,7 +298,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I3 | 로드된 규칙은 바뀌지 않고, 바꾸려면 재검증·재해시 | `compile_fail,E0616` 문서 테스트·`immutable_rule_doctests`의 실제 진단 코드 검사([Audit 6 재검증](blueprint/audits/2026-11-14_engine_loader_tightening.md)) | 구현(엔진) |
 | I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더 | 구현(엔진) |
 | I5 | 허용 목록 밖 연산과 타입이 맞지 않는 식은 로드되지 않는다 | 엔진 로더·`static_types`(#40: 로드 단계 타입 검사)·`range_comparisons`(범위 가능 금액 비교의 로드 거부, [Audit 4 재검증](blueprint/audits/2026-12-04_engine_range_compare_load_check.md)) | 구현(엔진) |
-| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
+| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 공유 계약에서 규칙·평가·trace 근거부터 원문 관측까지 조인을 검증하고 시나리오 어댑터에서 참조와 trace 소속을 검사한다. 실제 릴리스 레코드 연결과 소비자 화면의 좌표 추적은 미완료다. [Audit 8 뷰모델 증거](blueprint/audits/2026-11-25_view_model_checks.md) · [Audit 9 조인 증거](blueprint/audits/2026-12-06_chain_links_no_schema.md) |
 | I7 | 가격은 조건·특약 구성·기준일·근거 없이 저장되지 않는다 | DB 제약, 테스트 | 공유 계약에서 비교 자격 검증. DB 저장 불변식은 미완료 |
 | I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | 뷰모델 테스트 | 공유 계약에서 가격 대상·적용 기간·원문 판 구분. 뷰모델 합산 검증은 미완료 |
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
@@ -470,7 +477,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
 | 엔진 빌드 식별자 | `0.2.1+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 279 | `cargo test -p onjeon-rules-engine -- --list` |
+| Rust 단위·통합 시험 | 281 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
 | 검증 자료 변조 시험 | 40 | `tools/validation_check.py`의 `mutations()` |

@@ -1,0 +1,12 @@
+{
+  "id": "obs:src:fixture/direct/1/2026-10-01T09:00:00Z/0123456789abcdef",
+  "source_id": "src:fixture/direct/1",
+  "observed_at": "2026-10-01T09:00:00Z",
+  "url": "https://example.test/terms.pdf",
+  "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "bytes": 42,
+  "content_type": "application/pdf",
+  "doc_role": "terms",
+  "format": "text_pdf"
+}

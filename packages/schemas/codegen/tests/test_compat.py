@@ -18,6 +18,7 @@ REPO_LOCK = HERE.parents[3] / "Cargo.lock"
 
 import compat  # noqa: E402
 import schema_model as sm  # noqa: E402
+import validate  # noqa: E402
 from test_schemas import copy_schemas, edit  # noqa: E402
 
 
@@ -208,6 +209,10 @@ class Probe(unittest.TestCase):
             self.assertEqual(set(names), roots)
             doc = json.loads((Path(t) / "docs" / "EvaluationResult.json").read_text(encoding="utf-8"))
             self.assertIn("contract_effect", doc)  # optional fields are filled so the old client reads them too
+            validator = validate.Validator()
+            for name in ("RawAsset", "SourceObservation", "DocumentSegment", "ClauseOccurrence", "TermsEdition", "Rule"):
+                doc = json.loads((Path(t) / "docs" / f"{name}.json").read_text(encoding="utf-8"))
+                self.assertEqual(validator.validate(doc, name), [], name)
             for path in (sm.SCHEMAS_DIR / "src" / "generated").glob("*.rs"):
                 self.assertEqual((Path(t) / "src" / "generated" / path.name).read_bytes(), path.read_bytes())
 

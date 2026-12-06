@@ -1,0 +1,305 @@
+//! Join the executed rule to its source in one pinned release. The caller supplies
+//! the rule digest from the DSL loader and records from the verified release and
+//! archive indexes. This check does not read storage or rehash archived bytes.
+
+use std::fmt;
+
+use crate::checks::{check_assertion, check_evaluation_evidence};
+use crate::evidence_ref::{
+    assertion_id_from_ref, is_hex, is_ulid, validate, ClauseParts, ParsedRef,
+};
+use crate::{
+    Assertion, AssertionOrigin, ClauseOccurrence, Criticality, DocRole, DocumentSegment,
+    EvaluationResult, EvidenceRole, PublicationState, RawAsset, ReleaseManifest, ReviewStatus,
+    Rule, SourceObservation, TermsEdition, ValueState,
+};
+
+pub struct EvidenceChain<'a> {
+    pub manifest: &'a ReleaseManifest,
+    pub coverage_id: &'a str,
+    pub assertions: &'a [Assertion],
+    pub clauses: &'a [ClauseOccurrence],
+    pub segments: &'a [DocumentSegment],
+    pub editions: &'a [TermsEdition],
+    pub assets: &'a [RawAsset],
+    pub observations: &'a [SourceObservation],
+    pub source_ids: &'a [String],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct BrokenEvidence {
+    pub step: &'static str,
+    pub reference: String,
+}
+
+impl fmt::Display for BrokenEvidence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.step, self.reference)
+    }
+}
+
+impl std::error::Error for BrokenEvidence {}
+
+fn broken(step: &'static str, reference: &str) -> BrokenEvidence {
+    BrokenEvidence {
+        step,
+        reference: reference.to_owned(),
+    }
+}
+
+// A duplicated key must not silently select the first record.
+fn unique<T>(rows: impl Iterator<Item = T>) -> Option<T> {
+    let mut rows = rows;
+    let first = rows.next()?;
+    rows.next().is_none().then_some(first)
+}
+
+fn allowed_assertion(a: &Assertion, members: &[String]) -> bool {
+    a.id.strip_prefix("a:").is_some_and(is_ulid)
+        && members.contains(&a.id)
+        && a.review_status == ReviewStatus::Accepted
+        && matches!(a.value_state, ValueState::Observed | ValueState::Derived)
+        && a.review_decision_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("rd:"))
+            .is_some_and(is_ulid)
+        && check_assertion(a).is_empty()
+}
+
+fn coordinates_match(clause: &ClauseOccurrence, parts: &ClauseParts) -> bool {
+    let &[x, y, right, bottom] = clause.bbox.as_slice() else {
+        return false;
+    };
+    if clause.coordinate_system != "pdf-points-top-left-xmin-ymin-xmax-ymax"
+        || !clause.bbox.iter().all(|v| v.is_finite() && *v >= 0.0)
+        || x >= right
+        || y >= bottom
+    {
+        return false;
+    }
+    parts.bbox.as_ref().is_none_or(|bbox| {
+        let [Ok(left), Ok(top), Ok(width), Ok(height)] = bbox.each_ref().map(|s| s.parse::<f64>())
+        else {
+            return false;
+        };
+        left == x
+            && top == y
+            && (left + width - right).abs() <= f64::EPSILON * right.max(1.0)
+            && (top + height - bottom).abs() <= f64::EPSILON * bottom.max(1.0)
+    })
+}
+
+impl EvidenceChain<'_> {
+    /// Verify every rule ref. Direct clause refs must be the basis of an accepted
+    /// C0 claim about this coverage. An assertion ref must resolve to such a claim.
+    pub fn verify_evaluation(
+        &self,
+        result: &EvaluationResult,
+        rule: &Rule,
+        loaded_rule_hash: &str,
+    ) -> Result<(), BrokenEvidence> {
+        let release = Some(self.manifest.release_id.as_str());
+        if result.release_id.as_deref() != release
+            || rule.release_id.as_deref() != release
+            || rule.publication_state != PublicationState::Released
+            || result.engine_version != self.manifest.engine_version
+            || !self
+                .manifest
+                .rule_schema_versions
+                .contains(&rule.schema_version)
+            || result.schema_version != rule.schema_version
+            || result.rule_id != rule.rule_id
+            || result.rule_version != rule.rule_version
+            || result.rule_content_hash != loaded_rule_hash
+            || !is_hex(loaded_rule_hash, 64, 64)
+            || result.evidence_refs != rule.evidence_refs
+        {
+            return Err(broken("evaluation → rule", &result.rule_id));
+        }
+        if let Some(violation) = check_evaluation_evidence(result).first() {
+            return Err(broken("evaluation evidence", &violation.message));
+        }
+        for entry in &result.trace {
+            let expected = rule
+                .trace_evidence_refs
+                .as_ref()
+                .and_then(|refs| refs.get(&entry.path));
+            if entry.evidence_ref.as_ref() != expected {
+                return Err(broken("trace → rule", &entry.path));
+            }
+        }
+
+        let claims = || {
+            self.assertions.iter().filter(|a| {
+                a.subject == self.coverage_id
+                    && a.criticality == Criticality::C0
+                    && allowed_assertion(a, &self.manifest.members.assertions)
+                    && unique(self.assertions.iter().filter(|row| row.id == a.id)).is_some()
+            })
+        };
+        for reference in &rule.evidence_refs {
+            match validate(reference) {
+                Ok(ParsedRef::Assertion(_)) => {
+                    let id = assertion_id_from_ref(reference).expect("validated assertion ref");
+                    let claim = claims()
+                        .find(|a| a.id == id)
+                        .ok_or_else(|| broken("rule → assertion", reference))?;
+                    let mut basis = claim
+                        .evidence
+                        .iter()
+                        .filter(|link| link.role == EvidenceRole::Basis)
+                        .peekable();
+                    if basis.peek().is_none() {
+                        return Err(broken("assertion → basis", &id));
+                    }
+                    for link in basis {
+                        self.verify_clause(&link.ref_)?;
+                    }
+                }
+                Ok(ParsedRef::Clause(_)) => {
+                    if !claims().any(|a| {
+                        a.evidence
+                            .iter()
+                            .any(|link| link.role == EvidenceRole::Basis && link.ref_ == *reference)
+                    }) {
+                        return Err(broken("rule → assertion basis", reference));
+                    }
+                    self.verify_clause(reference)?;
+                }
+                _ => return Err(broken("rule evidence kind", reference)),
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_clause(&self, reference: &str) -> Result<(), BrokenEvidence> {
+        let Ok(ParsedRef::Clause(parts)) = validate(reference) else {
+            return Err(broken("assertion → clause", reference));
+        };
+        let mut key = parts.clone();
+        key.bbox = None;
+        let id = ParsedRef::Clause(key).to_string();
+        let members = &self.manifest.members;
+        let clause = unique(self.clauses.iter().filter(|c| c.id == id))
+            .filter(|c| {
+                members.clauses.contains(&id)
+                    && c.origin == AssertionOrigin::Pipeline
+                    && !c.quote.trim().is_empty()
+                    && !c.clause_path.trim().is_empty()
+                    && c.page == i64::from(parts.page)
+                    && c.extraction_edition
+                        == format!("{}@{}", parts.extractor, parts.extractor_ver)
+                    && coordinates_match(c, &parts)
+            })
+            .ok_or_else(|| broken("assertion → clause", reference))?;
+
+        let segment_id = parts.segment.to_string();
+        let segment = unique(self.segments.iter().filter(|s| s.id == segment_id))
+            .filter(|s| {
+                members.segments.contains(&s.id)
+                    && clause.segment_id == s.id
+                    && clause.raw_asset_id == s.raw_asset_id
+                    && s.origin == AssertionOrigin::Pipeline
+                    && s.boundary == "confirmed"
+                    && s.doc_role.as_str() == parts.segment.doc_role
+                    && s.seg_rule_ver == parts.segment.seg_rule_ver
+                    && s.page_from == i64::from(parts.segment.page_from)
+                    && s.page_to == i64::from(parts.segment.page_to)
+            })
+            .ok_or_else(|| broken("clause → segment", &segment_id))?;
+
+        self.verify_edition(segment)?;
+
+        let raw_id = &segment.raw_asset_id;
+        let Ok(ParsedRef::Raw(sha)) = validate(raw_id) else {
+            return Err(broken("segment → raw asset", raw_id));
+        };
+        let raw = unique(self.assets.iter().filter(|a| a.id == *raw_id))
+            .filter(|a| {
+                members.raw_assets.contains(raw_id)
+                    && sha == a.sha256
+                    && sha.starts_with(&parts.segment.raw_sha)
+                    && a.bytes > 0
+                    && a.object_key
+                        == format!("objects/sha256/{}/{}/{}", &sha[..2], &sha[2..4], sha)
+                    && !a.observation_refs.is_empty()
+            })
+            .ok_or_else(|| broken("segment → raw asset", raw_id))?;
+        for id in &raw.observation_refs {
+            self.verify_observation(raw, id)?;
+        }
+        Ok(())
+    }
+
+    fn verify_edition(&self, segment: &DocumentSegment) -> Result<(), BrokenEvidence> {
+        let fail = || broken("segment → terms edition", &segment.id);
+        segment
+            .fingerprint
+            .as_ref()
+            .filter(|f| !f.rule.trim().is_empty() && is_hex(&f.sha256, 64, 64))
+            .ok_or_else(fail)?;
+        let is_realization = |a: &&Assertion| {
+            a.subject == segment.id
+                && a.predicate == "realizes"
+                && allowed_assertion(a, &self.manifest.members.assertions)
+                && unique(self.assertions.iter().filter(|row| row.id == a.id)).is_some()
+                && a.evidence
+                    .iter()
+                    .any(|link| link.role == EvidenceRole::Observation && link.ref_ == segment.id)
+        };
+        // The release pins the confirmed status from the edition checker, including
+        // reviewer decisions that can establish identity across different fingerprints.
+        if !matches!(
+            segment.doc_role,
+            DocRole::Terms | DocRole::RiderTerms | DocRole::Annex
+        ) || !self
+            .assertions
+            .iter()
+            .filter(is_realization)
+            .filter_map(|a| a.object.as_deref())
+            .any(|id| {
+                matches!(validate(id), Ok(ParsedRef::Edition(_)))
+                    && self
+                        .manifest
+                        .members
+                        .terms_editions
+                        .iter()
+                        .any(|member| member == id)
+                    && unique(self.editions.iter().filter(|e| e.id == id))
+                        .is_some_and(|e| e.edition_status == "confirmed" && !e.parts.is_empty())
+            })
+        {
+            return Err(fail());
+        }
+        Ok(())
+    }
+
+    fn verify_observation(&self, raw: &RawAsset, id: &str) -> Result<(), BrokenEvidence> {
+        let Ok(ParsedRef::Observation(parts)) = validate(id) else {
+            return Err(broken("raw asset → observation", id));
+        };
+        let observation = unique(self.observations.iter().filter(|o| o.id == id))
+            .filter(|o| {
+                o.raw_asset_id == raw.id
+                    && o.sha256 == raw.sha256
+                    && o.bytes == raw.bytes
+                    && o.observed_at == parts.observed_at
+                    && o.source_id == format!("src:{}/{}/{}", parts.org, parts.channel, parts.n)
+                    && raw.sha256.starts_with(&parts.sha16)
+                    && !o.content_type.trim().is_empty()
+            })
+            .ok_or_else(|| broken("raw asset → observation", id))?;
+        if !self.source_ids.contains(&observation.source_id)
+            || !observation
+                .url
+                .strip_prefix("https://")
+                .or_else(|| observation.url.strip_prefix("http://"))
+                .is_some_and(|url| {
+                    !url.starts_with('/') && !url.is_empty() && !url.contains(char::is_whitespace)
+                })
+        {
+            return Err(broken("observation → source", &observation.source_id));
+        }
+        Ok(())
+    }
+}

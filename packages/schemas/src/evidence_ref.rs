@@ -540,6 +540,22 @@ pub fn kind_of(input: &str) -> Option<RefKind> {
     parse(input).ok().map(|p| p.kind())
 }
 
+/// Resolve the `assertion:` reference namespace to the `a:` record key.
+pub fn assertion_id_from_ref(reference: &str) -> Result<String, RefError> {
+    let Some(id) = reference.strip_prefix("assertion:") else {
+        return err("expected an assertion: evidence reference");
+    };
+    ulid_ref(id).map(|id| format!("a:{id}"))
+}
+
+/// Render an `a:` record key in an evidence list. Keep the ULID byte for byte.
+pub fn assertion_ref_from_id(id: &str) -> Result<String, RefError> {
+    let Some(id) = id.strip_prefix("a:") else {
+        return err("expected an a: assertion identifier");
+    };
+    ulid_ref(id).map(|id| format!("assertion:{id}"))
+}
+
 // ---- fixture id converter --------------------------------------------------
 
 /// A canonical ref produced from a fixture-local id. Always `origin=fixture`:

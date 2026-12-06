@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "document_segment.schema.json",
+  "title": "DocumentSegment",
+  "description": "원본의 물리 쪽 구획. 약관 판 연결은 accepted realizes 주장에 둔다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/SegmentRef"
+    },
+    "raw_asset_id": {
+      "$ref": "common.schema.json#/$defs/RawRef"
+    },
+    "page_from": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "page_to": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "doc_role": {
+      "$ref": "vocabulary.schema.json#/$defs/doc_role"
+    },
+    "seg_rule_ver": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "boundary": {
+      "type": "string",
+      "pattern": "^(confirmed|unconfirmed)$"
+    },
+    "fingerprint": {
+      "$ref": "common.schema.json#/$defs/Fingerprint"
+    },
+    "origin": {
+      "$ref": "vocabulary.schema.json#/$defs/assertion_origin"
+    }
+  },
+  "required": [
+    "id",
+    "raw_asset_id",
+    "page_from",
+    "page_to",
+    "doc_role",
+    "seg_rule_ver",
+    "boundary",
+    "origin"
+  ],
+  "additionalProperties": false
+}

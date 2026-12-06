@@ -14,6 +14,9 @@ import type {
   CalculationIssue,
   CapabilityStatus,
   ChainStep,
+  ClauseExtractor,
+  ClauseOccurrence,
+  ClauseWord,
   CompareAxis,
   CompareCell,
   CompareColumn,
@@ -30,6 +33,7 @@ import type {
   DependencyInfo,
   DetailLayer,
   DiffItem,
+  DocumentSegment,
   ErrorResponse,
   EvaluationResult,
   EvidenceLink,
@@ -52,14 +56,19 @@ import type {
   PremiumObservation,
   PriceCaption,
   PriceLine,
+  RawAsset,
   ReleaseManifest,
   ReleaseMembers,
   ResultState,
+  Rule,
   RuleIdentity,
   SalesConfigRef,
   ScenarioResult,
   ScopeRelationEntry,
   SnapshotComponent,
+  SourceObservation,
+  TermsEdition,
+  TermsEditionPart,
   TraceEntry,
   UnknownOverlap,
   UnpricedColumn,
@@ -81,17 +90,20 @@ import {
   parseDiffGroup,
   parseDiffType,
   parseDisplayStatus,
+  parseDocRole,
   parseErrorClass,
   parseEvidenceRole,
   parseFactSource,
   parseFreshness,
   parseHoldReason,
+  parseInputType,
   parseKnowledgeFreshness,
   parseNeedVerdict,
   parsePayout,
   parsePlanAction,
   parsePriceBasis,
   parsePriceUnavailableReason,
+  parsePublicationState,
   parseReviewStatus,
   parseRowLabel,
   parseScopeRelation,
@@ -300,6 +312,69 @@ export function parseAssertion(value: unknown, path = "Assertion"): Assertion {
   }
   if (hasField(fields, "correction_reason")) {
     result.correction_reason = vocabulary(parseCorrectionReason)(fields.correction_reason, `${path}.correction_reason`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as ClauseWord. Throws on invalid field types or enum values. */
+export function parseClauseWord(value: unknown, path = "ClauseWord"): ClauseWord {
+  const fields = readObject(value, path);
+  return {
+    text: readField(fields, "text", path, readString),
+    bbox: readField(fields, "bbox", path, arrayOf(readNumber)),
+  };
+}
+
+/** Decode a JSON value as ClauseExtractor. Throws on invalid field types or enum values. */
+export function parseClauseExtractor(value: unknown, path = "ClauseExtractor"): ClauseExtractor {
+  const fields = readObject(value, path);
+  return {
+    tool: readField(fields, "tool", path, readString),
+    version: readField(fields, "version", path, readString),
+  };
+}
+
+/** Decode a JSON value as ClauseOccurrence. Throws on invalid field types or enum values. */
+export function parseClauseOccurrence(value: unknown, path = "ClauseOccurrence"): ClauseOccurrence {
+  const fields = readObject(value, path);
+  const result: ClauseOccurrence = {
+    id: readField(fields, "id", path, readString),
+    segment_id: readField(fields, "segment_id", path, readString),
+    raw_asset_id: readField(fields, "raw_asset_id", path, readString),
+    clause_path: readField(fields, "clause_path", path, readString),
+    clause_path_basis: readField(fields, "clause_path_basis", path, readString),
+    page: readField(fields, "page", path, readInteger),
+    coordinate_system: readField(fields, "coordinate_system", path, readString),
+    bbox: readField(fields, "bbox", path, arrayOf(readNumber)),
+    quote: readField(fields, "quote", path, readString),
+    extraction_edition: readField(fields, "extraction_edition", path, readString),
+    extractor: readField(fields, "extractor", path, parseClauseExtractor),
+    review_status: readField(fields, "review_status", path, vocabulary(parseReviewStatus)),
+    origin: readField(fields, "origin", path, vocabulary(parseAssertionOrigin)),
+  };
+  if (hasField(fields, "printed_page")) {
+    result.printed_page = nullable(readString)(fields.printed_page, `${path}.printed_page`);
+  }
+  if (hasField(fields, "quote_basis")) {
+    result.quote_basis = readString(fields.quote_basis, `${path}.quote_basis`);
+  }
+  if (hasField(fields, "words")) {
+    result.words = arrayOf(parseClauseWord)(fields.words, `${path}.words`);
+  }
+  if (hasField(fields, "parent_headings")) {
+    result.parent_headings = arrayOf(readString)(fields.parent_headings, `${path}.parent_headings`);
+  }
+  if (hasField(fields, "table_cell")) {
+    result.table_cell = nullable(mapOf(readAny))(fields.table_cell, `${path}.table_cell`);
+  }
+  if (hasField(fields, "footnotes")) {
+    result.footnotes = arrayOf(readString)(fields.footnotes, `${path}.footnotes`);
+  }
+  if (hasField(fields, "definition_refs")) {
+    result.definition_refs = arrayOf(readString)(fields.definition_refs, `${path}.definition_refs`);
+  }
+  if (hasField(fields, "hold_reason")) {
+    result.hold_reason = vocabulary(parseHoldReason)(fields.hold_reason, `${path}.hold_reason`);
   }
   return result;
 }
@@ -632,6 +707,25 @@ export function parseCoverageDetail(value: unknown, path = "CoverageDetail"): Co
   return result;
 }
 
+/** Decode a JSON value as DocumentSegment. Throws on invalid field types or enum values. */
+export function parseDocumentSegment(value: unknown, path = "DocumentSegment"): DocumentSegment {
+  const fields = readObject(value, path);
+  const result: DocumentSegment = {
+    id: readField(fields, "id", path, readString),
+    raw_asset_id: readField(fields, "raw_asset_id", path, readString),
+    page_from: readField(fields, "page_from", path, readInteger),
+    page_to: readField(fields, "page_to", path, readInteger),
+    doc_role: readField(fields, "doc_role", path, vocabulary(parseDocRole)),
+    seg_rule_ver: readField(fields, "seg_rule_ver", path, readString),
+    boundary: readField(fields, "boundary", path, readString),
+    origin: readField(fields, "origin", path, vocabulary(parseAssertionOrigin)),
+  };
+  if (hasField(fields, "fingerprint")) {
+    result.fingerprint = parseFingerprint(fields.fingerprint, `${path}.fingerprint`);
+  }
+  return result;
+}
+
 /** Decode a JSON value as ErrorResponse. Throws on invalid field types or enum values. */
 export function parseErrorResponse(value: unknown, path = "ErrorResponse"): ErrorResponse {
   const fields = readObject(value, path);
@@ -689,11 +783,15 @@ export function parseCalculationIssue(value: unknown, path = "CalculationIssue")
 /** Decode a JSON value as TraceEntry. Throws on invalid field types or enum values. */
 export function parseTraceEntry(value: unknown, path = "TraceEntry"): TraceEntry {
   const fields = readObject(value, path);
-  return {
+  const result: TraceEntry = {
     path: readField(fields, "path", path, readString),
     op: readField(fields, "op", path, readString),
     result: readField(fields, "result", path, readString),
   };
+  if (hasField(fields, "evidence_ref")) {
+    result.evidence_ref = readString(fields.evidence_ref, `${path}.evidence_ref`);
+  }
+  return result;
 }
 
 /** Decode a JSON value as ContractEffectResult. Throws on invalid field types or enum values. */
@@ -1073,6 +1171,18 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
   return result;
 }
 
+/** Decode a JSON value as RawAsset. Throws on invalid field types or enum values. */
+export function parseRawAsset(value: unknown, path = "RawAsset"): RawAsset {
+  const fields = readObject(value, path);
+  return {
+    id: readField(fields, "id", path, readString),
+    sha256: readField(fields, "sha256", path, readString),
+    bytes: readField(fields, "bytes", path, readInteger),
+    object_key: readField(fields, "object_key", path, readString),
+    observation_refs: readField(fields, "observation_refs", path, arrayOf(readString)),
+  };
+}
+
 /** Decode a JSON value as ReleaseMembers. Throws on invalid field types or enum values. */
 export function parseReleaseMembers(value: unknown, path = "ReleaseMembers"): ReleaseMembers {
   const fields = readObject(value, path);
@@ -1142,6 +1252,38 @@ export function parseReleaseManifest(value: unknown, path = "ReleaseManifest"): 
   return result;
 }
 
+/** Decode a JSON value as Rule. Throws on invalid field types or enum values. */
+export function parseRule(value: unknown, path = "Rule"): Rule {
+  const fields = readObject(value, path);
+  const result: Rule = {
+    rule_id: readField(fields, "rule_id", path, readString),
+    rule_version: readField(fields, "rule_version", path, readString),
+    schema_version: readField(fields, "schema_version", path, readString),
+    inputs: readField(fields, "inputs", path, mapOf(vocabulary(parseInputType))),
+    eligibility: readField(fields, "eligibility", path, readAny),
+    amount: readField(fields, "amount", path, readAny),
+    unknown_policy: readField(fields, "unknown_policy", path, readString),
+    publication_state: readField(fields, "publication_state", path, vocabulary(parsePublicationState)),
+    evidence_refs: readField(fields, "evidence_refs", path, arrayOf(readString)),
+  };
+  if (hasField(fields, "release_id")) {
+    result.release_id = nullable(readString)(fields.release_id, `${path}.release_id`);
+  }
+  if (hasField(fields, "calendar")) {
+    result.calendar = readString(fields.calendar, `${path}.calendar`);
+  }
+  if (hasField(fields, "trace_evidence_refs")) {
+    result.trace_evidence_refs = mapOf(readString)(fields.trace_evidence_refs, `${path}.trace_evidence_refs`);
+  }
+  if (hasField(fields, "example_kind")) {
+    result.example_kind = readString(fields.example_kind, `${path}.example_kind`);
+  }
+  if (hasField(fields, "contract_effect")) {
+    result.contract_effect = readString(fields.contract_effect, `${path}.contract_effect`);
+  }
+  return result;
+}
+
 /** Decode a JSON value as InputJudgement. Throws on invalid field types or enum values. */
 export function parseInputJudgement(value: unknown, path = "InputJudgement"): InputJudgement {
   const fields = readObject(value, path);
@@ -1194,4 +1336,43 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
     result.dependency = parseDependencyInfo(fields.dependency, `${path}.dependency`);
   }
   return result;
+}
+
+/** Decode a JSON value as SourceObservation. Throws on invalid field types or enum values. */
+export function parseSourceObservation(value: unknown, path = "SourceObservation"): SourceObservation {
+  const fields = readObject(value, path);
+  const result: SourceObservation = {
+    id: readField(fields, "id", path, readString),
+    source_id: readField(fields, "source_id", path, readString),
+    observed_at: readField(fields, "observed_at", path, readString),
+    url: readField(fields, "url", path, readString),
+    raw_asset_id: readField(fields, "raw_asset_id", path, readString),
+    sha256: readField(fields, "sha256", path, readString),
+    bytes: readField(fields, "bytes", path, readInteger),
+    content_type: readField(fields, "content_type", path, readString),
+    doc_role: readField(fields, "doc_role", path, vocabulary(parseDocRole)),
+  };
+  if (hasField(fields, "format")) {
+    result.format = readString(fields.format, `${path}.format`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as TermsEditionPart. Throws on invalid field types or enum values. */
+export function parseTermsEditionPart(value: unknown, path = "TermsEditionPart"): TermsEditionPart {
+  const fields = readObject(value, path);
+  return {
+    role: readField(fields, "role", path, readString),
+    fingerprint: readField(fields, "fingerprint", path, parseFingerprint),
+  };
+}
+
+/** Decode a JSON value as TermsEdition. Throws on invalid field types or enum values. */
+export function parseTermsEdition(value: unknown, path = "TermsEdition"): TermsEdition {
+  const fields = readObject(value, path);
+  return {
+    id: readField(fields, "id", path, readString),
+    edition_status: readField(fields, "edition_status", path, readString),
+    parts: readField(fields, "parts", path, arrayOf(parseTermsEditionPart)),
+  };
 }

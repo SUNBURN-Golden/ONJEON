@@ -712,7 +712,7 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
 /// eligibility, and every `kind` carries exactly the fields of that kind.
 pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
-    let mut out = Vec::new();
+    let mut out = check_evaluation_evidence(e);
     let expected = match e.eligibility {
         Tri::True => Payout::Payable,
         Tri::False => Payout::NotPayable,
@@ -806,6 +806,41 @@ pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
                         ),
                     ));
                 }
+            }
+        }
+    }
+    out
+}
+
+/// Local evidence checks. Historic engine fixtures have no release binding and
+/// may still contain local IDs. A trace annotation always uses a canonical ref.
+pub fn check_evaluation_evidence(e: &EvaluationResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut refs = HashSet::new();
+    for reference in &e.evidence_refs {
+        if reference.trim().is_empty()
+            || !refs.insert(reference)
+            || (e.release_id.is_some() && validate(reference).is_err())
+        {
+            out.push(v(
+                "evaluation_evidence_ref",
+                "invalid or duplicate rule evidence",
+            ));
+        }
+    }
+    if e.release_id.is_some() && refs.is_empty() {
+        out.push(v(
+            "evaluation_evidence_ref",
+            "released evaluation needs rule evidence",
+        ));
+    }
+    for entry in &e.trace {
+        if let Some(reference) = &entry.evidence_ref {
+            if validate(reference).is_err() || !refs.contains(reference) {
+                out.push(v(
+                    "trace_evidence_ref",
+                    &format!("{} needs a valid reference in evidence_refs", entry.path),
+                ));
             }
         }
     }

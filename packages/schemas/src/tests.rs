@@ -948,7 +948,7 @@ fn promoted_axes_reject_unknown_values_instead_of_keeping_a_string() {
 
 #[test]
 fn no_wire_type_exposes_floating_point_money() {
-    // money is integer KRW; the only f64 fields are the display-only 만원 values of the plan view
+    // Only displayed 만원 values and PDF coordinates can use fractional numbers.
     let types = std::fs::read_to_string(schemas_dir().join("src/generated/types.rs")).unwrap();
     let mut owner = String::new();
     let mut floats = Vec::new();
@@ -974,6 +974,8 @@ fn no_wire_type_exposes_floating_point_money() {
             "Budget.min_man",
             "Budget.step_man",
             "Budget.value_man",
+            "ClauseOccurrence.bbox",
+            "ClauseWord.bbox",
             "CurrentPaid.man",
             "PriceLine.man",
         ]

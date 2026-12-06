@@ -4,7 +4,7 @@
   "release_id": null,
   "rule_content_hash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
   "evidence_refs": [
-    "fixture"
+    "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV"
   ],
   "schema_version": "rule-0.2",
   "engine_version": "0.2.1+snapshot-json-1",
@@ -25,7 +25,8 @@
     {
       "path": "eligibility",
       "op": "all",
-      "result": "true"
+      "result": "true",
+      "evidence_ref": "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV"
     },
     {
       "path": "amount",

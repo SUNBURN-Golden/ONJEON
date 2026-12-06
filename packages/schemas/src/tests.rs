@@ -254,16 +254,16 @@ with tempfile.TemporaryDirectory() as directory:
     suite.mkdir(parents=True)
     marker = "runtime schema checkout probe executed"
     (suite / "test_checkout.py").write_text(
-        "import unittest\n"
+        "import sys\nimport unittest\n"
         "class RuntimeCheckout(unittest.TestCase):\n"
-        f"    def test_checkout(self): print({marker!r})\n",
+        f"    def test_checkout(self): print({marker!r}, file=sys.stderr)\n",
         encoding="utf-8",
     )
     result = subprocess.run(
         [sys.argv[1], "--exact", "tests::python_codegen_suite_passes", "--nocapture"],
         cwd=directory, capture_output=True, text=True,
     )
-    if result.returncode != 0 or marker not in result.stdout.splitlines():
+    if result.returncode != 0 or marker not in result.stderr.splitlines():
         sys.exit(result.stdout + result.stderr)
 "#,
         ])

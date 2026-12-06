@@ -5,6 +5,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 codegen=packages/schemas/codegen
 evidence="$codegen/evidence"
+mode=${1:-}
+if (( $# > 1 )) || [[ -n $mode && $mode != --check ]]; then
+  echo 'usage: bash refresh_evidence.sh [--check]' >&2
+  exit 2
+fi
 test_python=target/test-venv/bin/python
 if ! "$test_python" -I -c '
 import boto3
@@ -31,7 +36,7 @@ source_hash=$(tree_hash)
 head=$(git rev-parse HEAD)
 logs=(build_check.log cargo_test.log check_compat.log generic_checks.log rule02.log vocab_check.log)
 unset CARGO_TARGET_DIR
-export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never
+export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never RUST_TEST_THREADS=1
 export ONJEON_ONTOLOGY_RUNNER="$PWD/target/audit8-ontology/debug/ontology-case-runner"
 
 # Warm the default target so Cargo emits relative test paths and no compile paths in the logs.
@@ -87,6 +92,17 @@ ONJ_SCHEMA_EVIDENCE_DIR="$stage" ONJ_COMPAT_ALL_CLIENTS=1 "$test_python" -I -m u
 if [ "$(tree_hash)" != "$source_hash" ] || [ "$(git rev-parse HEAD)" != "$head" ]; then
   echo 'The schema tree or HEAD changed during capture. Run the refresh again.' >&2
   exit 1
+fi
+
+if [[ $mode == --check ]]; then
+  status=0
+  for log in "${logs[@]}"; do
+    python3 -I "$codegen/evidence_diff.py" "$evidence/$log" "$stage/$log" || status=1
+  done
+  (( status == 0 )) || exit "$status"
+  ONJ_SCHEMA_EVIDENCE_DIR="$evidence" "$test_python" -I -m unittest discover -s "$codegen/tests" -p test_evidence.py
+  rm -rf -- "$stage"
+  exit 0
 fi
 
 # Publish the index last. Its log digest detects an interruption during these moves.

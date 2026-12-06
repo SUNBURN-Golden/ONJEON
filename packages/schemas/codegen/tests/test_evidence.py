@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,11 +13,13 @@ CODEGEN = HERE.parent
 sys.path.insert(0, str(CODEGEN))
 
 from compat_evidence import SUMMARY_PREFIX, baseline_summary_row  # noqa: E402
+from evidence_diff import comparable_lines  # noqa: E402
 
 EVIDENCE = Path(os.environ.get("ONJ_SCHEMA_EVIDENCE_DIR", CODEGEN / "evidence"))
 LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log",
         "generic_checks.log"]
 TOOLS_COMMAND = "target/test-venv/bin/python -m unittest discover -s tools/tests -v"
+HEAD_ROW = re.compile(r"^\| 수집 시작 시 HEAD \| `([0-9a-f]{40})` \|$", re.M)
 TREE_HASH_ROW = re.compile(
     r"^\| `packages/schemas` 트리 sha256 \(`codegen/evidence/` 제외\) \| `([0-9a-f]{64})` \|$",
     re.M,
@@ -110,15 +113,27 @@ class EvidenceFiles(unittest.TestCase):
         text = self.read("EVIDENCE.md")
         for name in LOGS:
             self.assertIn(name, text)
-        self.assertRegex(text, r"\b[0-9a-f]{40}\b", "parent commit SHA")
+        commits = HEAD_ROW.findall(text)
+        self.assertEqual(len(commits), 1, "EVIDENCE.md must record one source HEAD")
+        subprocess.run(["git", "-C", str(CODEGEN), "cat-file", "-e", f"{commits[0]}^{{commit}}"], check=True)
         self.assertIn("tree_hash.sh", text)
         self.assertIn("T-CT-01", text)
 
     def test_tree_hash_matches_current_schema_tree(self):
         hashes = TREE_HASH_ROW.findall(self.read("EVIDENCE.md"))
         self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one schema tree SHA-256")
-        actual = subprocess.check_output(["bash", str(CODEGEN / "tree_hash.sh")], text=True).strip()
-        self.assertEqual(hashes[0], actual, "schema evidence is stale; regenerate the logs using EVIDENCE.md")
+        schemas = CODEGEN.parent
+        paths = (path for path in schemas.rglob("*") if path.is_file() and not path.is_symlink()
+                 and CODEGEN / "evidence" not in path.parents and "__pycache__" not in path.parts)
+        digest = hashlib.sha256()
+        for path in sorted(paths, key=lambda path: os.fsencode(path.relative_to(schemas))):
+            file_hash = hashlib.sha256(path.read_bytes()).hexdigest().encode("ascii")
+            name = os.fsencode(path.relative_to(schemas.parents[1]))
+            if b"\\" in name or b"\n" in name or b"\r" in name:
+                name = name.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")
+                file_hash = b"\\" + file_hash
+            digest.update(file_hash + b"  " + name + b"\n")
+        self.assertEqual(hashes[0], digest.hexdigest(), "schema evidence is stale; run refresh_evidence.sh")
 
     def test_log_bytes_match_the_index(self):
         hashes = LOGS_HASH_ROW.findall(self.read("EVIDENCE.md"))
@@ -174,6 +189,21 @@ class EvidenceFiles(unittest.TestCase):
 
 
 class EvidenceCapture(unittest.TestCase):
+    def test_comparison_masks_only_elapsed_times(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "capture.log"
+            log.write_text("    Finished `test` profile [unoptimized] target(s) in 1.25s\n"
+                           "test timing_test ... ok\ntest result: ok. 1 passed; finished in 0.04s\n"
+                           "Ran 2 tests in 0.12s\nOK (skipped=1)\n"
+                           "✔ decode fixture (2.243084ms)\nℹ duration_ms 24.565593\n"
+                           "exit code: 0\n", encoding="utf-8")
+            self.assertEqual(list(comparable_lines(log)), [
+                "    Finished `test` profile [unoptimized] target(s) in <elapsed>\n",
+                "test timing_test ... ok\n", "test result: ok. 1 passed; finished in <elapsed>\n",
+                "Ran 2 tests in <elapsed>\n", "OK (skipped=1)\n",
+                "✔ decode fixture (<elapsed>)\n", "ℹ duration_ms <elapsed>\n", "exit code: 0\n",
+            ])
+
     def test_capture_preserves_stdout_stderr_and_failure_status(self):
         command = "printf 'first\\n\\n'; printf 'detail\\n' >&2; printf 'last\\n'; exit 2"
         result = subprocess.run(

@@ -5,6 +5,7 @@
 Fast tests cover adapters, remote refusal, static checks and report logic. The scenario suite runs every R against
 real processes and a local Git remote and allows PASS, PARTIAL or UNCONFIRMED with no failed check. It checks which
 parts can be UNCONFIRMED on the host."""
+import io
 import json
 import os
 import re
@@ -19,9 +20,9 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon.core.ports import PushFailed  # noqa: E402
-from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
+from daemon.runner_verify import cli, cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
-from daemon.runner_verify.common import DEFAULT_RULES, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
+from daemon.runner_verify.common import DEFAULT_RULES, DEFAULT_TASKS, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
 from daemon.runner_verify.proxy import ProviderProxy  # noqa: E402
 from daemon.runner_verify.report import FAIL, GAP, PARTIAL, PASS, UNCONFIRMED, Rep  # noqa: E402
@@ -29,6 +30,7 @@ from daemon.runner_verify.report import FAIL, GAP, PARTIAL, PASS, UNCONFIRMED, R
 RULES = DEFAULT_RULES
 TASKS_JSON = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 RUN_SH = ROOT / "tools/daemon/runner_verify/run.sh"
+CURRENT_EVIDENCE = ROOT / "tools/evidence/T-OP-09/audit9"
 _RESULTS = {}
 
 
@@ -902,6 +904,8 @@ class Cli(unittest.TestCase):
             names = sorted(p.name for p in Path(d).iterdir())
             self.assertEqual(names, ["RESULTS.md", "exit_code_table.md", "runner_verify.json", "runner_verify.log", "static_checks.log", "summary.json"])
             report = json.loads((Path(d) / "runner_verify.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["target"]["tree_hash"], reporting.source_tree_hash(RULES, DEFAULT_TASKS))
+            self.assert_report_logs_match(Path(d), report)
             self.assertEqual([(r["r"], r["status"]) for r in report["results"]],
                              [("R1", PARTIAL), ("R19", PASS), ("R20", PASS)])
             self.assertEqual(report["summary"]["status_counts"], {PASS: 2, FAIL: 0, PARTIAL: 1, UNCONFIRMED: 0})
@@ -940,6 +944,69 @@ class Cli(unittest.TestCase):
         self.assertEqual(static_checks.no_leak_in_outputs(reports[-1].read_text(encoding="utf-8")), [])
         self.assertEqual(report["product_branch_check"]["merge_calls"], 0)
         self.assertTrue(report["product_branch_check"]["refs_unchanged"])
+        self.assert_report_logs_match(reports[-1].parent, report)
+
+    def assert_report_logs_match(self, directory, report):
+        for name, render in (("runner_verify.log", reporting.render_log),
+                             ("static_checks.log", reporting.render_static_log)):
+            with self.subTest(log=name):
+                self.assertMultiLineEqual(
+                    (directory / name).read_text(encoding="utf-8"), render(report),
+                    f"{name} differs from the complete rendered report",
+                )
+
+    def test_current_evidence_matches_source_tree_and_log_bodies(self):
+        report = json.loads((CURRENT_EVIDENCE / "runner_verify.json").read_text(encoding="utf-8"))
+        self.assertRegex(report["target"]["parent_commit"], r"^[0-9a-f]{40}$")
+        self.assertEqual(report["target"]["tree_hash"], reporting.source_tree_hash(RULES, DEFAULT_TASKS),
+                         "local runner evidence is stale; see tools/daemon/runner_verify/README.md")
+        self.assertEqual([result["r"] for result in report["results"]], [f"R{i}" for i in range(1, 23)])
+        self.assertEqual(report["summary"]["checks_failed"], 0)
+        self.assertTrue(all(not check["violations"] for check in report["static_checks"]))
+        self.assert_report_logs_match(CURRENT_EVIDENCE, report)
+
+    def test_source_tree_hash_tracks_changes_to_rules_tasks_and_executed_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = ["rules.json", "tasks.json", "tools/daemon/__init__.py", "tools/daemon/mock_adapters.py",
+                      "tools/daemon/core/fencing.py", "tools/daemon/runner_verify/fixtures/standin_builders.json",
+                      "tools/daemon/runner_verify/run.sh"]
+            for name in inputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"original\n")
+            rules, tasks = (root / name for name in inputs[:2])
+            original = reporting.source_tree_hash(rules, tasks, root=root)
+            for name in inputs:
+                with self.subTest(input=name):
+                    path = root / name
+                    path.write_bytes(b"changed\n")
+                    self.assertNotEqual(reporting.source_tree_hash(rules, tasks, root=root), original)
+                    path.write_bytes(b"original\n")
+            output = root / "tools/daemon/runner_verify/tests/__pycache__/runner.pyc"
+            output.parent.mkdir(parents=True)
+            output.write_bytes(b"ignored")
+            self.assertEqual(reporting.source_tree_hash(rules, tasks, root=root), original)
+
+    def test_input_change_during_capture_preserves_the_existing_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tasks = Path(directory) / "tasks.json"
+            tasks.write_bytes(DEFAULT_TASKS.read_bytes())
+            output = Path(directory) / "runner_verify.json"
+            output.write_text("previous report\n", encoding="utf-8")
+
+            def change_input(*args):
+                tasks.write_bytes(tasks.read_bytes() + b"\n")
+                return {}
+
+            with mock.patch.object(reporting, "run_scenario", side_effect=change_input), \
+                    mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+                code = cli.main(["--tasks", str(tasks), "--report", str(output),
+                                 "--scenario", "R1", "--no-cli", "--quiet"])
+            self.assertEqual(code, 1)
+            self.assertIn("inputs changed", stderr.getvalue())
+            self.assertEqual(output.read_text(encoding="utf-8"), "previous report\n")
+            self.assertFalse((output.parent / "runner_verify.log").exists())
 
 
 # ================================================================ the scenarios

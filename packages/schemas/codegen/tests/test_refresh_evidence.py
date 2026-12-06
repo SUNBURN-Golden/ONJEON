@@ -34,7 +34,7 @@ class EvidenceRefresh(unittest.TestCase):
             "| 이전 계약 릴리스 호환 검사 | 이전 릴리스와의 호환성은 미검증이다. |\n", encoding="utf-8",
         )
         self.before = self.evidence_bytes()
-        for name in ("capture_evidence.sh", "compat_evidence.py", "refresh_evidence.sh"):
+        for name in ("capture_evidence.sh", "compat_evidence.py", "evidence_diff.py", "refresh_evidence.sh"):
             shutil.copyfile(CODEGEN / name, self.codegen / name)
         self.stub("packages/schemas/codegen/tree_hash.sh", f"printf '%s\\n' {TREE_HASH}")
         self.stub("packages/schemas/codegen/build_check.sh", "echo captured build")
@@ -80,7 +80,7 @@ elif [[ -n $REFRESH_BASELINE && $REFRESH_BASELINE != setup-error ]]; then
 fi
 """)
         self.stub("bin/python3", """
-if [[ $2 == packages/schemas/codegen/compat_evidence.py ]]; then
+if [[ $2 == packages/schemas/codegen/compat_evidence.py || $2 == packages/schemas/codegen/evidence_diff.py ]]; then
   exec "$REFRESH_TEST_PYTHON" "$@"
 fi
 echo captured Python check
@@ -100,7 +100,6 @@ elif [[ $* == '-m unittest discover -s tools/tests -v' ]]; then
 else
   test -f "$ONJ_SCHEMA_EVIDENCE_DIR/EVIDENCE.md" || exit 21
   test -f "$ONJ_SCHEMA_EVIDENCE_DIR/ct04/history.log" || exit 22
-  test "$(cat packages/schemas/codegen/evidence/generic_checks.log)" = 'previous capture' || exit 23
   echo 'validated staged evidence'
   [[ ${REFRESH_FAILURE:-} != validation ]] || exit 1
   "$REFRESH_TEST_PYTHON" -I -m unittest discover -s "$REFRESH_CODEGEN/tests" -p test_evidence.py -k check_compat_log
@@ -117,11 +116,11 @@ fi
         return {path.relative_to(self.evidence): path.read_bytes()
                 for path in self.evidence.rglob("*") if path.is_file()}
 
-    def refresh(self, failure="", baseline=""):
+    def refresh(self, failure="", baseline="", mode=()):
         env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}",
                    REFRESH_FAILURE=failure, REFRESH_BASELINE=baseline, REFRESH_TEST_PYTHON=sys.executable,
                    REFRESH_CODEGEN=str(CODEGEN), ONJ_REQUIRE_BASELINE="0")
-        return subprocess.run(["bash", str(self.codegen / "refresh_evidence.sh")], cwd=self.root,
+        return subprocess.run(["bash", str(self.codegen / "refresh_evidence.sh"), *mode], cwd=self.root,
                               env=env, capture_output=True, text=True, timeout=20)
 
     def test_late_capture_failure_preserves_prior_index_and_logs(self):
@@ -167,6 +166,24 @@ fi
         for name in ("ct03", "ct04"):
             path = Path(name) / "history.log"
             self.assertEqual((self.evidence / path).read_bytes(), self.before[path])
+
+    def test_check_diffs_every_changed_log_without_publishing(self):
+        refreshed = self.refresh()
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        before = self.evidence_bytes()
+        result = self.refresh(mode=("--check",))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(self.evidence_bytes(), before)
+        log = self.evidence / "generic_checks.log"
+        log.write_bytes(log.read_bytes().replace(b"captured tools via test virtualenv\n", b""))
+        log = self.evidence / "build_check.log"
+        log.write_bytes(log.read_bytes().replace(b"captured build\n", b""))
+        modified = self.evidence_bytes()
+        result = self.refresh(mode=("--check",))
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("+captured build", result.stdout)
+        self.assertIn("+captured tools via test virtualenv", result.stdout)
+        self.assertEqual(self.evidence_bytes(), modified)
 
     def test_passing_tag_replaces_the_previous_no_baseline_summary(self):
         result = self.refresh(baseline="compatible")

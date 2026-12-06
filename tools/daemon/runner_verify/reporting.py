@@ -2,21 +2,37 @@
 readable log, the filled §1b table, the §2 summary and the result overview."""
 import hashlib
 import json
+import os
 import platform
 import socket
 import subprocess
 import time
 import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import cli_probe, static_checks
 from .common import ROOT
 from .registry import REQUIRED_TEST_IDS, SCENARIOS
 from .report import FAIL, GAP, PARTIAL, PASS, UNCONFIRMED, Rep
 
-VM_NOTE = ("이 실행은 사람이 준비한 VM의 CLI·원격·자격 설정이 아니라, 이 호스트에서 로컬 구성요소(bare 원격, hook, 스크립트 빌더, 시험 프록시)로 한 것이다. "
-           "실제 호스트의 보호 브랜치·단기 자격과 벤더 CLI(claude CLI 하나를 빼고)는 확인하지 못했다.")
+VM_NOTE = ("이 실행은 로컬 구성요소(bare 원격, hook, 스크립트 빌더, 시험 프록시)를 사용했다. "
+           "실제 호스트의 보호 브랜치·단기 자격은 미확인이다. CLI 관측 결과는 R6·R7에 기록한다.")
 APPROVAL = "이 과제의 완료는 가동 승인이 아니다. 가동 여부는 05 §7의 점검표와 사용자 결정으로만 정해진다."
+
+
+def source_tree_hash(rules, tasks, *, root=ROOT):
+    daemon = root / "tools/daemon"
+    paths = [daemon / "__init__.py", daemon / "mock_adapters.py"]
+    for directory in (daemon / "core", daemon / "runner_verify"):
+        paths.extend(p for p in directory.rglob("*") if p.is_file() and "__pycache__" not in p.parts
+                     and p.suffix in {".py", ".json", ".sh"})
+    sources = {os.fsencode(path.relative_to(root)): path for path in paths}
+    sources.update({b"rules": Path(rules), b"tasks": Path(tasks)})
+    digest = hashlib.sha256()
+    for name, path in sorted(sources.items()):
+        digest.update(hashlib.sha256(path.read_bytes()).hexdigest().encode("ascii") + b"  " + name + b"\n")
+    return digest.hexdigest()
 
 
 def run_scenario(entry, cx):
@@ -105,7 +121,7 @@ def compact(v):
 
 def render_log(report):
     lines = [f"# runner_verify log (T-OP-09)  generated_at={report['generated_at']}",
-             f"# target: {report['target']}", f"# {VM_NOTE}", f"# {APPROVAL}", ""]
+             f"# target: {report['target']}", f"# {report['environment']['vm_note']}", f"# {report['vm_approval']}", ""]
     for r in report["results"]:
         lines.append(f"== {r['r']} {r['test_id'] or '-'}: {r['title']}  [{r['status']}]  ({r['seconds']} s)")
         lines.append(f"   실제로 쓴 구성: {'; '.join(r['real_components'])}")
@@ -130,6 +146,17 @@ def render_log(report):
         lines.append(f"  {r['r']:4} {r['test_id'] or '-':38} {r['status']:12} 검사 {n}건 중 통과 {passed}")
     lines.append(f"  시나리오 {s['scenarios']}개: {s['status_counts']}  검사 {s['checks']}건, 실패 {s['checks_failed']}건, 미확인 {s['checks_unconfirmed']}건, 명세 불일치(GAP) {s['gaps']}건")
     lines.append(f"  필수 시험 ID: {report['required_test_ids']}")
+    return "\n".join(lines) + "\n"
+
+
+def render_static_log(report):
+    lines = ["# static and log checks of runner_verify"]
+    if "tree_hash" in report["target"]:
+        lines.append(f"# target: {report['target']}")
+    for check in report["static_checks"]:
+        violations = check["violations"]
+        lines.append(f"[{'FAIL' if violations else 'PASS'}] {check['name']}")
+        lines.extend(f"      {violation}" for violation in violations)
     return "\n".join(lines) + "\n"
 
 

@@ -78,6 +78,14 @@ hook은 원자적으로 저장된 현재 리스를 읽어 자격의 `lease_id`�
 
 `runner_verify.json`(전체), `runner_verify.log`(검사마다 기대·실제를 줄이지 않고), `RESULTS.md`(R별 표·실패·미확인·증명하지 않은 것), `exit_code_table.md`(05 §1b 채움), `summary.json`(05 §2 형식, 확인하지 않은 칸은 "미확인"), `static_checks.log`, `unittest.log`.
 
+`runner_verify.json`의 `target`과 두 생성 로그는 수집 시작 시 HEAD와 `tree_hash`를 기록한다. 해시에는 공유 코어와 실행기 검증의 Python·JSON·셸 파일, 데몬 패키지 초기화와 공용 모의 어댑터, 실행 시 선택한 규칙·과제 파일이 포함된다. 시나리오 실행 전후 해시가 다르면 보고서 생성을 중단한다. 회귀 시험은 현재 해시를 다시 계산하고 JSON 결과에서 `runner_verify.log`와 `static_checks.log`를 생성해 모든 줄을 대조한다. 2026-10-16 기록은 당시 JSON에서 두 로그를 재생성해 대조한다.
+
+현재 로컬 증거를 다시 만들려면 아래 명령을 실행하고 세 파일을 [Audit 9 증거 경로](../../evidence/T-OP-09/audit9/)에 복사한다. `--no-cli`는 R6·R7의 벤더 호출 없이 로컬 구성에서 R1~R22를 실행한다.
+
+```sh
+bash tools/daemon/runner_verify/run.sh --remote auto --no-cli --report target/runner-audit9/runner_verify.json
+```
+
 검사 결과는 `PASS`, `FAIL`, `UNCONFIRMED`(측정하지 못한 사유 기록), `GAP`(명세와 관찰의 차이)으로 기록한다.
 시나리오는 실패한 검사가 하나라도 있으면 `FAIL`, 모든 검사가 통과하면 `PASS`, 검사가 없거나 모두 미확인이면 `UNCONFIRMED`다.
 그 밖에는 `PARTIAL`이며, `GAP`만 있는 경우에도 `PARTIAL`이다. `GAP` 자체는 종료 코드를 바꾸지 않는다.

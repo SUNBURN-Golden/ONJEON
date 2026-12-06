@@ -6,32 +6,32 @@ Rust: built
 Rust API: built (default and skeleton feature)
 == TypeScript: tsc + Node fixture decoding
 TypeScript: built, fixtures type-check (Version 5.9.3)
-✔ decode Assertion.relation.fixture.json (3.09911ms)
-✔ decode Assertion.value.fixture.json (0.348181ms)
-✔ decode CompareView.fixture.json (0.523595ms)
-✔ decode ContractSnapshot.fixture.json (0.373213ms)
-✔ decode CoverageDetail.fixture.json (0.381943ms)
-✔ decode ErrorResponse.fixture.json (0.165576ms)
-✔ decode EvaluationResult.payable.fixture.json (0.385094ms)
-✔ decode EvaluationResult.undetermined.fixture.json (0.137278ms)
-✔ decode EvidenceView.fixture.json (0.241634ms)
-✔ decode NeedResult.fixture.json (0.571591ms)
-✔ decode PlanView.fixture.json (0.789657ms)
-✔ decode PremiumObservation.full.fixture.json (0.411135ms)
-✔ decode PremiumObservation.raw.fixture.json (0.157931ms)
-✔ decode PremiumObservation.unavailable.fixture.json (0.135892ms)
-✔ decode ReleaseManifest.fixture.json (0.374331ms)
-✔ decode ScenarioResult.blocked.fixture.json (0.400414ms)
-✔ decode ScenarioResult.evaluated.fixture.json (0.343308ms)
-✔ decode ScenarioResult.zero_denominator.fixture.json (0.284908ms)
-✔ all vocabulary metadata matches the registry and cannot change wire decoding (2.762458ms)
-✔ two-plan comparison reads the screen text from the change group (0.333054ms)
-✔ decode JSON from another realm and validate its nested enums (1.886138ms)
-✔ reject unknown enums at a document field and inside nested objects and arrays (0.290814ms)
-✔ check present optional enum fields (0.143491ms)
-✔ require keys even for nullable fields and preserve explicit null where allowed (0.31272ms)
-✔ reject missing keys, wrong scalar types and wrong container shapes (1.326445ms)
-✔ ignore unknown struct fields and preserve open map keys (0.367007ms)
+✔ decode Assertion.relation.fixture.json (2.991515ms)
+✔ decode Assertion.value.fixture.json (0.347078ms)
+✔ decode CompareView.fixture.json (0.552771ms)
+✔ decode ContractSnapshot.fixture.json (0.346594ms)
+✔ decode CoverageDetail.fixture.json (0.415743ms)
+✔ decode ErrorResponse.fixture.json (0.159959ms)
+✔ decode EvaluationResult.payable.fixture.json (0.392607ms)
+✔ decode EvaluationResult.undetermined.fixture.json (0.151453ms)
+✔ decode EvidenceView.fixture.json (0.246954ms)
+✔ decode NeedResult.fixture.json (0.412253ms)
+✔ decode PlanView.fixture.json (0.659353ms)
+✔ decode PremiumObservation.full.fixture.json (0.352874ms)
+✔ decode PremiumObservation.raw.fixture.json (0.137169ms)
+✔ decode PremiumObservation.unavailable.fixture.json (0.146519ms)
+✔ decode ReleaseManifest.fixture.json (0.422783ms)
+✔ decode ScenarioResult.blocked.fixture.json (0.244994ms)
+✔ decode ScenarioResult.evaluated.fixture.json (0.257916ms)
+✔ decode ScenarioResult.zero_denominator.fixture.json (0.195247ms)
+✔ all vocabulary metadata matches the registry and cannot change wire decoding (2.627008ms)
+✔ two-plan comparison reads the screen text from the change group (0.305182ms)
+✔ decode JSON from another realm and validate its nested enums (1.74801ms)
+✔ reject unknown enums at a document field and inside nested objects and arrays (0.298296ms)
+✔ check present optional enum fields (0.14824ms)
+✔ require keys even for nullable fields and preserve explicit null where allowed (0.313337ms)
+✔ reject missing keys, wrong scalar types and wrong container shapes (1.016363ms)
+✔ ignore unknown struct fields and preserve open map keys (0.244725ms)
 ℹ tests 26
 ℹ suites 0
 ℹ pass 26
@@ -39,22 +39,22 @@ TypeScript: built, fixtures type-check (Version 5.9.3)
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 23.86529
+ℹ duration_ms 22.785881
 TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed
 TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
-✔ decode API fixture CurrentReleaseResponse.fixture.json (1.443064ms)
-✔ decode API fixture DeletionJobResponse.fixture.json (0.243302ms)
-✔ decode API fixture EvaluationResponse.fixture.json (0.51763ms)
-✔ decode API fixture ListProductsQuery.fixture.json (0.178414ms)
-✔ decode API fixture PolicyImportDetail.fixture.json (0.232913ms)
-✔ decode API fixture PolicyUpdateRequest.fixture.json (0.161025ms)
-✔ decode API fixture ProductListResponse.fixture.json (0.235808ms)
-✔ decode API fixture ReleaseListResponse.fixture.json (0.182434ms)
-✔ reject unknown vocabulary values in API query fields and nested response items (0.551174ms)
-✔ reject unknown vocabulary values in shared contracts embedded in API responses (0.253829ms)
-✔ require nullable release_id keys and ignore additional response fields (0.188306ms)
-✔ every default operation payload has a runtime parser (0.231363ms)
-✔ skeleton decoders are available through the opt-in entry point only (0.142472ms)
+✔ decode API fixture CurrentReleaseResponse.fixture.json (1.381315ms)
+✔ decode API fixture DeletionJobResponse.fixture.json (0.311542ms)
+✔ decode API fixture EvaluationResponse.fixture.json (0.524465ms)
+✔ decode API fixture ListProductsQuery.fixture.json (0.229118ms)
+✔ decode API fixture PolicyImportDetail.fixture.json (0.261957ms)
+✔ decode API fixture PolicyUpdateRequest.fixture.json (0.160743ms)
+✔ decode API fixture ProductListResponse.fixture.json (0.238057ms)
+✔ decode API fixture ReleaseListResponse.fixture.json (0.183028ms)
+✔ reject unknown vocabulary values in API query fields and nested response items (0.485026ms)
+✔ reject unknown vocabulary values in shared contracts embedded in API responses (0.228477ms)
+✔ require nullable release_id keys and ignore additional response fields (0.144475ms)
+✔ every default operation payload has a runtime parser (0.218483ms)
+✔ skeleton decoders are available through the opt-in entry point only (0.153502ms)
 ℹ tests 13
 ℹ suites 0
 ℹ pass 13
@@ -62,7 +62,7 @@ TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 10.786853
+ℹ duration_ms 10.067872
 TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed
 == Dart: dart analyze + fixture round trip
 Analyzing ....

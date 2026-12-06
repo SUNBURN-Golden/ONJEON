@@ -58,6 +58,7 @@ def main(argv=None):
     out_dir.mkdir(parents=True, exist_ok=True)
 
     before = static_checks.product_repo_state()
+    source_hash = reporting.source_tree_hash(args.rules, args.tasks)
     cx = Ctx(rules=args.rules, tasks=args.tasks, remote=args.remote, time_scale=args.time_scale, workdir=args.workdir,
              with_cli=not args.no_cli)
     results = []
@@ -67,7 +68,11 @@ def main(argv=None):
         if not args.quiet:
             print(f"{res['r']:4} {res['test_id'] or '-':38} {res['status']:12} ({res['seconds']} s)", flush=True)
     after = static_checks.product_repo_state()
-    target = {"parent_commit": reporting.git_out("rev-parse", "HEAD"), "branch": reporting.git_out("rev-parse", "--abbrev-ref", "HEAD")}
+    if reporting.source_tree_hash(args.rules, args.tasks) != source_hash:
+        print("runner verification inputs changed during the run", file=sys.stderr)
+        return 1
+    target = {"parent_commit": before["head"], "branch": reporting.git_out("rev-parse", "--abbrev-ref", "HEAD"),
+              "tree_hash": source_hash}
     report = reporting.build_report(results, cx, before, after, target)
     from daemon.runner_verify.scn_handoff import userns_available
     report["environment"]["unshare_mount_namespace"] = userns_available()
@@ -87,13 +92,12 @@ def main(argv=None):
          and report["product_branch_check"]["remotes_unchanged"] and before["head"] == after["head"] else ["changed"]),
         ("시험 원격에 적용된 ref는 task/T-MOCK-* 브랜치뿐", report["product_branch_check"]["refs_applied_outside_task_branches"]),
         ("병합 호출 0건", [] if report["product_branch_check"]["merge_calls"] == 0 else ["merge"])]
-    static_lines = ["# static and log checks of runner_verify"] + [f"[{'FAIL' if bad else 'PASS'}] {name}" + ("".join(f"\n      {b}" for b in bad)) for name, bad in static]
+    report["static_checks"] = [{"name": n, "violations": b} for n, b in static]
     (out_dir / "runner_verify.log").write_text(log, encoding="utf-8")
     (out_dir / "exit_code_table.md").write_text(table, encoding="utf-8")
     (out_dir / "summary.json").write_text(summary + "\n", encoding="utf-8")
     (out_dir / "RESULTS.md").write_text(overview, encoding="utf-8")
-    (out_dir / "static_checks.log").write_text("\n".join(static_lines) + "\n", encoding="utf-8")
-    report["static_checks"] = [{"name": n, "violations": b} for n, b in static]
+    (out_dir / "static_checks.log").write_text(reporting.render_static_log(report), encoding="utf-8")
     Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str) + "\n", encoding="utf-8")
 
     s = report["summary"]

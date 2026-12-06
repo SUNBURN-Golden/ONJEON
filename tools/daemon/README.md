@@ -38,8 +38,11 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 
 비밀값 검사는 R2/S3/AWS 자격 대입, JSON 토큰, 짧은 패스워드, AWS AKIA·ASIA,
 GitHub ghp_·gho_·ghs_·github_pat_, sk- 키, Authorization Bearer와 Cloudflare·Slack·개인키 형식을 검사한다.
-JSON 패스워드 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
-따옴표 없는 점 구분 식별자(예: `config.password`)는 소스 참조로 처리하며, 같은 형태의 따옴표 붙은 패스워드 값은 탐지한다.
+JSON 패스워드와 Authorization 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
+텍스트 검사에 일치가 없으면 이스케이프가 있는 JSON 객체·배열의 키와 값을 디코딩해 확인한다.
+같은 이름의 키가 반복되어도 각 대입을 검사한다.
+보존 스캔에서 Python 파일의 `password = config.password` 형태, 생성된 Rust 필드와 Dart 직렬화 참조를
+소스 구문으로 구분한다. 설정 파일의 점 구분 패스워드와 `DB_PASSWORD` 대입 값은 탐지한다.
 보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
 검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. blob 읽기 시간 초과도 정지 확인 실패 재시도에 포함한다.
 봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.

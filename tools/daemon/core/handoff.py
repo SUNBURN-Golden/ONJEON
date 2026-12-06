@@ -34,7 +34,7 @@ def secret_files(core, path, tree_oid):
     pats = secret_scan.patterns(core.rules)
     flagged, n = [], 0
     for rel, content in core.ports.git.iter_tree_files(path, tree_oid):
-        k = secret_scan.count(pats, content)
+        k = secret_scan.count(pats, content, path=rel)
         if k:
             flagged.append(rel)
             n += k

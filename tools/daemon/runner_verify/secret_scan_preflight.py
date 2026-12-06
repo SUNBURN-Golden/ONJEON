@@ -30,6 +30,8 @@ CASES = (
     "aws-secret-key-base64",
     "json-token",
     "json-token-short",
+    "json-token-escaped-key",
+    "json-token-escaped-duplicate-key",
     "json-token-punctuation",
     "json-token-with-space",
     "json-token-with-template-prefix",
@@ -45,6 +47,8 @@ CASES = (
     "env-password-single-character",
     "env-password-caret",
     "env-password-with-dot",
+    "env-password-dotted-identifier",
+    "env-password-bare-dotted-identifier",
     "env-password-none-prefix",
     "env-password-hash",
     "single-quoted-token",
@@ -61,6 +65,7 @@ CASES = (
     "bearer-opaque",
     "bearer-header-short",
     "bearer-json-header",
+    "bearer-json-header-after-newline",
     "bearer-jwt",
     "bearer-alphabet",
     "bearer-underscore-leading",
@@ -79,6 +84,7 @@ def corpus():
     password_assignment = password_field.upper() + "="
     bearer_header = "Authorization: " + "Bearer "
     escaped_value = ".".join(("a", '"z!'))
+    escaped_token_key = r"tok\u0065n"
     return {
         "r2-env": "R2_SECRET_ACCESS_KEY=" + hex64,
         "r2-env-quoted": 'export R2_SECRET_ACCESS_KEY="' + hex64 + '"',
@@ -97,6 +103,9 @@ def corpus():
         "aws-secret-key-base64": "AWS_SECRET_ACCESS_KEY=" + "Qz+/" * 10,
         "json-token": json.dumps({token_field: opaque}),
         "json-token-short": json.dumps({token_field: "tZ" * 4}),
+        "json-token-escaped-key": '{"' + escaped_token_key + '": ' + json.dumps("tZ!") + '}',
+        "json-token-escaped-duplicate-key": (
+            '{"' + escaped_token_key + '": ' + json.dumps("tZ!") + ', "token": ""}'),
         "json-token-punctuation": json.dumps({token_field: "z.z!" * 4}),
         "json-token-with-space": json.dumps({token_field: "z! " + "t?"}),
         "json-token-with-template-prefix": json.dumps({token_field: "{{ TOKEN }}" + "!z"}),
@@ -113,6 +122,8 @@ def corpus():
         "env-password-single-character": password_assignment + opaque[0],
         "env-password-caret": password_assignment + "z^9",
         "env-password-with-dot": password_assignment + "z.z!",
+        "env-password-dotted-identifier": "DB_" + password_assignment + ".".join(("a", "b")),
+        "env-password-bare-dotted-identifier": password_field + "=" + ".".join(("a", "b")),
         "env-password-none-prefix": password_assignment + "none!7",
         "env-password-hash": password_assignment + "none#7",
         "single-quoted-token": "'token': '" + opaque + "'",
@@ -129,6 +140,8 @@ def corpus():
         "bearer-opaque": bearer_header + opaque,
         "bearer-header-short": bearer_header + "zZ.01",
         "bearer-json-header": json.dumps({"authorization": "Bearer " + "z_01"}),
+        "bearer-json-header-after-newline": json.dumps(
+            {"Authorization": "Bearer " + "z_01"}, separators=(",", ":\n  ")),
         "bearer-jwt": "Bearer " + ".".join(["eyJ" + "z" * 24] * 3),
         "bearer-alphabet": "bearer " + "z" * 20 + ".~+/-_==",
         # RFC 6750 b64token includes "_"; it may lead the payload or sit anywhere inside it.
@@ -152,6 +165,7 @@ def non_secret():
         "token-placeholder": json.dumps({"token": "<redacted>"}),
         "token-variable": json.dumps({"token": "${TOKEN}"}),
         "token-template": json.dumps({"token": "{{ secrets.token }}"}),
+        "escaped-token-placeholder": r'{"tok\u0065n": "<redacted>"}',
         "empty-password": "".join(("password", "=")),
         "password-placeholder": json.dumps({"password": "<redacted>"}),
         "password-multiline-placeholder": json.dumps(
@@ -160,10 +174,11 @@ def non_secret():
         "password-variable": "password=${PASSWORD}",
         "password-variable-bare": "=".join(("password", "$PASSWORD")),
         "password-source-call": "password = config.get('value')",
-        "password-source-attribute": "password = config.password",
-        "password-source-attribute-chain": "password = application_config.database.password # reference",
         "password-source-null": "password = None",
         "password-source-null-comment": "password = None" + " # omitted",
+        "password-shell-positional": 'PGPASSWORD="$3" psql',
+        "password-shell-parameter-check": ': "${APP_DB_PASSWORD:?}"',
+        "password-documented-env-reference": 'PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>"',
         "short-provider-prefix": "sk-" + "project",
         "embedded-provider-prefix": "task-" + "z" * 48,
         "github-oauth-prefix": "gho_",
@@ -189,6 +204,18 @@ def non_secret():
     }
 
 
+def source_examples():
+    password_field = "password"
+    return {
+        "password-source-attribute": ("src/config.py", f"{password_field} = config.password"),
+        "password-source-attribute-chain": (
+            "src/config.py", f"{password_field} = application_config.database.password # reference"),
+        "rust-password-field": ("src/types.rs", f"    pub {password_field}: Option<String>,"),
+        "dart-password-serializer": (
+            "lib/types.dart", f"        if (password != null) '{password_field}': password!,"),
+    }
+
+
 def missing_cases(rules_path):
     with open(rules_path, encoding="utf-8") as source:
         rules = Rules(json.load(source))
@@ -204,4 +231,6 @@ def missing_cases(rules_path):
     failed += [f"missing-format:{label}" for label, value in present.items() if not secret_scan.count(pats, value)]
     failed += [f"non-secret:{label}" for label, value in non_secret().items()
                if secret_scan.count_in(pats, value)]
+    failed += [f"non-secret:{label}" for label, (path, text) in source_examples().items()
+               if secret_scan.count(pats, text, path=path)]
     return failed

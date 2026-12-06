@@ -12,12 +12,13 @@ import errno
 import json
 import os
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from daemon.core import DaemonCore, Rules  # noqa: E402
+from daemon.core import DaemonCore, Rules, secret_scan  # noqa: E402
 from daemon.runner_verify import adapters  # noqa: E402
 from daemon.runner_verify.common import Layout, append_jsonl, now_ns, read_json  # noqa: E402
 
@@ -54,9 +55,12 @@ def handle_message(core, msg):
 
 def op_drain(layout, core, args):
     done = []
+    pats = secret_scan.patterns(core.rules)
     for path in sorted(layout.daemon_inbox.glob("*.json")):
+        raw, msg = b"", None
         try:
-            msg = json.loads(path.read_text(encoding="utf-8"))
+            raw = path.read_bytes()
+            msg = json.loads(raw.decode("utf-8"))
             res = {"name": path.name, "ok": True, "outcome": outcome(handle_message(core, msg)),
                    "msg_type": msg["msg_type"], "task_id": msg["task_id"]}
         except Exception as exc:
@@ -64,13 +68,21 @@ def op_drain(layout, core, args):
             # envelope or file) quarantines that file below and the drain continues with the next one. A narrow
             # catch list let one bad file stop every later delivery until leases expired. Fault points kill with
             # SIGKILL, which no except can intercept, so the crash scenarios are unchanged.
-            res = {"name": path.name, "ok": False, "error": type(exc).__name__, "msg": str(exc)[:300]}
+            message, _ = secret_scan.redact(pats, str(exc))
+            res = {"name": path.name, "ok": False, "error": type(exc).__name__, "msg": message[:300]}
+        res, _ = secret_scan.redact(pats, res)
         if res["ok"] and res["outcome"].get("reason") == core.guard_wait["result"]:
             # issue_lease.on_guard_wait: the envelope was not taken (not seen); the next drain delivers it again
             done.append(res)
             continue
         core.ports.faults.check("drain:processed_unmoved")
         archived = layout.daemon_done / path.name
+        # Recheck the queued content before archiving, including redelivery after a crash
+        # when the core can reject an already revoked lease before its envelope scan.
+        clean, hits = secret_scan.redact(pats, msg)
+        redact_archive = hits or secret_scan.count(pats, raw.decode("utf-8", errors="replace"))
+        if redact_archive and "msg" in res:
+            res["msg"] = secret_scan.REDACTED
         # Escape Unicode in diagnostics so lone surrogates cannot prevent quarantine.
         record = json.dumps(res)
         try:
@@ -80,7 +92,17 @@ def op_drain(layout, core, args):
                 raise
             # Replacing .json with .log fits wherever the original name fits.
             archived.with_suffix(".log").write_text(record, encoding="utf-8")
-        os.replace(path, archived)
+        if redact_archive:
+            content = json.dumps(clean if msg is not None else secret_scan.REDACTED)
+            if secret_scan.count(pats, content):
+                content = json.dumps(secret_scan.REDACTED)
+            with tempfile.TemporaryDirectory(dir=layout.daemon_done) as tmp:
+                sanitized = Path(tmp) / "envelope.json"
+                sanitized.write_text(content, encoding="utf-8")
+                os.replace(sanitized, archived)
+            path.unlink()
+        else:
+            os.replace(path, archived)
         done.append(res)
     return done
 

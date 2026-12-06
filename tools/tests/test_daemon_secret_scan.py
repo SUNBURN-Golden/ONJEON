@@ -19,10 +19,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 from daemon import scenarios as sc
 from daemon.core import Rules, secret_scan
 from daemon.core.handoff import secret_files
-from daemon.core.ports import CommitFailed
+from daemon.core.ports import CommitFailed, SimulatedCrash
 from daemon.mock_env import MockEnv
-from daemon.runner_verify import cli, secret_scan_preflight
-from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret
+from daemon.runner_verify import cli, daemon_main, secret_scan_preflight
+from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret, source_examples
 from daemon.runner_verify.adapters import RealGit
 from daemon.runner_verify.common import Layout
 
@@ -46,7 +46,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 52)
+        self.assertEqual(len(corpus()), 57)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -157,15 +157,30 @@ class SecretCorpus(unittest.TestCase):
         self.assertGreaterEqual(env.ports.git.commit_count, 1)
         self.assertEqual(env.ports.git.push_count, 1)
 
-    def test_password_source_attribute_does_not_stop_handoff(self):
-        for case in ("password-source-attribute", "password-source-attribute-chain"):
+    def test_password_source_forms_do_not_stop_handoff(self):
+        shell_forms = {label: ("infra/" + label + ".sh", non_secret()[label])
+                       for label in ("password-shell-positional", "password-shell-parameter-check",
+                                     "password-documented-env-reference")}
+        for case, (rel, text) in (source_examples() | shell_forms).items():
             with self.subTest(case=case):
                 env, path = sc.handoff_bench(str(RULES), str(TASKS))
-                env.ports.worktree.write(path, "src/config.py", non_secret()[case] + "\n")
+                env.ports.worktree.write(path, rel, text + "\n")
                 env.clock.advance(1)
                 sc.switch(env)
                 self.assertEqual(env.state(sc.HANDOFF), "leased")
                 self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (1, 1))
+
+    def test_password_source_reference_is_only_exempt_in_python_source(self):
+        for rel in ("settings.conf", "src/settings.py"):
+            with self.subTest(path=rel):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                value = (source_examples()["password-source-attribute"][1] if rel.endswith(".conf")
+                         else corpus()["env-password-dotted-identifier"])
+                env.ports.worktree.write(path, rel, value + "\n")
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
 
     def test_mixed_digest_and_bare_key_stops_handoff_before_commit_or_push(self):
         # A digest on the line must not exempt a bare R2 key: the preservation scan has to return
@@ -276,6 +291,67 @@ class SecretCorpus(unittest.TestCase):
         self.assertFalse(value in json.dumps(env.core.snapshot()))
 
 
+class QueueArchive(unittest.TestCase):
+    def test_secret_rejection_and_redelivery_never_archive_the_original_envelope(self):
+        for interruption in (None, "processed-unmoved", "archive-rename-failed"):
+            with self.subTest(interruption=interruption), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+                key = corpus()["github-classic"]
+                token = "queued" + "-synthetic!"
+                envelope["details"] = [{key: "drop", "token": token, "keep": "safe"}]
+                msg = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+                layout = Layout(tmp).make()
+                inbox = layout.daemon_inbox / "heartbeat.json"
+                archive = layout.daemon_done / inbox.name
+                inbox.write_text(json.dumps(msg), encoding="utf-8")
+
+                if interruption == "processed-unmoved":
+                    env.ports.faults.arm("drain:processed_unmoved")
+                    with self.assertRaises(SimulatedCrash):
+                        daemon_main.op_drain(layout, env.core, None)
+                elif interruption == "archive-rename-failed":
+                    with mock.patch.object(daemon_main.os, "replace", side_effect=OSError("archive rename failed")):
+                        with self.assertRaisesRegex(OSError, "archive rename failed"):
+                            daemon_main.op_drain(layout, env.core, None)
+                if interruption:
+                    self.assertTrue(inbox.exists())
+                    self.assertFalse(archive.exists())
+                outcome, = daemon_main.op_drain(layout, env.core, None)
+                self.assertTrue(outcome["ok"])
+                self.assertFalse(outcome["outcome"]["accepted"])
+                self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+                self.assertFalse(inbox.exists())
+                self.assertEqual(json.loads(archive.read_text(encoding="utf-8"))["envelope"]["details"],
+                                 [{"token": secret_scan.REDACTED, "keep": "safe"}])
+                outputs = [archive.read_text(encoding="utf-8"),
+                           archive.with_suffix(".json.out").read_text(encoding="utf-8"),
+                           json.dumps(env.journal()), json.dumps(outcome)]
+                self.assertTrue(all(key not in output and token not in output for output in outputs))
+
+    def test_raw_matches_are_not_archived_when_redaction_cannot_keep_the_structure(self):
+        for label, raw in {
+            "malformed-utf8": b"\xff" + corpus()["github-classic"].encode(),
+            "numeric-password": json.dumps({"pass" + "word": 321}).encode(),
+        }.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                env = MockEnv(str(RULES), str(TASKS))
+                layout = Layout(tmp).make()
+                inbox = layout.daemon_inbox / "poison.json"
+                inbox.write_bytes(raw)
+
+                outcome, = daemon_main.op_drain(layout, env.core, None)
+
+                self.assertFalse(outcome["ok"])
+                self.assertEqual(outcome["msg"], secret_scan.REDACTED)
+                self.assertFalse(inbox.exists())
+                archive = layout.daemon_done / inbox.name
+                self.assertEqual(json.loads(archive.read_text(encoding="utf-8")), secret_scan.REDACTED)
+                self.assertEqual(json.loads(archive.with_suffix(".json.out").read_text(encoding="utf-8")),
+                                 outcome)
+
+
 class GitManifest(unittest.TestCase):
     def test_mock_manifest_excludes_env_variants_and_case_variants(self):
         env, path = sc.handoff_bench(str(RULES), str(TASKS))
@@ -350,11 +426,19 @@ class GitManifest(unittest.TestCase):
                 (layout.clone / "late.txt").write_bytes(b"\xff" + b" " * (2 * 1024 * 1024) + value)
                 (layout.clone / "clean.txt").write_bytes(b" " * (2 * 1024 * 1024) + b"ordinary text")
                 (layout.clone / "link.txt").symlink_to(value.decode())
+                cases = corpus()
+                (layout.clone / "escaped-token.json").write_text(
+                    cases["json-token-escaped-key"], encoding="utf-8")
+                (layout.clone / "header.json").write_text(
+                    cases["bearer-json-header-after-newline"], encoding="utf-8")
+                (layout.clone / "config.txt").write_text(
+                    cases["env-password-dotted-identifier"], encoding="utf-8")
                 tree_oid = git.git_write_tree_oid(layout.clone)
                 (layout.clone / "late.txt").unlink()
                 with mock.patch.object(env.core.ports, "git", git):
                     self.assertEqual(secret_files(env.core, layout.clone, tree_oid),
-                                     (["crosses.txt", "late.txt", "link.txt"], 3))
+                                     (["config.txt", "crosses.txt", "escaped-token.json", "header.json",
+                                       "late.txt", "link.txt"], 6))
 
     def test_handoff_preserves_the_scanned_tree_when_a_file_changes_during_the_scan(self):
         env, _ = sc.handoff_bench(str(RULES), str(TASKS))

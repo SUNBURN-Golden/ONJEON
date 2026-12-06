@@ -25,6 +25,7 @@ _DIGEST_LABEL = re.compile(
     r"content[_-]?hash|tree[_-]?hash|commit[_-]?(?:id|hash)?|oid|hash)\Z"
 )
 _HEX_KEY = re.compile(r"(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})")
+_PY_PASSWORD_REFERENCE = re.compile(r"password[ \t]*=[ \t]*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 
 
 def patterns(rules):
@@ -38,16 +39,40 @@ def scan_spec(rules, scan_id):
     raise SpecGap(f"secret_patterns.scan has no {scan_id}")
 
 
-def count(pats, text, *, field=None):
+def count(pats, text, *, field=None, path=None):
     """Count matches, exempting bare hex values directly assigned to a digest label.
 
     In structured input, the field name applies only to a match spanning the entire string value.
     In file text, the match must immediately follow the digest assignment.
+    A staged path also supplies context for password references and generated source forms.
     """
     if not isinstance(text, str):
         return 0
     digest_field = isinstance(field, str) and _DIGEST_LABEL.search(field) is not None
-    return sum(1 for p in pats for m in p.finditer(text) if not _is_digest_value(text, m, digest_field))
+    hits = sum(1 for p in pats for m in p.finditer(text)
+               if not _is_digest_value(text, m, digest_field) and not _is_source_password(text, m, path))
+    if hits or "\\" not in text or not text.lstrip(" \t\r\n").startswith(("{", "[")):
+        return hits
+    # JSON can hide a field name or value behind escapes. Keep each pair even when a later
+    # duplicate key would otherwise overwrite it during decoding.
+    try:
+        decoded = json.loads(text, object_pairs_hook=lambda pairs: [{key: value} for key, value in pairs])
+        return count_in(pats, decoded)
+    except (ValueError, RecursionError):
+        return 0
+
+
+def _is_source_password(text, match, path):
+    if path is None:
+        return False
+    value = match.group(0)
+    if path.endswith(".py"):
+        return _PY_PASSWORD_REFERENCE.fullmatch(value) is not None
+    if path.endswith(".rs"):
+        return (value == "password: Option<String>" and text.endswith("pub ", 0, match.start()))
+    if path.endswith(".dart"):
+        return (value == "password': password!" and text.endswith("if (password != null) '", 0, match.start()))
+    return False
 
 
 def _is_digest_value(text, match, digest_field):

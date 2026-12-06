@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from daemon.core import Rules  # noqa: E402
 from daemon.core.ports import PushFailed  # noqa: E402
 from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
@@ -525,15 +526,15 @@ class DrainGuardWait(unittest.TestCase):
     def test_a_waiting_envelope_stays_in_the_inbox(self):
         from types import SimpleNamespace
         from daemon.runner_verify import daemon_main
-        spec = json.loads(Path(RULES).read_text(encoding="utf-8"))["core_contract"]["operations"]["issue_lease"]["on_guard_wait"]
-
         class Core:
-            guard_wait = spec
+            rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
+            guard_wait = rules.get("core_contract.operations.issue_lease.on_guard_wait")
             ports = SimpleNamespace(faults=SimpleNamespace(check=lambda point: None))
 
             def submit_envelope(self, task_id, kind, envelope):
                 if envelope["envelope_id"] == "WAIT":
-                    return {"accepted": False, "applied": False, "transition": None, "reason": spec["result"]}
+                    return {"accepted": False, "applied": False, "transition": None,
+                            "reason": self.guard_wait["result"]}
                 return {"accepted": True, "transition": ("building", "pr_open", "result_pr_opened")}
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -560,6 +561,7 @@ class DrainPoisonMessage(unittest.TestCase):
         from daemon.runner_verify import daemon_main
 
         class Core:
+            rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
             guard_wait = {"result": "guard_wait"}
             ports = SimpleNamespace(faults=SimpleNamespace(check=lambda point: None))
 

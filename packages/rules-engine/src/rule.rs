@@ -17,7 +17,7 @@ pub const CONTRACT_EFFECTS: [&str; 3] = ["none", "void_refund_premium", "termina
 pub const UNKNOWN_POLICY: &str = "use_three_valued_logic_never_default_to_zero";
 /// Allowed `publication_state` values; must match `publication_state` in vocabulary.json.
 pub const PUBLICATION_STATES: [&str; 3] = ["fixture_only", "candidate", "released"];
-/// Existing example provenance tags. Optional and independent of publication state.
+/// Optional provenance tags for synthetic and design-validation rules (`fixture_only`).
 pub const EXAMPLE_KINDS: [&str; 3] = [
     "synthetic_not_a_real_product",
     "real_clause_design_validation",
@@ -303,7 +303,7 @@ pub struct Rule {
     pub(crate) rule_id: String,
     /// Version of this rule's content. Bump whenever the clause or its encoding changes.
     pub(crate) rule_version: String,
-    /// Dataset release that published this rule. Required unless `fixture_only`.
+    /// Dataset release for a candidate or released rule. Fixtures have no release ID.
     pub(crate) release_id: Option<String>,
     /// SHA-256 of the canonical rule JSON (keys sorted, `release_id` excluded).
     /// Identifies the exact content even if someone forgets to bump `rule_version`.
@@ -418,7 +418,8 @@ impl Rule {
                 return Err(RuleError::at("$", format!("unknown top-level key `{k}`")));
             }
         }
-        if let Some(kind) = obj.get("example_kind") {
+        let example_kind = obj.get("example_kind");
+        if let Some(kind) = example_kind {
             if !kind.as_str().is_some_and(|s| EXAMPLE_KINDS.contains(&s)) {
                 return Err(RuleError::at(
                     "example_kind",
@@ -507,6 +508,19 @@ impl Rule {
                 "must be fixture_only|candidate|released (packages/schemas/vocabulary.json)",
             ));
         }
+        let fixture_only = publication_state == "fixture_only";
+        if example_kind.is_some() && !fixture_only {
+            return Err(RuleError::at(
+                "example_kind",
+                "validation examples must have publication_state fixture_only",
+            ));
+        }
+        if fixture_only && release_id.is_some() {
+            return Err(RuleError::at(
+                "release_id",
+                "fixture_only rules cannot belong to a release",
+            ));
+        }
         let evidence_refs: Vec<String> = match obj.get("evidence_refs") {
             Some(J::Array(a)) => a
                 .iter()
@@ -533,13 +547,13 @@ impl Rule {
                 ));
             }
         }
-        if publication_state != "fixture_only" && evidence_refs.is_empty() {
+        if !fixture_only && evidence_refs.is_empty() {
             return Err(RuleError::at(
                 "evidence_refs",
                 "a publishable rule needs at least one evidence reference (principle 5)",
             ));
         }
-        if publication_state != "fixture_only" && release_id.is_none() {
+        if !fixture_only && release_id.is_none() {
             return Err(RuleError::at(
                 "release_id",
                 "a publishable rule must name the release it belongs to",

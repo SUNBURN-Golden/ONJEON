@@ -163,10 +163,12 @@ fn metadata_values_do_not_silently_default() {
                     rejects(&doc, "release_id", "must name the release");
                 }
             }
-            if state != "fixture_only" {
-                let mut doc = base(version);
-                doc["publication_state"] = json!(state);
-                doc["release_id"] = json!("rel:20261206-1");
+            let mut doc = base(version);
+            doc["publication_state"] = json!(state);
+            doc["release_id"] = json!("rel:20261206-1");
+            if state == "fixture_only" {
+                rejects(&doc, "release_id", "fixture_only");
+            } else {
                 accepts(&doc);
             }
         }

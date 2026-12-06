@@ -29,7 +29,7 @@ fn hash(rule: &Rule, inputs: &J) -> String {
 /// version (see tools/evidence/audit7-engine-version-bump/README.md).
 #[test]
 fn engine_version_golden() {
-    assert_eq!(ENGINE_VERSION, "0.2.1+snapshot-json-1");
+    assert_eq!(ENGINE_VERSION, "0.2.2+snapshot-json-1");
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn hash_matches_independent_canonical_json_with_all_input_types() {
     assert_eq!(first.engine_version, ENGINE_VERSION);
     let wire = serde_json::to_value(&first).unwrap();
     assert_eq!(wire["schema_version"], "rule-0.2");
-    assert_eq!(wire["engine_version"], "0.2.1+snapshot-json-1");
+    assert_eq!(wire["engine_version"], "0.2.2+snapshot-json-1");
     let manifest: J = serde_json::from_str(include_str!(
         "../../schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json"
     ))

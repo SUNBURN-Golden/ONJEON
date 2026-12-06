@@ -164,7 +164,7 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 | CodeSet | 코드 체계, 개정차수, 고시·시행일, 판정 시점 규칙 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
 | ParameterTable | 약관이 밖으로 위임한 값의 공시 표: 키 구간, 열린 구간 관측 시각, 원문 해시 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
 | ProductVersion / CoverageOccurrence | 회사, 채널, 판매 기간, 문서 묶음, 담보 발생본 | L5 | 제2부 §27 |
-| Rule | rule_id, rule_version, release_id, 내용 해시, 근거, DSL | L6 | 엔진 README, 제3부 §49 |
+| Rule | rule_id, rule_version, publication_state, release_id, 내용 해시, 근거, DSL | L6 | 엔진 README, 제3부 §49 |
 | EvaluationResult | 지급 판정, 금액, 누락 입력, trace, 규칙 식별 정보 | L6 | 엔진 코드 |
 | ReleaseManifest | 원문 해시, 스키마·사전·모델·프롬프트·엔진·규칙 버전 | L7 | DATA_PIPELINE_CONTRACT §7 |
 | PersonalPolicy / Profile / Consent | 가입내역 상태, 확인 여부, 민감도 | 개인 영역 | 제3부 §46~47 |
@@ -179,7 +179,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 ```text
 화면의 숫자·문장
  → 뷰모델 (release_id, input_hash)
- → EvaluationResult (rule_id, rule_version, rule_content_hash, evidence_refs, trace)
+ → EvaluationResult (rule_id, rule_version, publication_state, release_id, rule_content_hash, evidence_refs, trace)
  → Rule (DSL, evidence_refs)
  → FieldAssertion (값, 상태, 검수 결정)
  → ClauseOccurrence (페이지, 좌표, 정확 인용)
@@ -471,8 +471,8 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
-| 엔진 빌드 식별자 | `0.2.1+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 280 | `cargo test -p onjeon-rules-engine -- --list` |
+| 엔진 빌드 식별자 | `0.2.2+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
+| Rust 단위·통합 시험 | 282 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
 | 검증 자료 변조 시험 | 40 | `tools/validation_check.py`의 `mutations()` |

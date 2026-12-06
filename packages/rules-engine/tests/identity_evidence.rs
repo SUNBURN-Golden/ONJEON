@@ -66,17 +66,35 @@ fn rule_ids_and_versions_reject_characters_outside_the_evidence_ref_token() {
 #[test]
 fn identifier_formats_are_checked_after_json_escape_decoding() {
     each_rule(|base| {
-        for (field, valid, invalid) in [
-            ("rule_id", r"ID\u002d1", r"ID\u00201"),
-            ("rule_version", r"V\u002e1", r"V\u00401"),
-            ("release_id", r"rel\u003a20261206-1", r"rel:20261206-\u0661"),
+        for (field, valid, invalid, pattern) in [
+            ("rule_id", r"ID\u002d1", r"ID\u00201", "^[A-Za-z0-9._-]+$"),
+            (
+                "rule_version",
+                r"V\u002e1",
+                r"V\u00401",
+                "^[A-Za-z0-9._-]+$",
+            ),
+            (
+                "release_id",
+                r"rel\u003a20261206-1",
+                r"rel:20261206-\u0661",
+                "^rel:[0-9]{8}-[0-9]+$",
+            ),
         ] {
             let mut j = base.clone();
             j[field] = json!("REPLACE");
             let text = serde_json::to_string(&j).unwrap();
             let invalid_text = text.replace("REPLACE", invalid);
-            assert_eq!(Rule::from_json_str(&invalid_text).unwrap_err().path, field);
+            let err = Rule::from_json_str(&invalid_text).unwrap_err();
+            assert_eq!(err.path, field);
+            assert!(err.message.contains(pattern), "{err}");
             let valid_text = text.replace("REPLACE", valid);
+            if field == "release_id" && base["publication_state"] == "fixture_only" {
+                let err = Rule::from_json_str(&valid_text).unwrap_err();
+                assert_eq!(err.path, field);
+                assert!(err.message.contains("fixture_only"), "{err}");
+                continue;
+            }
             let decoded: J = serde_json::from_str(&valid_text).unwrap();
             let loaded = Rule::from_json_str(&valid_text).unwrap();
             assert_eq!(loaded.source_json(), &decoded);
@@ -163,7 +181,7 @@ fn valid_identifiers_are_preserved_in_every_result_state() {
                     assert_eq!(evaluated.release_id.as_deref(), expected_release);
                     assert_eq!(evaluated.rule_content_hash, loaded.content_hash());
                     let output = serde_json::to_value(&evaluated).unwrap();
-                    for field in ["rule_id", "rule_version", "release_id"] {
+                    for field in ["rule_id", "rule_version", "release_id", "publication_state"] {
                         assert_eq!(output[field], j[field]);
                     }
                     assert_eq!(

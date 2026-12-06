@@ -2,9 +2,9 @@
 
 두 DSL 판의 두 로더가 디코딩한 `rule_id`·`rule_version`에 `^[A-Za-z0-9._-]+$`, 문자열 `release_id`에 `^rel:[0-9]{8}-[0-9]+$`를 적용한다. 규칙 식별자는 `RuleEvidenceRef`에 넣을 수 있는 토큰이며, 릴리스의 날짜 부분과 순번은 문자열 형식으로 검사한다. [공유 스키마](../../../packages/schemas/json/common.schema.json) · [엔진 로더](../../../packages/rules-engine/src/rule.rs)
 
-두 DSL 판과 세 공개 상태에서 공백·비ASCII 문자·근거 구분자·잘못된 릴리스 접두어와 숫자 그룹을 거부한다. JSON 이스케이프를 해석한 값도 같은 검사를 받는다. 유효한 값은 지급·부지급·미확정 결과 및 재로딩에서 원본과 일치했다. 기존 로더로 되돌린 임시 복사본에서는 새 형식 거부 시험 세 개가 실패했다. [식별자 회귀 시험](../../../packages/rules-engine/tests/identity_evidence.rs)
+두 DSL 판과 세 공개 상태에서 공백·비ASCII 문자·근거 구분자·잘못된 릴리스 접두어와 숫자 그룹을 거부한다. JSON 이스케이프를 해석한 값도 같은 검사를 받는다. 정상 식별자는 지급·부지급·미확정 결과 및 재로딩에서 원본과 일치한다. `fixture_only`의 릴리스 ID는 생략 또는 `null`이어야 하며, 형식이 유효한 문자열도 공개 상태 규칙에 따라 거부한다. 기존 로더로 되돌린 초기 임시 복사본에서는 새 형식 거부 시험 세 개가 실패했다. [식별자 회귀 시험](../../../packages/rules-engine/tests/identity_evidence.rs) · [픽스처 공개 상태 검증](2026-12-06_engine_fixture_publication_state.md)
 
-직렬화된 rule-0.2 계산 결과와 릴리스 매니페스트 픽스처의 `engine_version`은 `0.2.1+snapshot-json-1`이다. 골든 시험은 이 값과 매니페스트의 DSL 판 목록을 함께 대조한다. [스냅샷 골든](../../../packages/rules-engine/tests/snapshot_hash.rs) · [릴리스 픽스처](../../../packages/schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json)
+`main` 병합 후 직렬화된 rule-0.2 계산 결과와 릴리스 매니페스트 픽스처의 `engine_version`은 `0.2.2+snapshot-json-1`이다. 골든 시험은 이 값과 매니페스트의 DSL 판 목록을 대조한다. [스냅샷 골든](../../../packages/rules-engine/tests/snapshot_hash.rs) · [릴리스 픽스처](../../../packages/schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json)
 
 ## Cargo 패키지 버전 확인
 
@@ -12,7 +12,7 @@
 
 루트 `Cargo.lock`은 이 작업의 허용 경로 밖이다. 패키지 변경과 패키지 버전 골든의 적용은 해당 파일 변경 승인 대기 중이다.
 
-## 작업 트리 실행 결과
+## 초기 작업 트리 실행 결과
 
 | 시험 | 결과 |
 |---|---|
@@ -32,6 +32,24 @@
 
 보고된 `onjeon-api-types` 바이너리는 공유 Cargo 빌드 디렉터리에서 실행됐고, 컴파일 시점의 `CARGO_MANIFEST_DIR`로 다른 작업 트리 `audit9-engine-fixture-only-not-surfaced`를 가리켰다. OpenAPI 픽스처와 `gen.py`는 현재 작업 트리에 있다. 루트 시험 안내에 작업 트리별 `CARGO_TARGET_DIR` 설정을 추가했다. [로컬 시험 안내](../../../README.md#로컬-시험)
 
-`CARGO_TARGET_DIR="$PWD/target/audit9-fix-round1"`에서 `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline --no-fail-fast`를 실행해 Rust 571개가 통과했고 기존 무시 1개가 있었다. 별도로 `cargo test -p onjeon-api-types --lib --locked --offline`에서 보고된 실패 10개를 포함해 17개가 모두 통과했다. 독립 OpenAPI Python 시험 39개와 엔진 식별자·스냅샷 시험 16개도 통과했다. 식별자 시험은 `fixture_only`에도 JSON 이스케이프를 디코딩한 유효한 릴리스 ID가 보존되는지 확인한다.
+`CARGO_TARGET_DIR="$PWD/target/audit9-fix-round1"`에서 `ONJ_REQUIRE_RULE_02=1 cargo test --all --locked --offline --no-fail-fast`를 실행해 Rust 571개가 통과했고 기존 무시 1개가 있었다. 별도로 `cargo test -p onjeon-api-types --lib --locked --offline`에서 보고된 실패 10개를 포함해 17개가 모두 통과했다. 독립 OpenAPI Python 시험 39개와 엔진 식별자·스냅샷 시험 16개도 통과했다.
 
 별도 Cargo 작업 공간의 키 순서·시나리오 API·온톨로지 실행기 시험은 각각 2·4·4개가 통과했다. Python 도구 시험은 1,908개 실행·건너뜀 6개·실패 0개였고 데몬 검증 시험 84개가 통과했다. 포맷·Clippy와 설계도·제품 목적·기관 원장·V1 표본 검사도 통과했다. `0.2.0`을 적용한 임시 복사본에서는 네 잠금 파일을 확인했고 패키지 버전 골든을 포함한 엔진 시험 17개가 통과했다.
+
+## 수정 라운드 2 병합 검증
+
+`main`의 픽스처 공개 상태와 이 노드의 식별자 검사를 함께 검증했다. 형식이 잘못된 릴리스 ID는 형식 오류를, 유효한 릴리스 ID를 지정한 `fixture_only`는 공개 상태 오류를 반환한다. JSON 이스케이프로 구분자를 표현한 경우도 검사했다. `candidate`·`released`의 유효한 ID와 세 상태의 `publication_state`는 직렬화된 평가 결과에 보존된다. 설계도 §11의 엔진 시험 등록 수는 병합 트리에서 다시 생성했다.
+
+병합 트리의 임시 복사본에서 `env!("CARGO_PKG_VERSION")` 골든이 `0.1.0`을 거부하는지 다시 확인했다. 매니페스트와 잠금 파일 네 개를 `0.2.0`으로 맞추니 네 작업 공간의 `cargo metadata --locked --offline`과 식별자·로더·스냅샷 시험 41개가 통과했다.
+
+| 시험 | 결과 |
+|---|---|
+| `ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline --no-fail-fast` | Rust 574개 통과, 기존 무시 1개. 공유 스키마 Python 시험 158개 통과 |
+| 키 순서·시나리오 API·온톨로지 실행기 별도 `cargo test --locked --offline` | 각각 2·4·4개 통과 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,908개 실행, 6개 건너뜀, 실패 0개. `TMPDIR`에는 작업 트리 `target` 심볼릭 링크를 해석한 절대 경로를 사용했다 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests` | 84개 통과 |
+| `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh` | Rust·TypeScript·Dart 빌드와 픽스처 검사 통과 |
+| `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest` | 이전 릴리스 태그가 없어 필드 삭제 자체 시험 실행 및 통과 |
+| Rust 포맷·Clippy, 설계도·제품 목적·설계 묶음·기관 원장·V1 표본 검사 | 통과 |
+| 온톨로지 검증 | 질문 11/11, 제약 15/15, 릴리스·문서 모델 25/25, 금액 표시·비교 10/10 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 시험 40개 통과, ShellCheck 시험 1개 건너뜀. Docker Compose 부재로 기동 시험 생략 |

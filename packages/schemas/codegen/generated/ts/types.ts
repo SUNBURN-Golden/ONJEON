@@ -1204,6 +1204,9 @@ export interface ScenarioResult {
  */
 export interface SourceObservation {
   id: string;
+  /**
+   * 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
+   */
   source_id: string;
   observed_at: string;
   url: string;

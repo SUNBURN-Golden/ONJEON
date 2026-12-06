@@ -69,7 +69,7 @@ sys.path.insert(0, str(ROOT / "tools"))  # r2_budget; -I leaves the script direc
 import source_metadata as sm  # noqa: E402
 
 SAMPLES = ROOT / "docs/blueprint/validation/samples.csv"
-SAFE_ID = re.compile(r"^[a-z0-9_]+$")
+SAFE_ID = re.compile(r"[a-z0-9_-]+")
 OBSERVATION_FIELDS = frozenset({"source_id", "url", "observed_at", "sha256", "bytes", "content_type", "object_key"})
 
 
@@ -421,8 +421,8 @@ def validate_observation_extra(extra):
 
 def put_observation(raw, source_id, url, observed_at, digest, size, content_type, extra=None):
     extra = validate_observation_extra({} if extra is None else extra)
-    if not SAFE_ID.match(source_id):
-        raise SystemExit(f"source_id must be lower snake_case: {source_id}")
+    if not SAFE_ID.fullmatch(source_id):
+        raise SystemExit(f"source_id must match [a-z0-9_-]+: {source_id}")
     stamp = re.sub(r"[^0-9TZ]", "", observed_at)
     key = f"observations/{source_id}/{stamp}_{digest[:16]}.json"
     core = {"source_id": source_id, "url": url, "observed_at": observed_at, "sha256": digest,

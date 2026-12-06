@@ -72,6 +72,42 @@ pub struct ObservationParts {
     pub sha16: String,
 }
 
+impl ObservationParts {
+    /// Resolve the reserved archive namespace to the collector's flat registry key.
+    pub fn registry_source_id(&self) -> Option<&str> {
+        (self.org == "registry" && self.n == "1" && is_registry_source_id(&self.channel))
+            .then_some(self.channel.as_str())
+    }
+}
+
+pub fn is_registry_source_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+/// Name an archived fetch from the source key, timestamp, and full raw digest.
+pub fn registry_observation_ref(
+    source_id: &str,
+    observed_at: &str,
+    sha256: &str,
+) -> Result<String, RefError> {
+    if !is_registry_source_id(source_id) {
+        return err("expected a flat source registry id");
+    }
+    if !is_rfc3339(observed_at) {
+        return err("obs time is not RFC 3339");
+    }
+    if !is_hex(sha256, 64, 64) {
+        return err("raw sha256 must be 64 lowercase hex characters");
+    }
+    Ok(format!(
+        "obs:src:registry/{source_id}/1/{observed_at}/{}",
+        &sha256[..16]
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CriterionParts {
     pub slug: String,

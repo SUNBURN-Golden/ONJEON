@@ -371,6 +371,8 @@ class Fixtures(unittest.TestCase):
             ("RawAsset", "observation_refs", ["latest"]),
             ("RawAsset", "object_key", "terms/latest.pdf"),
             ("SourceObservation", "id", "source"),
+            ("SourceObservation", "source_id", "src:registry/klia_member/1"),
+            ("SourceObservation", "source_id", "KLIA_member"),
             ("SourceObservation", "raw_asset_id", "raw:latest"),
             ("DocumentSegment", "id", "seg:latest"),
             ("ClauseOccurrence", "segment_id", "seg:latest"),

@@ -16,7 +16,7 @@ Audit 9에서 M1의 RawAsset·SourceObservation·ClauseOccurrence와 §5.2 조�
 | `codegen/*.py`, `*.sh` | 생성기, 스키마 lint, 호환 검사, 빌드 확인 |
 | `codegen/tests/` | Python 시험, TypeScript·Dart 픽스처 시험, 시험 전용 픽스처(`*.fixture.json`) |
 | `evidence_ref.md` | evidence_ref 문법과 §5.2 조인 규칙(정규식은 `json/common.schema.json`) |
-| `src/evidence_chain.rs` | 릴리스 레코드와 엔진이 산출한 규칙 내용 해시로 평가 근거를 검증 |
+| `src/evidence_chain.rs` | 릴리스에 고정된 규칙 파일, 현행 승인, 원본 보관·출처 원장 레코드로 평가 근거를 검증 |
 
 ## 명령
 

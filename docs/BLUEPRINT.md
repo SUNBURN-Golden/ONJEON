@@ -192,7 +192,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence 공유 스키마와 생성 �
      → SourceRegistry (출처 ID)
 ```
 
-규칙과 평가는 릴리스 ID, 규칙 ID·판·전체 내용 SHA-256으로 잇는다. 근거 참조 `assertion:<ulid>`는 접두어만 바꿔 같은 ULID의 `Assertion.id = a:<ulid>`를 찾는다. 규칙이 조항을 직접 인용하면 해당 담보의 승인된 C0 주장에 같은 `basis` 참조가 있어야 한다. 조항의 좌표 접미어가 있으면 저장된 좌표와 대조한다. 구획은 승인된 `realizes` 및 해당 릴리스에서 `confirmed`인 본문 판으로, 원본은 전체 해시와 관측 참조로 잇는다.
+규칙 파일은 릴리스가 고정한 경로별 바이트 SHA-256으로 검증한다. 규칙과 평가는 릴리스 ID, 규칙 ID·판·정규화 내용 SHA-256으로 잇는다. 근거 참조 `assertion:<ulid>`는 접두어만 바꿔 같은 ULID의 `Assertion.id = a:<ulid>`를 찾는다. 규칙이 조항을 직접 인용하면 해당 담보의 현행 승인 C0 주장에 같은 `basis` 참조가 있어야 한다. 조항의 좌표 접미어가 있으면 저장된 좌표와 대조한다. 구획은 해당 릴리스의 현행 승인 `realizes`와 `confirmed` 본문 판으로, 원본은 전체 해시와 관측 참조로 잇는다. 관측의 `source_id`는 수집기·출처 원장과 같은 평면 ID이고, 관측 참조에서는 `src:registry/<source_id>/1`로 표기한다.
 
 `trace[].evidence_ref`에는 규칙이 해당 경로에 명시한 근거만 싣는다. 경로 근거가 없으면 규칙 수준 근거를 쓰고 화면에 ‘조항별 설명 없음’을 표시한다. 가격은 PremiumObservation → RawAsset 경로를 사용한다. 사슬이 한 칸이라도 끊긴 정보는 화면에 사실로 나가지 않는다(I6). [조인 규칙](../packages/schemas/evidence_ref.md)
 

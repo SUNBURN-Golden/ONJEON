@@ -1,8 +1,8 @@
 //! Join the executed rule to its source in one pinned release. The caller supplies
-//! the rule digest from the DSL loader and records from the verified release and
-//! archive indexes. This check does not read storage or rehash archived bytes.
+//! the original rule file, the DSL loader's hashing function, and records from the
+//! verified release and archive indexes. This check does not read storage.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use crate::checks::{check_assertion, check_evaluation_evidence};
 use crate::evidence_ref::{
@@ -54,9 +54,8 @@ fn unique<T>(rows: impl Iterator<Item = T>) -> Option<T> {
     rows.next().is_none().then_some(first)
 }
 
-fn allowed_assertion(a: &Assertion, members: &[String]) -> bool {
+fn allowed_assertion(a: &Assertion) -> bool {
     a.id.strip_prefix("a:").is_some_and(is_ulid)
-        && members.contains(&a.id)
         && a.review_status == ReviewStatus::Accepted
         && matches!(a.value_state, ValueState::Observed | ValueState::Derived)
         && a.review_decision_id
@@ -90,14 +89,60 @@ fn coordinates_match(clause: &ClauseOccurrence, parts: &ClauseParts) -> bool {
 }
 
 impl EvidenceChain<'_> {
-    /// Verify every rule ref. Direct clause refs must be the basis of an accepted
-    /// C0 claim about this coverage. An assertion ref must resolve to such a claim.
-    pub fn verify_evaluation(
+    fn current_approvals(&self) -> Vec<&Assertion> {
+        let members: BTreeSet<_> = self
+            .manifest
+            .members
+            .assertions
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut duplicates = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
+        for a in self
+            .assertions
+            .iter()
+            .filter(|a| members.contains(a.id.as_str()))
+        {
+            if !seen.insert(a.id.as_str()) {
+                duplicates.insert(a.id.as_str());
+            }
+            superseded.extend(a.supersedes.as_deref());
+        }
+        self.assertions
+            .iter()
+            .filter(|a| {
+                members.contains(a.id.as_str())
+                    && !superseded.contains(a.id.as_str())
+                    && allowed_assertion(a)
+                    && !duplicates.contains(a.id.as_str())
+            })
+            .collect()
+    }
+
+    /// Verify the exact file selected for this coverage and every rule ref. The
+    /// DSL loader computes (file SHA-256, canonical content SHA-256) from the same
+    /// input bytes. The Rust DSL exposes this as `Rule::file_hashes`.
+    pub fn verify_evaluation<E: fmt::Display>(
         &self,
         result: &EvaluationResult,
-        rule: &Rule,
-        loaded_rule_hash: &str,
+        rule_path: &str,
+        rule_bytes: &[u8],
+        file_hashes: impl FnOnce(&[u8]) -> Result<(String, String), E>,
     ) -> Result<(), BrokenEvidence> {
+        let pinned_hash = self
+            .manifest
+            .rule_files
+            .get(rule_path)
+            .ok_or_else(|| broken("release → rule file", rule_path))?;
+        let (file_hash, content_hash) =
+            file_hashes(rule_bytes).map_err(|err| broken("rule file → rule", &err.to_string()))?;
+        if file_hash != *pinned_hash || !is_hex(&file_hash, 64, 64) {
+            return Err(broken("release → rule file", rule_path));
+        }
+        let rule: Rule = serde_json::from_slice(rule_bytes)
+            .map_err(|err| broken("rule file → rule", &err.to_string()))?;
         let release = Some(self.manifest.release_id.as_str());
         if result.release_id.as_deref() != release
             || rule.release_id.as_deref() != release
@@ -110,8 +155,8 @@ impl EvidenceChain<'_> {
             || result.schema_version != rule.schema_version
             || result.rule_id != rule.rule_id
             || result.rule_version != rule.rule_version
-            || result.rule_content_hash != loaded_rule_hash
-            || !is_hex(loaded_rule_hash, 64, 64)
+            || result.rule_content_hash != content_hash
+            || !is_hex(&content_hash, 64, 64)
             || result.evidence_refs != rule.evidence_refs
         {
             return Err(broken("evaluation → rule", &result.rule_id));
@@ -129,13 +174,11 @@ impl EvidenceChain<'_> {
             }
         }
 
+        let approvals = self.current_approvals();
         let claims = || {
-            self.assertions.iter().filter(|a| {
-                a.subject == self.coverage_id
-                    && a.criticality == Criticality::C0
-                    && allowed_assertion(a, &self.manifest.members.assertions)
-                    && unique(self.assertions.iter().filter(|row| row.id == a.id)).is_some()
-            })
+            approvals
+                .iter()
+                .filter(|a| a.subject == self.coverage_id && a.criticality == Criticality::C0)
         };
         for reference in &rule.evidence_refs {
             match validate(reference) {
@@ -153,7 +196,7 @@ impl EvidenceChain<'_> {
                         return Err(broken("assertion → basis", &id));
                     }
                     for link in basis {
-                        self.verify_clause(&link.ref_)?;
+                        self.verify_clause(&link.ref_, &approvals)?;
                     }
                 }
                 Ok(ParsedRef::Clause(_)) => {
@@ -164,7 +207,7 @@ impl EvidenceChain<'_> {
                     }) {
                         return Err(broken("rule → assertion basis", reference));
                     }
-                    self.verify_clause(reference)?;
+                    self.verify_clause(reference, &approvals)?;
                 }
                 _ => return Err(broken("rule evidence kind", reference)),
             }
@@ -172,7 +215,11 @@ impl EvidenceChain<'_> {
         Ok(())
     }
 
-    fn verify_clause(&self, reference: &str) -> Result<(), BrokenEvidence> {
+    fn verify_clause(
+        &self,
+        reference: &str,
+        approvals: &[&Assertion],
+    ) -> Result<(), BrokenEvidence> {
         let Ok(ParsedRef::Clause(parts)) = validate(reference) else {
             return Err(broken("assertion → clause", reference));
         };
@@ -208,7 +255,7 @@ impl EvidenceChain<'_> {
             })
             .ok_or_else(|| broken("clause → segment", &segment_id))?;
 
-        self.verify_edition(segment)?;
+        self.verify_edition(segment, approvals)?;
 
         let raw_id = &segment.raw_asset_id;
         let Ok(ParsedRef::Raw(sha)) = validate(raw_id) else {
@@ -231,7 +278,11 @@ impl EvidenceChain<'_> {
         Ok(())
     }
 
-    fn verify_edition(&self, segment: &DocumentSegment) -> Result<(), BrokenEvidence> {
+    fn verify_edition(
+        &self,
+        segment: &DocumentSegment,
+        approvals: &[&Assertion],
+    ) -> Result<(), BrokenEvidence> {
         let fail = || broken("segment → terms edition", &segment.id);
         segment
             .fingerprint
@@ -241,8 +292,6 @@ impl EvidenceChain<'_> {
         let is_realization = |a: &&Assertion| {
             a.subject == segment.id
                 && a.predicate == "realizes"
-                && allowed_assertion(a, &self.manifest.members.assertions)
-                && unique(self.assertions.iter().filter(|row| row.id == a.id)).is_some()
                 && a.evidence
                     .iter()
                     .any(|link| link.role == EvidenceRole::Observation && link.ref_ == segment.id)
@@ -252,9 +301,9 @@ impl EvidenceChain<'_> {
         if !matches!(
             segment.doc_role,
             DocRole::Terms | DocRole::RiderTerms | DocRole::Annex
-        ) || !self
-            .assertions
+        ) || !approvals
             .iter()
+            .copied()
             .filter(is_realization)
             .filter_map(|a| a.object.as_deref())
             .any(|id| {
@@ -284,12 +333,12 @@ impl EvidenceChain<'_> {
                     && o.sha256 == raw.sha256
                     && o.bytes == raw.bytes
                     && o.observed_at == parts.observed_at
-                    && o.source_id == format!("src:{}/{}/{}", parts.org, parts.channel, parts.n)
                     && raw.sha256.starts_with(&parts.sha16)
                     && !o.content_type.trim().is_empty()
             })
             .ok_or_else(|| broken("raw asset → observation", id))?;
-        if !self.source_ids.contains(&observation.source_id)
+        if parts.registry_source_id() != Some(observation.source_id.as_str())
+            || !self.source_ids.contains(&observation.source_id)
             || !observation
                 .url
                 .strip_prefix("https://")

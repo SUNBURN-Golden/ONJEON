@@ -985,6 +985,7 @@ pub struct ScenarioResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceObservation {
     pub id: String,
+    /// 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
     pub source_id: String,
     pub observed_at: String,
     pub url: String,

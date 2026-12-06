@@ -24,8 +24,9 @@
 ## §5.2 조인 규칙
 
 - 주장 레코드 키는 `a:<ulid>`이고 근거 목록의 주장 참조는 `assertion:<ulid>`다. 두 네임스페이스는 같은 ULID의 바이트를 공유한다. `assertion_id_from_ref`와 `assertion_ref_from_id`가 접두어만 바꾸며 문법이 다른 ID·별칭은 거부한다.
-- 평가와 규칙은 릴리스 ID·규칙 ID·규칙 판·전체 내용 SHA-256 및 근거 목록을 일치시킨다. 노드별 `trace[].evidence_ref`는 같은 경로의 규칙 `trace_evidence_refs`에 일치하고, 평가의 `evidence_refs`에 들어 있어야 한다. 노드 근거가 생략된 결과는 규칙 수준까지 추적할 수 있다.
-- `EvidenceChain::verify_evaluation`은 검증된 릴리스 레코드를 입력으로 받는다. 각 규칙 근거는 담보의 accepted C0 주장 또는 그 주장의 basis 조항이어야 한다. 조항은 구획과 원본 전체 해시를 대조하며, 붙어 있는 좌표 접미어는 저장 좌표와 비교한다. 구획에는 릴리스가 승인한 realizes와 confirmed 약관 판이 필요하다. 원본 ID·보관 키·전체 해시를 확인한 다음 관측의 ID·출처·시각·해시·크기와 원장의 출처 ID를 대조한다.
+- `EvidenceChain::verify_evaluation`은 검증된 릴리스 레코드와 해당 담보에 선택된 규칙의 경로·원본 바이트를 받는다. DSL 로더가 같은 바이트에서 파일 SHA-256과 정규화 내용 SHA-256을 계산한다. 파일 해시는 `ReleaseManifest.rule_files[경로]`와, 내용 해시는 평가와 일치해야 한다. 릴리스 ID·규칙 ID·규칙 판·근거 목록도 일치해야 한다. 노드별 `trace[].evidence_ref`는 같은 경로의 규칙 `trace_evidence_refs`에 일치하고 평가의 `evidence_refs`에 들어 있어야 한다. 노드 근거가 생략된 결과는 규칙 수준까지 추적할 수 있다.
+- 각 규칙 근거는 해당 릴리스에서 현재 유효한 담보의 accepted C0 주장 또는 그 주장의 basis 조항이어야 한다. 릴리스 구성원인 정정 행의 `supersedes`가 가리키는 주장은 현행 집합에서 제외한다. 조항은 구획과 원본 전체 해시를 대조하며, 붙어 있는 좌표 접미어는 저장 좌표와 비교한다. 구획에는 현행 accepted `realizes`와 confirmed 약관 판이 필요하다.
+- 원본 ID·보관 키·전체 해시를 확인한 다음 관측의 ID·출처·시각·해시·크기를 대조한다. `SourceObservation.source_id`는 수집기 보관 키 및 원장 `sources.csv`와 같은 `[a-z0-9_-]+` 문자열이다. `registry_observation_ref`는 이를 `obs:src:registry/<source_id>/1/<RFC3339>/<sha16>`로 변환한다. 검증기는 이 이름 공간에서 추출한 ID를 관측의 `source_id`와 원장 행에 정확히 대조한다. 예를 들어 `klia_member`는 `src:registry/klia_member/1`에 대응한다. `homepage_life-abl`처럼 하이픈이 있는 원장 ID도 같은 방식으로 보존한다.
 - 기존 `fixture_only` 엔진 평가의 지역 ID는 재현을 위해 보존한다. 서비스 근거 검증은 정식 문법과 핀으로 고정한 릴리스 멤버십을 요구한다.
 
 ## 열린 항목

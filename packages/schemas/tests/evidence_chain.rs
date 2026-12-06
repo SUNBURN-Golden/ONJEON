@@ -1,5 +1,7 @@
 use onjeon_contracts::evidence_chain::{BrokenEvidence, EvidenceChain};
-use onjeon_contracts::evidence_ref::{assertion_id_from_ref, assertion_ref_from_id};
+use onjeon_contracts::evidence_ref::{
+    assertion_id_from_ref, assertion_ref_from_id, registry_observation_ref, validate, ParsedRef,
+};
 use onjeon_contracts::*;
 use onjeon_rules_engine::Rule as EngineRule;
 use serde_json::json;
@@ -18,6 +20,7 @@ macro_rules! fixture {
 const ASSERTION: &str = "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const CLAIM: &str = "a:01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const REALIZES: &str = "a:01H8XGJWBWBAQ4Z4RN3XPQ3BDY";
+const RULE_PATH: &str = "rules/fixture-rule-001.json";
 
 struct Records {
     manifest: ReleaseManifest,
@@ -64,7 +67,7 @@ impl Records {
         // A rule may cite the clause directly or through the assertion record.
         rule.release_id = Some(manifest.release_id.clone());
         rule.publication_state = PublicationState::Released;
-        Self {
+        let mut records = Self {
             manifest,
             coverage: claim.subject.clone(),
             assertions: vec![claim, realizes],
@@ -75,17 +78,36 @@ impl Records {
             source_ids: vec![observation.source_id.clone()],
             observations: vec![observation],
             rule,
-        }
+        };
+        records.pin_rule();
+        records
+    }
+
+    fn rule_file(&self) -> String {
+        serde_json::to_string_pretty(&self.rule).unwrap() + "\n"
+    }
+
+    fn pin_rule(&mut self) {
+        let (sha256, _) = EngineRule::file_hashes(self.rule_file().as_bytes()).unwrap();
+        self.manifest.rule_files.insert(RULE_PATH.into(), sha256);
     }
 
     fn evaluate(&self) -> EvaluationResult {
-        let loaded = EngineRule::from_json(&serde_json::to_value(&self.rule).unwrap()).unwrap();
+        let loaded = EngineRule::from_json_str(&self.rule_file()).unwrap();
         let engine_result = loaded.evaluate(&json!({"pay": true})).unwrap();
         serde_json::from_value(serde_json::to_value(engine_result).unwrap()).unwrap()
     }
 
     fn verify(&self, result: &EvaluationResult) -> Result<(), BrokenEvidence> {
-        let loaded = EngineRule::from_json(&serde_json::to_value(&self.rule).unwrap()).unwrap();
+        self.verify_file(result, RULE_PATH, &self.rule_file())
+    }
+
+    fn verify_file(
+        &self,
+        result: &EvaluationResult,
+        path: &str,
+        file: &str,
+    ) -> Result<(), BrokenEvidence> {
         EvidenceChain {
             manifest: &self.manifest,
             coverage_id: &self.coverage,
@@ -97,7 +119,7 @@ impl Records {
             observations: &self.observations,
             source_ids: &self.source_ids,
         }
-        .verify_evaluation(result, &self.rule, loaded.content_hash())
+        .verify_evaluation(result, path, file.as_bytes(), EngineRule::file_hashes)
     }
 }
 
@@ -144,6 +166,7 @@ fn evaluation_joins_both_reference_forms_to_a_pinned_source() {
         .as_mut()
         .unwrap()
         .insert("amount".into(), cited);
+    records.pin_rule();
     records.verify(&records.evaluate()).unwrap();
     records.clauses[0].bbox[2] += 1.0;
     assert_eq!(
@@ -158,6 +181,13 @@ fn evaluation_rejects_tampered_rule_and_trace_identity() {
     let evaluation = records.evaluate();
     let mut different_rule = Records::new();
     different_rule.rule.amount = json!({"krw": 123});
+    let replacement_eval = different_rule.evaluate();
+    assert_eq!(
+        different_rule.verify(&replacement_eval).unwrap_err().step,
+        "release → rule file"
+    );
+    different_rule.pin_rule();
+    different_rule.verify(&replacement_eval).unwrap();
     assert_eq!(
         different_rule.verify(&evaluation).unwrap_err().step,
         "evaluation → rule"
@@ -190,6 +220,159 @@ fn evaluation_rejects_tampered_rule_and_trace_identity() {
         records.verify(&wrong_trace).unwrap_err().step,
         "evaluation evidence"
     );
+}
+
+#[test]
+fn release_pins_original_bytes_at_the_selected_rule_path() {
+    let records = Records::new();
+    let result = records.evaluate();
+    let path_hash = &records.manifest.rule_files[RULE_PATH];
+    assert_ne!(path_hash, &result.rule_content_hash);
+    let file = records.rule_file();
+    assert_eq!(
+        records
+            .verify_file(&result, "rules/missing.json", &file)
+            .unwrap_err()
+            .step,
+        "release → rule file"
+    );
+    assert_eq!(
+        records
+            .verify_file(&result, RULE_PATH, file.trim_end())
+            .unwrap_err()
+            .step,
+        "release → rule file"
+    );
+    let duplicate = file.replacen('{', "{\"rule_id\":\"fixture-rule-001\",", 1);
+    assert_eq!(
+        records
+            .verify_file(&result, RULE_PATH, &duplicate)
+            .unwrap_err()
+            .step,
+        "rule file → rule"
+    );
+}
+
+#[test]
+fn only_realizations_current_in_the_frozen_release_support_a_segment() {
+    let mut records = Records::new();
+    let evaluation = records.evaluate();
+    let mut other_segment = records.segments[0].clone();
+    other_segment.id = "seg:0123456789ab:p15-17:terms:seg-1.0".into();
+    other_segment.page_from = 15;
+    other_segment.page_to = 17;
+    let mut other_realizes = records.assertions[1].clone();
+    other_realizes.id = "a:01ARZ3NDEKTSV4RRFFQ69G5FAW".into();
+    other_realizes.subject = other_segment.id.clone();
+    other_realizes.evidence[0].ref_ = other_segment.id.clone();
+    records
+        .manifest
+        .members
+        .segments
+        .push(other_segment.id.clone());
+    records.segments.push(other_segment);
+    records
+        .manifest
+        .members
+        .assertions
+        .push(other_realizes.id.clone());
+    records.assertions.push(other_realizes);
+
+    let mut correction = records.assertions[1].clone();
+    correction.id = "a:01ARZ3NDEKTSV4RRFFQ69G5FAX".into();
+    correction.supersedes = Some(REALIZES.into());
+    correction.correction_reason = Some(CorrectionReason::ErrorCorrection);
+    correction.review_status = ReviewStatus::Rejected;
+    correction.review_decision_id = None;
+    records.assertions.push(correction.clone());
+
+    // Historical replay only sees the approvals and corrections frozen in that release.
+    records.verify(&evaluation).unwrap();
+    records.manifest.members.assertions.push(correction.id);
+    assert_eq!(
+        records.verify(&evaluation).unwrap_err().step,
+        "segment → terms edition"
+    );
+
+    let replacement = records.assertions.last_mut().unwrap();
+    replacement.review_status = ReviewStatus::Accepted;
+    replacement.review_decision_id = Some("rd:01ARZ3NDEKTSV4RRFFQ69G5FAX".into());
+    records.verify(&evaluation).unwrap();
+}
+
+#[test]
+fn superseded_coverage_claims_cannot_supply_rule_basis() {
+    let mut records = Records::new();
+    let mut replacement = records.assertions[0].clone();
+    replacement.id = "a:01ARZ3NDEKTSV4RRFFQ69G5FAX".into();
+    replacement.supersedes = Some(CLAIM.into());
+    replacement.correction_reason = Some(CorrectionReason::ErrorCorrection);
+    records
+        .manifest
+        .members
+        .assertions
+        .push(replacement.id.clone());
+    records.assertions.push(replacement);
+    assert_eq!(
+        records.verify(&records.evaluate()).unwrap_err().step,
+        "rule → assertion"
+    );
+}
+
+#[test]
+fn observations_join_flat_collector_keys_to_the_checked_in_registry() {
+    let ids: Vec<_> = include_str!("../../../data/registry/sources.csv")
+        .lines()
+        .skip(1)
+        .map(|line| line.split_once(',').unwrap().0.to_owned())
+        .collect();
+    let mut records = Records::new();
+    for id in &ids {
+        let obs = &records.observations[0];
+        let reference = registry_observation_ref(id, &obs.observed_at, &obs.sha256).unwrap();
+        let ParsedRef::Observation(parts) = validate(&reference).unwrap() else {
+            panic!("expected observation ref: {reference}");
+        };
+        assert_eq!(parts.registry_source_id(), Some(id.as_str()));
+    }
+    assert!(ids.iter().any(|id| id == "klia_member"));
+    records.source_ids = ids;
+    let obs = &mut records.observations[0];
+    obs.source_id = "klia_member".into();
+    obs.id = registry_observation_ref(&obs.source_id, &obs.observed_at, &obs.sha256).unwrap();
+    records.assets[0].observation_refs[0] = obs.id.clone();
+    let result = records.evaluate();
+    records.verify(&result).unwrap();
+
+    // A different existing source and namespace lookalikes cannot claim this observation.
+    records.observations[0].source_id = "klia_home".into();
+    assert_eq!(
+        records.verify(&result).unwrap_err().step,
+        "observation → source"
+    );
+    records.observations[0].source_id = "klia_member".into();
+    let valid_id = records.observations[0].id.clone();
+    for id in [
+        valid_id.replace("/1/", "/2/"),
+        valid_id.replace("src:registry/", "src:other/"),
+    ] {
+        records.observations[0].id = id.clone();
+        records.assets[0].observation_refs[0] = id;
+        assert_eq!(
+            records.verify(&result).unwrap_err().step,
+            "observation → source"
+        );
+    }
+
+    for bad in [
+        "",
+        "KLIA_member",
+        "src:registry/klia_member/1",
+        "klia/member",
+    ] {
+        let obs = &records.observations[0];
+        assert!(registry_observation_ref(bad, &obs.observed_at, &obs.sha256).is_err());
+    }
 }
 
 type BreakLink = fn(&mut Records);
@@ -287,6 +470,7 @@ fn direct_clauses_require_in_scope_basis_and_legacy_ids_are_ineligible() {
         .as_mut()
         .unwrap()
         .remove("eligibility");
+    records.pin_rule();
     let evaluation = records.evaluate();
     records.verify(&evaluation).unwrap();
     records.assertions[0].evidence[0].role = EvidenceRole::CrossCheck;
@@ -296,6 +480,7 @@ fn direct_clauses_require_in_scope_basis_and_legacy_ids_are_ineligible() {
     );
     records.rule.trace_evidence_refs = None;
     records.rule.evidence_refs = vec!["legacy-fixture#local".into()];
+    records.pin_rule();
     let evaluation = records.evaluate();
     assert_eq!(
         records.verify(&evaluation).unwrap_err().step,

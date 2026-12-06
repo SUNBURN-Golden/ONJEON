@@ -2637,6 +2637,7 @@ class ScenarioResult {
 /// 보관된 원본을 받은 한 번의 관측. source_id는 원장의 src: 식별자다.
 class SourceObservation {
   final String id;
+  /// 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
   final String sourceId;
   final String observedAt;
   final String url;

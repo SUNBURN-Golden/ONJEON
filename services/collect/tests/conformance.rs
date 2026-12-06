@@ -108,6 +108,22 @@ fn observations_preserve_url_changes_provenance_and_all_roles() {
 }
 
 #[test]
+fn archive_preserves_hyphenated_source_registry_ids() {
+    let f = Fixture::new();
+    let mut obs = observation();
+    obs.source_id = "homepage_life-abl".into();
+    let (_, _, key, _) = observe(&f.0, &obs, b"{}", "application/json").unwrap();
+    assert!(key.starts_with("observations/homepage_life-abl/"));
+    let record: serde_json::Value = serde_json::from_slice(&f.0.get(&key).unwrap()).unwrap();
+    assert_eq!(record["source_id"], obs.source_id);
+    obs.source_id = "../invalid-source".into();
+    assert!(matches!(
+        observe(&f.0, &obs, b"{}", "application/json"),
+        Err(ArchiveError::BadInput(_))
+    ));
+}
+
+#[test]
 fn python_observation_conflict_and_reserved_metadata_refusal() {
     let f = Fixture::new();
     let mut obs = observation();

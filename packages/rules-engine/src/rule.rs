@@ -381,6 +381,15 @@ impl Rule {
         Rule::from_json(&v)
     }
 
+    /// Load the exact rule-file bytes. Return their SHA-256 and the validated
+    /// rule's canonical content hash, in that order.
+    pub fn file_hashes(bytes: &[u8]) -> Result<(String, String), RuleError> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|e| RuleError::at("$", format!("invalid UTF-8: {e}")))?;
+        let rule = Rule::from_json_str(text)?;
+        Ok((format!("{:x}", Sha256::digest(bytes)), rule.content_hash))
+    }
+
     /// Load an already parsed JSON value. Duplicate members cannot be recovered
     /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text.
     ///

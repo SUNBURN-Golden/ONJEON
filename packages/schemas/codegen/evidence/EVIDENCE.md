@@ -8,10 +8,10 @@ Audit 9의 §5.2 근거 사슬 계약과 어휘 1.9.1로 T-CT-01·T-CT-02 계약
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `a432f9bd188897a62f74deec10d26c6eb2e829d4` |
+| 수집 시작 시 HEAD | `4d1a6372cc2b501e5d6be2b98ac016fa47d764c6` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `f08f64bd014374172972283e5444bcfe9894266c23eb2ffb4f1fb1ca11b65f6c` |
-| 로그 묶음 sha256 | `857b7b8cc1b085b4fdc89cf9b20809a7b98644745eac3c3d8eddd53145eaed1d` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `8fe255c452062c8b7cff1782a4bfb113035177055bfaa052c874cab04d863bfb` |
+| 로그 묶음 sha256 | `1aa54cf400381e00f383af7c221868bdb895268252dd38ea313f00ea82812a4c` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

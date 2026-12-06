@@ -4,6 +4,6 @@
   "bytes": 42,
   "object_key": "objects/sha256/01/23/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "observation_refs": [
-    "obs:src:fixture/direct/1/2026-10-01T09:00:00Z/0123456789abcdef"
+    "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/0123456789abcdef"
   ]
 }

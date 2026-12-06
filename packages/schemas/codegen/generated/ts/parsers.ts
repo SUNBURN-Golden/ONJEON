@@ -92,6 +92,7 @@ import {
   parsePlanAction,
   parsePriceBasis,
   parsePriceUnavailableReason,
+  parsePublicationState,
   parseReviewStatus,
   parseRowLabel,
   parseScopeRelation,
@@ -728,6 +729,9 @@ export function parseEvaluationResult(value: unknown, path = "EvaluationResult")
     trace: readField(fields, "trace", path, arrayOf(parseTraceEntry)),
     input_snapshot_hash: readField(fields, "input_snapshot_hash", path, readString),
   };
+  if (hasField(fields, "publication_state")) {
+    result.publication_state = vocabulary(parsePublicationState)(fields.publication_state, `${path}.publication_state`);
+  }
   if (hasField(fields, "contract_effect")) {
     result.contract_effect = parseContractEffectResult(fields.contract_effect, `${path}.contract_effect`);
   }

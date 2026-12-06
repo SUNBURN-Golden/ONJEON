@@ -7,7 +7,6 @@ fn rule_doc(version: &str, inputs: J) -> J {
         "schema_version": version,
         "rule_id": "snapshot-test",
         "rule_version": "1",
-        "release_id": "fixture",
         "publication_state": "fixture_only",
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [],
@@ -30,7 +29,7 @@ fn hash(rule: &Rule, inputs: &J) -> String {
 /// version (see tools/evidence/audit7-engine-version-bump/README.md).
 #[test]
 fn engine_version_golden() {
-    assert_eq!(ENGINE_VERSION, "0.2.1+snapshot-json-1");
+    assert_eq!(ENGINE_VERSION, "0.2.2+snapshot-json-1");
 }
 
 #[test]
@@ -61,7 +60,7 @@ fn hash_matches_independent_canonical_json_with_all_input_types() {
     assert_eq!(first.engine_version, ENGINE_VERSION);
     assert_eq!(
         serde_json::to_value(&first).unwrap()["engine_version"],
-        "0.2.1+snapshot-json-1"
+        "0.2.2+snapshot-json-1"
     );
     assert_eq!(
         serde_json::to_vec(&first).unwrap(),

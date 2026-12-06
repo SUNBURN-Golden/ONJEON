@@ -111,6 +111,8 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
         let wire = serde_json::to_value(&held).unwrap();
         println!("scenario_wire={wire}");
         assert_eq!(wire["display_status"], "hold");
+        assert_eq!(wire["evaluation"]["publication_state"], "fixture_only");
+        assert_eq!(wire["evaluation"].get("release_id"), Some(&Value::Null));
         assert_eq!(
             wire["evaluation"]["payout"],
             json!({"kind": "payable", "amount": {"kind": "unknown"}})

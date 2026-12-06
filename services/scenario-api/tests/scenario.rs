@@ -18,6 +18,15 @@ fn snapshot(inputs: Value, amount: Value) -> Snapshot {
 }
 
 fn rule_snapshot(inputs: Value, eligibility: Value, amount: Value) -> Snapshot {
+    rule_snapshot_with_outside(inputs, eligibility, amount, json!([]))
+}
+
+fn rule_snapshot_with_outside(
+    inputs: Value,
+    eligibility: Value,
+    amount: Value,
+    outside: Value,
+) -> Snapshot {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
     let mut abox = Abox::from_dir(&path).unwrap();
     // Use the wire contract's identifier format without changing the shared A-box.
@@ -33,6 +42,7 @@ fn rule_snapshot(inputs: Value, eligibility: Value, amount: Value) -> Snapshot {
         "example_kind": "ontology_case_validation",
         "rule_id": "hana-2601-3d-cancer-dx", "rule_version": "audit-7", "schema_version": "rule-0.2",
         "inputs": inputs, "eligibility": eligibility, "amount": amount,
+        "inputs_from_outside_dsl": outside,
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
@@ -271,6 +281,27 @@ fn pre_engine_link_block_retains_its_distinct_wire_shape() {
     assert!(result.explain.is_none());
 }
 
+#[test]
+fn release_integrity_is_checked_before_request_facts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
+    let mut abox = Abox::from_dir(&path).unwrap();
+    abox.rule_files
+        .insert("규칙/hana-2601-3d-cancer-dx.json".into(), b"{}".to_vec());
+    let snap = Snapshot::release(&abox, "rel:case-r26").unwrap();
+    assert!(!snap.integrity_findings().is_empty());
+    let facts = BTreeMap::new();
+    let mut ctx = context(&snap, &facts);
+    ctx.contract_date = "invalid";
+    let request = serde_json::from_value(json!({
+        "cov_id": COVERAGE, "facts": {}, "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_scenario(&ctx, &request),
+        Err(ScenarioError::Integrity)
+    ));
+}
+
 const INVALID_INPUT: &str = include_str!(
     "../../../packages/schemas/codegen/tests/fixtures/ErrorResponse.engine_validation.fixture.json"
 );
@@ -312,6 +343,77 @@ fn assert_contract(mut ctx: ScenarioContext<'_>, facts: Value, status: u16, fixt
             Err(other) => panic!("expected a wire response, got {other:?}"),
         };
         assert_eq!(body, expected);
+    }
+}
+
+#[test]
+fn an_empty_array_or_list_marker_is_invalid_for_a_scalar_date() {
+    let rule = rule_snapshot(
+        json!({"event":"date"}),
+        json!({"gte":["event", {"date":"2026-01-01"}]}),
+        json!({"krw":1}),
+    );
+    for event in [json!([]), json!({"confirmed_empty":true})] {
+        assert_contract(
+            context(&rule, &BTreeMap::new()),
+            json!({"event":event}),
+            400,
+            INVALID_INPUT,
+        );
+    }
+}
+
+#[test]
+fn input_stage_dates_are_attributed_to_the_source_that_supplied_them() {
+    let declarations = [
+        json!({"judged_by":"ontology", "code_fact":"dx_code", "as_of_fact":"diagnosis_date"}),
+        json!({"judged_by":"time_stage", "anchor_fact":"contract_date",
+               "duration":{"value":1,"unit":"day"}, "dates_facts":["diagnosis_date"]}),
+        json!({"judged_by":"time_stage", "anchor_fact":"diagnosis_date",
+               "duration":{"value":1,"unit":"day"}, "dates_facts":["contract_date"]}),
+    ];
+    for mut declaration in declarations {
+        declaration["name"] = json!("qualifies");
+        // The date is consumed only by the judgement, not by the DSL.
+        let rule = rule_snapshot_with_outside(
+            json!({"qualifies":"bool"}),
+            json!("qualifies"),
+            json!({"krw":1}),
+            json!([declaration]),
+        );
+        if declaration["judged_by"] == "ontology" {
+            for facts in [
+                json!({"dx_code":"C16"}),
+                json!({"dx_code":"C16", "diagnosis_date":null}),
+                json!({"diagnosis_date":"not-a-date"}),
+            ] {
+                let unknown = public(&context(&rule, &BTreeMap::new()), facts, Value::Null);
+                assert_eq!(unknown.judgements[0].value, Tri::Unknown);
+                assert_eq!(unknown.display_status, DisplayStatus::InputMissing);
+            }
+        }
+        for bad_date in [json!("not-a-date"), json!(20261201), json!([])] {
+            let request = json!({"dx_code":"C16", "diagnosis_date":bad_date});
+            let verified_code = BTreeMap::from([("dx_code".into(), json!("C16"))]);
+            assert_contract(context(&rule, &verified_code), request, 400, INVALID_INPUT);
+        }
+        let verified_date = BTreeMap::from([("diagnosis_date".into(), json!("not-a-date"))]);
+        assert_contract(
+            context(&rule, &verified_date),
+            json!({"dx_code":"C16", "diagnosis_date":"2026-12-01"}),
+            500,
+            INTERNAL,
+        );
+
+        let verified_date = BTreeMap::from([("diagnosis_date".into(), json!("2026-08-20"))]);
+        let corrected = public(
+            &context(&rule, &verified_date),
+            json!({"dx_code":"C16", "diagnosis_date":"not-a-date", "contract_date":[]}),
+            Value::Null,
+        );
+        assert_eq!(corrected.judgements.len(), 1);
+        assert_eq!(corrected.judgements[0].input_name, "qualifies");
+        assert!(corrected.evaluation.is_some());
     }
 }
 

@@ -1,14 +1,18 @@
 //! The in-process calculation handler for scenario API callers. The caller supplies the
-//! resolved scenario context and the release metadata. The twin runtime checks the
-//! snapshot and coverage links before evaluating.
+//! resolved scenario context and the release metadata. The adapter prepares inputs
+//! against the rule linked by the twin runtime in that release.
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
     errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
     BlockedBy, DisplayStatus, ErrorResponse, Explain, InputJudgement, ResultState, ScenarioResult,
 };
-use onjeon_rules_engine::{confirmed_empty_class_money_list, EvalError};
-use onjeon_twin_runtime::{evaluate_request, Chain, Request, Snapshot};
+use onjeon_rules_engine::{
+    confirmed_empty_class_money_list, date::parse_date, rule::InputType, EvalError,
+};
+use onjeon_twin_runtime::{
+    fill, load_rule_artifact, resolve_request, Chain, FillRequest, JudgedBy, OutsideInput, Snapshot,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -53,13 +57,7 @@ pub fn create_scenario(
     ctx: &ScenarioContext<'_>,
     req: &ScenarioRequest,
 ) -> Result<ScenarioResult, ScenarioError> {
-    let facts = prepare_facts(
-        &req.facts,
-        req.assumptions.as_ref(),
-        None,
-        ctx.verified_facts,
-    );
-    evaluate(ctx, &req.cov_id, &facts)
+    evaluate(ctx, &req.cov_id, &req.facts, req.assumptions.as_ref(), None)
 }
 
 /// Calculation for one selected coverage in `POST /v1/evaluations`.
@@ -68,16 +66,17 @@ pub fn evaluate_coverage(
     coverage: &str,
     req: &EvaluationRequest,
 ) -> Result<ScenarioResult, ScenarioError> {
-    let facts = prepare_facts(
+    evaluate(
+        ctx,
+        coverage,
         &req.scenario.facts,
         req.scenario.assumptions.as_ref(),
         req.confirmed_facts.as_ref(),
-        ctx.verified_facts,
-    );
-    evaluate(ctx, coverage, &facts)
+    )
 }
 
 fn prepare_facts(
+    input_types: &BTreeMap<String, InputType>,
     facts: &Facts,
     assumptions: Option<&Facts>,
     confirmed: Option<&Facts>,
@@ -85,6 +84,9 @@ fn prepare_facts(
 ) -> Map<String, Value> {
     let empty_list = confirmed_empty_class_money_list();
     let from_source = |(key, value): (&String, &Value), explicit| {
+        if input_types.get(key) != Some(&InputType::ClassMoneyList) {
+            return (key.clone(), value.clone());
+        }
         let empty_array = value.as_array().is_some_and(Vec::is_empty);
         let value = match (empty_array, explicit) {
             (true, true) => empty_list.clone(),
@@ -110,33 +112,60 @@ fn prepare_facts(
         .collect()
 }
 
+/// Keep the declared fact key while validating dates read by a judgement. Stage-only
+/// facts may have no DSL input type. Missing dates retain the runtime's fill semantics.
+fn validate_stage_dates<'a>(
+    outside: &'a [OutsideInput],
+    facts: &Map<String, Value>,
+) -> Result<(), &'a str> {
+    let validate = |key: &'a str| match facts.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        Some(value) if value.as_str().and_then(parse_date).is_some() => Ok(()),
+        Some(_) => Err(key),
+    };
+    for input in outside {
+        match input.judged_by {
+            JudgedBy::Ontology => {
+                // Without a code the runtime returns unknown before reading the as-of date.
+                if input
+                    .code_fact
+                    .as_ref()
+                    .and_then(|key| facts.get(key))
+                    .is_some_and(Value::is_string)
+                {
+                    if let Some(key) = &input.as_of_fact {
+                        validate(key)?;
+                    }
+                }
+            }
+            JudgedBy::TimeStage => {
+                for key in input.anchor_fact.iter().chain(&input.dates_facts) {
+                    validate(key)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn evaluate(
     ctx: &ScenarioContext<'_>,
     coverage: &str,
-    facts: &Map<String, Value>,
+    facts: &Facts,
+    assumptions: Option<&Facts>,
+    confirmed: Option<&Facts>,
 ) -> Result<ScenarioResult, ScenarioError> {
     let release_id = ctx
         .snapshot
         .release_id
         .clone()
         .ok_or(ScenarioError::ReleaseRequired)?;
-    let outcome = evaluate_request(
-        ctx.snapshot,
-        &Request {
-            candidates: ctx.candidates,
-            contract_date: ctx.contract_date,
-            coverage,
-            facts,
-        },
-    );
-    if !outcome.integrity_findings.is_empty() {
+    if !ctx.snapshot.integrity_findings().is_empty() {
         return Err(ScenarioError::Integrity);
     }
-    if outcome.request_error.is_some() {
+    if parse_date(ctx.contract_date).is_none() {
         return Err(http_error(INVALID_EVALUATION_INPUT, ctx.trace_id));
-    }
-    if let Some(error) = outcome.pre_engine_error {
-        return Err(ScenarioError::InputStage(error));
     }
 
     let mut result = ScenarioResult {
@@ -144,16 +173,7 @@ fn evaluate(
         cov_id: coverage.to_owned(),
         evaluation: None,
         result_code: None,
-        judgements: outcome
-            .judgements
-            .into_iter()
-            .map(|j| InputJudgement {
-                input_name: j.input_name,
-                value: j.value,
-                judged_by: j.judged_by.as_str().to_owned(),
-                evidence_assertion_ids: j.evidence_assertion_ids,
-            })
-            .collect(),
+        judgements: Vec::new(),
         blocked_by: Vec::new(),
         remaining_gaps: Vec::new(),
         explain: None,
@@ -161,65 +181,102 @@ fn evaluate(
         result_state: ctx.result_state.clone(),
         dependency: None,
     };
-    if let Some(Chain::Blocked(blocked)) = outcome.chain {
-        result.display_status = DisplayStatus::Hold;
-        result.blocked_by.push(BlockedBy {
-            reason: blocked.reason.as_str().to_owned(),
-            held_conclusions: Vec::new(),
-        });
-    }
-    if let Some(evaluation) = outcome.eval {
-        // The runtime overrides contract_date and judged inputs. The caller can
-        // correct ordinary facts, assumptions and confirmations that survived fill.
-        let request_input = |name: &str| {
-            facts.contains_key(name)
-                && name != "contract_date"
-                && !ctx.verified_facts.contains_key(name)
-                && !result.judgements.iter().any(|j| j.input_name == name)
-        };
-        let evaluation = match evaluation {
-            Ok(evaluated) => evaluated,
-            Err(EvalError::DateOutOfRange { .. }) => {
-                result.display_status = DisplayStatus::Hold;
-                result.result_code = Some(DATE_OUT_OF_RANGE.to_owned());
-                return Ok(result);
-            }
-            Err(error) => {
-                let invalid_input = match error {
-                    EvalError::BadInput { name, .. } => request_input(&name),
-                    EvalError::Type { input_names, .. } => {
-                        input_names.iter().any(|n| request_input(n))
-                    }
-                    _ => false,
-                };
-                let code = if invalid_input {
-                    INVALID_EVALUATION_INPUT
-                } else {
-                    ENGINE_EVALUATION_FAILED
-                };
-                return Err(http_error(code, ctx.trace_id));
-            }
-        };
-        let projection_error = |_| http_error(ENGINE_EVALUATION_FAILED, ctx.trace_id);
-        let wire = serde_json::to_value(evaluation).map_err(projection_error)?;
-        let evaluation: onjeon_contracts::EvaluationResult =
-            serde_json::from_value(wire).map_err(projection_error)?;
-        if let Some(issue) = evaluation
-            .amount_issues
-            .as_ref()
-            .and_then(|issues| issues.first())
-        {
+    let linked = match resolve_request(ctx.snapshot, ctx.candidates, ctx.contract_date, coverage) {
+        Chain::Blocked(blocked) => {
             result.display_status = DisplayStatus::Hold;
-            result.explain = issue.code.screen_ko().map(|text| Explain {
-                template_id: issue.code.as_str().to_owned(),
-                text: text.to_owned(),
-                amounts: Vec::new(),
+            result.blocked_by.push(BlockedBy {
+                reason: blocked.reason.as_str().to_owned(),
+                held_conclusions: Vec::new(),
             });
-        } else if !evaluation.missing_inputs.is_empty() {
-            result.display_status = DisplayStatus::InputMissing;
+            return Ok(result);
         }
-        result.evaluation = Some(evaluation);
+        Chain::Linked(linked) => linked,
+    };
+    let path = &linked.rule_path;
+    let bytes = ctx.snapshot.rule_bytes(path).ok_or_else(|| {
+        ScenarioError::InputStage(format!("{path}: rule file absent from snapshot"))
+    })?;
+    let (rule, outside) = load_rule_artifact(bytes)
+        .map_err(|e| ScenarioError::InputStage(format!("{path}: rule load failed: {e}")))?;
+    let mut facts = prepare_facts(
+        rule.input_types(),
+        facts,
+        assumptions,
+        confirmed,
+        ctx.verified_facts,
+    );
+    facts.insert("contract_date".into(), Value::from(ctx.contract_date));
+    let request_fact = |name: &str| {
+        facts.contains_key(name)
+            && name != "contract_date"
+            && !ctx.verified_facts.contains_key(name)
+    };
+    let calculation_error = |from_request| {
+        let code = if from_request {
+            INVALID_EVALUATION_INPUT
+        } else {
+            ENGINE_EVALUATION_FAILED
+        };
+        http_error(code, ctx.trace_id)
+    };
+    validate_stage_dates(&outside, &facts).map_err(|key| calculation_error(request_fact(key)))?;
+    let filled = fill(
+        &outside,
+        &FillRequest {
+            snapshot: ctx.snapshot,
+            linked: &linked,
+            rule: &rule,
+            facts: &facts,
+        },
+    )
+    .map_err(|e| ScenarioError::InputStage(format!("fill: {e}")))?;
+    result.judgements = filled
+        .judgements
+        .into_iter()
+        .map(|j| InputJudgement {
+            input_name: j.input_name,
+            value: j.value,
+            judged_by: j.judged_by.as_str().to_owned(),
+            evidence_assertion_ids: j.evidence_assertion_ids,
+        })
+        .collect();
+    let request_input =
+        |name: &str| request_fact(name) && !result.judgements.iter().any(|j| j.input_name == name);
+    let evaluation = match rule.evaluate(&Value::Object(filled.inputs)) {
+        Ok(evaluated) => evaluated,
+        Err(EvalError::DateOutOfRange { .. }) => {
+            result.display_status = DisplayStatus::Hold;
+            result.result_code = Some(DATE_OUT_OF_RANGE.to_owned());
+            return Ok(result);
+        }
+        Err(error) => {
+            let invalid_input = match error {
+                EvalError::BadInput { name, .. } => request_input(&name),
+                EvalError::Type { input_names, .. } => input_names.iter().any(|n| request_input(n)),
+                _ => false,
+            };
+            return Err(calculation_error(invalid_input));
+        }
+    };
+    let projection_error = |_| http_error(ENGINE_EVALUATION_FAILED, ctx.trace_id);
+    let wire = serde_json::to_value(evaluation).map_err(projection_error)?;
+    let evaluation: onjeon_contracts::EvaluationResult =
+        serde_json::from_value(wire).map_err(projection_error)?;
+    if let Some(issue) = evaluation
+        .amount_issues
+        .as_ref()
+        .and_then(|issues| issues.first())
+    {
+        result.display_status = DisplayStatus::Hold;
+        result.explain = issue.code.screen_ko().map(|text| Explain {
+            template_id: issue.code.as_str().to_owned(),
+            text: text.to_owned(),
+            amounts: Vec::new(),
+        });
+    } else if !evaluation.missing_inputs.is_empty() {
+        result.display_status = DisplayStatus::InputMissing;
     }
+    result.evaluation = Some(evaluation);
     Ok(result)
 }
 
@@ -238,7 +295,24 @@ mod tests {
             ("forged".into(), confirmed_empty_class_money_list()),
             ("partial".into(), json!([{"class": "surgery", "krw": null}])),
         ]);
-        let prepared = prepare_facts(&facts, Some(&assumptions), Some(&confirmed), &verified);
+        let types = [
+            "assumed",
+            "confirmed",
+            "verified",
+            "unconfirmed",
+            "forged",
+            "partial",
+        ]
+        .into_iter()
+        .map(|key| (key.to_owned(), InputType::ClassMoneyList))
+        .collect();
+        let prepared = prepare_facts(
+            &types,
+            &facts,
+            Some(&assumptions),
+            Some(&confirmed),
+            &verified,
+        );
         assert_eq!(prepared["unconfirmed"], Value::Null);
         assert_eq!(prepared["forged"], Value::Null);
         assert_eq!(prepared["partial"], facts["partial"]);

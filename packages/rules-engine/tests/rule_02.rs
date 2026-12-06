@@ -304,6 +304,15 @@ fn pro_rata_whole_zero_is_unknown_not_error_not_zero() {
                 "{rounding}/{mine}"
             );
             assert_eq!(out.eligibility, Tri::True);
+            assert!(out.missing_inputs.is_empty());
+            assert_eq!(
+                out.amount_issues,
+                [CalculationIssue {
+                    code: CalculationIssueCode::ZeroDenominator,
+                    path: "amount".into(),
+                }],
+                "{rounding}/{mine}"
+            );
             assert!(out
                 .trace
                 .iter()
@@ -462,6 +471,15 @@ fn divide_count_zero_count_is_unknown() {
             Payout::Payable {
                 amount: AmountOut::Unknown
             },
+            "{rounding}"
+        );
+        assert!(out.missing_inputs.is_empty());
+        assert_eq!(
+            out.amount_issues,
+            [CalculationIssue {
+                code: CalculationIssueCode::ZeroDenominator,
+                path: "amount".into(),
+            }],
             "{rounding}"
         );
     }
@@ -1162,8 +1180,8 @@ fn mutated_rule_02_operators_are_caught() {
 
 // ---------------------------------------------------------------- soundness (I1)
 
-/// Hiding any one input must never turn the full-information answer into a *different definite*
-/// answer, and hiding every input must leave nothing definite.
+/// For a complete fixture with a known amount, hiding one input must preserve any definite
+/// amount or identify the newly missing input. Hiding every input must leave nothing definite.
 fn assert_sound(rule: &Rule, full: J) {
     let want = rule.evaluate(&full).expect("full evaluation");
     let obj = full.as_object().unwrap().clone();
@@ -1190,9 +1208,10 @@ fn assert_sound(rule: &Rule, full: J) {
                 amount: AmountOut::Unknown,
             })
         {
-            assert!(
-                !got.missing_inputs.is_empty() || obj.get(hidden).is_some(),
-                "unknown amount must name its blockers"
+            assert_eq!(
+                got.missing_inputs,
+                [hidden.as_str()],
+                "unknown amount must name the hidden input `{hidden}`"
             );
         }
     }

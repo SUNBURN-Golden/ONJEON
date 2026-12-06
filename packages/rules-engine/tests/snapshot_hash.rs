@@ -33,6 +33,57 @@ fn engine_version_golden() {
 }
 
 #[test]
+fn serialized_engine_version_matches_shared_fixtures() {
+    let manifest: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json"
+    ))
+    .unwrap();
+    assert_eq!(manifest["engine_version"], ENGINE_VERSION);
+    assert_eq!(
+        manifest["rule_schema_versions"],
+        json!(["rule-0.1", "rule-0.2"])
+    );
+
+    let payable: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/EvaluationResult.payable.fixture.json"
+    ))
+    .unwrap();
+    let undetermined: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/EvaluationResult.undetermined.fixture.json"
+    ))
+    .unwrap();
+    let evaluated: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/ScenarioResult.evaluated.fixture.json"
+    ))
+    .unwrap();
+    let zero_denominator: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/ScenarioResult.zero_denominator.fixture.json"
+    ))
+    .unwrap();
+
+    for (name, fixture, schema_version) in [
+        ("payable", &payable, "rule-0.2"),
+        ("undetermined", &undetermined, "rule-0.2"),
+        ("evaluated scenario", &evaluated["evaluation"], "rule-0.1"),
+        (
+            "zero denominator scenario",
+            &zero_denominator["evaluation"],
+            "rule-0.2",
+        ),
+    ] {
+        let result = rule(schema_version, json!({}))
+            .evaluate(&json!({}))
+            .unwrap();
+        let wire = serde_json::to_value(result).unwrap();
+        assert_eq!(wire["schema_version"], schema_version, "{name}");
+        assert_eq!(wire["engine_version"], manifest["engine_version"], "{name}");
+        for field in ["schema_version", "engine_version"] {
+            assert_eq!(wire[field], fixture[field], "{name} {field}");
+        }
+    }
+}
+
+#[test]
 fn hash_matches_independent_canonical_json_with_all_input_types() {
     let rule = rule(
         "rule-0.2",
@@ -58,10 +109,6 @@ fn hash_matches_independent_canonical_json_with_all_input_types() {
     // Repeated evaluations include the same trace and version as well as the same hash.
     let first = rule.evaluate(&inputs).unwrap();
     assert_eq!(first.engine_version, ENGINE_VERSION);
-    assert_eq!(
-        serde_json::to_value(&first).unwrap()["engine_version"],
-        "0.2.2+snapshot-json-1"
-    );
     assert_eq!(
         serde_json::to_vec(&first).unwrap(),
         serde_json::to_vec(&rule.evaluate(&inputs).unwrap()).unwrap()

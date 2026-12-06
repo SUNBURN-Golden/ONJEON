@@ -362,6 +362,8 @@ M1은 CodeSet·ParameterTable·`value_kind`·`amount_form`을 스키마에 넣�
 
 현재 로컬 엔진은 rule-0.2의 `multiply_count`, `subtract_floor0`, `pro_rata`, `divide_count`, `anniversary_band`, 목록 입력과 `max_over`, `contract_effect`를 로드·평가한다. ADR-0020이 허용한 T-TW-02의 로컬 엔진·픽스처 검증(`fixture_only`) 범위에 해당한다. [로더](../packages/rules-engine/src/rule.rs) · [평가기](../packages/rules-engine/src/eval.rs) · [rule-0.2 회귀 시험](../packages/rules-engine/tests/rule_02.rs).
 
+두 DSL 판의 로더는 `rule_id`·`rule_version`에 규칙 근거 참조의 ASCII 문자 집합(`^[A-Za-z0-9._-]+$`)을 적용하고 문자열 `release_id`를 공통 계약(`^rel:[0-9]{8}-[0-9]+$`)과 대조한다. [Audit 9 검증 증거](blueprint/audits/2026-12-06_engine_version_and_id_format.md).
+
 서비스 상품군 적용은 M5·M6에서 실제 사례와 검수·릴리스 증거를 갖춘 뒤 허용한다. 서비스 적재·릴리스 검증과 DEC-O12의 해당 연산별 S6에서 적용 자격을 확인한다. [결정 기록](decisions/DEC-O12.md).
 
 ### 9.4 개발 구역과 레포 방향 (BP-D-15)
@@ -470,7 +472,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
 | 엔진 빌드 식별자 | `0.2.2+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 282 | `cargo test -p onjeon-rules-engine -- --list` |
+| Rust 단위·통합 시험 | 284 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
 | 검증 자료 변조 시험 | 40 | `tools/validation_check.py`의 `mutations()` |

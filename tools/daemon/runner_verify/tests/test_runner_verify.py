@@ -5,14 +5,19 @@
 Fast tests cover adapters, remote refusal, static checks and report logic. The scenario suite runs every R against
 real processes and a local Git remote and allows PASS, PARTIAL or UNCONFIRMED with no failed check. It checks which
 parts can be UNCONFIRMED on the host."""
+import hashlib
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+from copy import deepcopy
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +36,8 @@ RULES = DEFAULT_RULES
 TASKS_JSON = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 RUN_SH = ROOT / "tools/daemon/runner_verify/run.sh"
 CURRENT_EVIDENCE = ROOT / "tools/evidence/T-OP-09/audit9"
+ARCHIVE = ROOT / "docs/vm_check/2026-10-16"
+EVIDENCE_OPTIONS = ["--remote", "auto", "--no-cli", "--no-userns"]
 _RESULTS = {}
 
 
@@ -41,6 +48,58 @@ def results():
         for entry in registry.SCENARIOS:
             _RESULTS[entry[0]] = reporting.run_scenario(entry, cx)
     return _RESULTS
+
+
+@lru_cache(maxsize=1)
+def replayed_report():
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "runner_verify.json"
+        run = subprocess.run(["bash", str(RUN_SH), *EVIDENCE_OPTIONS, "--report", str(output)], cwd=ROOT,
+                             capture_output=True, text=True, timeout=360)
+        if run.returncode:
+            raise AssertionError(run.stdout + run.stderr)
+        return json.loads(output.read_text(encoding="utf-8"))
+
+
+def comparable_scenario(result, capture_time):
+    """Keep check content and ID relationships while removing values specific to a run."""
+    result = deepcopy(result)
+    result["seconds"] = "<elapsed>"
+    ids = {}
+
+    def normalize(value):
+        if isinstance(value, dict):
+            fields = {key: normalize(item) for key, item in value.items() if key != "inbox_seen"}
+            if "inbox_seen" in value:
+                # Deduplication keys have random suffixes. Preserve the task, generation and event kind.
+                rows = sorted((key.rsplit("|", 1)[0], json.dumps(normalize(row), sort_keys=True))
+                              for key, row in value["inbox_seen"].items())
+                # The number of periodic heartbeats received before hard stop can vary.
+                fields["inbox_seen"] = sorted(set(rows)) if result["r"] == "R9" else rows
+            return fields
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        if isinstance(value, str):
+            if re.fullmatch(r"01RV[0-9A-F]{22}|[0-9a-f]{40}", value) and value != "0" * 40:
+                return ids.setdefault(value, f"<id {len(ids) + 1}>")
+            if re.fullmatch(r"tick [0-9]+\n", value):
+                return "tick <iteration>\n"
+        if type(value) is int:
+            # The harness uses Unix seconds and filesystem nanoseconds near the capture time.
+            if abs(value - capture_time) < 86400 or abs(value / 1_000_000_000 - capture_time) < 86400:
+                return "<timestamp>"
+        return value
+
+    if result["r"] == "R9":
+        for check in result["checks"]:
+            if check["name"].startswith("기한(grace_s) 전에는"):
+                detail = check["detail"]
+                detail["수락된 하트비트"] = detail["수락된 하트비트"] > 0
+                detail["남은 초"] = detail["남은 초"] > 0
+            elif check["name"].startswith("죽기 직전에 쓴 하트비트"):
+                check["detail"] = all(row["accepted"] is False and row["noop"] == "late_envelope_rejected"
+                                      for row in check["detail"])
+    return normalize(result)
 
 
 # ================================================================ fast tests
@@ -931,20 +990,41 @@ class Cli(unittest.TestCase):
             self.assertIn("미확인", table)
 
     def test_checked_in_result_files_are_consistent_with_their_report(self):
-        base = ROOT / "docs/vm_check"
-        reports = sorted(base.glob("*/runner_verify.json"))
-        if not reports:
-            self.skipTest("no checked-in result yet")
-        report = json.loads(reports[-1].read_text(encoding="utf-8"))
+        archived_report = (ARCHIVE / "runner_verify.json").read_text(encoding="utf-8")
+        report = json.loads(archived_report)
         self.assertEqual([r["r"] for r in report["results"]], [f"R{i}" for i in range(1, 23)])
         self.assertTrue(all(v != "not run" for v in report["required_test_ids"].values()))
         for profile in report["runner_profile"].values():
             if not profile["confirmed"]:
                 self.assertEqual((profile["limit_exit_codes"], profile["unavailable_exit_codes"]), ([], []))
-        self.assertEqual(static_checks.no_leak_in_outputs(reports[-1].read_text(encoding="utf-8")), [])
+        self.assertEqual(static_checks.no_leak_in_outputs(archived_report), [])
         self.assertEqual(report["product_branch_check"]["merge_calls"], 0)
         self.assertTrue(report["product_branch_check"]["refs_unchanged"])
-        self.assert_report_logs_match(reports[-1].parent, report)
+        self.assert_report_logs_match(ARCHIVE, report)
+
+    def test_archived_evidence_is_bound_to_published_source(self):
+        record = json.loads((CURRENT_EVIDENCE / "archive-2026-10-16.json").read_text(encoding="utf-8"))
+        commit = record["published_source_commit"]
+        self.assertRegex(commit, r"^[0-9a-f]{40}$")
+        files = ("runner_verify.json", "runner_verify.log", "static_checks.log")
+        self.assertCountEqual(record["files_sha256"], files)
+        for name in files:
+            with self.subTest(file=name):
+                path = ARCHIVE / name
+                original = subprocess.check_output(["git", "show", f"{commit}:{path.relative_to(ROOT)}"], cwd=ROOT)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(record["files_sha256"][name], hashlib.sha256(original).hexdigest())
+
+        report = json.loads((ARCHIVE / "runner_verify.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["target"]["parent_commit"], reporting.git_out("rev-parse", f"{commit}^"))
+        rules, tasks = DEFAULT_RULES.relative_to(ROOT), DEFAULT_TASKS.relative_to(ROOT)
+        snapshot = subprocess.check_output(["git", "archive", commit, "tools/daemon", str(rules), str(tasks)],
+                                           cwd=ROOT)
+        with tempfile.TemporaryDirectory() as directory, tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
+            root = Path(directory)
+            archive.extractall(root, filter="data")
+            self.assertEqual(record["published_source_tree_sha256"],
+                             reporting.source_tree_hash(root / rules, root / tasks, root=root))
 
     def assert_report_logs_match(self, directory, report):
         for name, render in (("runner_verify.log", reporting.render_log),
@@ -958,12 +1038,74 @@ class Cli(unittest.TestCase):
     def test_current_evidence_matches_source_tree_and_log_bodies(self):
         report = json.loads((CURRENT_EVIDENCE / "runner_verify.json").read_text(encoding="utf-8"))
         self.assertRegex(report["target"]["parent_commit"], r"^[0-9a-f]{40}$")
+        subprocess.run(["git", "cat-file", "-e", f"{report['target']['parent_commit']}^{{commit}}"], cwd=ROOT, check=True)
         self.assertEqual(report["target"]["tree_hash"], reporting.source_tree_hash(RULES, DEFAULT_TASKS),
                          "local runner evidence is stale; see tools/daemon/runner_verify/README.md")
-        self.assertEqual([result["r"] for result in report["results"]], [f"R{i}" for i in range(1, 23)])
-        self.assertEqual(report["summary"]["checks_failed"], 0)
-        self.assertTrue(all(not check["violations"] for check in report["static_checks"]))
         self.assert_report_logs_match(CURRENT_EVIDENCE, report)
+        self.assert_replayed_observations(report, replayed_report())
+
+    def assert_replayed_observations(self, report, fresh):
+        self.assertEqual(report["target"]["tree_hash"], fresh["target"]["tree_hash"])
+        self.assertEqual(report["summary"], fresh["summary"])
+        for field in ("required_test_ids", "runner_profile"):
+            self.assertEqual(report[field], fresh[field], field)
+        comparable = []
+        for capture in (report, fresh):
+            capture_time = datetime.fromisoformat(capture["generated_at"]).timestamp()
+            for result in capture["results"]:
+                for check in result["checks"]:
+                    if check["status"] == PASS:
+                        self.assertEqual(check["actual"], check["expected"], check["name"])
+            comparable.append({
+                **capture,
+                "target": {"tree_hash": capture["target"]["tree_hash"]},
+                "generated_at": "<capture time>",
+                "results": [comparable_scenario(result, capture_time) for result in capture["results"]],
+            })
+        recorded, observed = comparable
+        self.assertMultiLineEqual(reporting.render_static_log(recorded), reporting.render_static_log(observed))
+        self.assertMultiLineEqual(reporting.render_log(recorded), reporting.render_log(observed))
+        for left, right in zip(recorded["results"], observed["results"], strict=True):
+            for field in ("evidence", "findings"):
+                self.assertEqual(left[field], right[field], f"{left['r']} {field}")
+        for field in ("with_cli", "with_userns", "unshare_mount_namespace", "time_scale", "worlds", "remote_kind",
+                      "vm_verified", "vm_note"):
+            self.assertEqual(report["environment"][field], fresh["environment"][field], field)
+        for field in ("refs_unchanged", "remotes_unchanged", "test_remote_pushes", "merge_calls",
+                      "refs_applied_outside_task_branches"):
+            self.assertEqual(report["product_branch_check"][field], fresh["product_branch_check"][field], field)
+        self.assertEqual(report["vm_approval"], fresh["vm_approval"])
+
+    def test_matching_logs_with_missing_observations_fail_replay(self):
+        fresh = replayed_report()
+        for kind in ("scenario", "static"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                changed = deepcopy(fresh)
+                if kind == "scenario":
+                    for row in changed["results"]:
+                        row["checks"].clear()
+                else:
+                    changed["static_checks"].clear()
+                path = Path(directory)
+                (path / "runner_verify.log").write_text(reporting.render_log(changed), encoding="utf-8")
+                (path / "static_checks.log").write_text(reporting.render_static_log(changed), encoding="utf-8")
+                self.assert_report_logs_match(path, changed)
+                with self.assertRaises(AssertionError):
+                    self.assert_replayed_observations(changed, fresh)
+
+    def test_no_cli_reports_only_used_components(self):
+        report = replayed_report()
+        self.assertFalse(report["environment"]["with_cli"])
+        for row in report["results"]:
+            if row["r"] in {"R6", "R7", "R9", "R10"}:
+                with self.subTest(scenario=row["r"]):
+                    self.assertTrue(any(check["status"] == UNCONFIRMED for check in row["checks"]))
+                    self.assertNotRegex(" ".join(row["real_components"]), r"(?i)cli|프록시")
+        self.assertEqual(report["results"][6]["real_components"], [])
+        with mock.patch.object(cli_probe, "find") as find, mock.patch.object(cli_probe, "version") as version:
+            reporting.run_scenario(registry.SCENARIOS[6], Ctx(with_cli=False))
+        find.assert_not_called()
+        version.assert_not_called()
 
     def test_source_tree_hash_tracks_changes_to_rules_tasks_and_executed_code(self):
         with tempfile.TemporaryDirectory() as directory:

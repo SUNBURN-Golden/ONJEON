@@ -35,6 +35,7 @@ def main(argv=None):
     ap.add_argument("--time-scale", type=float, default=0.05, help="fraction of a requested sleep that is waited for real "
                     "(the rest moves the daemon's clock offset); 1 waits everything")
     ap.add_argument("--no-cli", action="store_true", help="do not start vendor CLIs (their parts are recorded as unconfirmed)")
+    ap.add_argument("--no-userns", action="store_true", help="leave the optional user-namespace tmpfs check unconfirmed")
     ap.add_argument("--workdir", help="parent directory of the throwaway state directories")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv)
@@ -60,7 +61,7 @@ def main(argv=None):
     before = static_checks.product_repo_state()
     source_hash = reporting.source_tree_hash(args.rules, args.tasks)
     cx = Ctx(rules=args.rules, tasks=args.tasks, remote=args.remote, time_scale=args.time_scale, workdir=args.workdir,
-             with_cli=not args.no_cli)
+             with_cli=not args.no_cli, with_userns=not args.no_userns)
     results = []
     for entry in reporting.select(args.scenario):
         res = reporting.run_scenario(entry, cx)
@@ -75,7 +76,7 @@ def main(argv=None):
               "tree_hash": source_hash}
     report = reporting.build_report(results, cx, before, after, target)
     from daemon.runner_verify.scn_handoff import userns_available
-    report["environment"]["unshare_mount_namespace"] = userns_available()
+    report["environment"]["unshare_mount_namespace"] = cx.with_userns and userns_available()
 
     log = reporting.render_log(report)
     table = reporting.render_exit_table(report)

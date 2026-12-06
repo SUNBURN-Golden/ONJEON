@@ -1,5 +1,5 @@
 $ env ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline -- --skip python_codegen_suite_passes
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
      Running unittests src/lib.rs (target/debug/deps/onjeon_contracts-a6f716113cd32f4d)
 
 running 79 tests
@@ -88,7 +88,7 @@ test tests::view_model_tests::view_and_snapshot_fixtures_pass_the_contract_check
 test tests::vocabulary_mappings_match_the_registry ... ok
 test tests::vocabulary_metadata_preserves_labels_and_rejects_aliases_on_the_wire ... ok
 
-test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7.33s
+test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 5.76s
 
    Doc-tests onjeon_contracts
 
@@ -98,7 +98,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 exit code: 0
 $ cargo test -p onjeon-contracts --locked --offline rule_02
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
      Running unittests src/lib.rs (target/debug/deps/onjeon_contracts-a6f716113cd32f4d)
 
 running 1 test

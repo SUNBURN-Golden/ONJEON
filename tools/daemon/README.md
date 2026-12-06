@@ -113,7 +113,9 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 } | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`는 두 로그의 해시를 다시 계산하고, `--scenario all --require-all`을 새로 실행한 전체 출력을 `dry_run.log` 본문과 비교한다. 소스가 바뀌면 위 해시로 두 머리말을 갱신하고, 같은 전체 모의 실행과 `python3 -m unittest tools.tests.test_daemon_dry_run -v`의 결합 출력으로 각 본문을 다시 수집한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`는 두 로그의 해시를 다시 계산하고, `--scenario all --require-all`을 새로 실행한 전체 출력을 `dry_run.log` 본문과 비교한다. 별도 Python 프로세스에서 실행한 모의 코어 시험의 이름·결과·집계·종료 문구는 `unittest.log` 본문과 비교한다. 비교에서는 경과 시간만 치환한다.
+
+소스가 바뀌면 위 해시로 두 머리말을 갱신하고, 전체 모의 실행과 `python3 -m tools.tests.test_daemon_dry_run --capture-unittest`의 결합 출력으로 각 본문을 수집한다. 이 수집 모드는 재귀 실행을 피하기 위해 `unittest.log` 본문을 재수집하는 시험 하나를 제외한다. 수집이 끝나면 `python3 -m unittest tools.tests.test_daemon_dry_run -v`로 전체 모음을 확인한다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

@@ -16,7 +16,7 @@ from .common import ROOT
 from .registry import REQUIRED_TEST_IDS, SCENARIOS
 from .report import FAIL, GAP, PARTIAL, PASS, UNCONFIRMED, Rep
 
-VM_NOTE = ("이 실행은 로컬 구성요소(bare 원격, hook, 스크립트 빌더, 시험 프록시)를 사용했다. "
+VM_NOTE = ("이 실행의 로컬 구성요소는 각 시나리오에 기록한다. "
            "실제 호스트의 보호 브랜치·단기 자격은 미확인이다. CLI 관측 결과는 R6·R7에 기록한다.")
 APPROVAL = "이 과제의 완료는 가동 승인이 아니다. 가동 여부는 05 §7의 점검표와 사용자 결정으로만 정해진다."
 
@@ -46,7 +46,8 @@ def run_scenario(entry, cx):
         error = traceback.format_exc()
         rep.checks.append({"name": "시나리오 실행", "status": FAIL, "expected": "예외 없음", "actual": error.strip().splitlines()[-1]})
     return {"r": rid, "test_id": test_id, "title": title, "status": rep.status(), "seconds": round(time.time() - began, 1),
-            "real_components": real, "limits": limits, "checks": rep.checks, "evidence": rep.evidence,
+            "real_components": list(dict.fromkeys(real + rep.components_used)), "limits": limits,
+            "checks": rep.checks, "evidence": rep.evidence,
             "not_proven": rep.not_proven, "findings": rep.findings, "error": error}
 
 
@@ -72,6 +73,7 @@ def environment(cx):
             "clock_scaled_sleep_s": round(cx.scaled_sleep_s), "worlds": cx.worlds,
             "remote_kind": "provisioned_local_bare_repository" if cx.remote in ("auto", "local", None) else "existing_marked_bare_repository",
             "vm_verified": False, "vm_note": VM_NOTE,
+            "with_cli": cx.with_cli, "with_userns": cx.with_userns,
             "lsof": bool(subprocess.run(["which", "lsof"], capture_output=True).returncode == 0),
             "unshare_mount_namespace": None}
 
@@ -121,10 +123,14 @@ def compact(v):
 
 def render_log(report):
     lines = [f"# runner_verify log (T-OP-09)  generated_at={report['generated_at']}",
-             f"# target: {report['target']}", f"# {report['environment']['vm_note']}", f"# {report['vm_approval']}", ""]
+             f"# target: {report['target']}"]
+    env = report["environment"]
+    if "with_cli" in env:
+        lines.append(f"# with_cli={env['with_cli']}, with_userns={env['with_userns']}")
+    lines.extend((f"# {env['vm_note']}", f"# {report['vm_approval']}", ""))
     for r in report["results"]:
         lines.append(f"== {r['r']} {r['test_id'] or '-'}: {r['title']}  [{r['status']}]  ({r['seconds']} s)")
-        lines.append(f"   실제로 쓴 구성: {'; '.join(r['real_components'])}")
+        lines.append(f"   실제로 쓴 구성: {'; '.join(r['real_components']) or '없음'}")
         lines.append(f"   한계: {'; '.join(r['limits'])}")
         for c in r["checks"]:
             lines.append(f"  [{c['status']}] {c['name']}")
@@ -204,10 +210,10 @@ def render_summary_json(report):
     for t in cli_probe.TARGETS:
         row = table.get(t["id"], {})
         ec = row.get("exit_codes")
-        out.append({"runner": t["label"], "role_name": "미확인", "installed": bool(row.get("installed")), "version": row.get("version"),
+        out.append({"runner": t["label"], "role_name": "미확인", "installed": row.get("installed"), "version": row.get("version"),
                     "auth": "미확인(확인하지 않음)", "model_evidence": [], "model_matches_role": None,
                     "min_call": {"ok": None, "latency_ms": None, "cost_units": None,
-                                 "note": "실제 제공자 호출은 하지 않았다. 시험 프록시 호출만 했다"},
+                                 "note": "시험 프록시 호출만 했다" if ec else "CLI 호출 미확인"},
                     "exit_code_profile": {"confirmed": bool(ec and ec["confirmed"]),
                                           "source": "시험 프록시 재현" if ec else "미확인",
                                           "limit_exit_codes": (ec or {}).get("limit_exit_codes", []),

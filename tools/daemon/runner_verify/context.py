@@ -8,9 +8,10 @@ from .harness import World
 
 class Ctx:
     def __init__(self, rules=DEFAULT_RULES, tasks=DEFAULT_TASKS, remote="auto", time_scale=0.05, workdir=None,
-                 with_cli=True):
+                 with_cli=True, with_userns=True):
         self.rules, self.tasks, self.remote = rules, tasks, remote
         self.time_scale, self.workdir, self.with_cli = time_scale, workdir, with_cli
+        self.with_userns = with_userns
         self.worlds = 0
         self.advance_s = 0.0
         self.scaled_sleep_s = 0.0

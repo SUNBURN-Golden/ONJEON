@@ -34,7 +34,8 @@ class EvidenceRefresh(unittest.TestCase):
             "| 이전 계약 릴리스 호환 검사 | 이전 릴리스와의 호환성은 미검증이다. |\n", encoding="utf-8",
         )
         self.before = self.evidence_bytes()
-        for name in ("capture_evidence.sh", "compat_evidence.py", "evidence_diff.py", "refresh_evidence.sh"):
+        for name in ("capture_evidence.sh", "capture_generic_checks.sh", "compat_evidence.py",
+                     "evidence_diff.py", "refresh_evidence.sh"):
             shutil.copyfile(CODEGEN / name, self.codegen / name)
         self.stub("packages/schemas/codegen/tree_hash.sh", f"printf '%s\\n' {TREE_HASH}")
         self.stub("packages/schemas/codegen/build_check.sh", "echo captured build")

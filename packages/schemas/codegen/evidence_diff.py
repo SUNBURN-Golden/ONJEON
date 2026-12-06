@@ -22,10 +22,14 @@ def comparable_lines(path):
             yield line
 
 
+def log_diff(published, captured):
+    return "".join(difflib.unified_diff(list(comparable_lines(published)), list(comparable_lines(captured)),
+                                        fromfile=str(published), tofile=str(captured)))
+
+
 def main(published, captured):
-    diff = list(difflib.unified_diff(list(comparable_lines(published)), list(comparable_lines(captured)),
-                                     fromfile=str(published), tofile=str(captured)))
-    sys.stdout.writelines(diff)
+    diff = log_diff(published, captured)
+    sys.stdout.write(diff)
     return int(bool(diff))
 
 

@@ -37,6 +37,8 @@ TASKS_JSON = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 RUN_SH = ROOT / "tools/daemon/runner_verify/run.sh"
 CURRENT_EVIDENCE = ROOT / "tools/evidence/T-OP-09/audit9"
 ARCHIVE = ROOT / "docs/vm_check/2026-10-16"
+ARCHIVE_FILES = ("runner_verify.json", "runner_verify.log", "static_checks.log",
+                 "unittest.log", "unittest_T-OP-00.log", "unittest_tools_tests.log")
 EVIDENCE_OPTIONS = ["--remote", "auto", "--no-cli", "--no-userns"]
 _RESULTS = {}
 
@@ -67,9 +69,13 @@ def comparable_scenario(result, capture_time):
     result["seconds"] = "<elapsed>"
     ids = {}
 
-    def normalize(value):
+    def normalize(value, *, git_id=False):
         if isinstance(value, dict):
-            fields = {key: normalize(item) for key, item in value.items() if key != "inbox_seen"}
+            fields = {
+                key: normalize(item, git_id=key == "base_sha" or key.startswith("refs/heads/")
+                               or (result["r"] == "R1" and key in {"old", "new"}))
+                for key, item in value.items() if key != "inbox_seen"
+            }
             if "inbox_seen" in value:
                 # Deduplication keys have random suffixes. Preserve the task, generation and event kind.
                 rows = sorted((key.rsplit("|", 1)[0], json.dumps(normalize(row), sort_keys=True))
@@ -80,7 +86,9 @@ def comparable_scenario(result, capture_time):
         if isinstance(value, list):
             return [normalize(item) for item in value]
         if isinstance(value, str):
-            if re.fullmatch(r"01RV[0-9A-F]{22}|[0-9a-f]{40}", value) and value != "0" * 40:
+            if re.fullmatch(r"01RV[0-9A-F]{22}", value) or (
+                git_id and re.fullmatch(r"[0-9a-f]{40}", value) and value != "0" * 40
+            ):
                 return ids.setdefault(value, f"<id {len(ids) + 1}>")
             if re.fullmatch(r"tick [0-9]+\n", value):
                 return "tick <iteration>\n"
@@ -99,6 +107,22 @@ def comparable_scenario(result, capture_time):
             elif check["name"].startswith("죽기 직전에 쓴 하트비트"):
                 check["detail"] = all(row["accepted"] is False and row["noop"] == "late_envelope_rejected"
                                       for row in check["detail"])
+    for check in result["checks"]:
+        name = check["name"]
+        # These trees contain files written by a loop whose iteration count depends on process timing.
+        loop_tree = result["r"] in {"R3", "R11"} and name.endswith("quiescent_tree_oid")
+        for field in ("expected", "actual"):
+            value = check[field]
+            if loop_tree or name == "원격 ref == 보존 커밋":
+                check[field] = normalize(value, git_id=True)
+            elif name == "격리 뒤 mtime 불변, tree OID 두 번 일치, 둘 다 quiescent_tree_oid와 같다":
+                check[field] = [value[0], *(normalize(item, git_id=True) for item in value[1:])]
+            elif name.startswith(("원격에는 B의 브랜치", "원격 브랜치 끝 == B의 커밋")):
+                check[field] = [normalize(item, git_id=True) for item in value]
+            elif name.endswith(("원격 ref == WIP, 다음 임대(세대 2)", "원격 ref == WIP",
+                                "원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid")):
+                index = {"R4": 1, "R15": 2, "R16": 0}[result["r"]]
+                value[index] = normalize(value[index], git_id=True)
     return normalize(result)
 
 
@@ -1006,14 +1030,10 @@ class Cli(unittest.TestCase):
         record = json.loads((CURRENT_EVIDENCE / "archive-2026-10-16.json").read_text(encoding="utf-8"))
         commit = record["published_source_commit"]
         self.assertRegex(commit, r"^[0-9a-f]{40}$")
-        files = ("runner_verify.json", "runner_verify.log", "static_checks.log")
-        self.assertCountEqual(record["files_sha256"], files)
-        for name in files:
+        self.assertCountEqual(record["files_sha256"], ARCHIVE_FILES)
+        for name in ARCHIVE_FILES:
             with self.subTest(file=name):
-                path = ARCHIVE / name
-                original = subprocess.check_output(["git", "show", f"{commit}:{path.relative_to(ROOT)}"], cwd=ROOT)
-                self.assertEqual(path.read_bytes(), original)
-                self.assertEqual(record["files_sha256"][name], hashlib.sha256(original).hexdigest())
+                self.assert_archived_file(record, ARCHIVE / name)
 
         report = json.loads((ARCHIVE / "runner_verify.json").read_text(encoding="utf-8"))
         self.assertEqual(report["target"]["parent_commit"], reporting.git_out("rev-parse", f"{commit}^"))
@@ -1025,6 +1045,23 @@ class Cli(unittest.TestCase):
             archive.extractall(root, filter="data")
             self.assertEqual(record["published_source_tree_sha256"],
                              reporting.source_tree_hash(root / rules, root / tasks, root=root))
+
+    def assert_archived_file(self, record, path):
+        commit = record["published_source_commit"]
+        original = subprocess.check_output(["git", "show", f"{commit}:{path.relative_to(ROOT)}"], cwd=ROOT)
+        self.assertEqual(record["files_sha256"][path.name], hashlib.sha256(original).hexdigest())
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), record["files_sha256"][path.name],
+                         f"{path.name} differs from the published archive")
+
+    def test_archived_unittest_logs_reject_header_only_copies(self):
+        record = json.loads((CURRENT_EVIDENCE / "archive-2026-10-16.json").read_text(encoding="utf-8"))
+        for name in ("unittest.log", "unittest_T-OP-00.log", "unittest_tools_tests.log"):
+            with self.subTest(file=name):
+                path = ARCHIVE / name
+                header = path.read_bytes().splitlines(keepends=True)[0]
+                with mock.patch.object(Path, "read_bytes", return_value=header):
+                    with self.assertRaisesRegex(AssertionError, "differs from the published archive"):
+                        self.assert_archived_file(record, path)
 
     def assert_report_logs_match(self, directory, report):
         for name, render in (("runner_verify.log", reporting.render_log),
@@ -1076,16 +1113,21 @@ class Cli(unittest.TestCase):
             self.assertEqual(report["product_branch_check"][field], fresh["product_branch_check"][field], field)
         self.assertEqual(report["vm_approval"], fresh["vm_approval"])
 
-    def test_matching_logs_with_missing_observations_fail_replay(self):
+    def test_matching_logs_with_changed_observations_fail_replay(self):
         fresh = replayed_report()
-        for kind in ("scenario", "static"):
+        for kind in ("scenario", "static", "fixture tree hash"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
                 changed = deepcopy(fresh)
                 if kind == "scenario":
                     for row in changed["results"]:
                         row["checks"].clear()
-                else:
+                elif kind == "static":
                     changed["static_checks"].clear()
+                else:
+                    r14 = next(row for row in changed["results"] if row["r"] == "R14")
+                    check = next(check for check in r14["checks"] if check["name"].startswith("기준: 변경 없는 작업 트리"))
+                    self.assertRegex(check["actual"], r"^[0-9a-f]{40}$")
+                    check["expected"] = check["actual"] = "f" * 40
                 path = Path(directory)
                 (path / "runner_verify.log").write_text(reporting.render_log(changed), encoding="utf-8")
                 (path / "static_checks.log").write_text(reporting.render_static_log(changed), encoding="utf-8")

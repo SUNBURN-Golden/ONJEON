@@ -8,10 +8,10 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `ba74a10200b8f20c3f2aefc09ef2fa8ba397b175` |
+| 수집 시작 시 HEAD | `a2d2d8e2d9c4d9a37b9a285ed64c6a46bea89684` |
 | 검사 대상 | 위 HEAD를 기준으로 실행한 작업 트리. 아래 SHA-256으로 스키마 파일의 정확한 내용과 경로를 확인한다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `a2edd5abbe0d2c6b9feff953891aff90cc7d42c276bd2a5483008d0fd8c61b37` |
-| 로그 묶음 sha256 | `291cf37c7570b437521532705d9d7d5ffbe963291fd37bfef2979c7f521199bc` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `028cd686068fa936d2e772c4176a3fd8be173011a0be64edf3d0c6f3de829571` |
+| 로그 묶음 sha256 | `a23c52535448c7fbe77602bfedd8da6e45959e7f94d84e554293d351b173a148` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-07 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -45,7 +45,7 @@ bash packages/schemas/codegen/refresh_evidence.sh
 
 스크립트는 `target/` 아래 고유한 임시 디렉터리에 로그와 색인을 준비한다. 두 `--latest` 호출의 결과를 대조해 이전 계약 릴리스 호환 검사 행을 생성한다. 수집한 로그를 Cargo 시험이 다시 읽는 일을 피하기 위해 수집 중에는 `python_codegen_suite_passes`만 제외한다. 모든 로그를 모은 뒤 임시 증거에 대해 합성 태그 비교와 증거 자체 검사를 포함한 Python 코드 생성 모음 전체를 실행한다. 수집이나 검사에 실패하면 공개된 색인과 로그는 그대로 유지되고 수집 출력은 임시 디렉터리에 남는다. 모두 통과하고 수집 전후의 HEAD와 스키마 트리 해시가 일치하면 로그를 옮긴 뒤 색인을 마지막으로 교체한다. 실행 환경이 달라지면 성공 후 위 도구 기록을 실제 값에 맞춰 갱신한다.
 
-`test_evidence.py`는 작업 트리의 파일 경로와 바이트에서 스키마 SHA-256을 직접 계산한다. 수집 시작 SHA가 커밋을 가리키는지 확인하고, 이름순 여섯 로그의 `sha256sum` 출력에 SHA-256을 적용해 색인과 대조한다. 명령, 종료 코드, 호환 검사 요약, boto3 시험 실행, 경로·비밀값 누출도 검사한다.
+`test_evidence.py`는 작업 트리의 파일 경로와 바이트에서 스키마 SHA-256을 직접 계산한다. 수집 시작 SHA가 커밋을 가리키는지 확인하고, 이름순 여섯 로그의 `sha256sum` 출력에 SHA-256을 적용해 색인과 대조한다. 명령, 종료 코드, 호환 검사 요약, boto3 시험 실행, 경로·비밀값 누출도 검사한다. 기본 Python 코드 생성 모음은 `capture_generic_checks.sh`로 아홉 명령을 다시 실행하고 `generic_checks.log` 전체를 대조한다. 회귀 시험은 실제 수집 로그에서 Rust 시험 결과 한 줄을 삭제하고 묶음 해시를 다시 계산한 뒤 본문 대조가 실패하는지 확인한다.
 
 같은 도구와 의존성으로 `bash packages/schemas/codegen/refresh_evidence.sh --check`를 실행하면 새로 수집한 여섯 로그 전체를 게시본과 비교하고 색인의 해시를 다시 확인한다. Rust 시험 출력의 순서를 고정하고, 비교에서 Cargo·unittest·Node의 경과 시간만 치환한다. `--check`는 게시된 증거를 교체하지 않는다. 재생성 회귀 시험은 로그 줄 삭제, 태그 비교 결과에 따른 요약 갱신, 수집 실패, 가상 환경의 의존성 누락, 임시 증거 검사 실패 및 정상 게시를 재현한다. 첫 출시 완료는 [09 제품목적 대응표](../../../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 실제 완료 증거를 따른다.
 

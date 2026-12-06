@@ -2,22 +2,25 @@
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CODEGEN = HERE.parent
 sys.path.insert(0, str(CODEGEN))
 
 from compat_evidence import SUMMARY_PREFIX, baseline_summary_row  # noqa: E402
-from evidence_diff import comparable_lines  # noqa: E402
+from evidence_diff import comparable_lines, log_diff  # noqa: E402
 
 EVIDENCE = Path(os.environ.get("ONJ_SCHEMA_EVIDENCE_DIR", CODEGEN / "evidence"))
 LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.log", "rule02.log",
         "generic_checks.log"]
+GENERIC_LOG = "generic_checks.log"
 TOOLS_COMMAND = "target/test-venv/bin/python -m unittest discover -s tools/tests -v"
 HEAD_ROW = re.compile(r"^\| 수집 시작 시 HEAD \| `([0-9a-f]{40})` \|$", re.M)
 TREE_HASH_ROW = re.compile(
@@ -38,6 +41,14 @@ ALLOWED_VERSIONED = re.compile(r"^(?:contracts-[0-9.]+|rule-0\.[0-9]+)$")
 
 def exit_codes(text):
     return [int(m) for m in re.findall(r"^exit code: (\d+)$", text, re.M)]
+
+
+def log_bundle_hash(evidence):
+    digest = hashlib.sha256()
+    for name in sorted(LOGS):
+        log_hash = hashlib.sha256((evidence / name).read_bytes()).hexdigest()
+        digest.update(f"{log_hash}  {name}\n".encode("ascii"))
+    return digest.hexdigest()
 
 
 class EvidenceFiles(unittest.TestCase):
@@ -138,20 +149,16 @@ class EvidenceFiles(unittest.TestCase):
     def test_log_bytes_match_the_index(self):
         hashes = LOGS_HASH_ROW.findall(self.read("EVIDENCE.md"))
         self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one SHA-256 for the logs")
-        digest = hashlib.sha256()
-        for name in sorted(LOGS):
-            log_hash = hashlib.sha256((EVIDENCE / name).read_bytes()).hexdigest()
-            digest.update(f"{log_hash}  {name}\n".encode("ascii"))
-        self.assertEqual(hashes[0], digest.hexdigest(), "evidence logs differ from the published index")
+        self.assertEqual(hashes[0], log_bundle_hash(EVIDENCE), "evidence logs differ from the published index")
 
     def test_generic_checks_log_passes(self):
-        text = self.read("generic_checks.log")
+        text = self.read(GENERIC_LOG)
         self.assertEqual(exit_codes(text), [0] * 9)
         self.assertIn("Running tests/vocabulary.rs", text)
         self.assertRegex(text, r"Ran \d+ tests in ")
 
     def test_generic_checks_ran_the_boto_backed_tests(self):
-        text = self.read("generic_checks.log")
+        text = self.read(GENERIC_LOG)
         header = f"$ {TOOLS_COMMAND}\n"
         self.assertIn(header, text)
         tools_output = text.split(header, 1)[1].split("\nexit code:", 1)[0]
@@ -186,6 +193,46 @@ class EvidenceFiles(unittest.TestCase):
             self.assertIsNone(LEAK.search(text), f"{name}: {LEAK.search(text) and LEAK.search(text).group(0)!r}")
             bad = [m for m in VERSIONED_NAME.findall(text) if not ALLOWED_VERSIONED.match(m)]
             self.assertEqual(bad, [], f"{name}: versioned identifiers quoted verbatim")
+
+
+class GenericChecksReplay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.captured = Path(directory.name) / GENERIC_LOG
+        with cls.captured.open("wb") as output:
+            run = subprocess.run(["bash", str(CODEGEN / "capture_generic_checks.sh")],
+                                 stdout=output, stderr=subprocess.PIPE, check=False)
+        if run.returncode:
+            tail = "\n".join(cls.captured.read_text(encoding="utf-8").splitlines()[-40:])
+            raise AssertionError(f"generic checks exited {run.returncode}\n{run.stderr.decode()}\n{tail}")
+
+    def assert_matches_replay(self, evidence):
+        diff = log_diff(evidence / GENERIC_LOG, self.captured)
+        self.assertFalse(diff, f"{GENERIC_LOG} differs from a fresh run; run refresh_evidence.sh\n{diff}")
+
+    def test_generic_checks_log_matches_replay(self):
+        self.assert_matches_replay(EVIDENCE)
+
+    def test_trimmed_generic_checks_fails_with_updated_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            for name in LOGS:
+                shutil.copyfile(EVIDENCE / name, evidence / name)
+            log = evidence / GENERIC_LOG
+            contents = log.read_bytes()
+            line = re.search(rb"(?m)^test [^\r\n]+ \.\.\. ok\n", contents)
+            self.assertIsNotNone(line, "expected a Rust test result to remove")
+            log.write_bytes(contents[:line.start()] + contents[line.end():])
+            original = (EVIDENCE / "EVIDENCE.md").read_text(encoding="utf-8")
+            updated = original.replace(log_bundle_hash(EVIDENCE), log_bundle_hash(evidence))
+            (evidence / "EVIDENCE.md").write_text(updated, encoding="utf-8")
+            with mock.patch(__name__ + ".EVIDENCE", evidence):
+                EvidenceFiles("test_log_bytes_match_the_index").test_log_bytes_match_the_index()
+            with self.assertRaisesRegex(AssertionError, "differs from a fresh run") as error:
+                self.assert_matches_replay(evidence)
+            self.assertIn("\n+" + line[0].decode(), str(error.exception))
 
 
 class EvidenceCapture(unittest.TestCase):

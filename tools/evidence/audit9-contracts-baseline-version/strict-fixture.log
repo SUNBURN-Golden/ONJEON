@@ -1,15 +1,17 @@
-Local checkout of repository history; release publication is pending.
+Round 3 local clone of PR #786 with full history. Tag created only in this clone.
 $ git rev-parse HEAD
-2ff2f4412dbe3cf9d71f1012577940940264a8cc
+e670a6fd966c8dddb5bd8e1f1979ec8bd4421bf3
 exit code: 0
-$ git tag --list contracts-\*
+$ git merge-base --is-ancestor 0d45a936b10b914f5f661078c54cb666ea0f2b9d HEAD
+exit code: 0
+$ git tag --list contracts-*
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 error: no previous contracts-* tag in HEAD history; ONJ_REQUIRE_BASELINE=1 requires a previous release
 exit code: 2
 $ git tag contracts-0.1.0 0d45a936b10b914f5f661078c54cb666ea0f2b9d
 exit code: 0
-$ git rev-parse refs/tags/contracts-0.1.0\^\{commit\}
+$ git rev-parse refs/tags/contracts-0.1.0^{commit}
 0d45a936b10b914f5f661078c54cb666ea0f2b9d
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest

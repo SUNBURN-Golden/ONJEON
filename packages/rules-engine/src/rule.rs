@@ -338,6 +338,27 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
 const MAX_DEPTH: usize = 64;
 const MAX_NODES: usize = 8_192;
 
+fn is_rule_identifier(value: &str) -> bool {
+    // RuleEvidenceRef embeds both identifiers as [A-Za-z0-9._-]+ tokens.
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn is_release_id(value: &str) -> bool {
+    // Match the shared ReleaseId schema without interpreting the date or sequence.
+    value
+        .strip_prefix("rel:")
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(date, sequence)| {
+            date.len() == 8
+                && date.bytes().all(|byte| byte.is_ascii_digit())
+                && !sequence.is_empty()
+                && sequence.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 fn validate_json_size(root: &J) -> Result<(), RuleError> {
     let mut pending = vec![(root, 1)];
     let mut nodes = 1;
@@ -381,6 +402,9 @@ impl Rule {
     /// Load an already parsed JSON value. Duplicate members cannot be recovered
     /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text.
     ///
+    /// Rule IDs and versions must match `^[A-Za-z0-9._-]+$`. A release ID,
+    /// when supplied as a string, must match `^rel:[0-9]{8}-[0-9]+$`.
+    ///
     /// The whole rule is limited to 64 levels and 8,192 JSON values. The root
     /// counts as both level one and one value. Object keys do not count as values.
     /// The limits are checked before parsing expressions or hashing the rule.
@@ -408,18 +432,24 @@ impl Rule {
                 .map(str::to_string)
                 .ok_or_else(|| RuleError::at("$", format!("`{key}` must be a string")))
         };
-        let rule_id = get_str("rule_id")?;
-        if rule_id.trim().is_empty() {
-            return Err(RuleError::at("rule_id", "must not be empty"));
-        }
-        let rule_version = get_str("rule_version")?;
-        if rule_version.trim().is_empty() {
-            return Err(RuleError::at("rule_version", "must not be empty"));
-        }
+        let get_identifier = |key: &str| -> Result<String, RuleError> {
+            let value = get_str(key)?;
+            if !is_rule_identifier(&value) {
+                return Err(RuleError::at(key, "must match ^[A-Za-z0-9._-]+$"));
+            }
+            Ok(value)
+        };
+        let rule_id = get_identifier("rule_id")?;
+        let rule_version = get_identifier("rule_version")?;
         let release_id = match obj.get("release_id") {
             None | Some(J::Null) => None,
-            Some(J::String(r)) if !r.trim().is_empty() => Some(r.clone()),
-            _ => return Err(RuleError::at("release_id", "must be a non-empty string")),
+            Some(J::String(r)) if is_release_id(r) => Some(r.clone()),
+            _ => {
+                return Err(RuleError::at(
+                    "release_id",
+                    "must be a string matching ^rel:[0-9]{8}-[0-9]+$",
+                ))
+            }
         };
         let schema_version = get_str("schema_version")?;
         if schema_version != SCHEMA_VERSION && schema_version != SCHEMA_VERSION_0_2 {

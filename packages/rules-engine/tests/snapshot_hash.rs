@@ -7,7 +7,6 @@ fn rule_doc(version: &str, inputs: J) -> J {
         "schema_version": version,
         "rule_id": "snapshot-test",
         "rule_version": "1",
-        "release_id": "fixture",
         "publication_state": "fixture_only",
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [],
@@ -59,10 +58,18 @@ fn hash_matches_independent_canonical_json_with_all_input_types() {
     // Repeated evaluations include the same trace and version as well as the same hash.
     let first = rule.evaluate(&inputs).unwrap();
     assert_eq!(first.engine_version, ENGINE_VERSION);
-    assert_eq!(
-        serde_json::to_value(&first).unwrap()["engine_version"],
-        "0.2.1+snapshot-json-1"
-    );
+    let wire = serde_json::to_value(&first).unwrap();
+    assert_eq!(wire["schema_version"], "rule-0.2");
+    assert_eq!(wire["engine_version"], "0.2.1+snapshot-json-1");
+    let manifest: J = serde_json::from_str(include_str!(
+        "../../schemas/codegen/tests/fixtures/ReleaseManifest.fixture.json"
+    ))
+    .unwrap();
+    assert_eq!(wire["engine_version"], manifest["engine_version"]);
+    assert!(manifest["rule_schema_versions"]
+        .as_array()
+        .unwrap()
+        .contains(&wire["schema_version"]));
     assert_eq!(
         serde_json::to_vec(&first).unwrap(),
         serde_json::to_vec(&rule.evaluate(&inputs).unwrap()).unwrap()

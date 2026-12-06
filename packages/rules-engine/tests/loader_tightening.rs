@@ -11,7 +11,8 @@ const KINDS: [&str; 3] = [
 fn base(version: &str, state: &str) -> J {
     json!({
         "rule_id": "loader-tightening", "rule_version": "1", "schema_version": version,
-        "release_id": "rel-1", "publication_state": state,
+        "release_id": if state == "fixture_only" { J::Null } else { json!("rel:20261206-1") },
+        "publication_state": state,
         "inputs": {"ok": "bool"}, "eligibility": {"input": "ok"},
         "amount": {"krw": 1}, "evidence_refs": ["clause-1"],
         "unknown_policy": "use_three_valued_logic_never_default_to_zero"
@@ -285,7 +286,7 @@ fn duplicate_keys_are_compared_after_json_string_decoding() {
 #[test]
 fn repeated_keys_in_separate_objects_and_key_like_string_contents_are_valid() {
     each_rule(|mut doc| {
-        doc["rule_id"] = json!("{\"rule_id\":1,\"rule_id\":2} \\ \"규칙\"");
+        doc["evidence_refs"][0] = json!("{\"rule_id\":1,\"rule_id\":2} \\ \"규칙\"");
         doc["eligibility"] = json!({"all": [
             {"eq": [{"str": "규칙"}, {"str": "규칙"}]},
             {"eq": [{"krw": 1}, {"krw": 1}]}

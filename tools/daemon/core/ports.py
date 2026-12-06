@@ -118,9 +118,13 @@ class Git(ABC):
     @abstractmethod
     def preserve_commit(self, worktree, branch, message, excludes=()): ...
 
-    @abstractmethod
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
+        return dict(self.iter_included_files(worktree, excludes))
+
+    @abstractmethod
+    def iter_included_files(self, worktree, excludes=()):
+        """Yield (relative path, complete content) in path order for preservation scanning."""
 
     @abstractmethod
     def push(self, branch, sha): ...

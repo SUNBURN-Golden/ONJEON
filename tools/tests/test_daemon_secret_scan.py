@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon import scenarios as sc
 from daemon.core import Rules, secret_scan
+from daemon.core.handoff import secret_files
+from daemon.core.ports import CommitFailed
 from daemon.mock_env import MockEnv
 from daemon.runner_verify import cli, secret_scan_preflight
 from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret
@@ -44,7 +46,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 29)
+        self.assertEqual(len(corpus()), 41)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -60,6 +62,18 @@ class SecretCorpus(unittest.TestCase):
         for label, value in non_secret().items():
             with self.subTest(case=label):
                 self.assertEqual(secret_scan.redact(self.pats, value), (value, 0))
+
+    def test_nested_keys_and_named_values_are_detected_without_losing_safe_entries(self):
+        key = corpus()["github-classic"]
+        value = {"details": [{"ok": True, key: "safe", "token": "a.b!", "password": "z",
+                              "digest": "masked", secret_scan.REDACTED: "keep"}]}
+        clean, hits = secret_scan.redact(self.pats, value)
+        self.assertEqual(hits, 3)
+        self.assertEqual(secret_scan.count_in(self.pats, value), hits)
+        self.assertEqual(clean, {"details": [{"ok": True, "token": secret_scan.REDACTED,
+                                             "password": secret_scan.REDACTED, "digest": "masked",
+                                             secret_scan.REDACTED: "keep"}]})
+        self.assertEqual(secret_scan.count_in(self.pats, clean), 0)
 
     def test_bare_32_and_64_hex_keys_are_detected_not_exempted(self):
         # The acceptance scope includes bare R2 keys. They are positive cases; only a digest
@@ -139,7 +153,10 @@ class SecretCorpus(unittest.TestCase):
         self.assertEqual(secret_scan.count_in(self.pats, env.journal()), 0)
 
     def test_corpus_rejects_result_signal_and_heartbeat_without_storing_values(self):
-        for label, value in corpus().items():
+        cases = {label: {"items": [value]} for label, value in corpus().items()}
+        cases["nested-key"] = {"items": [{corpus()["github-classic"]: True}]}
+        cases["named-value"] = {"items": [{"password": "z"}]}
+        for label, details in cases.items():
             for kind in ("result", "switch_signal", "heartbeat"):
                 with self.subTest(case=label, kind=kind):
                     env = MockEnv(str(RULES), str(TASKS))
@@ -151,7 +168,7 @@ class SecretCorpus(unittest.TestCase):
                         envelope = builder.signal_envelope(instr)
                     else:
                         envelope = builder.heartbeat_envelope(instr)
-                    envelope["details"] = {"items": [value]}
+                    envelope["details"] = details
                     seen = env.task(sc.BASIC)["inbox_seen"]
                     out = env.submit(sc.BASIC, kind, envelope)
                     self.assertFalse(out["accepted"])
@@ -160,6 +177,8 @@ class SecretCorpus(unittest.TestCase):
                     self.assertEqual(env.lease(sc.BASIC)["status"], "revoked")
                     self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
                     self.assertEqual(secret_scan.count_in(self.pats, env.core.snapshot()), 0)
+                    if label == "nested-key":
+                        self.assertFalse(corpus()["github-classic"] in json.dumps(env.core.snapshot()))
 
     def test_corpus_is_redacted_before_journal_append(self):
         for label, value in corpus().items():
@@ -171,6 +190,37 @@ class SecretCorpus(unittest.TestCase):
                 self.assertEqual(snapshot["journal"][-1]["details"], [secret_scan.REDACTED])
                 self.assertGreater(snapshot["secret_hits"][-1]["match_count"], 0)
                 self.assertEqual(secret_scan.count_in(self.pats, snapshot), 0)
+
+    def test_secret_dictionary_key_is_removed_before_journal_append(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        key = corpus()["github-classic"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, sc.BASIC, "synthetic-key", details=[{"keep": 1, key: 2}])
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["details"], [{"keep": 1}])
+        self.assertEqual(snapshot["secret_hits"][-1]["match_count"], 1)
+        self.assertFalse(key in json.dumps(snapshot))
+
+    def test_secret_task_id_is_redacted_in_journal_and_pending_hit(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        value = corpus()["github-classic"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, value, "synthetic-task-id")
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["task_id"], secret_scan.REDACTED)
+        self.assertEqual(snapshot["secret_hits"][-1]["task_id"], secret_scan.REDACTED)
+        self.assertFalse(value in json.dumps(snapshot))
+
+    def test_unreadable_manifest_blocks_handoff_without_saving_the_error(self):
+        env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        value = corpus()["github-classic"]
+        with mock.patch.object(env.core.ports.git, "iter_included_files",
+                               side_effect=CommitFailed(value)):
+            env.clock.advance(1)
+            sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertFalse(value in json.dumps(env.core.snapshot()))
 
 
 class ManifestExcludes(unittest.TestCase):
@@ -196,7 +246,7 @@ class ManifestExcludes(unittest.TestCase):
 
             def local_git_only(args, **kwargs):
                 self.assertEqual(args[0], "git")
-                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files"})
+                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files", "cat-file"})
                 return run(args, **kwargs)
 
             with mock.patch("subprocess.run", side_effect=local_git_only):
@@ -215,8 +265,7 @@ class ManifestExcludes(unittest.TestCase):
                 expected = set(KEPT) | set(digest_files)
                 files = git.included_files(layout.clone)
                 self.assertEqual(set(files), expected)
-                # A digest-bearing file is preserved but is not a secret; a bare 64-hex value
-                # without a credential name must not stop the handoff.
+                # Labeled digest values can be preserved.
                 pats = secret_scan.patterns(rules)
                 for rel, _content in digest_files.items():
                     self.assertEqual(secret_scan.count(pats, files[rel]), 0, rel)
@@ -227,6 +276,38 @@ class ManifestExcludes(unittest.TestCase):
                 self.assertEqual(set(git.included_files(layout.clone)), expected)
                 staged_after = git._git(["ls-files", "-s", "-z"], cwd=layout.clone).stdout
                 self.assertEqual(staged_after, staged_before)
+
+    def test_real_manifest_scans_staged_bytes_across_and_beyond_the_old_limit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            layout.clone.mkdir()
+            env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+            git = RealGit(layout, "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+            value = corpus()["github-classic"].encode()
+            run = subprocess.run
+
+            def local_git_only(args, **kwargs):
+                self.assertEqual(args[0], "git")
+                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files", "cat-file"})
+                return run(args, **kwargs)
+
+            with mock.patch("subprocess.run", side_effect=local_git_only):
+                git._git(["init", "-q"], cwd=layout.clone)
+                (layout.clone / "crosses.txt").write_bytes(b" " * (2_000_000 - 5) + value)
+                (layout.clone / "late.txt").write_bytes(b"\xff" + b" " * (2 * 1024 * 1024) + value)
+                (layout.clone / "clean.txt").write_bytes(b" " * (2 * 1024 * 1024) + b"ordinary text")
+                (layout.clone / "link.txt").symlink_to(value.decode())
+                staged = git._staged
+
+                def remove_after_staging(worktree, excludes):
+                    result = staged(worktree, excludes)
+                    (layout.clone / "late.txt").unlink()
+                    return result
+
+                with mock.patch.object(env.core.ports, "git", git), \
+                     mock.patch.object(git, "_staged", side_effect=remove_after_staging):
+                    self.assertEqual(secret_files(env.core, layout.clone),
+                                     (["crosses.txt", "late.txt", "link.txt"], 3))
 
 
 class RunnerPreflight(unittest.TestCase):

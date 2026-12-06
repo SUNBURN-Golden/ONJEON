@@ -20,7 +20,7 @@ class Recorder:
     def _add(self, d, kind, **fields):
         clean, hits = secret_scan.redact(self._pats, fields)
         if hits:
-            d.setdefault("secret_hits", []).append({"task_id": fields.get("task_id"), "scan_id": "journal_text",
+            d.setdefault("secret_hits", []).append({"task_id": clean.get("task_id"), "scan_id": "journal_text",
                                                     "match_count": hits, "record_kind": kind})
         rec = {"seq": len(d["journal"]) + 1, "kind": kind}
         rec.update(clean)

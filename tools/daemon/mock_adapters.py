@@ -272,8 +272,9 @@ class MockGit(Git):
             leaves[rel] = e
         return leaves
 
-    def included_files(self, worktree, excludes=()):
-        return {rel: e["content"] for rel, e in self._included(worktree, tuple(excludes)).items()}
+    def iter_included_files(self, worktree, excludes=()):
+        for rel, entry in sorted(self._included(worktree, tuple(excludes)).items()):
+            yield rel, entry["content"]
 
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         self.oid_calls += 1

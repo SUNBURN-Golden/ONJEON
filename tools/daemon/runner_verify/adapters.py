@@ -352,17 +352,21 @@ class RealGit(Git):
         self.env.update(extra_env or {})
 
     # ---- plumbing
-    def _git(self, args, cwd=None, env=None, check=True, timeout=120):
+    def _git(self, args, cwd=None, env=None, check=True, timeout=120, *, text=True):
         full = dict(self.env)
         full.update(env or {})
-        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=True,
+        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
                              timeout=timeout)
         if check and res.returncode != 0:
             self._raise(res)
         return res
 
     def _raise(self, res):
-        text = (res.stderr or "") + (res.stdout or "")
+        if isinstance(res.stderr, bytes):
+            # A failed blob read must never put captured contents into diagnostics.
+            text = res.stderr.decode("utf-8", errors="replace")
+        else:
+            text = (res.stderr or "") + (res.stdout or "")
         if _FULL_RE.search(text):
             raise DiskFullError(text.strip())
         if _LOCK_RE.search(text):
@@ -413,20 +417,16 @@ class RealGit(Git):
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         return self._staged(worktree, tuple(excludes or ()))[0]
 
-    def included_files(self, worktree, excludes=()):
+    def iter_included_files(self, worktree, excludes=()):
+        # Scan the actual staged bytes, including symlink targets and any clean-filter output.
         _oid, files = self._staged(worktree, tuple(excludes))
-        out = {}
-        for path, (mode, _blob) in files.items():
-            full = os.path.join(worktree, path)
-            try:
-                if mode == "120000":
-                    out[path] = os.readlink(full)
-                else:
-                    with open(full, "rb") as f:
-                        out[path] = f.read(2_000_000).decode("utf-8", errors="replace")
-            except OSError:
-                out[path] = ""
-        return out
+        for path, (mode, blob) in sorted(files.items()):
+            if mode == "160000":  # A gitlink holds a commit ID, with no blob in this tree.
+                yield path, ""
+                continue
+            data = self._git(["cat-file", "blob", blob], cwd=worktree,
+                             env={"GIT_NO_REPLACE_OBJECTS": "1"}, text=False).stdout
+            yield path, data.decode("utf-8", errors="replace")
 
     # ---- Git port
     def preserve_commit(self, worktree, branch, message, excludes=()):

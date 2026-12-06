@@ -321,9 +321,12 @@
         "(?:AKIA|ASIA)[0-9A-Z]{16}",
         "-----BEGIN [A-Z ]*PRIVATE KEY-----",
         "(?i)(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token|password)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
-        "(?:ghp_|ghs_)[A-Za-z0-9]{36}",
+        "(?i)\"token\"\\s*:\\s*\"(?![<$]|\\{\\{)(?:\\\\[^\\r\\n]|[^\"\\\\\\s])+\"",
+        "(?i)(?<![A-Za-z0-9])password['\"]?[ \\t]*[:=][ \\t]*(?:\"(?![<$]|\\{\\{)(?:\\\\[^\\r\\n]|[^\"\\\\\\r\\n])+\"|'(?![<$]|\\{\\{)(?:\\\\[^\\r\\n]|[^'\\\\\\r\\n])+'|(?!(?:none|null|true|false|password)\\b)[A-Za-z0-9_./+~!@%&*?:=-]+(?=[ \\t]*(?:$|[\\r\\n,;#}])))",
+        "(?:ghp_|gho_|ghs_)[A-Za-z0-9]{36}",
         "github_pat_[A-Za-z0-9_]{82}",
-        "(?i)\\bBearer[ \\t]+[A-Za-z0-9._~+/-]{16,}=*",
+        "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
+        "(?i)\\b(?:Authorization['\"]?[ \\t]*:[ \\t]*['\"]?Bearer[ \\t]+[A-Za-z0-9._~+/-]+|Bearer[ \\t]+[A-Za-z0-9._~+/-]{16,})=*",
         "(?i)(?:r2|s3|aws|cloudflare|cf)[_-]?(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?)['\"]?\\s*[:=]\\s*['\"]?(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_])(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "xox[baprs]-[A-Za-z0-9-]{10,}"
@@ -331,7 +334,7 @@
       "scan": [
         {
           "id": "preserve_files",
-          "target": "contents of the files in preserve_manifest.includes",
+          "target": "complete staged blob contents of the files in preserve_manifest.includes",
           "at": "handoff.confirm_quiescent",
           "states": [
             "handoff"
@@ -339,7 +342,7 @@
         },
         {
           "id": "result_envelope",
-          "target": "string values of result, signal and heartbeat envelopes",
+          "target": "string keys and values of result, signal and heartbeat envelopes",
           "at": "accept_envelope.before_inbox_seen",
           "after_check": "current_lease_rules",
           "states": [
@@ -348,7 +351,7 @@
         },
         {
           "id": "journal_text",
-          "target": "string values written to the journal and to logs",
+          "target": "string keys and values written to the journal and to logs",
           "at": "record_append",
           "states": [
             "building",

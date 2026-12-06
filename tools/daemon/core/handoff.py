@@ -34,7 +34,7 @@ def secret_files(core, path):
     the tree (on_match.exclude_from_preserve) and the handoff stops with secret_detected."""
     pats = secret_scan.patterns(core.rules)
     flagged, n = [], 0
-    for rel, content in sorted(core.ports.git.included_files(path).items()):
+    for rel, content in core.ports.git.iter_included_files(path):
         k = secret_scan.count(pats, content)
         if k:
             flagged.append(rel)
@@ -103,6 +103,8 @@ def step_confirm_quiescent(core, task_id):
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:
         return ("disk_full", {})
+    except CommitFailed:
+        return ("quiescence_failed", {"reason": "preserve_scan_failed"})
     if reasons:
         with core.ports.store.transaction() as d:
             core.rec.result(d, task_id, "confirm_quiescent", "not_quiescent", reasons=reasons)

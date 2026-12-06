@@ -46,7 +46,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 48)
+        self.assertEqual(len(corpus()), 52)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -62,6 +62,7 @@ class SecretCorpus(unittest.TestCase):
         for label, value in non_secret().items():
             with self.subTest(case=label):
                 self.assertEqual(secret_scan.redact(self.pats, value), (value, 0))
+                self.assertEqual(secret_scan.count_in(self.pats, value), 0)
 
     def test_nested_keys_and_named_values_are_detected_without_losing_safe_entries(self):
         key = corpus()["github-classic"]
@@ -111,6 +112,17 @@ class SecretCorpus(unittest.TestCase):
         digests_only = json.dumps({"sha256": digest, "content_hash": "e5" * 32})
         self.assertEqual(secret_scan.count(self.pats, digests_only), 0)
 
+    def test_structured_digest_does_not_hide_other_values_or_secrets_in_the_same_field(self):
+        digest, bare_key = "c3" * 32, "b2" * 32
+        provider_key = corpus()["github-oauth"]
+        nested = {"details": [{"sha256": digest, "value": bare_key, "content_hash": provider_key},
+                              {"checksum": [bare_key], "archive_sha256": "prefix " + bare_key}]}
+        expected = {"details": [{"sha256": digest, "value": secret_scan.REDACTED,
+                                 "content_hash": secret_scan.REDACTED},
+                                {"checksum": [secret_scan.REDACTED], "archive_sha256": secret_scan.REDACTED}]}
+        self.assertEqual(secret_scan.count_in(self.pats, nested), 4)
+        self.assertEqual(secret_scan.redact(self.pats, nested), (expected, 4))
+
     def test_large_single_line_checksum_manifest_exempts_only_adjacent_digests(self):
         digest, key = "c3" * 32, "b2" * 32
         entry = json.dumps({"archive_sha256": digest})
@@ -144,6 +156,16 @@ class SecretCorpus(unittest.TestCase):
         self.assertEqual(env.state(sc.HANDOFF), "leased")
         self.assertGreaterEqual(env.ports.git.commit_count, 1)
         self.assertEqual(env.ports.git.push_count, 1)
+
+    def test_password_source_attribute_does_not_stop_handoff(self):
+        for case in ("password-source-attribute", "password-source-attribute-chain"):
+            with self.subTest(case=case):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                env.ports.worktree.write(path, "src/config.py", non_secret()[case] + "\n")
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.state(sc.HANDOFF), "leased")
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (1, 1))
 
     def test_mixed_digest_and_bare_key_stops_handoff_before_commit_or_push(self):
         # A digest on the line must not exempt a bare R2 key: the preservation scan has to return
@@ -198,6 +220,29 @@ class SecretCorpus(unittest.TestCase):
                 self.assertEqual(snapshot["journal"][-1]["details"], [secret_scan.REDACTED])
                 self.assertGreater(snapshot["secret_hits"][-1]["match_count"], 0)
                 self.assertEqual(secret_scan.count_in(self.pats, snapshot), 0)
+
+    def test_structured_digests_are_accepted_in_envelopes(self):
+        details = non_secret()["structured-digests"]["details"]
+        for kind, method in (("result", "result_envelope"), ("switch_signal", "signal_envelope"),
+                             ("heartbeat", "heartbeat_envelope")):
+            with self.subTest(kind=kind):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                builder = env.builder_for(sc.BASIC)
+                args = (env.instr(sc.BASIC), "pr_opened") if kind == "result" else (env.instr(sc.BASIC),)
+                envelope = getattr(builder, method)(*args)
+                envelope["details"] = details
+                out = env.submit(sc.BASIC, kind, envelope)
+                self.assertTrue(out["accepted"], out)
+
+    def test_structured_digests_are_kept_in_the_journal(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        details = non_secret()["structured-digests"]["details"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, sc.BASIC, "synthetic-digests", details=details)
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["details"], details)
+        self.assertFalse(snapshot.get("secret_hits"))
 
     def test_secret_dictionary_key_is_removed_before_journal_append(self):
         env = MockEnv(str(RULES), str(TASKS))

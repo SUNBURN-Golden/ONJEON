@@ -38,20 +38,23 @@ def scan_spec(rules, scan_id):
     raise SpecGap(f"secret_patterns.scan has no {scan_id}")
 
 
-def count(pats, text):
-    """Matches that are credentials: a bare hex value assigned to a digest label is excluded.
+def count(pats, text, *, field=None):
+    """Count matches, exempting bare hex values directly assigned to a digest label.
 
-    The exemption is decided from the match context, so a digest on the same line does not hide a
-    different bare hex value (for example a minified JSON object holding both values).
+    In structured input, the field name applies only to a match spanning the entire string value.
+    In file text, the match must immediately follow the digest assignment.
     """
     if not isinstance(text, str):
         return 0
-    return sum(1 for p in pats for m in p.finditer(text) if not _is_digest_value(text, m))
+    digest_field = isinstance(field, str) and _DIGEST_LABEL.search(field) is not None
+    return sum(1 for p in pats for m in p.finditer(text) if not _is_digest_value(text, m, digest_field))
 
 
-def _is_digest_value(text, match):
+def _is_digest_value(text, match, digest_field):
     if not _HEX_KEY.fullmatch(match.group(0)):
         return False
+    if digest_field and match.span() == (0, len(text)):
+        return True
     separator = _before_quote_and_space(text, match.start())
     if not separator or text[separator - 1] not in ":=":
         return False
@@ -74,7 +77,7 @@ def _before_quote_and_space(text, end):
 
 
 def _count_string(pats, value, field):
-    hits = count(pats, value)
+    hits = count(pats, value, field=field)
     # A structured credential assignment can be recognized by the same rules as file text.
     if not hits and isinstance(field, str):
         hits = count(pats, f"{json.dumps(field)}: {json.dumps(value)}")

@@ -37,10 +37,14 @@ CASES = (
     "json-api-key",
     "json-password",
     "json-password-short",
+    "json-password-after-newline",
+    "json-password-split-crlf",
+    "json-password-shaped-like-reference",
     "json-password-with-dollar-prefix",
     "env-password-short",
     "env-password-single-character",
     "env-password-caret",
+    "env-password-with-dot",
     "env-password-none-prefix",
     "env-password-hash",
     "single-quoted-token",
@@ -100,10 +104,15 @@ def corpus():
         "json-api-key": json.dumps({"api_key": opaque}),
         "json-password": json.dumps({password_field: opaque}),
         "json-password-short": json.dumps({password_field: escaped_value}),
+        "json-password-after-newline": json.dumps({password_field: "z!"}, separators=(",", ":\n  ")),
+        "json-password-split-crlf": json.dumps(
+            {password_field: "z"}, separators=(",", "\r\n\t:\r\n\t")),
+        "json-password-shaped-like-reference": json.dumps({password_field: "config.password"}),
         "json-password-with-dollar-prefix": json.dumps({password_field: "$PASSWORD" + "^z"}),
         "env-password-short": 'export DB_PASSWORD=' + "z9!" * 3,
         "env-password-single-character": password_assignment + opaque[0],
         "env-password-caret": password_assignment + "z^9",
+        "env-password-with-dot": password_assignment + "z.z!",
         "env-password-none-prefix": password_assignment + "none!7",
         "env-password-hash": password_assignment + "none#7",
         "single-quoted-token": "'token': '" + opaque + "'",
@@ -145,10 +154,14 @@ def non_secret():
         "token-template": json.dumps({"token": "{{ secrets.token }}"}),
         "empty-password": "".join(("password", "=")),
         "password-placeholder": json.dumps({"password": "<redacted>"}),
+        "password-multiline-placeholder": json.dumps(
+            {"password": "<redacted>"}, separators=(",", ":\n  ")),
         "password-template": json.dumps({"password": "{{ PASSWORD }}"}),
         "password-variable": "password=${PASSWORD}",
         "password-variable-bare": "=".join(("password", "$PASSWORD")),
         "password-source-call": "password = config.get('value')",
+        "password-source-attribute": "password = config.password",
+        "password-source-attribute-chain": "password = application_config.database.password # reference",
         "password-source-null": "password = None",
         "password-source-null-comment": "password = None" + " # omitted",
         "short-provider-prefix": "sk-" + "project",
@@ -172,6 +185,7 @@ def non_secret():
         "sha256-line": "sha256:" + hex64,
         "tree-hash": 'tree_hash = "' + hex32 + '"',
         "content-hash": '"content_hash": "' + hex64 + '"',
+        "structured-digests": {"details": [{"sha256": hex64, "content_hash": hex32}]},
     }
 
 
@@ -188,5 +202,6 @@ def missing_cases(rules_path):
     present = corpus()
     failed += [f"missing-format:{label}" for label in CASES if label not in present]
     failed += [f"missing-format:{label}" for label, value in present.items() if not secret_scan.count(pats, value)]
-    failed += [f"non-secret:{label}" for label, value in non_secret().items() if secret_scan.count(pats, value)]
+    failed += [f"non-secret:{label}" for label, value in non_secret().items()
+               if secret_scan.count_in(pats, value)]
     return failed

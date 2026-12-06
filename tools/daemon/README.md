@@ -38,6 +38,8 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 
 비밀값 검사는 R2/S3/AWS 자격 대입, JSON 토큰, 짧은 패스워드, AWS AKIA·ASIA,
 GitHub ghp_·gho_·ghs_·github_pat_, sk- 키, Authorization Bearer와 Cloudflare·Slack·개인키 형식을 검사한다.
+JSON 패스워드 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
+따옴표 없는 점 구분 식별자(예: `config.password`)는 소스 참조로 처리하며, 같은 형태의 따옴표 붙은 패스워드 값은 탐지한다.
 보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
 검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. blob 읽기 시간 초과도 정지 확인 실패 재시도에 포함한다.
 봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.
@@ -48,6 +50,7 @@ GitHub ghp_·gho_·ghs_·github_pat_, sk- 키, Authorization Bearer와 Cloudflar
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
+봉투와 저널에서는 digest 필드의 문자열 값 전체가 32/64자리 hex일 때 해당 일치만 제외한다.
 40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지

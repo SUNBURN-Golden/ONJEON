@@ -14,7 +14,7 @@ use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
     ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
     EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    PublicationState, ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -713,6 +713,14 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
 /// eligibility, and every `kind` carries exactly the fields of that kind.
 pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
     let mut out = Vec::new();
+    if e.publication_state
+        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
+    {
+        out.push(v(
+            "release_matches_publication_state",
+            "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
     let expected = match e.eligibility {
         Tri::True => Payout::Payable,
         Tri::False => Payout::NotPayable,

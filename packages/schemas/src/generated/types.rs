@@ -455,6 +455,9 @@ pub struct ContractEffectResult {
 pub struct EvaluationResult {
     pub rule_id: String,
     pub rule_version: String,
+    /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_state: Option<PublicationState>,
     /// 규칙이 속한 릴리스. fixture 규칙만 null
     #[serde(deserialize_with = "Option::deserialize")]
     pub release_id: Option<String>,

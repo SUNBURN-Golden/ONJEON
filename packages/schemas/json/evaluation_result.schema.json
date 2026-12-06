@@ -11,6 +11,10 @@
     "rule_version": {
       "$ref": "common.schema.json#/$defs/Identifier"
     },
+    "publication_state": {
+      "$ref": "vocabulary.schema.json#/$defs/publication_state",
+      "description": "평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다"
+    },
     "release_id": {
       "type": [
         "string",
@@ -200,6 +204,7 @@
     }
   },
   "x-onjeon-invariants": [
+    "publication_state가 있으면 fixture_only ⇒ release_id=null, candidate·released ⇒ release_id 필수",
     "eligibility=true ⇒ payout.kind=payable, false ⇒ not_payable, unknown ⇒ undetermined",
     "payout.kind=payable ⇒ amount만, undetermined ⇒ conditional_amount만, not_payable ⇒둘 다 없음",
     "AmountOut.kind=exact ⇒ krw만, range ⇒ min_krw·max_krw(min ≤ max)만, unknown ⇒ 금액 없음",

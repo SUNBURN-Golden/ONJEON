@@ -205,6 +205,13 @@ fn evaluate(
         .rule_bytes(&linked.rule_path)
         .ok_or_else(internal_error)?;
     let (rule, outside) = load_rule_artifact(bytes).map_err(|_| internal_error())?;
+    // A defective pinned duration takes precedence over errors in the dates it uses.
+    if outside.iter().any(|input| {
+        input.judged_by == JudgedBy::TimeStage
+            && input.duration.is_none_or(|duration| duration.value <= 0)
+    }) {
+        return Err(internal_error());
+    }
     let mut facts = prepare_facts(
         rule.input_types(),
         facts,

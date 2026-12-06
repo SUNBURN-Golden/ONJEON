@@ -459,18 +459,27 @@ fn inclusive_windows_can_end_on_the_last_supported_day() {
 
 #[test]
 fn invalid_pinned_time_stage_duration_returns_the_internal_error() {
-    let dates = json!({"start":"2026-12-01", "event":"2026-12-02"});
+    let dates = [
+        json!({"start":"2026-12-01", "event":"2026-12-02"}),
+        json!({"start":"2026-12-01"}),
+        json!({"event":"2026-12-02"}),
+        json!({"start":"2026-12-01", "event":"not-a-date"}),
+    ];
     for duration in [
         json!({"value":0,"unit":"day"}),
+        json!({"value":-1,"unit":"day"}),
+        Value::Null,
         json!({"value":1,"unit":"bad_unit"}),
     ] {
         let rule = window_rule(duration, false, json!("in_window"), json!({"krw":1}));
-        assert_contract(
-            context(&rule, &BTreeMap::new()),
-            dates.clone(),
-            500,
-            INTERNAL,
-        );
+        for facts in &dates {
+            assert_contract(
+                context(&rule, &BTreeMap::new()),
+                facts.clone(),
+                500,
+                INTERNAL,
+            );
+        }
     }
 }
 

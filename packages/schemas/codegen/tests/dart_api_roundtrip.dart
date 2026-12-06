@@ -24,6 +24,8 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => PolicyUpdateRequest.fromJson(j).toJson();
     case 'ListProductsQuery':
       return (j) => ListProductsQuery.fromJson(j).toJson();
+    case 'PlanDiffResponse':
+      return (j) => PlanDiffResponse.fromJson(j).toJson();
   }
   throw StateError('no codec for $type');
 }

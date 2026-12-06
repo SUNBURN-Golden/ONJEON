@@ -104,8 +104,8 @@ class Diff(unittest.TestCase):
         self.assertEqual(breaking, ["field removed: Assertion.supersedes"])
 
     def test_nested_definition_field_deletion_is_breaking(self):
-        breaking, _ = compat.diff(*models(prop("plan_view.schema.json", "Budget")(lambda t: (t["properties"].pop("step_man"), t["required"].remove("step_man")))))
-        self.assertEqual(breaking, ["field removed: Budget.step_man"])
+        breaking, _ = compat.diff(*models(prop("plan_view.schema.json", "Budget")(lambda t: (t["properties"].pop("step_krw"), t["required"].remove("step_krw")))))
+        self.assertEqual(breaking, ["field removed: Budget.step_krw"])
 
     def test_optional_field_addition_is_compatible(self):
         breaking, compatible = compat.diff(*models(prop("assertion.schema.json")(lambda t: t["properties"].update(note={"type": "string"}))))
@@ -322,6 +322,8 @@ class CheckCompatScript(unittest.TestCase):
         (dst / "Cargo.toml").write_text(manifest, encoding="utf-8")
         if generated:
             shutil.copytree(sm.SCHEMAS_DIR / "src" / "generated", dst / "src" / "generated")
+            for name in ("checks.rs", "evidence_ref.rs"):
+                shutil.copyfile(sm.SCHEMAS_DIR / "src" / name, dst / "src" / name)
             for lang in ("ts", "dart"):
                 path = Path("codegen/generated") / lang
                 shutil.copytree(sm.SCHEMAS_DIR / path, dst / path)

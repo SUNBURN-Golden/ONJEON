@@ -464,6 +464,23 @@ class ApiFixtures(unittest.TestCase):
         budget = next(f for f in plan.fields if f.name == "budget_krw")
         self.assertEqual(budget.type.kind, "integer")
 
+    def test_standalone_plan_diff_enforces_the_shared_diff_schema(self):
+        doc = self.docs["PlanDiffResponse.fixture.json"]
+        route = next(operation for operation in self.am.ops if operation.id == "diff_plan")
+        self.assertEqual(route.path, "/v1/plans/{id}/diff")
+        self.assertEqual(route.response, "PlanDiffResponse")
+        for key, value in (
+            ("coverage_refs", []),
+            ("coverage_refs", ["cov:latest"]),
+            ("refs", []),
+            ("refs", ["unresolved"]),
+            ("amounts", [{"display_status": "confirmed", "krw": 0, "source": "scenario:fixture"}]),
+        ):
+            with self.subTest(key=key, value=value):
+                invalid = copy.deepcopy(doc)
+                invalid["diff"]["groups"][0]["items"][0][key] = value
+                self.assertTrue(self.check(invalid, route.response))
+
 
 if __name__ == "__main__":
     unittest.main()

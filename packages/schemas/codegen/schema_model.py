@@ -39,7 +39,7 @@ ALLOWED_KEYS = {
 }
 CONSTRAINT_KEYS = ("pattern", "format", "minimum", "maximum", "minLength", "minItems", "maxItems")
 CONDITIONAL_KEYS = ("if", "then", "else")
-BRANCH_KEYS = {"properties", "required", "items", "pattern"}
+BRANCH_KEYS = {"properties", "required", "items", "pattern", "minimum", "minItems"}
 
 
 class SchemaError(Exception):
@@ -236,14 +236,26 @@ class _Loader:
         return Type("any")
 
     # ---- structs ----------------------------------------------------------
-    def check_branch(self, branch, where: str):
+    def parse_branch(self, branch, file: str, where: str):
         if branch is False:
-            return
+            return False
         if not isinstance(branch, dict):
             self.err(where, "expected a conditional subschema or false")
-            return
+            return {}
+        if set(branch) == {"$ref"}:
+            _, _, target = self.resolve(branch["$ref"], file, where)
+            if target and target.get("type") == "string" and "pattern" in target:
+                return {"pattern": target["pattern"]}
+            self.err(where, "conditional $ref must resolve to a string pattern")
+            return {}
+        normalized = branch.copy()
         for key in branch.keys() - BRANCH_KEYS:
             self.err(where, f"unsupported conditional keyword {key!r}")
+        for key in ("minimum", "minItems"):
+            if key in branch and type(branch[key]) is not int:
+                self.err(where, f"conditional {key} must be an integer")
+        if type(branch.get("minItems")) is int and branch["minItems"] < 0:
+            self.err(where, "conditional minItems must be nonnegative")
         if "pattern" in branch:
             try:
                 re.compile(branch["pattern"])
@@ -255,11 +267,14 @@ class _Loader:
         props = branch.get("properties", {})
         if not isinstance(props, dict):
             self.err(where, "conditional properties must be an object")
-        else:
-            for name, child in props.items():
-                self.check_branch(child, f"{where}.{name}")
+        elif "properties" in branch:
+            normalized["properties"] = {
+                name: self.parse_branch(child, file, f"{where}.{name}")
+                for name, child in props.items()
+            }
         if "items" in branch:
-            self.check_branch(branch["items"], f"{where}[]")
+            normalized["items"] = self.parse_branch(branch["items"], file, f"{where}[]")
+        return normalized
 
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
         where = f"{file}#{name}"
@@ -280,11 +295,12 @@ class _Loader:
                 self.err(where, f"required field {r!r} is not a property")
         if len(set(required)) != len(required):
             self.err(where, "duplicate required entries")
-        conditional = {key: s[key] for key in CONDITIONAL_KEYS if key in s}
+        conditional = {
+            key: self.parse_branch(s[key], file, f"{where}.{key}")
+            for key in CONDITIONAL_KEYS if key in s
+        }
         if conditional and ("if" not in conditional or "then" not in conditional):
             self.err(where, "conditional structs need both if and then")
-        for key, branch in conditional.items():
-            self.check_branch(branch, f"{where}.{key}")
         st = Struct(name, file, description=s.get("description", ""), root=root, conditional=conditional)
         for fname, fs in props.items():
             if not SNAKE_RE.match(fname):

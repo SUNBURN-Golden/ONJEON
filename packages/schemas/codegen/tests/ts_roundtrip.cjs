@@ -170,6 +170,60 @@ test("confirmed prices derive their display bounds from whole won alone", () => 
   rejects(parsePlanView, plan, "PlanView.groups[1].price_line.man: forbidden in this state");
 });
 
+test("budget and current payment reject duplicate display values", () => {
+  const plan = readFixture("PlanView");
+  const { budget } = plan;
+  for (const key of ["value_man", "min_man", "max_man", "step_man"]) {
+    budget[key] = 0;
+    rejects(parsePlanView, plan, `PlanView.budget.${key}: forbidden in this state`);
+    delete budget[key];
+  }
+  budget.current_paid.man = 0;
+  rejects(parsePlanView, plan, "PlanView.budget.current_paid.man: forbidden in this state");
+  delete budget.current_paid.man;
+  const decoded = parsePlanView(plan).budget;
+  assert.equal(decoded.value_krw / 10_000, 15);
+  assert.equal(decoded.current_paid.krw / 10_000, 12);
+});
+
+test("confirmed zero prices require a positive count and premium observation evidence", () => {
+  const plan = readFixture("PlanView");
+  const group = plan.groups[0];
+  const refs = group.premium_observation_ids;
+  group.price_line.krw = [0];
+  delete group.price_line.candidates;
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.candidates: missing required field");
+  group.price_line.candidates = 0;
+  rejects(parsePlanView, plan, "PlanView.groups[0].price_line.candidates: below minimum");
+  group.price_line.candidates = 1;
+  group.premium_observation_ids = [];
+  rejects(parsePlanView, plan, "PlanView.groups[0].premium_observation_ids: invalid array length");
+  group.premium_observation_ids = ["premium:malformed"];
+  rejects(parsePlanView, plan, "PlanView.groups[0].premium_observation_ids[0]: invalid format");
+  group.premium_observation_ids = refs;
+  plan.groups[1].price_line.candidates = 0;
+  assert.deepStrictEqual(parsePlanView(plan), plan);
+});
+
+test("unknown and incomparable differences allow placeholders and forbid confirmed money", () => {
+  const plan = readFixture("PlanView");
+  const group = plan.diff.groups[0];
+  const item = group.items[0];
+  group.group = "cost_and_unknown";
+  group.items = [item];
+  for (const diffType of ["unknown", "price_basis_diff"]) {
+    item.diff_type = diffType;
+    for (const krw of [0, 1_000_000]) {
+      item.amounts = [{ display_status: "confirmed", krw, source: "scenario:fixture" }];
+      rejects(contracts.parsePlanDiff, plan.diff, "PlanDiff.groups[0].items[0].amounts[0].krw: forbidden in this state");
+    }
+    for (const amounts of [[], [{ display_status: "data_missing" }]]) {
+      item.amounts = amounts;
+      assert.deepStrictEqual(contracts.parsePlanDiff(plan.diff), plan.diff);
+    }
+  }
+});
+
 test("decode JSON from another realm and validate its nested enums", () => {
   const body = readFileSync(join(fixtures, "Assertion.relation.fixture.json"), "utf8");
   const input = runInNewContext("JSON.parse(body)", { body });
@@ -229,9 +283,6 @@ test("reject missing keys, wrong scalar types and wrong container shapes", () =>
   rejects(parsePremiumObservation, { ...premium, conditions: { age: 40 } },
     'PremiumObservation.conditions["age"]: expected a string');
 
-  const plan = readFixture("PlanView");
-  plan.budget.value_man = Infinity;
-  rejects(parsePlanView, plan, "PlanView.budget.value_man: expected a finite number");
 });
 
 test("ignore unknown struct fields and preserve open map keys", () => {

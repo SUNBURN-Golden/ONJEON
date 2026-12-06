@@ -279,6 +279,12 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
     if lock is not None:
         write_probe_lock(out / "Cargo.lock", lock, crate_name)
     shutil.copytree(prev_dir / "src" / "generated", out / "src" / "generated")
+    modules = ""
+    tagged_checks = [prev_dir / "src" / f"{name}.rs" for name in ("checks", "evidence_ref")]
+    if all(path.is_file() for path in tagged_checks):
+        for path in tagged_checks:
+            shutil.copyfile(path, out / "src" / path.name)
+        modules = "mod checks;\nmod evidence_ref;\npub use generated::{types::*, vocabulary::*};\n"
     roots = [s for s in new.structs.values() if s.root]
     arms = []
     for st in roots:
@@ -291,7 +297,8 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
         f'    check::<types::{n}>("{n}", include_str!("../docs/{n}.json"), &mut failed);' for n in arms
     )
     (out / "src" / "main.rs").write_text(
-        "#![allow(dead_code)]\nmod generated;\nuse generated::types;\n\n"
+        "#![allow(dead_code)]\nmod generated;\nuse generated::types;\n"
+        f"{modules}\n"
         "fn check<T: serde::de::DeserializeOwned>(name: &str, src: &str, failed: &mut Vec<String>) {\n"
         "    match serde_json::from_str::<T>(src) {\n"
         '        Ok(_) => println!("ok   {name}"),\n'

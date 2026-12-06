@@ -61,6 +61,9 @@ fn every_diff_type_must_use_its_vocabulary_group() {
         .unwrap();
     let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
     plan.diff.as_mut().unwrap().groups[0].items.truncate(1);
+    plan.diff.as_mut().unwrap().groups[0].items[0]
+        .amounts
+        .clear();
     for entry in diff_types {
         let diff_type = serde_json::from_value(entry["code"].clone()).unwrap();
         let expected: DiffGroup = serde_json::from_value(entry["group"].clone()).unwrap();
@@ -128,23 +131,88 @@ fn plan_diff_requires_coverage_and_evidence_even_without_amounts() {
 }
 
 #[test]
-fn budget_and_current_payment_use_exact_krw() {
+fn unknown_and_incomparable_diffs_cannot_carry_known_amounts() {
     let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
-    for mismatch in [
-        |budget: &mut Budget| budget.value_krw += 1,
-        |budget: &mut Budget| budget.min_krw += 1,
-        |budget: &mut Budget| budget.max_krw += 1,
-        |budget: &mut Budget| budget.step_krw += 1,
-        |budget: &mut Budget| budget.current_paid.as_mut().unwrap().krw += 1,
+    let mut diff = plan.diff.unwrap();
+    let group = &mut diff.groups[0];
+    group.group = DiffGroup::CostAndUnknown;
+    group.items.truncate(1);
+    let confirmed = group.items[0].amounts[0].clone();
+    for diff_type in [DiffType::Unknown, DiffType::PriceBasisDiff] {
+        diff.groups[0].items[0].diff_type = diff_type;
+        for krw in [0, 1_000_000] {
+            diff.groups[0].items[0].amounts = vec![Amount {
+                krw: Some(krw),
+                ..confirmed.clone()
+            }];
+            assert_violation(check_plan_diff(&diff), "plan_diff_amount_unavailable");
+        }
+        for amounts in [
+            vec![],
+            vec![Amount {
+                display_status: DisplayStatus::DataMissing,
+                krw: None,
+                source: None,
+                ..confirmed.clone()
+            }],
+        ] {
+            diff.groups[0].items[0].amounts = amounts;
+            assert!(check_plan_diff(&diff).is_empty());
+        }
+    }
+}
+
+#[test]
+fn budget_and_current_payment_use_only_exact_krw() {
+    let mut wire: Value = serde_json::from_str(fixture!("PlanView")).unwrap();
+    wire["budget"]["value_krw"] = json!(150_001);
+    for key in ["value_man", "min_man", "max_man", "step_man"] {
+        wire["budget"][key] = json!(0);
+    }
+    wire["budget"]["current_paid"]["man"] = json!(0);
+    let plan: PlanView = serde_json::from_value(wire).unwrap();
+    let budget = serde_json::to_value(&plan.budget).unwrap();
+    assert_eq!(budget["value_krw"], json!(150_001));
+    assert_eq!(budget["current_paid"]["krw"], json!(120_000));
+    assert_eq!(budget.as_object().unwrap().len(), 6);
+    assert_eq!(budget["current_paid"].as_object().unwrap().len(), 3);
+    assert!(check_plan_view(&plan).is_empty());
+    for invalidate in [
+        |budget: &mut Budget| budget.value_krw = -1,
+        |budget: &mut Budget| budget.min_krw = -1,
+        |budget: &mut Budget| budget.max_krw = MAX_KRW + 1,
+        |budget: &mut Budget| budget.step_krw = -1,
+        |budget: &mut Budget| budget.current_paid.as_mut().unwrap().krw = MAX_KRW + 1,
     ] {
         let mut plan = plan.clone();
-        mismatch(&mut plan.budget);
+        invalidate(&mut plan.budget);
         assert_violation(check_plan_view(&plan), "plan_budget_uses_exact_krw");
     }
     let mut plan = plan;
-    plan.budget.value_krw = 150_001;
-    plan.budget.value_man = 15.0001;
     plan.budget.current_paid = None;
+    assert!(check_plan_view(&plan).is_empty());
+}
+
+#[test]
+fn confirmed_zero_price_requires_candidates_and_premium_observations() {
+    let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    plan.groups[0].price_line.krw = Some(vec![0]);
+    let observations = plan.groups[0].premium_observation_ids.clone();
+    for count in [None, Some(0), Some(-1)] {
+        plan.groups[0].price_line.candidates = count;
+        assert_violation(check_plan_view(&plan), "plan_price_candidate_count");
+    }
+    plan.groups[0].price_line.candidates = Some(1);
+    for refs in [
+        vec![],
+        vec!["premium:malformed".into()],
+        vec!["a:01ARZ3NDEKTSV4RRFFQ69G5FAV".into()],
+    ] {
+        plan.groups[0].premium_observation_ids = refs;
+        assert_violation(check_plan_view(&plan), "plan_price_observation_refs");
+    }
+    plan.groups[0].premium_observation_ids = observations;
+    plan.groups[1].price_line.candidates = Some(0);
     assert!(check_plan_view(&plan).is_empty());
 }
 
@@ -215,7 +283,6 @@ fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
     let price = &mut plan.groups[0].price_line;
     price.krw = Some(krw.to_vec());
     plan.budget.value_krw = MAX_KRW;
-    plan.budget.value_man = MAX_KRW as f64 / 10_000.0;
     let decoded: PlanView = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
     assert_eq!(
         decoded.groups[0].price_line.krw.as_deref(),
@@ -225,7 +292,6 @@ fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
     assert!(check_plan_view(&decoded).is_empty());
 
     plan.budget.value_krw = MAX_KRW + 1;
-    plan.budget.value_man = plan.budget.value_krw as f64 / 10_000.0;
     let price = &mut plan.groups[0].price_line;
     let unsafe_krw = [MAX_KRW + 1, MAX_KRW + 2];
     price.krw = Some(unsafe_krw.to_vec());

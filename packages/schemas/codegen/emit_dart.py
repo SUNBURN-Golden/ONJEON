@@ -74,9 +74,17 @@ DART_CONDITIONAL_HELPERS = '''
 String? _branchError(Object? value, String path, Object? branch) {
   if (branch == false) return '$path: forbidden in this state';
   final rules = branch as Map;
+  final minimum = rules['minimum'] as num?;
+  if (value is num && minimum != null && value < minimum) {
+    return '$path: below minimum';
+  }
+  final minItems = rules['minItems'] as int?;
+  if (value is List && minItems != null && value.length < minItems) {
+    return '$path: invalid array length';
+  }
   final pattern = rules['pattern'] as String?;
   if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
-    return '$path: does not match the state condition';
+    return '$path: invalid format';
   }
   if (value is List && rules.containsKey('items')) {
     for (var index = 0; index < value.length; index++) {

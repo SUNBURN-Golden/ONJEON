@@ -569,29 +569,23 @@ pub struct NeedResult {
     pub result_state: ResultState,
 }
 
-/// 내 계약 납입액(현재 유지 기준선)
+/// 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurrentPaid {
     pub krw: i64,
-    /// 만원, 보기용
-    pub man: f64,
     pub basis: PriceBasis,
     pub as_of: String,
 }
 
-/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰며 만원은 보기용이다.
+/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
     pub value_krw: i64,
-    pub value_man: f64,
     pub set_by_user: bool,
     pub min_krw: i64,
-    pub min_man: f64,
     pub max_krw: i64,
-    pub max_man: f64,
     pub step_krw: i64,
-    pub step_man: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub current_paid: Option<CurrentPaid>,
 }
 
@@ -610,7 +604,7 @@ pub struct ConditionMatch {
     pub not_in_source: Vec<String>,
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+/// 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PriceLine {
     pub display_status: DisplayStatus,
@@ -644,15 +638,16 @@ pub struct UnresolvedItem {
 pub struct PlanGroup {
     pub id: String,
     pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub subtitle: Option<String>,
     pub plan_action: PlanAction,
     pub row_label: RowLabel,
     pub price_line: PriceLine,
     pub coverage_occurrence_ids: Vec<String>,
+    /// 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
     pub premium_observation_ids: Vec<String>,
     pub unresolved_items: Vec<UnresolvedItem>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub need: Option<NeedSummary>,
 }
 
@@ -664,7 +659,7 @@ pub struct NeedSummary {
     pub reasons: Vec<NeedReason>,
 }
 
-/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffItem {
     pub diff_type: DiffType,
@@ -685,6 +680,7 @@ pub struct PlanDiffGroup {
 /// 두 안의 차이
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanDiff {
+    #[serde(with = "crate::checks::plan_diff_groups")]
     pub groups: Vec<PlanDiffGroup>,
 }
 

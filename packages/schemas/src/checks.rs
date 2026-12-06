@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState, MAX_KRW,
+    ContractSnapshot, CoverageDetail, DiffType, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanDiff,
+    PlanDiffGroup, PlanView, PremiumObservation, ReleaseManifest, ReviewStatus, ScenarioResult,
+    Sensitivity, Tri, ValueState, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -233,30 +234,106 @@ fn valid_krw(krw: i64) -> bool {
     (0..=MAX_KRW).contains(&krw)
 }
 
-fn man_matches_krw(krw: i64, man: f64) -> bool {
-    man == krw as f64 / 10_000.0
+/// Checks the classification, amounts and references for either form of two-plan comparison.
+pub fn check_plan_diff(diff: &PlanDiff) -> Vec<Violation> {
+    check_diff_groups(&diff.groups)
 }
 
-/// Checks the two-plan diff classification and the evidence for display rows.
+fn check_diff_groups(diff_groups: &[PlanDiffGroup]) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut groups = HashSet::new();
+    for group in diff_groups {
+        if !groups.insert(group.group) {
+            out.push(v(
+                "plan_diff_group_unique",
+                "a diff group appears more than once",
+            ));
+        }
+        for item in &group.items {
+            if item.coverage_refs.is_empty()
+                || !item.coverage_refs.iter().all(|id| is_coverage_ref(id))
+                || item.refs.is_empty()
+                || !valid_refs(&item.refs)
+            {
+                out.push(v(
+                    "plan_diff_item_has_coverage_and_evidence",
+                    "each diff item needs valid coverage and evidence references",
+                ));
+            }
+            let expected = item.diff_type.group();
+            if group.group != expected {
+                out.push(v(
+                    "plan_diff_type_matches_group",
+                    &format!(
+                        "{} belongs to {}, found {}",
+                        item.diff_type.as_str(),
+                        expected.as_str(),
+                        group.group.as_str()
+                    ),
+                ));
+            }
+            if !item.amounts.iter().all(valid_amount) {
+                out.push(v(
+                    "plan_diff_amount_has_source",
+                    "diff amounts must match their display state and have a source when known",
+                ));
+            }
+            if matches!(item.diff_type, DiffType::Unknown | DiffType::PriceBasisDiff)
+                && item.amounts.iter().any(|amount| amount.krw.is_some())
+            {
+                out.push(v(
+                    "plan_diff_amount_unavailable",
+                    "unknown differences and mismatched price bases cannot carry a whole-won difference",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Serde boundary for the shared PlanDiff used in PlanView and PlanDiffResponse.
+pub(crate) mod plan_diff_groups {
+    use super::{check_diff_groups, PlanDiffGroup};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PlanDiffGroup>, D::Error> {
+        let groups = Vec::<PlanDiffGroup>::deserialize(deserializer)?;
+        if let Some(violation) = check_diff_groups(&groups).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(groups)
+    }
+
+    pub(crate) fn serialize<S: Serializer>(
+        groups: &[PlanDiffGroup],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = check_diff_groups(groups).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        groups.serialize(serializer)
+    }
+}
+
+/// Checks plan amounts, price evidence and the optional embedded diff.
 pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
     let mut out = Vec::new();
     let budget = &plan.budget;
     if ![
-        (budget.value_krw, budget.value_man),
-        (budget.min_krw, budget.min_man),
-        (budget.max_krw, budget.max_man),
-        (budget.step_krw, budget.step_man),
+        budget.value_krw,
+        budget.min_krw,
+        budget.max_krw,
+        budget.step_krw,
     ]
     .into_iter()
-    .all(|(krw, man)| valid_krw(krw) && man_matches_krw(krw, man))
-        || budget
-            .current_paid
-            .as_ref()
-            .is_some_and(|paid| !valid_krw(paid.krw) || !man_matches_krw(paid.krw, paid.man))
+    .chain(budget.current_paid.iter().map(|paid| paid.krw))
+    .all(valid_krw)
     {
         out.push(v(
             "plan_budget_uses_exact_krw",
-            "budget and current payments need whole-won values within the wire range and corresponding display values",
+            "budget and current payments need whole-won values within the wire range",
         ));
     }
     if let Some(diff) = &plan.diff {
@@ -266,48 +343,11 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
                 "a diff payload requires diff_available",
             ));
         }
-        let mut groups = HashSet::new();
-        for group in &diff.groups {
-            if !groups.insert(group.group) {
-                out.push(v(
-                    "plan_diff_group_unique",
-                    "a diff group appears more than once",
-                ));
-            }
-            for item in &group.items {
-                if item.coverage_refs.is_empty()
-                    || !item.coverage_refs.iter().all(|id| is_coverage_ref(id))
-                    || item.refs.is_empty()
-                    || !valid_refs(&item.refs)
-                {
-                    out.push(v(
-                        "plan_diff_item_has_coverage_and_evidence",
-                        "each diff item needs valid coverage and evidence references",
-                    ));
-                }
-                let expected = item.diff_type.group();
-                if group.group != expected {
-                    out.push(v(
-                        "plan_diff_type_matches_group",
-                        &format!(
-                            "{} belongs to {}, found {}",
-                            item.diff_type.as_str(),
-                            expected.as_str(),
-                            group.group.as_str()
-                        ),
-                    ));
-                }
-                if !item.amounts.iter().all(valid_amount) {
-                    out.push(v(
-                        "plan_diff_amount_has_source",
-                        "diff amounts must match their display state and have a source when known",
-                    ));
-                }
-            }
-        }
+        out.extend(check_plan_diff(diff));
     }
     for group in &plan.groups {
         let price = &group.price_line;
+        let confirmed = price.display_status == DisplayStatus::Confirmed;
         let valid_price = match (price.display_status, &price.krw) {
             (DisplayStatus::Confirmed, Some(krw)) => {
                 price.price_unavailable_reason.is_none()
@@ -325,6 +365,23 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
             out.push(v(
                 "plan_price_has_basis_or_unavailable_reason",
                 "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs its reason alone for the amount",
+            ));
+        }
+        if price.candidates.unwrap_or_default() < if confirmed { 1 } else { 0 } {
+            out.push(v(
+                "plan_price_candidate_count",
+                "candidate count must be nonnegative and a confirmed price needs at least one candidate",
+            ));
+        }
+        if (confirmed && group.premium_observation_ids.is_empty())
+            || !group
+                .premium_observation_ids
+                .iter()
+                .all(|id| kind_of(id) == Some(RefKind::Premium))
+        {
+            out.push(v(
+                "plan_price_observation_refs",
+                "premium observation references must be valid and a confirmed price needs at least one",
             ));
         }
         for item in &group.unresolved_items {

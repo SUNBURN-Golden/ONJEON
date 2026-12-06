@@ -180,6 +180,9 @@ where
                 attrs.append(f'rename = "{f.name}"')
             optional = not f.required
             ty = rust_type(f.type)
+            # The shared diff is used both in PlanView and as a standalone API response.
+            if (st.name, f.name) == ("PlanDiff", "groups"):
+                attrs.append('with = "crate::checks::plan_diff_groups"')
             if optional and not ty.startswith("Option<") and f.type.kind != "any":
                 ty = f"Option<{ty}>"
             if optional:

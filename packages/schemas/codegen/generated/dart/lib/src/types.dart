@@ -22,9 +22,17 @@ int _readBoundedInteger(Object? value, String path, int maximum, int? minimum) {
 String? _branchError(Object? value, String path, Object? branch) {
   if (branch == false) return '$path: forbidden in this state';
   final rules = branch as Map;
+  final minimum = rules['minimum'] as num?;
+  if (value is num && minimum != null && value < minimum) {
+    return '$path: below minimum';
+  }
+  final minItems = rules['minItems'] as int?;
+  if (value is List && minItems != null && value.length < minItems) {
+    return '$path: invalid array length';
+  }
   final pattern = rules['pattern'] as String?;
   if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
-    return '$path: does not match the state condition';
+    return '$path: invalid format';
   }
   if (value is List && rules.containsKey('items')) {
     for (var index = 0; index < value.length; index++) {
@@ -1535,85 +1543,76 @@ class NeedResult {
       };
 }
 
-/// 내 계약 납입액(현재 유지 기준선)
+/// 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
 class CurrentPaid {
   final int krw;
-  /// 만원, 보기용
-  final double man;
   final PriceBasis basis;
   final String asOf;
 
   const CurrentPaid({
     required this.krw,
-    required this.man,
     required this.basis,
     required this.asOf,
   });
 
-  factory CurrentPaid.fromJson(Map<String, dynamic> json) => CurrentPaid(
-        krw: _readBoundedInteger(json['krw'], 'CurrentPaid.krw', 9007199254740991, 0),
-        man: (json['man'] as num).toDouble(),
-        basis: PriceBasis.fromJson(json['basis'] as String),
-        asOf: json['as_of'] as String,
-      );
+  factory CurrentPaid.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'CurrentPaid',
+      const {},
+      const {"properties": {"man": false}},
+    );
+    return CurrentPaid(
+      krw: _readBoundedInteger(json['krw'], 'CurrentPaid.krw', 9007199254740991, 0),
+      basis: PriceBasis.fromJson(json['basis'] as String),
+      asOf: json['as_of'] as String,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'krw': krw,
-        'man': man,
         'basis': basis.toJson(),
         'as_of': asOf,
       };
 }
 
-/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰며 만원은 보기용이다.
+/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
 class Budget {
   final int valueKrw;
-  final double valueMan;
   final bool setByUser;
   final int minKrw;
-  final double minMan;
   final int maxKrw;
-  final double maxMan;
   final int stepKrw;
-  final double stepMan;
   final CurrentPaid? currentPaid;
 
   const Budget({
     required this.valueKrw,
-    required this.valueMan,
     required this.setByUser,
     required this.minKrw,
-    required this.minMan,
     required this.maxKrw,
-    required this.maxMan,
     required this.stepKrw,
-    required this.stepMan,
     this.currentPaid,
   });
 
-  factory Budget.fromJson(Map<String, dynamic> json) => Budget(
-        valueKrw: _readBoundedInteger(json['value_krw'], 'Budget.value_krw', 9007199254740991, 0),
-        valueMan: (json['value_man'] as num).toDouble(),
-        setByUser: json['set_by_user'] as bool,
-        minKrw: _readBoundedInteger(json['min_krw'], 'Budget.min_krw', 9007199254740991, 0),
-        minMan: (json['min_man'] as num).toDouble(),
-        maxKrw: _readBoundedInteger(json['max_krw'], 'Budget.max_krw', 9007199254740991, 0),
-        maxMan: (json['max_man'] as num).toDouble(),
-        stepKrw: _readBoundedInteger(json['step_krw'], 'Budget.step_krw', 9007199254740991, 0),
-        stepMan: (json['step_man'] as num).toDouble(),
-        currentPaid: json['current_paid'] == null ? null : CurrentPaid.fromJson(json['current_paid'] as Map<String, dynamic>),
-      );
+  factory Budget.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'Budget',
+      const {},
+      const {"properties": {"value_man": false, "min_man": false, "max_man": false, "step_man": false}},
+    );
+    return Budget(
+      valueKrw: _readBoundedInteger(json['value_krw'], 'Budget.value_krw', 9007199254740991, 0),
+      setByUser: json['set_by_user'] as bool,
+      minKrw: _readBoundedInteger(json['min_krw'], 'Budget.min_krw', 9007199254740991, 0),
+      maxKrw: _readBoundedInteger(json['max_krw'], 'Budget.max_krw', 9007199254740991, 0),
+      stepKrw: _readBoundedInteger(json['step_krw'], 'Budget.step_krw', 9007199254740991, 0),
+      currentPaid: json.containsKey('current_paid') ? CurrentPaid.fromJson(json['current_paid'] as Map<String, dynamic>) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'value_krw': valueKrw,
-        'value_man': valueMan,
         'set_by_user': setByUser,
         'min_krw': minKrw,
-        'min_man': minMan,
         'max_krw': maxKrw,
-        'max_man': maxMan,
         'step_krw': stepKrw,
-        'step_man': stepMan,
         if (currentPaid != null) 'current_paid': currentPaid!.toJson(),
       };
 }
@@ -1664,7 +1663,7 @@ class ConditionMatch {
       };
 }
 
-/// 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+/// 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 class PriceLine {
   final DisplayStatus displayStatus;
   final PriceBasis? basis;
@@ -1690,7 +1689,7 @@ class PriceLine {
   factory PriceLine.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'PriceLine',
       const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
-      const {"required": ["krw", "basis", "as_of"], "properties": {"price_unavailable_reason": false, "man": false}},
+      const {"required": ["krw", "basis", "as_of", "candidates"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false}},
       const {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
     );
     return PriceLine(
@@ -1751,6 +1750,7 @@ class PlanGroup {
   final RowLabel rowLabel;
   final PriceLine priceLine;
   final List<String> coverageOccurrenceIds;
+  /// 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
   final List<String> premiumObservationIds;
   final List<UnresolvedItem> unresolvedItems;
   final NeedSummary? need;
@@ -1768,18 +1768,24 @@ class PlanGroup {
     this.need,
   });
 
-  factory PlanGroup.fromJson(Map<String, dynamic> json) => PlanGroup(
-        id: json['id'] as String,
-        title: json['title'] as String,
-        subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
-        planAction: PlanAction.fromJson(json['plan_action'] as String),
-        rowLabel: RowLabel.fromJson(json['row_label'] as String),
-        priceLine: PriceLine.fromJson(json['price_line'] as Map<String, dynamic>),
-        coverageOccurrenceIds: (json['coverage_occurrence_ids'] as List<dynamic>).map((e) => e as String).toList(),
-        premiumObservationIds: (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList(),
-        unresolvedItems: (json['unresolved_items'] as List<dynamic>).map((e) => UnresolvedItem.fromJson(e as Map<String, dynamic>)).toList(),
-        need: json['need'] == null ? null : NeedSummary.fromJson(json['need'] as Map<String, dynamic>),
-      );
+  factory PlanGroup.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PlanGroup',
+      const {"properties": {"price_line": {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]}}, "required": ["price_line"]},
+      const {"properties": {"premium_observation_ids": {"minItems": 1, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}\$"}}}},
+    );
+    return PlanGroup(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      subtitle: json.containsKey('subtitle') ? json['subtitle'] as String : null,
+      planAction: PlanAction.fromJson(json['plan_action'] as String),
+      rowLabel: RowLabel.fromJson(json['row_label'] as String),
+      priceLine: PriceLine.fromJson(json['price_line'] as Map<String, dynamic>),
+      coverageOccurrenceIds: (json['coverage_occurrence_ids'] as List<dynamic>).map((e) => e as String).toList(),
+      premiumObservationIds: (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList(),
+      unresolvedItems: (json['unresolved_items'] as List<dynamic>).map((e) => UnresolvedItem.fromJson(e as Map<String, dynamic>)).toList(),
+      need: json.containsKey('need') ? NeedSummary.fromJson(json['need'] as Map<String, dynamic>) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -1817,7 +1823,7 @@ class NeedSummary {
       };
 }
 
-/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
 class DiffItem {
   final DiffType diffType;
   final List<Amount> amounts;
@@ -1833,12 +1839,18 @@ class DiffItem {
     required this.refs,
   });
 
-  factory DiffItem.fromJson(Map<String, dynamic> json) => DiffItem(
-        diffType: DiffType.fromJson(json['diff_type'] as String),
-        amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
-        coverageRefs: _readBoundedList(json['coverage_refs'], 'DiffItem.coverage_refs', 1, null).map((e) => e as String).toList(),
-        refs: _readBoundedList(json['refs'], 'DiffItem.refs', 1, null).map((e) => e as String).toList(),
-      );
+  factory DiffItem.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'DiffItem',
+      const {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)\$"}}, "required": ["diff_type"]},
+      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+    );
+    return DiffItem(
+      diffType: DiffType.fromJson(json['diff_type'] as String),
+      amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
+      coverageRefs: _readBoundedList(json['coverage_refs'], 'DiffItem.coverage_refs', 1, null).map((e) => e as String).toList(),
+      refs: _readBoundedList(json['refs'], 'DiffItem.refs', 1, null).map((e) => e as String).toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'diff_type': diffType.toJson(),

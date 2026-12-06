@@ -5,13 +5,8 @@
   "release_id": "rel:20261001-1",
   "data_as_of": "2026-10-01",
   "budget": {
-    "value_man": 15,
     "set_by_user": true,
-    "min_man": 5,
-    "max_man": 30,
-    "step_man": 1,
     "current_paid": {
-      "man": 12,
       "basis": "contract_observed",
       "as_of": "2026-09-30",
       "krw": 120000

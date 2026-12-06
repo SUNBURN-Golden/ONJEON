@@ -158,13 +158,6 @@ function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
   };
 }
 
-function readNumber(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${path}: expected a finite number`);
-  }
-  return value;
-}
-
 function readBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${path}: expected a boolean`);
   return value;
@@ -207,13 +200,21 @@ type Branch = false | {
   required?: readonly string[];
   items?: Branch;
   pattern?: string;
+  minimum?: number;
+  minItems?: number;
 };
 
 function branchError(value: unknown, path: string, branch: Branch): string | undefined {
   if (branch === false) return `${path}: forbidden in this state`;
+  if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
+    return `${path}: below minimum`;
+  }
+  if (Array.isArray(value) && branch.minItems !== undefined && value.length < branch.minItems) {
+    return `${path}: invalid array length`;
+  }
   if (typeof value === "string" && branch.pattern !== undefined &&
       !new RegExp(branch.pattern).test(value)) {
-    return `${path}: does not match the state condition`;
+    return `${path}: invalid format`;
   }
   if (Array.isArray(value) && branch.items !== undefined) {
     for (const [index, item] of value.entries()) {
@@ -896,12 +897,16 @@ export function parseNeedResult(value: unknown, path = "NeedResult"): NeedResult
 /** Decode a JSON value as CurrentPaid. Throws on invalid field types or enum values. */
 export function parseCurrentPaid(value: unknown, path = "CurrentPaid"): CurrentPaid {
   const fields = readObject(value, path);
-  return {
+  const result: CurrentPaid = {
     krw: readField(fields, "krw", path, boundedInteger(9007199254740991, 0)),
-    man: readField(fields, "man", path, readNumber),
     basis: readField(fields, "basis", path, vocabulary(parsePriceBasis)),
     as_of: readField(fields, "as_of", path, readString),
   };
+  checkConditional(fields, path,
+    {},
+    {"properties": {"man": false}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as Budget. Throws on invalid field types or enum values. */
@@ -909,15 +914,15 @@ export function parseBudget(value: unknown, path = "Budget"): Budget {
   const fields = readObject(value, path);
   const result: Budget = {
     value_krw: readField(fields, "value_krw", path, boundedInteger(9007199254740991, 0)),
-    value_man: readField(fields, "value_man", path, readNumber),
     set_by_user: readField(fields, "set_by_user", path, readBoolean),
     min_krw: readField(fields, "min_krw", path, boundedInteger(9007199254740991, 0)),
-    min_man: readField(fields, "min_man", path, readNumber),
     max_krw: readField(fields, "max_krw", path, boundedInteger(9007199254740991, 0)),
-    max_man: readField(fields, "max_man", path, readNumber),
     step_krw: readField(fields, "step_krw", path, boundedInteger(9007199254740991, 0)),
-    step_man: readField(fields, "step_man", path, readNumber),
   };
+  checkConditional(fields, path,
+    {},
+    {"properties": {"value_man": false, "min_man": false, "max_man": false, "step_man": false}},
+  );
   if (hasField(fields, "current_paid")) {
     result.current_paid = parseCurrentPaid(fields.current_paid, `${path}.current_paid`);
   }
@@ -951,7 +956,7 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   };
   checkConditional(fields, path,
     {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
-    {"required": ["krw", "basis", "as_of"], "properties": {"price_unavailable_reason": false, "man": false}},
+    {"required": ["krw", "basis", "as_of", "candidates"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false}},
     {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false}},
   );
   if (hasField(fields, "basis")) {
@@ -1001,6 +1006,10 @@ export function parsePlanGroup(value: unknown, path = "PlanGroup"): PlanGroup {
     premium_observation_ids: readField(fields, "premium_observation_ids", path, arrayOf(readString)),
     unresolved_items: readField(fields, "unresolved_items", path, arrayOf(parseUnresolvedItem)),
   };
+  checkConditional(fields, path,
+    {"properties": {"price_line": {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]}}, "required": ["price_line"]},
+    {"properties": {"premium_observation_ids": {"minItems": 1, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}$"}}}},
+  );
   if (hasField(fields, "subtitle")) {
     result.subtitle = readString(fields.subtitle, `${path}.subtitle`);
   }
@@ -1022,12 +1031,17 @@ export function parseNeedSummary(value: unknown, path = "NeedSummary"): NeedSumm
 /** Decode a JSON value as DiffItem. Throws on invalid field types or enum values. */
 export function parseDiffItem(value: unknown, path = "DiffItem"): DiffItem {
   const fields = readObject(value, path);
-  return {
+  const result: DiffItem = {
     diff_type: readField(fields, "diff_type", path, vocabulary(parseDiffType)),
     amounts: readField(fields, "amounts", path, arrayOf(parseAmount)),
     coverage_refs: readField(fields, "coverage_refs", path, arrayOf(readString, 1)),
     refs: readField(fields, "refs", path, arrayOf(readString, 1)),
   };
+  checkConditional(fields, path,
+    {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)$"}}, "required": ["diff_type"]},
+    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiffGroup. Throws on invalid field types or enum values. */

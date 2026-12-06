@@ -177,13 +177,6 @@ function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
   };
 }
 
-function readNumber(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${path}: expected a finite number`);
-  }
-  return value;
-}
-
 function readBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${path}: expected a boolean`);
   return value;
@@ -222,6 +215,15 @@ function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
 }
 '''
 
+NUMBER_HELPER = '''
+function readNumber(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError(`${path}: expected a finite number`);
+  }
+  return value;
+}
+'''
+
 
 CONDITIONAL_HELPERS = '''
 type Branch = false | {
@@ -229,13 +231,21 @@ type Branch = false | {
   required?: readonly string[];
   items?: Branch;
   pattern?: string;
+  minimum?: number;
+  minItems?: number;
 };
 
 function branchError(value: unknown, path: string, branch: Branch): string | undefined {
   if (branch === false) return `${path}: forbidden in this state`;
+  if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
+    return `${path}: below minimum`;
+  }
+  if (Array.isArray(value) && branch.minItems !== undefined && value.length < branch.minItems) {
+    return `${path}: invalid array length`;
+  }
   if (typeof value === "string" && branch.pattern !== undefined &&
       !new RegExp(branch.pattern).test(value)) {
-    return `${path}: does not match the state condition`;
+    return `${path}: invalid format`;
   }
   if (Array.isArray(value) && branch.items !== undefined) {
     for (const [index, item] of value.entries()) {
@@ -298,6 +308,9 @@ def emit_parsers(model: Model) -> str:
     if enums:
         out.append(f'import {{\n{enums}}} from "./vocabulary";\n')
     out.append(PARSER_HELPERS)
+    readers = [reader(f.type) for st in model.structs.values() for f in st.fields]
+    if any("readNumber" in expr for expr in readers):
+        out.append(NUMBER_HELPER)
     if any(st.conditional for st in model.structs.values()):
         out.append(CONDITIONAL_HELPERS)
     for st in model.structs.values():

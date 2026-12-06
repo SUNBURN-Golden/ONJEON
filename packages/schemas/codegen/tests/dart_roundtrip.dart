@@ -145,6 +145,20 @@ void checkViewModels(String fixtures) {
   }
 
   final plan = read('PlanView');
+  final budget = plan['budget'] as Map<String, dynamic>;
+  for (final key in ['value_man', 'min_man', 'max_man', 'step_man']) {
+    budget[key] = 0;
+    rejects(() => PlanView.fromJson(plan), 'Budget.$key: forbidden in this state');
+    budget.remove(key);
+  }
+  budget['current_paid']['man'] = 0;
+  rejects(() => PlanView.fromJson(plan), 'CurrentPaid.man: forbidden in this state');
+  budget['current_paid'].remove('man');
+  final decodedBudget = PlanView.fromJson(plan).budget;
+  if (decodedBudget.valueKrw / 10000 != 15 ||
+      decodedBudget.currentPaid!.krw / 10000 != 12) {
+    throw StateError('Wrong budget or current payment display value');
+  }
   final item = plan['diff']['groups'][0]['items'][1] as Map<String, dynamic>;
   for (final key in ['coverage_refs', 'refs']) {
     final refs = item[key];
@@ -152,12 +166,41 @@ void checkViewModels(String fixtures) {
     rejects(() => PlanView.fromJson(plan), 'DiffItem.$key: invalid array length');
     item[key] = refs;
   }
-  final confirmed = plan['groups'][0]['price_line'] as Map<String, dynamic>;
-  for (final key in ['krw', 'basis', 'as_of']) {
+  final diff = plan['diff'] as Map<String, dynamic>;
+  final diffGroup = diff['groups'][0] as Map<String, dynamic>;
+  final knownItem = diffGroup['items'][0] as Map<String, dynamic>;
+  final originalAmounts = knownItem['amounts'];
+  for (final type in ['unknown', 'price_basis_diff']) {
+    knownItem['diff_type'] = type;
+    for (final krw in [0, 1000000]) {
+      knownItem['amounts'] = [{...zero, 'krw': krw}];
+      rejects(() => PlanDiff.fromJson(diff), 'DiffItem.amounts[0].krw: forbidden in this state');
+    }
+    for (final amounts in [[], [unknown]]) {
+      knownItem['amounts'] = amounts;
+      PlanDiff.fromJson(diff);
+    }
+  }
+  knownItem['diff_type'] = 'lose_amount';
+  knownItem['amounts'] = originalAmounts;
+  final group = plan['groups'][0] as Map<String, dynamic>;
+  final confirmed = group['price_line'] as Map<String, dynamic>;
+  for (final key in ['krw', 'basis', 'as_of', 'candidates']) {
     final value = confirmed.remove(key);
     rejects(() => PlanView.fromJson(plan), 'PriceLine.$key: missing required field');
     confirmed[key] = value;
   }
+  final observations = group['premium_observation_ids'];
+  confirmed['krw'] = [0];
+  confirmed['candidates'] = 0;
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.candidates: below minimum');
+  confirmed['candidates'] = 1;
+  group['premium_observation_ids'] = [];
+  rejects(() => PlanView.fromJson(plan), 'PlanGroup.premium_observation_ids: invalid array length');
+  group['premium_observation_ids'] = ['premium:malformed'];
+  rejects(() => PlanView.fromJson(plan), 'PlanGroup.premium_observation_ids[0]: invalid format');
+  group['premium_observation_ids'] = observations;
+  PlanView.fromJson(plan);
   for (final (krw, man) in [
     ([21049], [0]),
     ([21049, 21050], [2.1049, 2.1]),

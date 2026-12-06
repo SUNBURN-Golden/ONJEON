@@ -492,6 +492,24 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(name, lambda d: item(d).update({key: []})))
             self.assertTrue(self.broken(name, lambda d: item(d).update({key: [bad]})))
 
+    def test_unknown_and_incomparable_diffs_reject_known_amounts(self):
+        name = "PlanView.fixture.json"
+        for diff_type in ("unknown", "price_basis_diff"):
+            def set_amounts(doc, amounts):
+                group = doc["diff"]["groups"][0]
+                group["group"] = "cost_and_unknown"
+                group["items"] = [group["items"][0]]
+                group["items"][0].update(diff_type=diff_type, amounts=amounts)
+
+            with self.subTest(diff_type=diff_type):
+                for krw in (0, 1_000_000):
+                    self.assertIn("$.diff.groups[0].items[0].amounts[0].krw: forbidden in this state",
+                                  self.broken(name, lambda d: set_amounts(d, [{
+                                      "display_status": "confirmed", "krw": krw, "source": "scenario:fixture",
+                                  }])))
+                for amounts in ([], [{"display_status": "data_missing"}]):
+                    self.assertFalse(self.broken(name, lambda d: set_amounts(d, amounts)))
+
     def test_plan_budget_and_current_payment_require_integer_krw(self):
         name = "PlanView.fixture.json"
         for key in ("value_krw", "min_krw", "max_krw", "step_krw"):
@@ -499,6 +517,14 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(name, lambda d: d["budget"].update({key: 5.5})))
         self.assertTrue(self.broken(name, lambda d: d["budget"]["current_paid"].pop("krw")))
         self.assertTrue(self.broken(name, lambda d: d["budget"]["current_paid"].update(krw=5.5)))
+
+    def test_budget_and_current_payment_reject_display_fields(self):
+        name = "PlanView.fixture.json"
+        for key in ("value_man", "min_man", "max_man", "step_man"):
+            self.assertIn(f"$.budget.{key}: forbidden in this state",
+                          self.broken(name, lambda d: d["budget"].update({key: 0})))
+        self.assertIn("$.budget.current_paid.man: forbidden in this state",
+                      self.broken(name, lambda d: d["budget"]["current_paid"].update(man=0)))
 
     def test_plan_price_line_requires_priced_or_unavailable_shape(self):
         name = "PlanView.fixture.json"
@@ -512,6 +538,24 @@ class Fixtures(unittest.TestCase):
         for key in ("krw", "man"):
             self.assertTrue(self.broken(name, lambda d: d["groups"][1]["price_line"].update({key: [0]})))
         self.assertFalse(self.broken(name, lambda d: d["groups"][0]["price_line"].update(krw=[0])))
+
+    def test_confirmed_zero_price_requires_candidates_and_observations(self):
+        name = "PlanView.fixture.json"
+
+        def zero_price(doc):
+            group = doc["groups"][0]
+            group["price_line"]["krw"] = [0]
+            return group
+
+        self.assertTrue(self.broken(name, lambda d: zero_price(d)["price_line"].pop("candidates")))
+        for count in (0, -1):
+            self.assertIn("$.groups[0].price_line.candidates: below minimum",
+                          self.broken(name, lambda d: zero_price(d)["price_line"].update(candidates=count)))
+        for refs in ([], ["premium:malformed"], ["a:01ARZ3NDEKTSV4RRFFQ69G5FAV"]):
+            self.assertTrue(any("premium_observation_ids" in error for error in
+                                self.broken(name, lambda d: zero_price(d).update(premium_observation_ids=refs))))
+        self.assertFalse(self.broken(name, lambda d: zero_price(d)["price_line"].update(candidates=1)))
+        self.assertFalse(self.broken(name, lambda d: d["groups"][1]["price_line"].update(candidates=0)))
 
     def test_plan_price_has_a_single_source_for_display_and_sorting(self):
         name = "PlanView.fixture.json"

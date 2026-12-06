@@ -26,7 +26,7 @@ fn schemas_dir() -> PathBuf {
     std::env::current_dir().expect("schema package directory")
 }
 
-/// JSON has one number type: `12` and `12.0` are the same value (display-only 만원 fields are f64).
+/// JSON has one number type: `12` and `12.0` are the same value.
 fn canon(v: Value) -> Value {
     match v {
         Value::Number(n) => json!(n.as_f64().unwrap()),
@@ -953,7 +953,7 @@ fn promoted_axes_reject_unknown_values_instead_of_keeping_a_string() {
 
 #[test]
 fn no_wire_type_exposes_floating_point_money() {
-    // Money is integer KRW. Only budget and current-payment display fields use f64.
+    // Money is integer KRW throughout the shared wire types.
     let types = std::fs::read_to_string(schemas_dir().join("src/generated/types.rs")).unwrap();
     let mut owner = String::new();
     let mut floats = Vec::new();
@@ -971,17 +971,7 @@ fn no_wire_type_exposes_floating_point_money() {
             floats.push(format!("{owner}.{name}"));
         }
     }
-    floats.sort();
-    assert_eq!(
-        floats,
-        vec![
-            "Budget.max_man",
-            "Budget.min_man",
-            "Budget.step_man",
-            "Budget.value_man",
-            "CurrentPaid.man",
-        ]
-    );
+    assert!(floats.is_empty(), "unexpected float fields: {floats:?}");
 }
 
 #[test]

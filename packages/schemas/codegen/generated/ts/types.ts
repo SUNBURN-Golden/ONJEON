@@ -712,31 +712,23 @@ export interface NeedResult {
 }
 
 /**
- * 내 계약 납입액(현재 유지 기준선)
+ * 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
  */
 export interface CurrentPaid {
   krw: number;
-  /**
-   * 만원, 보기용
-   */
-  man: number;
   basis: PriceBasis;
   as_of: string;
 }
 
 /**
- * 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰며 만원은 보기용이다.
+ * 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
  */
 export interface Budget {
   value_krw: number;
-  value_man: number;
   set_by_user: boolean;
   min_krw: number;
-  min_man: number;
   max_krw: number;
-  max_man: number;
   step_krw: number;
-  step_man: number;
   current_paid?: CurrentPaid;
 }
 
@@ -758,7 +750,7 @@ export interface ConditionMatch {
 }
 
 /**
- * 가격 줄. 확인된 가격은 정수 원, 가격 기준과 기준일을 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+ * 가격 줄. 확인된 가격은 정수 원, 가격 기준, 기준일과 1 이상의 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
  */
 export interface PriceLine {
   display_status: DisplayStatus;
@@ -794,6 +786,9 @@ export interface PlanGroup {
   row_label: RowLabel;
   price_line: PriceLine;
   coverage_occurrence_ids: string[];
+  /**
+   * 가격 근거 사슬의 진입점. 확인된 가격에는 하나 이상을 요구한다.
+   */
   premium_observation_ids: string[];
   unresolved_items: UnresolvedItem[];
   need?: NeedSummary;
@@ -811,7 +806,7 @@ export interface NeedSummary {
 }
 
 /**
- * 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+ * 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
  */
 export interface DiffItem {
   diff_type: DiffType;

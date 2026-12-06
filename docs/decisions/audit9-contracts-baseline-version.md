@@ -19,22 +19,24 @@ python3 -I packages/schemas/codegen/compat.py --prev target/audit9-round2/57f14e
 
 ## 적용과 검증
 
-1. 감독자가 위 main 커밋에 `contracts-0.1.0` 태그를 게시한다. `git rev-parse 'refs/tags/contracts-0.1.0^{commit}'`의 결과가 위 SHA와 일치해야 한다.
+1. 감독자가 아래 게시 절차에 따라 위 main 커밋에 `contracts-0.1.0` 태그를 게시하고 원격 참조의 SHA를 확인한다.
 2. 태그를 가져올 수 있는 후속 커밋에서 CI가 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. 검사는 HEAD보다 앞선 조상의 태그를 고른다. 기준 태그가 없으면 종료 코드 2로 실패한다. 비호환 변경에는 0.x 버전의 minor 상향이 필요하다.
-3. 실제 저장소 이력을 복제한 로컬 시험에서 태그가 없을 때의 종료 코드 2와 지정한 SHA에 태그를 붙인 뒤의 종료 코드 0을 확인했다. Rust·Dart는 문서 12종을 읽었고 TypeScript는 같은 문서의 타입을 검사했다. [엄격 모드 실행 로그](../../tools/evidence/audit9-contracts-baseline-version/strict-fixture.log) · [계약 빌드 및 시험 기록](../../packages/schemas/codegen/evidence/EVIDENCE.md)
+3. PR 커밋 `c19dea7a28f7987e6748586b2a67c55dbd203bb7`의 전체 이력을 복제해 로컬에서 시험했다. 태그 없이 검사하면 종료 코드 2가 나왔고, 시험용 로컬 원격에서 지정한 SHA의 태그를 가져온 뒤 같은 검사가 종료 코드 0을 반환했다. Rust·Dart는 각각 문서 12종을 읽었고 TypeScript는 같은 문서의 타입을 검사했다. [엄격 모드 실행 로그](../../tools/evidence/audit9-contracts-baseline-version/strict-fixture.log) · [계약 빌드 및 시험 기록](../../packages/schemas/codegen/evidence/EVIDENCE.md)
 
 ## PR #786 게시 상태
 
-PR 커밋 `e670a6fd966c8dddb5bd8e1f1979ec8bd4421bf3`의 `rules-engine` 작업은 세 언어 빌드를 통과한 뒤 이전 계약 태그를 찾지 못해 종료 코드 2로 실패했다. 원격 기준판을 선택한 성공 실행은 아직 확인 대기다. [실패한 CI 작업 146081618075](https://github.com/SUNBURN-Golden/ONJEON/actions/runs/47649361340/job/146081618075)
+PR 커밋 `c19dea7a28f7987e6748586b2a67c55dbd203bb7`의 `rules-engine` 작업은 세 언어 빌드를 통과한 뒤 이전 계약 태그를 찾지 못해 종료 코드 2로 실패했다. 원격 태그 게시와 그 태그를 선택한 CI 성공 기록은 감독자 확인 대기다. [실패한 CI 작업 146089063044](https://github.com/SUNBURN-Golden/ONJEON/actions/runs/47651723113/job/146089063044)
 
-CI의 푸시 트리거는 브랜치로 한정되어 있다. 감독자는 아래 명령으로 결정된 커밋에 태그를 게시한 뒤 실패한 작업을 다시 실행한다.
+1. 감독자는 결정된 main 커밋에 태그를 게시하고 원격 참조가 해당 SHA를 가리키는지 확인한다.
 
-```sh
-git push origin 0d45a936b10b914f5f661078c54cb666ea0f2b9d:refs/tags/contracts-0.1.0 &&
-  gh run rerun 47649361340 --failed
-```
+   ```sh
+   git push origin 0d45a936b10b914f5f661078c54cb666ea0f2b9d:refs/tags/contracts-0.1.0
+   git ls-remote --exit-code --tags origin refs/tags/contracts-0.1.0
+   ```
 
-재실행한 `rules-engine` 작업이 성공하고 호환 검사 로그에 아래 두 줄이 나오면 그 작업의 URL을 이 절에 기록해 게시 검증을 마친다.
+2. PR #786의 **Checks**에서 최신 커밋의 `ci` 실행을 열고 실행에 표시된 커밋 SHA가 PR의 최신 커밋과 일치하는지 확인한다. 수정 커밋을 푸시했다면 그 커밋의 새 실행을 확인한다. 태그 푸시에는 `ci` 실행이 생성되지 않으므로 최신 커밋의 실행이 태그 부재로 실패했다면 해당 실행 페이지에서 **Re-run jobs** → **Re-run failed jobs**를 선택한다.
+
+3. 최신 PR 커밋의 `rules-engine` 작업이 성공하고 호환 검사 로그에 아래 두 줄이 나오면 그 커밋의 SHA와 성공한 작업의 URL을 이 절에 기록해 게시 검증을 마친다.
 
 ```text
 == structural diff against contracts-0.1.0 (0d45a936b10b914f5f661078c54cb666ea0f2b9d)

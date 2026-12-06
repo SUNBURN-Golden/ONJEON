@@ -86,7 +86,7 @@ const assertion = parseAssertion(document);
 
 `check_compat.sh <prev_tag>`는 태그의 JSON Schema와 구조를 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 탐침은 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 사용한다. 이전 판에 없던 축은 새 어휘의 첫 값을 사용한다.
 
-CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD를 제외한 조상 중 버전이 가장 높은 `contracts-*` 태그를 고른다. 대상이 없으면 CI는 종료 코드 2로 실패한다. 태그 없는 로컬 이력에서는 `--selftest`로 필드 삭제 검출을 시험할 수 있다. 첫 기준판의 게시 순서는 [Audit 9 결정](../../docs/decisions/audit9-contracts-baseline-version.md)을 따른다.
+CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD를 제외한 조상 중 버전이 가장 높은 `contracts-*` 태그를 고른다. 대상이 없으면 CI는 종료 코드 2로 실패한다. 태그 없는 로컬 이력에서는 `--selftest`로 필드 삭제 검출을 시험할 수 있다. 첫 기준판은 main 커밋 `0d45a936b10b914f5f661078c54cb666ea0f2b9d`의 `contracts-0.1.0`으로 정했다. 게시 절차와 검증 상태는 [Audit 9 결정](../../docs/decisions/audit9-contracts-baseline-version.md)에 기록한다.
 
 탐침 크레이트는 공유 `CARGO_TARGET_DIR`(기본값 `target/compat-probe`)에서 동시 실행 파일이 충돌하지 않도록 실행마다 다른 이름(`compat_probe_<해시>`)을 사용한다. 태그 검사와 첫 릴리스 자체 시험은 작업 공간의 `Cargo.lock`에서 serde·serde_json과 전이 의존성의 버전·체크섬을 가져와 탐침 전용 잠금 파일을 만들고 `cargo run --locked`로 실행한다. 종료 코드는 0(호환 또는 자체 시험 통과), 1(비호환 또는 자체 시험 실패), 2(사용법·준비 오류)다. 잠금 파일이 없거나 탐침 잠금 파일을 갱신해야 할 때는 2를 반환한다.
 
@@ -126,7 +126,7 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 
 ### 1.6.0에서 승격된 축 (T-CT-02)
 
-어휘 1.6.0이 들어오면서 lint가 요구한 대로 아래 필드는 대기 문자열에서 `vocabulary.schema.json`의 `$ref`(닫힌 enum)로 바뀌었다. 세 언어 생성물에서 그 필드의 타입이 문자열에서 enum으로 바뀌고, 알 수 없는 값은 역직렬화 실패가 된다(1.5.0 때는 패턴만 맞으면 통과했다). `contracts-*` 태그가 아직 없으므로 호환 판 비교 대상은 없다.
+어휘 1.6.0이 들어오면서 lint가 요구한 대로 아래 필드는 대기 문자열에서 `vocabulary.schema.json`의 `$ref`(닫힌 enum)로 바뀌었다. 세 언어 생성물에서 그 필드의 타입이 문자열에서 enum으로 바뀌고, 알 수 없는 값은 역직렬화 실패가 된다(1.5.0 때는 패턴만 맞으면 통과했다). 첫 기준판 `contracts-0.1.0`에는 이 변경이 포함된다. 1.6.0 전후의 비호환 변경은 [별도 구조 비교](../../tools/evidence/audit9-contracts-baseline-version/wire-diff.log)에 기록했다.
 
 | 필드 | 축 | 비고 |
 |---|---|---|

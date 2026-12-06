@@ -1,17 +1,23 @@
-Round 3 local clone of PR #786 with full history. Tag created only in this clone.
+Round 4 local reproduction of PR #786 using its full Git history.
+The origin below is a disposable local repository.
 $ git rev-parse HEAD
-e670a6fd966c8dddb5bd8e1f1979ec8bd4421bf3
+c19dea7a28f7987e6748586b2a67c55dbd203bb7
+exit code: 0
+$ git rev-parse --is-shallow-repository
+false
 exit code: 0
 $ git merge-base --is-ancestor 0d45a936b10b914f5f661078c54cb666ea0f2b9d HEAD
 exit code: 0
-$ git tag --list contracts-*
+$ git tag --list contracts-\*
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 error: no previous contracts-* tag in HEAD history; ONJ_REQUIRE_BASELINE=1 requires a previous release
 exit code: 2
-$ git tag contracts-0.1.0 0d45a936b10b914f5f661078c54cb666ea0f2b9d
+$ git -C ../origin.git tag contracts-0.1.0 0d45a936b10b914f5f661078c54cb666ea0f2b9d
 exit code: 0
-$ git rev-parse refs/tags/contracts-0.1.0^{commit}
+$ git fetch --quiet --tags origin
+exit code: 0
+$ git rev-parse refs/tags/contracts-0.1.0\^\{commit\}
 0d45a936b10b914f5f661078c54cb666ea0f2b9d
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest

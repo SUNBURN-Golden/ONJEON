@@ -8,10 +8,10 @@ Audit 9에서 첫 호환 기준판으로 0.1.0을 선택하고 T-CT-01·T-CT-02 
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `2ff2f4412dbe3cf9d71f1012577940940264a8cc` |
+| 수집 시작 시 HEAD | `c19dea7a28f7987e6748586b2a67c55dbd203bb7` |
 | 작업 트리 | 위 커밋과 이 노드의 변경. 계약 크레이트와 작업 공간 잠금 파일의 버전은 모두 0.1.0이다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `5adb43fe62519b18214e09a1cd025eeeee99cf70b9c4e673b63fd1fdd5f8e316` |
-| 로그 묶음 sha256 | `615a4bd37f0bcda7492449a4de6218b33fddf7f6f5d112a8e5e54616b926bc70` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `723661b6b55c39fdedcd6b62ff4404e443443d253f693de018e0bcd8ccc900d0` |
+| 로그 묶음 sha256 | `5c3e15d9415ef0a6853fb7a7c60617ce7ecb50be611625a804ffcf5c712aa45c` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

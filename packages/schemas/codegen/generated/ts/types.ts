@@ -160,11 +160,12 @@ export interface RuleIdentity {
 }
 
 /**
- * 금액과 출처. 화면의 금액은 금액마다 출처를 선언한다(화면 설계서 §11, 02 §2.4)
+ * 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
  */
 export interface Amount {
-  krw: number;
-  source: string;
+  display_status: DisplayStatus;
+  krw?: number;
+  source?: string;
   /**
    * 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
    */
@@ -711,26 +712,23 @@ export interface NeedResult {
 }
 
 /**
- * 내 계약 납입액(현재 유지 기준선)
+ * 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
  */
 export interface CurrentPaid {
-  /**
-   * 만원, 보기용
-   */
-  man: number;
+  krw: number;
   basis: PriceBasis;
   as_of: string;
 }
 
 /**
- * 월 예산 슬라이더. 단위는 만원이며 판정과 정렬은 원 단위 정확값으로 한다
+ * 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
  */
 export interface Budget {
-  value_man: number;
+  value_krw: number;
   set_by_user: boolean;
-  min_man: number;
-  max_man: number;
-  step_man: number;
+  min_krw: number;
+  max_krw: number;
+  step_krw: number;
   current_paid?: CurrentPaid;
 }
 
@@ -752,19 +750,24 @@ export interface ConditionMatch {
 }
 
 /**
- * 가격 줄. 후보 범위의 두 값은 서로 다른 후보 상품의 확인된 가격이며 보간 값이 아니다
+ * 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
  */
 export interface PriceLine {
+  display_status: DisplayStatus;
   basis?: PriceBasis;
-  /**
-   * 만원, 보기용. 후보 범위면 두 값(최저·최고)
-   */
-  man?: number[];
   candidates?: number;
   as_of?: string;
   unpriced?: number;
   price_unavailable_reason?: PriceUnavailableReason;
   condition_match?: ConditionMatch;
+  /**
+   * 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
+   */
+  krw?: number[];
+  /**
+   * 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+   */
+  premium_observation_ids?: string[];
 }
 
 /**
@@ -787,7 +790,6 @@ export interface PlanGroup {
   row_label: RowLabel;
   price_line: PriceLine;
   coverage_occurrence_ids: string[];
-  premium_observation_ids: string[];
   unresolved_items: UnresolvedItem[];
   need?: NeedSummary;
 }
@@ -804,15 +806,23 @@ export interface NeedSummary {
 }
 
 /**
- * 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+ * 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
  */
 export interface DiffItem {
   diff_type: DiffType;
   amounts: Amount[];
+  /**
+   * 비교 항목이 영향을 주는 현재 안 또는 보완안의 담보 판 참조.
+   */
+  coverage_refs: string[];
+  /**
+   * 차이 판단의 증거 사슬 진입점. 수치가 없는 차이도 근거를 제공한다(I6).
+   */
+  refs: string[];
 }
 
 /**
- * 차이 묶음
+ * 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
  */
 export interface PlanDiffGroup {
   group: DiffGroup;

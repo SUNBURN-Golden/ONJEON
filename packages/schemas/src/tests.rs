@@ -26,7 +26,7 @@ fn schemas_dir() -> PathBuf {
     std::env::current_dir().expect("schema package directory")
 }
 
-/// JSON has one number type: `12` and `12.0` are the same value (display-only 만원 fields are f64).
+/// JSON has one number type: `12` and `12.0` are the same value.
 fn canon(v: Value) -> Value {
     match v {
         Value::Number(n) => json!(n.as_f64().unwrap()),
@@ -293,7 +293,12 @@ fn compat_check_selftest_detects_a_deleted_field() {
 fn contracts_version_matches_the_generated_clients() {
     let ts =
         std::fs::read_to_string(schemas_dir().join("codegen/generated/ts/package.json")).unwrap();
-    assert!(ts.contains(&format!("\"version\": \"{CONTRACTS_VERSION}\"")));
+    let ts: serde_json::Value = serde_json::from_str(&ts).unwrap();
+    assert_eq!(ts["version"], CONTRACTS_VERSION);
+    let dart =
+        std::fs::read_to_string(schemas_dir().join("codegen/generated/dart/pubspec.yaml")).unwrap();
+    let dart_version = format!("version: {CONTRACTS_VERSION}");
+    assert!(dart.lines().any(|line| line == dart_version));
 }
 
 // ---- wire compatibility with the real rule engine -----------------------
@@ -948,7 +953,7 @@ fn promoted_axes_reject_unknown_values_instead_of_keeping_a_string() {
 
 #[test]
 fn no_wire_type_exposes_floating_point_money() {
-    // money is integer KRW; the only f64 fields are the display-only 만원 values of the plan view
+    // Money is integer KRW throughout the shared wire types.
     let types = std::fs::read_to_string(schemas_dir().join("src/generated/types.rs")).unwrap();
     let mut owner = String::new();
     let mut floats = Vec::new();
@@ -966,18 +971,7 @@ fn no_wire_type_exposes_floating_point_money() {
             floats.push(format!("{owner}.{name}"));
         }
     }
-    floats.sort();
-    assert_eq!(
-        floats,
-        vec![
-            "Budget.max_man",
-            "Budget.min_man",
-            "Budget.step_man",
-            "Budget.value_man",
-            "CurrentPaid.man",
-            "PriceLine.man",
-        ]
-    );
+    assert!(floats.is_empty(), "unexpected float fields: {floats:?}");
 }
 
 #[test]

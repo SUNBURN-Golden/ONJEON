@@ -1,0 +1,5 @@
+$ python3 -P tools/evidence/audit9-viewmodel-contract-gaps/fix-round5/draft2020_12.py
+Draft 2020-12: 14 schemas, 20 shared fixtures, and the standalone diff response validated
+Embedded and standalone diff: all 60 type/group combinations checked in each form; empty and malformed references rejected
+Price lines: insufficient candidates, missing, duplicate, malformed and extra observations rejected; evidenced zero accepted
+exit code: 0

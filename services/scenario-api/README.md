@@ -6,6 +6,8 @@ For an event list, an explicit empty assumption or user confirmation means no ev
 
 An amount calculation issue sets the display status to `hold`. The adapter builds the explanation from `CalculationIssueCode::screen_ko()` when the vocabulary supplies a screen label.
 
+Both entry points validate the completed response against the shared scenario checks. A payout above the shared whole-won limit of ₩9,007,199,254,740,991 returns `ScenarioError::ContractValidation` with the `amount_out_krw_range` violation.
+
 Run the service tests from the repository root.
 
 ```sh

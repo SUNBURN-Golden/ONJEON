@@ -1,6 +1,6 @@
 # 공유 계약 검증 증거
 
-Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1로 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+Audit 9 뷰모델 계약 보완을 반영해 어휘 1.9.1과 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. [뷰모델 회귀 증거](../../../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md). `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
@@ -8,12 +8,12 @@ Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `1ccaf009f9f1943d8672d4923c5f24d927006c30` |
-| 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `174fc2bde75df9d2cd229803b31538cd53dd6959efd2763510d3d11a3b135142` |
-| 로그 묶음 sha256 | `48b631a80aaeac8e53a8563daa33e439ea9f4ac3a758b7da65ee35683f328b22` |
+| 수집 시작 시 HEAD | `838fdc6dad3160bdd9db6e3e57661fcfc8624ab1` |
+| 작업 트리 | 위 커밋과 이 노드의 변경을 적용한 실제 작업 트리. Cargo 잠금 시험에는 커밋된 루트 `Cargo.lock`을 사용했다 |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `4363d7ca9c252e4a248dde99c8018a7241a7fe03cc4992314b5bd8c33a881047` |
+| 로그 묶음 sha256 | `cd343a45ea938aedb2cacca08f69b27fc577a3d028bf3759609266eb508a81ac` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-04 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
 | 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.13.5 |

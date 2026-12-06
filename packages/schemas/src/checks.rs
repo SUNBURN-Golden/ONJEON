@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DiffType, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanDiff,
+    PlanDiffGroup, PlanView, PremiumObservation, PriceLine, ReleaseManifest, ReviewStatus,
+    ScenarioResult, Sensitivity, Tri, ValueState, ViewLine, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -80,6 +81,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "raw_amount is required for observed or derived and forbidden for other value states",
         ));
     }
+    if p.raw_amount.is_some_and(|amount| !valid_krw(amount)) {
+        out.push(v(
+            "chk_premium_amount_range",
+            "raw_amount must be within the whole-won wire range",
+        ));
+    }
     let reason_valid = match &p.unknown_reason {
         Some(reason) => !amount_known && !reason.trim().is_empty(),
         None => amount_known,
@@ -117,12 +124,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 || !component_refs.insert(&component.cov_ref)
                 || component
                     .insured_amount_krw
-                    .is_some_and(|amount| amount < 0)
+                    .is_some_and(|amount| !valid_krw(amount))
         })
     {
         out.push(v(
             "chk_premium_priced_subject",
-            "priced subject references must be valid and component coverage references must be unique with non-negative amounts",
+            "priced subject references must be valid and component coverage references must be unique with amounts within the whole-won wire range",
         ));
     }
     if p.source_revision
@@ -205,15 +212,140 @@ fn valid_refs(refs: &[String]) -> bool {
 }
 
 fn valid_amount(amount: &Amount) -> bool {
-    amount.krw >= 0
-        && amount.source.split_once(':').is_some_and(|(kind, id)| {
-            matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
-        })
+    match (amount.display_status, amount.krw, amount.source.as_deref()) {
+        (DisplayStatus::Confirmed, Some(krw), Some(source)) => {
+            valid_krw(krw)
+                && source.split_once(':').is_some_and(|(kind, id)| {
+                    matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
+                })
+        }
+        (status, None, None) => status != DisplayStatus::Confirmed,
+        _ => false,
+    }
 }
 
-/// Checks the two-plan diff classification and the evidence for display rows.
+pub(crate) fn check_amount(amount: &Amount) -> Vec<Violation> {
+    if valid_amount(amount) {
+        return Vec::new();
+    }
+    vec![v(
+        "amount_matches_display_status",
+        "a confirmed amount needs whole won and a source; other states omit both",
+    )]
+}
+
+fn valid_display_amounts(amounts: &[Amount], status: DisplayStatus) -> bool {
+    amounts.iter().all(|amount| {
+        valid_amount(amount) && (status != DisplayStatus::DataMissing || amount.krw.is_none())
+    })
+}
+
+fn valid_krw(krw: i64) -> bool {
+    (0..=MAX_KRW).contains(&krw)
+}
+
+/// Checks the classification, amounts and references for either form of two-plan comparison.
+pub fn check_plan_diff(diff: &PlanDiff) -> Vec<Violation> {
+    check_diff_groups(&diff.groups)
+}
+
+fn check_diff_groups(diff_groups: &[PlanDiffGroup]) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut groups = HashSet::new();
+    for group in diff_groups {
+        if !groups.insert(group.group) {
+            out.push(v(
+                "plan_diff_group_unique",
+                "a diff group appears more than once",
+            ));
+        }
+        for item in &group.items {
+            if item.coverage_refs.is_empty()
+                || !item.coverage_refs.iter().all(|id| is_coverage_ref(id))
+                || item.refs.is_empty()
+                || !valid_refs(&item.refs)
+            {
+                out.push(v(
+                    "plan_diff_item_has_coverage_and_evidence",
+                    "each diff item needs valid coverage and evidence references",
+                ));
+            }
+            let expected = item.diff_type.group();
+            if group.group != expected {
+                out.push(v(
+                    "plan_diff_type_matches_group",
+                    &format!(
+                        "{} belongs to {}, found {}",
+                        item.diff_type.as_str(),
+                        expected.as_str(),
+                        group.group.as_str()
+                    ),
+                ));
+            }
+            if !item.amounts.iter().all(valid_amount) {
+                out.push(v(
+                    "plan_diff_amount_has_source",
+                    "diff amounts must match their display state and have a source when known",
+                ));
+            }
+            if matches!(item.diff_type, DiffType::Unknown | DiffType::PriceBasisDiff)
+                && item.amounts.iter().any(|amount| amount.krw.is_some())
+            {
+                out.push(v(
+                    "plan_diff_amount_unavailable",
+                    "unknown differences and mismatched price bases cannot carry a whole-won difference",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Serde boundary for the shared PlanDiff used in PlanView and PlanDiffResponse.
+pub(crate) mod plan_diff_groups {
+    use super::{check_diff_groups, PlanDiffGroup};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PlanDiffGroup>, D::Error> {
+        let groups = Vec::<PlanDiffGroup>::deserialize(deserializer)?;
+        if let Some(violation) = check_diff_groups(&groups).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(groups)
+    }
+
+    pub(crate) fn serialize<S: Serializer>(
+        groups: &[PlanDiffGroup],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = check_diff_groups(groups).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        groups.serialize(serializer)
+    }
+}
+
+/// Checks plan amounts, price evidence and the optional embedded diff.
 pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
     let mut out = Vec::new();
+    let budget = &plan.budget;
+    if ![
+        budget.value_krw,
+        budget.min_krw,
+        budget.max_krw,
+        budget.step_krw,
+    ]
+    .into_iter()
+    .chain(budget.current_paid.iter().map(|paid| paid.krw))
+    .all(valid_krw)
+    {
+        out.push(v(
+            "plan_budget_uses_exact_krw",
+            "budget and current payments need whole-won values within the wire range",
+        ));
+    }
     if let Some(diff) = &plan.diff {
         if !plan.diff_available {
             out.push(v(
@@ -221,55 +353,10 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
                 "a diff payload requires diff_available",
             ));
         }
-        let mut groups = HashSet::new();
-        for group in &diff.groups {
-            if !groups.insert(group.group) {
-                out.push(v(
-                    "plan_diff_group_unique",
-                    "a diff group appears more than once",
-                ));
-            }
-            for item in &group.items {
-                let expected = item.diff_type.group();
-                if group.group != expected {
-                    out.push(v(
-                        "plan_diff_type_matches_group",
-                        &format!(
-                            "{} belongs to {}, found {}",
-                            item.diff_type.as_str(),
-                            expected.as_str(),
-                            group.group.as_str()
-                        ),
-                    ));
-                }
-                if !item.amounts.iter().all(valid_amount) {
-                    out.push(v(
-                        "plan_diff_amount_has_source",
-                        "diff amounts need valid sources",
-                    ));
-                }
-            }
-        }
+        out.extend(check_plan_diff(diff));
     }
     for group in &plan.groups {
-        let price = &group.price_line;
-        let valid_price = match &price.man {
-            None => price.price_unavailable_reason.is_some(),
-            Some(values) => {
-                price.price_unavailable_reason.is_none()
-                    && price.basis.is_some()
-                    && price.as_of.as_deref().is_some_and(is_iso_date)
-                    && (1..=2).contains(&values.len())
-                    && values.iter().all(|n| n.is_finite() && *n >= 0.0)
-                    && values.windows(2).all(|pair| pair[0] <= pair[1])
-            }
-        };
-        if !valid_price {
-            out.push(v(
-                "plan_price_has_basis_or_unavailable_reason",
-                "a displayed price needs its basis and date, or an unavailable price needs its reason",
-            ));
-        }
+        out.extend(check_price_line(&group.price_line));
         for item in &group.unresolved_items {
             if !valid_refs(&item.refs) {
                 out.push(v(
@@ -281,6 +368,86 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
         if let Some(need) = &group.need {
             check_need_reasons(&need.reasons, &mut out);
         }
+    }
+    out
+}
+
+pub(crate) fn check_price_line(price: &PriceLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let confirmed = price.display_status == DisplayStatus::Confirmed;
+    let krw = price.krw.as_deref().unwrap_or_default();
+    let valid_price = if confirmed {
+        price.price_unavailable_reason.is_none()
+            && price.basis.is_some()
+            && price.as_of.as_deref().is_some_and(is_iso_date)
+            && (1..=2).contains(&krw.len())
+            && krw.iter().copied().all(valid_krw)
+    } else {
+        price.krw.is_none() && price.price_unavailable_reason.is_some()
+    };
+    if !valid_price {
+        out.push(v(
+            "plan_price_has_basis_or_unavailable_reason",
+            "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs a reason and omits amounts",
+        ));
+    }
+
+    let min_candidates = if !confirmed {
+        0
+    } else if krw.len() == 2 {
+        2
+    } else {
+        1
+    };
+    if price.candidates.unwrap_or_default() < min_candidates {
+        out.push(v(
+            "plan_price_candidate_count",
+            "candidate count must be nonnegative and cover each confirmed price",
+        ));
+    }
+
+    let valid_refs = if confirmed {
+        match price.premium_observation_ids.as_deref() {
+            Some(refs) => {
+                refs.len() == krw.len()
+                    && refs.iter().all(|id| kind_of(id) == Some(RefKind::Premium))
+                    && refs.iter().collect::<HashSet<_>>().len() == refs.len()
+            }
+            None => false,
+        }
+    } else {
+        price.premium_observation_ids.is_none()
+    };
+    if !valid_refs {
+        out.push(v(
+            "plan_price_observation_refs",
+            "each confirmed price needs its own premium observation ID at the corresponding position",
+        ));
+    }
+    out
+}
+
+pub(crate) fn check_view_line(line: &ViewLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if line.refs.is_empty() || !valid_refs(&line.refs) {
+        out.push(v(
+            "coverage_line_has_evidence",
+            "each view line needs valid evidence",
+        ));
+    }
+    if !valid_display_amounts(
+        line.amounts.as_deref().unwrap_or_default(),
+        line.display_status,
+    ) || !line
+        .values
+        .iter()
+        .flatten()
+        .all(|value| no_ws(&value.source))
+    {
+        out.push(v(
+            "coverage_line_values_have_sources",
+            "values need sources and amounts must match their display state",
+        ));
     }
     out
 }
@@ -298,24 +465,7 @@ pub fn check_coverage_detail(detail: &CoverageDetail) -> Vec<Violation> {
             ));
         }
         for line in &layer.lines {
-            if line.refs.is_empty() || !valid_refs(&line.refs) {
-                out.push(v(
-                    "coverage_line_has_evidence",
-                    "each view line needs valid evidence",
-                ));
-            }
-            if !line.amounts.iter().flatten().all(valid_amount)
-                || !line
-                    .values
-                    .iter()
-                    .flatten()
-                    .all(|value| no_ws(&value.source))
-            {
-                out.push(v(
-                    "coverage_line_values_have_sources",
-                    "each amount or value needs its source",
-                ));
-            }
+            out.extend(check_view_line(line));
         }
     }
     out
@@ -348,10 +498,8 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
             ));
         }
         for cell in &axis.per_column {
-            let has_amounts = cell
-                .amounts
-                .as_ref()
-                .is_some_and(|amounts| !amounts.is_empty());
+            let amounts = cell.amounts.as_deref().unwrap_or_default();
+            let has_amounts = amounts.iter().any(|amount| amount.krw.is_some());
             let needs_refs = has_amounts
                 || matches!(
                     cell.display_status,
@@ -368,10 +516,10 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
                     "a factual cell or amount needs valid evidence",
                 ));
             }
-            if !cell.amounts.iter().flatten().all(valid_amount) {
+            if !valid_display_amounts(amounts, cell.display_status) {
                 out.push(v(
                     "compare_cell_amount_has_source",
-                    "comparison amounts require a valid source",
+                    "comparison amounts must match their display state and have a source when known",
                 ));
             }
         }
@@ -654,12 +802,12 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     }
     for component in &snapshot.components {
         if !is_coverage_ref(&component.cov_ref)
-            || component.insured_amount_krw < 0
+            || !valid_krw(component.insured_amount_krw)
             || !is_iso_date(&component.as_of)
         {
             out.push(v(
                 "contract_component_valid",
-                "a component needs a coverage reference, a non-negative amount and a valid date",
+                "a component needs a coverage reference, a whole-won amount within the wire range and a valid date",
             ));
         }
         if component.fact_source == FactSource::UserConfirmedExtract
@@ -691,6 +839,15 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
         out.push(v(
             "blocked_means_no_engine_call",
             "blocked_by is set but evaluation or explain is present",
+        ));
+    }
+    if s.explain
+        .as_ref()
+        .is_some_and(|explain| !valid_display_amounts(&explain.amounts, s.display_status))
+    {
+        out.push(v(
+            "scenario_explain_amount_matches_state",
+            "scenario explanation amounts must match their display state and have a source when known",
         ));
     }
     if let Some(e) = &s.evaluation {
@@ -819,14 +976,24 @@ fn check_amount_out(a: &AmountOut) -> Vec<Violation> {
         AmountKind::Range => !krw && min && max && a.min_krw <= a.max_krw,
         AmountKind::Unknown => !krw && !min && !max,
     };
-    if ok {
-        Vec::new()
-    } else {
-        vec![v(
+    let mut violations = Vec::new();
+    if !ok {
+        violations.push(v(
             "amount_fields_match_kind",
             "exact carries krw only, range min_krw <= max_krw only, unknown no amount",
-        )]
+        ));
     }
+    if [a.krw, a.min_krw, a.max_krw]
+        .into_iter()
+        .flatten()
+        .any(|amount| !valid_krw(amount))
+    {
+        violations.push(v(
+            "amount_out_krw_range",
+            "payout amounts must be within the whole-won wire range",
+        ));
+    }
+    violations
 }
 
 /// The class letter that an `error_class` value carries inside `code`

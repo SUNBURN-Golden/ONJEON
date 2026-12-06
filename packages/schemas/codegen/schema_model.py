@@ -7,15 +7,20 @@ a schema means.
 Supported JSON Schema subset (anything else is a lint error, never ignored):
   type string|integer|number|boolean|array|object (or a list with "null"),
   properties/required/additionalProperties (false for structs, a schema for
-  maps), items, pattern, format, minimum, minLength, minItems, $ref, {} (any).
+  maps), items, pattern, format, minimum, maximum (integers), minLength,
+  minItems/maxItems, $ref, {} (any).
   `enum` exists only in vocabulary.schema.json, which is generated from
-  packages/schemas/vocabulary.json. `const`, oneOf/anyOf/allOf/if/not are not
-  supported. Objects are named: inline objects must live in $defs.
+  packages/schemas/vocabulary.json. Named objects may use nested if/then/else
+  with properties, required, items, pattern, minimum, array bounds,
+  uniqueItems (string lists) and false subschemas. TypeScript and Dart
+  decoders apply these branches. Rust uses typed checks.
+  Objects are named: inline objects must live in $defs.
 """
 from __future__ import annotations
 
 import json
 import re
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,11 +34,16 @@ STRUCT_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ALLOWED_KEYS = {
     "$schema", "$id", "$ref", "$defs", "title", "description", "type", "properties",
-    "required", "additionalProperties", "items", "pattern", "format", "minimum",
+    "required", "additionalProperties", "items", "pattern", "format", "minimum", "maximum",
     "minLength", "minItems", "maxItems", PENDING_KEY, "x-onjeon-vocabulary-version",
     "x-onjeon-invariants", "enum",
 }
-CONSTRAINT_KEYS = ("pattern", "format", "minimum", "minLength", "minItems", "maxItems")
+CONSTRAINT_KEYS = ("pattern", "format", "minimum", "maximum", "minLength", "minItems", "maxItems")
+CONDITIONAL_KEYS = ("if", "then", "else")
+BRANCH_KEYS = {
+    "properties", "required", "items", "pattern", "minimum", "minItems",
+    "maxItems", "uniqueItems", *CONDITIONAL_KEYS,
+}
 
 
 class SchemaError(Exception):
@@ -78,6 +88,7 @@ class Struct:
     fields: list = field(default_factory=list)
     description: str = ""
     root: bool = False  # the file's top-level schema (a wire document)
+    conditional: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -203,6 +214,8 @@ class _Loader:
                 self.err(where, f"unsupported type list {t!r}")
                 t = None
         constraints = tuple(sorted((k, s[k]) for k in CONSTRAINT_KEYS if k in s))
+        if "maximum" in s and (t != "integer" or type(s["maximum"]) is not int):
+            self.err(where, "maximum requires an integer bound on an integer type")
         if "pattern" in s:
             try:
                 re.compile(s["pattern"])
@@ -227,10 +240,64 @@ class _Loader:
         return Type("any")
 
     # ---- structs ----------------------------------------------------------
+    def parse_branch(self, branch, file: str, where: str):
+        if branch is False:
+            return False
+        if not isinstance(branch, dict):
+            self.err(where, "expected a conditional subschema or false")
+            return {}
+        if set(branch) == {"$ref"}:
+            _, _, target = self.resolve(branch["$ref"], file, where)
+            if target and target.get("type") == "string" and "pattern" in target:
+                return {"pattern": target["pattern"]}
+            self.err(where, "conditional $ref must resolve to a string pattern")
+            return {}
+        normalized = branch.copy()
+        for key in branch.keys() - BRANCH_KEYS:
+            self.err(where, f"unsupported conditional keyword {key!r}")
+        for key in ("minimum", "minItems", "maxItems"):
+            if key in branch and type(branch[key]) is not int:
+                self.err(where, f"conditional {key} must be an integer")
+        for key in ("minItems", "maxItems"):
+            if type(branch.get(key)) is int and branch[key] < 0:
+                self.err(where, f"conditional {key} must be nonnegative")
+        if "uniqueItems" in branch and type(branch["uniqueItems"]) is not bool:
+            self.err(where, "conditional uniqueItems must be a boolean")
+        if "pattern" in branch:
+            try:
+                re.compile(branch["pattern"])
+            except (TypeError, re.error) as e:
+                self.err(where, f"bad conditional pattern: {e}")
+        required = branch.get("required", [])
+        if not isinstance(required, list) or not all(isinstance(name, str) for name in required):
+            self.err(where, "conditional required must be a list of field names")
+        props = branch.get("properties", {})
+        if not isinstance(props, dict):
+            self.err(where, "conditional properties must be an object")
+        elif "properties" in branch:
+            normalized["properties"] = {
+                name: self.parse_branch(child, file, f"{where}.{name}")
+                for name, child in props.items()
+            }
+        if "items" in branch:
+            normalized["items"] = self.parse_branch(branch["items"], file, f"{where}[]")
+        conditional = self.parse_conditional(branch, file, where)
+        normalized.update(conditional)
+        return normalized
+
+    def parse_conditional(self, schema: dict, file: str, where: str) -> dict:
+        conditional = {
+            key: self.parse_branch(schema[key], file, f"{where}.{key}")
+            for key in CONDITIONAL_KEYS if key in schema
+        }
+        if conditional and ("if" not in conditional or "then" not in conditional):
+            self.err(where, "conditional schemas need both if and then")
+        return conditional
+
     def parse_struct(self, name: str, s: dict, file: str, root: bool):
         where = f"{file}#{name}"
         for k in s:
-            if k not in ALLOWED_KEYS:
+            if k not in ALLOWED_KEYS and k not in CONDITIONAL_KEYS:
                 self.err(where, f"unsupported keyword {k!r}")
         if not STRUCT_NAME_RE.match(name):
             self.err(where, "struct names must be PascalCase")
@@ -246,7 +313,8 @@ class _Loader:
                 self.err(where, f"required field {r!r} is not a property")
         if len(set(required)) != len(required):
             self.err(where, "duplicate required entries")
-        st = Struct(name, file, description=s.get("description", ""), root=root)
+        conditional = self.parse_conditional(s, file, where)
+        st = Struct(name, file, description=s.get("description", ""), root=root, conditional=conditional)
         for fname, fs in props.items():
             if not SNAKE_RE.match(fname):
                 self.err(where, f"field {fname!r} must be lower snake_case")
@@ -265,7 +333,7 @@ class _Loader:
             if file == VOCAB_FILE:
                 continue
             for key in doc:
-                if key not in ALLOWED_KEYS:
+                if key not in ALLOWED_KEYS and key not in CONDITIONAL_KEYS:
                     self.err(file, f"unsupported top-level keyword {key!r}")
             for name, d in doc.get("$defs", {}).items():
                 if d.get("type") == "object" and "properties" in d:
@@ -293,13 +361,18 @@ def build_model(json_dir: Path = JSON_DIR, vocab_path: Path = VOCAB_PATH, strict
 
 
 def contracts_version(cargo_toml: Path) -> str:
-    in_package = False
-    for line in cargo_toml.read_text(encoding="utf-8").splitlines():
-        s = line.strip()
-        if s.startswith("["):
-            in_package = s == "[package]"
-        elif in_package:
-            m = re.match(r'version\s*=\s*"(\d+\.\d+\.\d+)"', s)
-            if m:
-                return m.group(1)
-    raise SchemaError(f"no package version in {cargo_toml}")
+    try:
+        manifest = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise SchemaError(f"{cargo_toml}: {e}") from e
+    package = manifest.get("package", {})
+    metadata = package.get("metadata", {})
+    # Historical baselines recorded the wire version as the crate version.
+    if "onjeon" in metadata:
+        onjeon = metadata["onjeon"]
+        version = onjeon.get("contracts-version") if isinstance(onjeon, dict) else None
+    else:
+        version = package.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise SchemaError(f"no valid contract version in {cargo_toml}")
+    return version

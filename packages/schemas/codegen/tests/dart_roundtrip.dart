@@ -95,8 +95,207 @@ void checkVocabulary(String path) {
   print('ok   vocabulary labels, aliases and typed mappings');
 }
 
+void rejects(void Function() decode, String message) {
+  try {
+    decode();
+  } on FormatException catch (error) {
+    if (error.message != message) rethrow;
+    return;
+  }
+  throw StateError('Decoder accepted invalid data: $message');
+}
+
+void checkViewModels(String fixtures) {
+  Map<String, dynamic> read(String name) =>
+      jsonDecode(File('$fixtures/$name.fixture.json').readAsStringSync())
+          as Map<String, dynamic>;
+
+  const zero = {'display_status': 'confirmed', 'krw': 0, 'source': 'scenario:fixture'};
+  const unknown = {'display_status': 'data_missing'};
+  if (!same(Amount.fromJson(zero).toJson(), zero) ||
+      !same(Amount.fromJson(unknown).toJson(), unknown)) {
+    throw StateError('Amount changed a confirmed zero or an unknown value');
+  }
+  rejects(() => Amount.fromJson({...zero, ...unknown}),
+      'Amount.krw: forbidden in this state');
+  rejects(() => Amount.fromJson({'display_status': 'confirmed'}),
+      'Amount.krw: missing required field');
+
+  final coverage = read('CoverageDetail');
+  final line = coverage['layers'][0]['lines'][0] as Map<String, dynamic>;
+  final refs = line['refs'];
+  line['refs'] = [];
+  rejects(() => CoverageDetail.fromJson(coverage), 'ViewLine.refs: invalid array length');
+  line['refs'] = refs;
+
+  final comparison = read('CompareView');
+  final cell = comparison['axes'][0]['per_column'][0] as Map<String, dynamic>;
+  final scenario = read('ScenarioResult.evaluated');
+  for (final (parent, owner, parse, path) in [
+    (line, line, () => CoverageDetail.fromJson(coverage), 'ViewLine'),
+    (cell, cell, () => CompareView.fromJson(comparison), 'CompareCell'),
+    (scenario, scenario['explain'] as Map<String, dynamic>,
+      () => ScenarioResult.fromJson(scenario), 'ScenarioResult.explain'),
+  ]) {
+    parent['display_status'] = 'data_missing';
+    owner['amounts'] = [zero];
+    rejects(parse, '$path.amounts[0].krw: forbidden in this state');
+    owner['amounts'] = [unknown];
+    parse();
+  }
+
+  final plan = read('PlanView');
+  final budget = plan['budget'] as Map<String, dynamic>;
+  for (final key in ['value_man', 'min_man', 'max_man', 'step_man']) {
+    budget[key] = 0;
+    rejects(() => PlanView.fromJson(plan), 'Budget.$key: forbidden in this state');
+    budget.remove(key);
+  }
+  budget['current_paid']['man'] = 0;
+  rejects(() => PlanView.fromJson(plan), 'CurrentPaid.man: forbidden in this state');
+  budget['current_paid'].remove('man');
+  final decodedBudget = PlanView.fromJson(plan).budget;
+  if (decodedBudget.valueKrw / 10000 != 15 ||
+      decodedBudget.currentPaid!.krw / 10000 != 12) {
+    throw StateError('Wrong budget or current payment display value');
+  }
+  final item = plan['diff']['groups'][0]['items'][1] as Map<String, dynamic>;
+  for (final (key, malformed) in [('coverage_refs', 'cov:latest'), ('refs', 'unresolved')]) {
+    final refs = item[key];
+    item[key] = [];
+    rejects(() => PlanView.fromJson(plan), 'DiffItem.$key: invalid array length');
+    item[key] = [malformed];
+    rejects(() => PlanView.fromJson(plan), 'DiffItem.$key[0]: invalid format');
+    item[key] = refs;
+  }
+  for (final type in DiffType.values) {
+    for (final group in DiffGroup.values) {
+      final diff = {
+        'groups': [
+          {'group': group.code, 'items': [{...item, 'diff_type': type.code}]},
+        ],
+      };
+      if (type.group == group) {
+        if (!same(PlanDiff.fromJson(diff).toJson(), diff)) {
+          throw StateError('PlanDiff changed a correctly grouped item');
+        }
+      } else {
+        rejects(() => PlanDiff.fromJson(diff), 'PlanDiffGroup.items[0].diff_type: invalid format');
+      }
+    }
+  }
+  final diff = plan['diff'] as Map<String, dynamic>;
+  final diffGroup = diff['groups'][0] as Map<String, dynamic>;
+  final knownItem = diffGroup['items'][0] as Map<String, dynamic>;
+  final originalAmounts = knownItem['amounts'];
+  final originalItems = diffGroup['items'];
+  diffGroup['group'] = 'cost_and_unknown';
+  diffGroup['items'] = [knownItem];
+  for (final type in ['unknown', 'price_basis_diff']) {
+    knownItem['diff_type'] = type;
+    for (final krw in [0, 1000000]) {
+      knownItem['amounts'] = [{...zero, 'krw': krw}];
+      rejects(() => PlanDiff.fromJson(diff), 'DiffItem.amounts[0].krw: forbidden in this state');
+    }
+    for (final amounts in [[], [unknown]]) {
+      knownItem['amounts'] = amounts;
+      PlanDiff.fromJson(diff);
+    }
+  }
+  knownItem['diff_type'] = 'lose_amount';
+  knownItem['amounts'] = originalAmounts;
+  diffGroup['group'] = 'reduced';
+  diffGroup['items'] = originalItems;
+  final group = plan['groups'][0] as Map<String, dynamic>;
+  final confirmed = group['price_line'] as Map<String, dynamic>;
+  for (final key in ['krw', 'basis', 'as_of', 'candidates', 'premium_observation_ids']) {
+    final value = confirmed.remove(key);
+    rejects(() => PlanView.fromJson(plan), 'PriceLine.$key: missing required field');
+    confirmed[key] = value;
+  }
+  final observations = confirmed['premium_observation_ids'] as List<dynamic>;
+  final first = observations[0];
+  final second = observations[1];
+  rejects(() => PriceLine.fromJson({...confirmed, 'candidates': 1}),
+      'PriceLine.candidates: below minimum');
+  for (final (ids, error) in [
+    ([first], ': invalid array length'),
+    ([first, first], ': duplicate items'),
+    ([first, 'premium:malformed'], '[1]: invalid format'),
+    ([first, second, 'premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDX'], ': invalid array length'),
+  ]) {
+    rejects(() => PriceLine.fromJson({...confirmed, 'premium_observation_ids': ids}),
+        'PriceLine.premium_observation_ids$error');
+  }
+  rejects(() => PriceLine.fromJson({...confirmed, 'krw': [0]}),
+      'PriceLine.premium_observation_ids: invalid array length');
+  final reversed = {
+    ...confirmed,
+    'candidates': 2,
+    'krw': (confirmed['krw'] as List<dynamic>).reversed.toList(),
+    'premium_observation_ids': [second, first],
+  };
+  if (!same(PriceLine.fromJson(reversed).toJson(), reversed)) {
+    throw StateError('PriceLine changed the price to observation mapping');
+  }
+  confirmed['krw'] = [0];
+  confirmed['candidates'] = 0;
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.candidates: below minimum');
+  confirmed['candidates'] = 1;
+  confirmed['premium_observation_ids'] = [];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.premium_observation_ids: invalid array length');
+  confirmed['premium_observation_ids'] = ['premium:malformed'];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.premium_observation_ids[0]: invalid format');
+  confirmed['premium_observation_ids'] = [first];
+  PlanView.fromJson(plan);
+  confirmed['candidates'] = 2;
+  confirmed['premium_observation_ids'] = observations;
+  for (final (krw, man) in [
+    ([21049], [0]),
+    ([21049, 21050], [2.1049, 2.1]),
+    ([21049], null),
+  ]) {
+    confirmed['krw'] = krw;
+    confirmed['man'] = man;
+    rejects(() => PlanView.fromJson(plan), 'PriceLine.man: forbidden in this state');
+  }
+  confirmed.remove('man');
+  for (final krw in [[21049, 21050], [21050, 21049]]) {
+    confirmed['krw'] = krw;
+    final decoded = PlanView.fromJson(plan).groups.first.priceLine.krw!;
+    if (!same(decoded, krw)) throw StateError('PriceLine changed candidate prices');
+  }
+  const maximum = 9007199254740991;
+  plan['budget']['value_krw'] = maximum;
+  confirmed['krw'] = [maximum - 1, maximum];
+  final boundedPlan = PlanView.fromJson(plan).toJson();
+  if (!same(boundedPlan, plan)) {
+    throw StateError('PlanView changed whole-won amounts at the safe-integer boundary');
+  }
+  confirmed['krw'] = jsonDecode('[9007199254740992,9007199254740993]');
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: integer outside the allowed range');
+  confirmed['krw'] = [maximum - 1, maximum];
+  plan['budget']['value_krw'] = maximum + 1;
+  rejects(() => PlanView.fromJson(plan), 'Budget.value_krw: integer outside the allowed range');
+  plan['budget']['value_krw'] = maximum;
+  final unavailable = plan['groups'][1]['price_line'] as Map<String, dynamic>;
+  final reason = unavailable.remove('price_unavailable_reason');
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.price_unavailable_reason: missing required field');
+  unavailable['price_unavailable_reason'] = reason;
+  unavailable['krw'] = [0];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.krw: forbidden in this state');
+  unavailable.remove('krw');
+  unavailable['premium_observation_ids'] = [first];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.premium_observation_ids: forbidden in this state');
+  unavailable.remove('premium_observation_ids');
+  unavailable['man'] = [0];
+  rejects(() => PlanView.fromJson(plan), 'PriceLine.man: forbidden in this state');
+  print('ok   view model amount states, paired price evidence, safe-integer bounds and diff grouping');
+}
+
 void main(List<String> args) {
   checkVocabulary(args[1]);
+  checkViewModels(args[0]);
   final dir = Directory(args.first);
   final files = dir
       .listSync()

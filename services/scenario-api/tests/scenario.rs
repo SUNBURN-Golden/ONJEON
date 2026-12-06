@@ -1,10 +1,10 @@
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
     checks::check_scenario_result, CalculationIssueCode, DisplayStatus, ResultState,
-    ScenarioResult, Tri,
+    ScenarioResult, Tri, MAX_KRW,
 };
 use onjeon_ontology::{freeze, Abox, Release};
-use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext};
+use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext, ScenarioError};
 use onjeon_twin_runtime::{evaluate_request, Request, Snapshot};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -85,6 +85,49 @@ fn public(ctx: &ScenarioContext<'_>, facts: Value, assumptions: Value) -> Scenar
     assert!(check_scenario_result(&result).is_empty());
     assert_eq!(result.release_id, "rel:20261118-1");
     result
+}
+
+fn exact_payout_responses(krw: i64) -> [Result<ScenarioResult, ScenarioError>; 2] {
+    let snap = snapshot(json!({}), json!({"krw": krw}));
+    let verified = BTreeMap::new();
+    let ctx = context(&snap, &verified);
+    let scenario = serde_json::from_value(json!({
+        "cov_id": COVERAGE, "facts": {}, "idempotency_key": "krw-boundary"
+    }))
+    .unwrap();
+    let personal = serde_json::from_value(json!({
+        "cov_ids": [COVERAGE], "scenario": {"facts": {}}, "idempotency_key": "krw-boundary"
+    }))
+    .unwrap();
+    [
+        create_scenario(&ctx, &scenario),
+        evaluate_coverage(&ctx, COVERAGE, &personal),
+    ]
+}
+
+#[test]
+fn exact_payout_at_the_wire_limit_is_returned_without_rounding() {
+    for response in exact_payout_responses(MAX_KRW) {
+        let result = response.unwrap();
+        assert!(check_scenario_result(&result).is_empty());
+        let wire = serde_json::to_value(result).unwrap();
+        assert_eq!(wire["display_status"], "confirmed");
+        assert_eq!(
+            wire["evaluation"]["payout"],
+            json!({"kind": "payable", "amount": {"kind": "exact", "krw": MAX_KRW}})
+        );
+    }
+}
+
+#[test]
+fn exact_payout_one_won_above_the_wire_limit_returns_a_contract_error() {
+    for response in exact_payout_responses(MAX_KRW + 1) {
+        let Err(ScenarioError::ContractValidation(violations)) = response else {
+            panic!("expected a contract error, got {response:?}");
+        };
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(violations[0].rule, "amount_out_krw_range");
+    }
 }
 
 #[test]

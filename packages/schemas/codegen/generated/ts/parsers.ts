@@ -148,11 +148,14 @@ function readInteger(value: unknown, path: string): number {
   return value;
 }
 
-function readNumber(value: unknown, path: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${path}: expected a finite number`);
-  }
-  return value;
+function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
+  return (value, path) => {
+    const integer = readInteger(value, path);
+    if (integer < minimum || integer > maximum) {
+      throw new TypeError(`${path}: integer outside the allowed range`);
+    }
+    return integer;
+  };
 }
 
 function readBoolean(value: unknown, path: string): boolean {
@@ -162,9 +165,12 @@ function readBoolean(value: unknown, path: string): boolean {
 
 const readAny: Reader<unknown> = (value) => value;
 
-function arrayOf<T>(read: Reader<T>): Reader<T[]> {
+function arrayOf<T>(read: Reader<T>, minItems = 0, maxItems = Infinity): Reader<T[]> {
   return (value, path) => {
     if (!Array.isArray(value)) throw new TypeError(`${path}: expected an array`);
+    if (value.length < minItems || value.length > maxItems) {
+      throw new TypeError(`${path}: invalid array length`);
+    }
     return Array.from(value, (item, index) => read(item, `${path}[${index}]`));
   };
 }
@@ -187,6 +193,67 @@ function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
       throw new TypeError(`${path}: unknown vocabulary value`);
     }
   };
+}
+
+type Branch = false | {
+  properties?: Record<string, Branch>;
+  required?: readonly string[];
+  items?: Branch;
+  pattern?: string;
+  minimum?: number;
+  minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
+  if?: Branch;
+  then?: Branch;
+  else?: Branch;
+};
+
+function branchError(value: unknown, path: string, branch: Branch): string | undefined {
+  if (branch === false) return `${path}: forbidden in this state`;
+  if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
+    return `${path}: below minimum`;
+  }
+  if (Array.isArray(value)) {
+    if (value.length < (branch.minItems ?? 0) || value.length > (branch.maxItems ?? Infinity)) {
+      return `${path}: invalid array length`;
+    }
+    if (branch.uniqueItems && new Set(value).size !== value.length) {
+      return `${path}: duplicate items`;
+    }
+  }
+  if (typeof value === "string" && branch.pattern !== undefined &&
+      !new RegExp(branch.pattern).test(value)) {
+    return `${path}: invalid format`;
+  }
+  if (Array.isArray(value) && branch.items !== undefined) {
+    for (const [index, item] of value.entries()) {
+      const error = branchError(item, `${path}[${index}]`, branch.items);
+      if (error) return error;
+    }
+  } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const fields = value as Record<string, unknown>;
+    for (const key of branch.required ?? []) {
+      if (!hasField(fields, key)) return `${path}.${key}: missing required field`;
+    }
+    for (const [key, child] of Object.entries(branch.properties ?? {})) {
+      if (hasField(fields, key)) {
+        const error = branchError(fields[key], `${path}.${key}`, child);
+        if (error) return error;
+      }
+    }
+  }
+  if (branch.if !== undefined) {
+    const matched = branchError(value, path, branch.if) ? branch.else : branch.then;
+    if (matched !== undefined) return branchError(value, path, matched);
+  }
+}
+
+function checkConditional(fields: Record<string, unknown>, path: string,
+                          condition: Branch, whenTrue: Branch, whenFalse: Branch = {}): void {
+  const branch = branchError(fields, path, condition) ? whenFalse : whenTrue;
+  const error = branchError(fields, path, branch);
+  if (error) throw new TypeError(error);
 }
 
 /** Decode a JSON value as AssertionValue. Throws on invalid field types or enum values. */
@@ -274,7 +341,7 @@ export function parseAssertion(value: unknown, path = "Assertion"): Assertion {
     predicate: readField(fields, "predicate", path, readString),
     scope: readField(fields, "scope", path, parseAssertionScope),
     time: readField(fields, "time", path, parseAssertionTime),
-    evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink)),
+    evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink, 1)),
     criticality: readField(fields, "criticality", path, vocabulary(parseCriticality)),
     value_state: readField(fields, "value_state", path, vocabulary(parseValueState)),
     review_status: readField(fields, "review_status", path, vocabulary(parseReviewStatus)),
@@ -328,9 +395,19 @@ export function parseRuleIdentity(value: unknown, path = "RuleIdentity"): RuleId
 export function parseAmount(value: unknown, path = "Amount"): Amount {
   const fields = readObject(value, path);
   const result: Amount = {
-    krw: readField(fields, "krw", path, readInteger),
-    source: readField(fields, "source", path, readString),
+    display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
   };
+  checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
+    {"required": ["krw", "source"]},
+    {"properties": {"krw": false, "source": false}},
+  );
+  if (hasField(fields, "krw")) {
+    result.krw = boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
+  }
+  if (hasField(fields, "source")) {
+    result.source = readString(fields.source, `${path}.source`);
+  }
   if (hasField(fields, "evidence_kind")) {
     result.evidence_kind = readString(fields.evidence_kind, `${path}.evidence_kind`);
   }
@@ -398,8 +475,12 @@ export function parseViewLine(value: unknown, path = "ViewLine"): ViewLine {
   const result: ViewLine = {
     line: readField(fields, "line", path, readString),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
-    refs: readField(fields, "refs", path, arrayOf(readString)),
+    refs: readField(fields, "refs", path, arrayOf(readString, 1)),
   };
+  checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+  );
   if (hasField(fields, "kind")) {
     result.kind = readString(fields.kind, `${path}.kind`);
   }
@@ -461,8 +542,12 @@ export function parseCompareCell(value: unknown, path = "CompareCell"): CompareC
     applicability: readField(fields, "applicability", path, readString),
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
   };
+  checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+  );
   if (hasField(fields, "refs")) {
-    result.refs = arrayOf(readString)(fields.refs, `${path}.refs`);
+    result.refs = arrayOf(readString, 1)(fields.refs, `${path}.refs`);
   }
   if (hasField(fields, "amounts")) {
     result.amounts = arrayOf(parseAmount)(fields.amounts, `${path}.amounts`);
@@ -567,7 +652,7 @@ export function parseSnapshotComponent(value: unknown, path = "SnapshotComponent
   const fields = readObject(value, path);
   return {
     cov_ref: readField(fields, "cov_ref", path, readString),
-    insured_amount_krw: readField(fields, "insured_amount_krw", path, readInteger),
+    insured_amount_krw: readField(fields, "insured_amount_krw", path, boundedInteger(9007199254740991, 0)),
     fact_source: readField(fields, "fact_source", path, vocabulary(parseFactSource)),
     confirm_party: readField(fields, "confirm_party", path, vocabulary(parseConfirmParty)),
     as_of: readField(fields, "as_of", path, readString),
@@ -651,13 +736,13 @@ export function parseAmountOut(value: unknown, path = "AmountOut"): AmountOut {
     kind: readField(fields, "kind", path, vocabulary(parseAmountKind)),
   };
   if (hasField(fields, "krw")) {
-    result.krw = readInteger(fields.krw, `${path}.krw`);
+    result.krw = boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
   }
   if (hasField(fields, "min_krw")) {
-    result.min_krw = readInteger(fields.min_krw, `${path}.min_krw`);
+    result.min_krw = boundedInteger(9007199254740991, 0)(fields.min_krw, `${path}.min_krw`);
   }
   if (hasField(fields, "max_krw")) {
-    result.max_krw = readInteger(fields.max_krw, `${path}.max_krw`);
+    result.max_krw = boundedInteger(9007199254740991, 0)(fields.max_krw, `${path}.max_krw`);
   }
   return result;
 }
@@ -732,7 +817,7 @@ export function parseEvaluationResult(value: unknown, path = "EvaluationResult")
     result.contract_effect = parseContractEffectResult(fields.contract_effect, `${path}.contract_effect`);
   }
   if (hasField(fields, "amount_issues")) {
-    result.amount_issues = arrayOf(parseCalculationIssue)(fields.amount_issues, `${path}.amount_issues`);
+    result.amount_issues = arrayOf(parseCalculationIssue, 1)(fields.amount_issues, `${path}.amount_issues`);
   }
   return result;
 }
@@ -760,7 +845,7 @@ export function parseEvidenceView(value: unknown, path = "EvidenceView"): Eviden
   return {
     release_id: readField(fields, "release_id", path, readString),
     ref: readField(fields, "ref", path, readString),
-    chain: readField(fields, "chain", path, arrayOf(parseChainStep)),
+    chain: readField(fields, "chain", path, arrayOf(parseChainStep, 1)),
     quote_shown: readField(fields, "quote_shown", path, readBoolean),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
@@ -826,23 +911,32 @@ export function parseNeedResult(value: unknown, path = "NeedResult"): NeedResult
 /** Decode a JSON value as CurrentPaid. Throws on invalid field types or enum values. */
 export function parseCurrentPaid(value: unknown, path = "CurrentPaid"): CurrentPaid {
   const fields = readObject(value, path);
-  return {
-    man: readField(fields, "man", path, readNumber),
+  const result: CurrentPaid = {
+    krw: readField(fields, "krw", path, boundedInteger(9007199254740991, 0)),
     basis: readField(fields, "basis", path, vocabulary(parsePriceBasis)),
     as_of: readField(fields, "as_of", path, readString),
   };
+  checkConditional(fields, path,
+    {},
+    {"properties": {"man": false}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as Budget. Throws on invalid field types or enum values. */
 export function parseBudget(value: unknown, path = "Budget"): Budget {
   const fields = readObject(value, path);
   const result: Budget = {
-    value_man: readField(fields, "value_man", path, readNumber),
+    value_krw: readField(fields, "value_krw", path, boundedInteger(9007199254740991, 0)),
     set_by_user: readField(fields, "set_by_user", path, readBoolean),
-    min_man: readField(fields, "min_man", path, readNumber),
-    max_man: readField(fields, "max_man", path, readNumber),
-    step_man: readField(fields, "step_man", path, readNumber),
+    min_krw: readField(fields, "min_krw", path, boundedInteger(9007199254740991, 0)),
+    max_krw: readField(fields, "max_krw", path, boundedInteger(9007199254740991, 0)),
+    step_krw: readField(fields, "step_krw", path, boundedInteger(9007199254740991, 0)),
   };
+  checkConditional(fields, path,
+    {},
+    {"properties": {"value_man": false, "min_man": false, "max_man": false, "step_man": false}},
+  );
   if (hasField(fields, "current_paid")) {
     result.current_paid = parseCurrentPaid(fields.current_paid, `${path}.current_paid`);
   }
@@ -872,12 +966,15 @@ export function parseConditionMatch(value: unknown, path = "ConditionMatch"): Co
 export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   const fields = readObject(value, path);
   const result: PriceLine = {
+    display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
   };
+  checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
+    {"required": ["krw", "basis", "as_of", "candidates", "premium_observation_ids"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false, "premium_observation_ids": {"minItems": 1, "uniqueItems": true, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}$"}}}, "if": {"properties": {"krw": {"minItems": 2}}, "required": ["krw"]}, "then": {"properties": {"candidates": {"minimum": 2}, "premium_observation_ids": {"minItems": 2, "maxItems": 2}}}, "else": {"properties": {"premium_observation_ids": {"maxItems": 1}}}},
+    {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false, "premium_observation_ids": false}},
+  );
   if (hasField(fields, "basis")) {
     result.basis = vocabulary(parsePriceBasis)(fields.basis, `${path}.basis`);
-  }
-  if (hasField(fields, "man")) {
-    result.man = arrayOf(readNumber)(fields.man, `${path}.man`);
   }
   if (hasField(fields, "candidates")) {
     result.candidates = readInteger(fields.candidates, `${path}.candidates`);
@@ -893,6 +990,12 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   }
   if (hasField(fields, "condition_match")) {
     result.condition_match = parseConditionMatch(fields.condition_match, `${path}.condition_match`);
+  }
+  if (hasField(fields, "krw")) {
+    result.krw = arrayOf(boundedInteger(9007199254740991, 0), 1, 2)(fields.krw, `${path}.krw`);
+  }
+  if (hasField(fields, "premium_observation_ids")) {
+    result.premium_observation_ids = arrayOf(readString)(fields.premium_observation_ids, `${path}.premium_observation_ids`);
   }
   return result;
 }
@@ -917,7 +1020,6 @@ export function parsePlanGroup(value: unknown, path = "PlanGroup"): PlanGroup {
     row_label: readField(fields, "row_label", path, vocabulary(parseRowLabel)),
     price_line: readField(fields, "price_line", path, parsePriceLine),
     coverage_occurrence_ids: readField(fields, "coverage_occurrence_ids", path, arrayOf(readString)),
-    premium_observation_ids: readField(fields, "premium_observation_ids", path, arrayOf(readString)),
     unresolved_items: readField(fields, "unresolved_items", path, arrayOf(parseUnresolvedItem)),
   };
   if (hasField(fields, "subtitle")) {
@@ -941,19 +1043,32 @@ export function parseNeedSummary(value: unknown, path = "NeedSummary"): NeedSumm
 /** Decode a JSON value as DiffItem. Throws on invalid field types or enum values. */
 export function parseDiffItem(value: unknown, path = "DiffItem"): DiffItem {
   const fields = readObject(value, path);
-  return {
+  const result: DiffItem = {
     diff_type: readField(fields, "diff_type", path, vocabulary(parseDiffType)),
     amounts: readField(fields, "amounts", path, arrayOf(parseAmount)),
+    coverage_refs: readField(fields, "coverage_refs", path, arrayOf(readString, 1)),
+    refs: readField(fields, "refs", path, arrayOf(readString, 1)),
   };
+  checkConditional(fields, path,
+    {},
+    {"properties": {"coverage_refs": {"items": {"pattern": "^cov:ted:[0-9A-HJKMNP-TV-Z]{26}/\\S+$"}}, "refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$"}}}, "if": {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)$"}}, "required": ["diff_type"]}, "then": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiffGroup. Throws on invalid field types or enum values. */
 export function parsePlanDiffGroup(value: unknown, path = "PlanDiffGroup"): PlanDiffGroup {
   const fields = readObject(value, path);
-  return {
+  const result: PlanDiffGroup = {
     group: readField(fields, "group", path, vocabulary(parseDiffGroup)),
     items: readField(fields, "items", path, arrayOf(parseDiffItem)),
   };
+  checkConditional(fields, path,
+    {"properties": {"group": {"pattern": "^added$"}}, "required": ["group"]},
+    {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(gain_coverage|gain_amount)$"}}}}}},
+    {"if": {"properties": {"group": {"pattern": "^reduced$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(lose_coverage|lose_amount|new_waiting|new_reduction|new_exclusion|term_change|limit_change|surrender_loss)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^unchanged$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(unchanged)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^cost_and_unknown$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(renewal_change|price_basis_diff|underwriting_unknown|unknown)$"}}}}}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiff. Throws on invalid field types or enum values. */
@@ -997,7 +1112,7 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
     cov_ref: readField(fields, "cov_ref", path, readString),
   };
   if (hasField(fields, "insured_amount_krw")) {
-    result.insured_amount_krw = readInteger(fields.insured_amount_krw, `${path}.insured_amount_krw`);
+    result.insured_amount_krw = boundedInteger(9007199254740991, 0)(fields.insured_amount_krw, `${path}.insured_amount_krw`);
   }
   return result;
 }
@@ -1007,7 +1122,7 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
   const fields = readObject(value, path);
   const result: PremiumObservation = {
     id: readField(fields, "id", path, readString),
-    evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink)),
+    evidence: readField(fields, "evidence", path, arrayOf(parseEvidenceLink, 1)),
     price_basis: readField(fields, "price_basis", path, vocabulary(parsePriceBasis)),
     observed_at: readField(fields, "observed_at", path, readString),
     missing_dimensions: readField(fields, "missing_dimensions", path, arrayOf(readString)),
@@ -1026,13 +1141,13 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
     result.coverage_ref = readString(fields.coverage_ref, `${path}.coverage_ref`);
   }
   if (hasField(fields, "components")) {
-    result.components = arrayOf(parsePremiumComponent)(fields.components, `${path}.components`);
+    result.components = arrayOf(parsePremiumComponent, 1)(fields.components, `${path}.components`);
   }
   if (hasField(fields, "source_revision")) {
     result.source_revision = readString(fields.source_revision, `${path}.source_revision`);
   }
   if (hasField(fields, "raw_amount")) {
-    result.raw_amount = readInteger(fields.raw_amount, `${path}.raw_amount`);
+    result.raw_amount = boundedInteger(9007199254740991, 0)(fields.raw_amount, `${path}.raw_amount`);
   }
   if (hasField(fields, "source_published_at")) {
     result.source_published_at = readString(fields.source_published_at, `${path}.source_published_at`);
@@ -1184,6 +1299,10 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
     display_status: readField(fields, "display_status", path, vocabulary(parseDisplayStatus)),
     result_state: readField(fields, "result_state", path, parseResultState),
   };
+  checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"explain": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}}},
+  );
   if (hasField(fields, "evaluation")) {
     result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
   }

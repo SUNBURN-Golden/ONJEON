@@ -127,6 +127,12 @@ fi
 prev="$tmp/prev"
 mkdir -p "$prev"
 paths=(packages/schemas/{json,vocabulary.json,Cargo.toml,src/generated})
+# Newer Rust types use the tagged evidence checks at their serde boundary.
+for source in packages/schemas/src/{checks,evidence_ref}.rs; do
+  if git -C "$repo" cat-file -e "$baseline:$source" 2>/dev/null; then
+    paths+=("$source")
+  fi
+done
 clients=()
 if [ "${ONJ_COMPAT_ALL_CLIENTS:-0}" = "1" ]; then
   paths+=(packages/schemas/codegen/generated/{ts,dart})

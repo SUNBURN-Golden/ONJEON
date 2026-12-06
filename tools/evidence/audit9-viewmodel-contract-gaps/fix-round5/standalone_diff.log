@@ -1,0 +1,12 @@
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api --test plan_diff_contract
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running tests/plan_diff_contract.rs (target/scenario-api/debug/deps/plan_diff_contract-c151e41b66d4b259)
+
+running 3 tests
+test standalone_plan_diff_requires_evidence_when_reading_and_writing ... ok
+test standalone_plan_diff_rejects_misclassified_items_when_reading_and_writing ... ok
+test standalone_plan_diff_rejects_confirmed_amounts_for_unknown_differences ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit code: 0

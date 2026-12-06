@@ -1,0 +1,128 @@
+$ flutter --no-version-check --version
+Flutter 3.47.7 • channel stable • https://github.com/flutter/flutter.git
+Framework • revision abaf9c5237 (8 weeks ago) • 2026-10-08 09:51:21 -0700
+Engine • hash d8a2d6c768c334d53e16277f837970ffa1e2de81 (revision deb287481e) (1 months ago) • 2026-10-07 17:09:12.000Z
+Tools • Dart 3.13.5 • DevTools 2.60.0
+exit code: 0
+$ flutter --no-version-check pub get --enforce-lockfile
+Resolving dependencies...
+Downloading packages...
+  go_router 17.5.0 (18.1.5 available)
+  material_color_utilities 0.13.0 (0.13.1 available)
+  test_api 0.7.12 (0.7.15 available)
+  vector_math 2.4.3 (2.4.4 available)
+Got dependencies!
+4 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+exit code: 0
+$ flutter --no-version-check analyze --no-pub
+Analyzing mobile...                                             
+No issues found! (ran in 6.8s)
+exit code: 0
+$ flutter --no-version-check test --no-pub --reporter expanded
+00:00 +0: loading apps/mobile/test/skeleton_unexposed_test.dart
+00:00 +0: apps/mobile/test/design_tokens_test.dart: core colours are the measured values of the design spec
+00:00 +1: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +2: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +3: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +4: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +5: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +6: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +7: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +8: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +9: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +10: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +11: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +12: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +13: apps/mobile/test/accessibility_test.dart: entry buttons and heading meet text and control contrast
+00:00 +14: apps/mobile/test/states_test.dart: every state has its own frame
+00:00 +15: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /v1/consultation-requests
+00:00 +16: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /v1/consultation-requests
+00:00 +17: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /v1/consultation-requests
+00:01 +18: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /v1/consultation-requests
+00:01 +19: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /v1/consultation-requests
+00:01 +20: apps/mobile/test/states_test.dart: empty shows the holdings status and keeps 가입내역 없이 보기
+00:01 +21: apps/mobile/test/accessibility_test.dart: tabs expose names, selected state and working screen-reader actions
+00:01 +22: apps/mobile/test/accessibility_test.dart: tabs expose names, selected state and working screen-reader actions
+00:01 +23: apps/mobile/test/accessibility_test.dart: tabs expose names, selected state and working screen-reader actions
+00:01 +24: apps/mobile/test/accessibility_test.dart: tabs expose names, selected state and working screen-reader actions
+00:01 +25: apps/mobile/test/states_test.dart: partial: known content, 확인 필요 n건, no total
+00:01 +26: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /consultation-requests/child
+00:01 +27: apps/mobile/test/accessibility_test.dart: entry heading and choices follow the visible reading order
+00:01 +28: apps/mobile/test/accessibility_test.dart: entry heading and choices follow the visible reading order
+00:01 +29: apps/mobile/test/accessibility_test.dart: entry heading and choices follow the visible reading order
+00:01 +30: apps/mobile/test/states_test.dart: stale: warning band and the unchanged result
+00:01 +31: apps/mobile/test/skeleton_unexposed_test.dart: deep links to disabled surfaces land on not-found, with no tab bar /agent/child
+00:01 +32: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +33: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +34: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +35: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +36: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +37: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +38: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +39: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +40: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +41: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:01 +42: apps/mobile/test/accessibility_test.dart: entry, banner and all four tabs fit and work at 360 px and 200% text
+00:02 +43: apps/mobile/test/routing_test.dart: four tabs in the order of Part 3 section 44.1
+00:02 +44: apps/mobile/test/routing_test.dart: three entry points, by name
+00:02 +45: apps/mobile/test/routing_test.dart: entry points first run shows all three and nothing else is required
+00:02 +46: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +47: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +48: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +49: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +50: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +51: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +52: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +53: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +54: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +55: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +56: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +57: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +58: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +59: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +60: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +61: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +62: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +63: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +64: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +65: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +66: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +67: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +68: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +69: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +70: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +71: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +72: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +73: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +74: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +75: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +76: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +77: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +78: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +79: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +80: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +81: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +82: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +83: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +84: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +85: apps/mobile/test/routing_test.dart: entry points 예시로 둘러보기 opens 홈 in example mode
+00:02 +86: apps/mobile/test/routing_test.dart: entry points 처음부터 준비하기 opens 홈 without the banner
+00:02 +87: apps/mobile/test/routing_test.dart: entry points 가입내역 PDF 올리기 goes to 내 정보 and does not claim holdings
+00:02 +88: apps/mobile/test/routing_test.dart: entry points 홈 offers the entry points when none was chosen, and hides them after
+00:03 +89: apps/mobile/test/routing_test.dart: tabs each tab opens its screen
+00:03 +90: apps/mobile/test/routing_test.dart: tabs switching tabs keeps the state of the tab left behind
+00:03 +91: apps/mobile/test/routing_test.dart: tabs 내 설계 and 홈 start in the empty state with the holdings status
+00:03 +92: apps/mobile/test/routing_test.dart: tabs 만약에 asks one question instead of showing an amount
+00:03 +93: apps/mobile/test/routing_test.dart: evidence is reachable by link with no entry choice, PDF, consent or consultation
+00:03 +94: apps/mobile/test/routing_test.dart: evidence back without history goes to 홈
+00:03 +95: apps/mobile/test/routing_test.dart: evidence a reference with a slash stays one path segment
+00:03 +96: apps/mobile/test/routing_test.dart: example mode banner is also on the evidence screen and the not-found page
+00:03 +97: apps/mobile/test/routing_test.dart: example mode banner shows the wording and synthetic=true on every tab
+00:03 +98: apps/mobile/test/routing_test.dart: example mode banner is also on the first-run screen once example mode is on
+00:03 +99: apps/mobile/test/routing_test.dart: example mode banner is absent outside example mode
+00:03 +100: apps/mobile/test/routing_test.dart: example mode 예시 끝내기 removes the banner
+00:03 +101: apps/mobile/test/routing_test.dart: example mode the banner carries a semantics label with synthetic=true
+00:03 +102: apps/mobile/test/routing_test.dart: layout every tab fits 360px at 1.6x text
+00:04 +103: All tests passed!
+exit code: 0

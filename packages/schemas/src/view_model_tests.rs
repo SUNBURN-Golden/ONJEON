@@ -21,10 +21,73 @@ fn view_and_snapshot_fixtures_pass_the_contract_checks() {
     check_fixture!("PlanView", check_plan_view);
     check_fixture!("CoverageDetail", check_coverage_detail);
     check_fixture!("CompareView", check_compare_view);
+    check_fixture!("ScenarioResult.evaluated", check_scenario_result);
     check_fixture!("EvidenceView", check_evidence_view);
     check_fixture!("NeedResult", check_need_result);
     check_fixture!("ReleaseManifest", check_release_manifest);
     check_fixture!("ContractSnapshot", check_contract_snapshot);
+}
+
+#[test]
+fn absent_view_money_and_explicit_null_have_distinct_wire_shapes() {
+    let missing = serde_json::json!({"display_status": "data_missing"});
+    assert!(serde_json::from_value::<Amount>(missing.clone()).is_ok());
+    for key in ["krw", "source"] {
+        let mut null_field = missing.clone();
+        null_field[key] = Value::Null;
+        assert!(serde_json::from_value::<Amount>(null_field).is_err());
+    }
+
+    let unavailable = serde_json::json!({
+        "display_status": "data_missing",
+        "price_unavailable_reason": "unqueried"
+    });
+    assert!(serde_json::from_value::<PriceLine>(unavailable.clone()).is_ok());
+    let mut null_krw = unavailable;
+    null_krw["krw"] = Value::Null;
+    assert!(serde_json::from_value::<PriceLine>(null_krw).is_err());
+}
+
+#[test]
+fn serde_rejects_invalid_amount_view_line_and_price_line() {
+    let mut amount: Amount =
+        serde_json::from_value(json!({"display_status": "data_missing"})).unwrap();
+    amount.krw = Some(0);
+    assert!(serde_json::to_value(&amount).is_err());
+    assert!(serde_json::from_value::<Amount>(json!({
+        "display_status": "data_missing",
+        "krw": 0
+    }))
+    .is_err());
+    amount.display_status = DisplayStatus::Confirmed;
+    amount.source = Some("scenario:fixture".into());
+    assert_eq!(
+        serde_json::from_value::<Amount>(serde_json::to_value(&amount).unwrap()).unwrap(),
+        amount
+    );
+
+    let detail: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let mut line = detail.layers[0].lines[0].clone();
+    assert_eq!(line.display_status, DisplayStatus::Confirmed);
+    let mut wire = serde_json::to_value(&line).unwrap();
+    line.refs.clear();
+    wire["refs"] = json!([]);
+    assert!(serde_json::to_value(&line).is_err());
+    assert!(serde_json::from_value::<ViewLine>(wire.clone()).is_err());
+    let mut nested: Value = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    nested["layers"][0]["lines"][0] = wire;
+    assert!(serde_json::from_value::<CoverageDetail>(nested).is_err());
+
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let mut price = plan.groups[0].price_line.clone();
+    let mut wire = serde_json::to_value(&price).unwrap();
+    price.krw = None;
+    wire.as_object_mut().unwrap().remove("krw");
+    assert!(serde_json::to_value(&price).is_err());
+    assert!(serde_json::from_value::<PriceLine>(wire.clone()).is_err());
+    let mut nested: Value = serde_json::from_str(fixture!("PlanView")).unwrap();
+    nested["groups"][0]["price_line"] = wire;
+    assert!(serde_json::from_value::<PlanView>(nested).is_err());
 }
 
 #[test]
@@ -39,6 +102,10 @@ fn every_diff_type_must_use_its_vocabulary_group() {
         .as_array()
         .unwrap();
     let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    plan.diff.as_mut().unwrap().groups[0].items.truncate(1);
+    plan.diff.as_mut().unwrap().groups[0].items[0]
+        .amounts
+        .clear();
     for entry in diff_types {
         let diff_type = serde_json::from_value(entry["code"].clone()).unwrap();
         let expected: DiffGroup = serde_json::from_value(entry["group"].clone()).unwrap();
@@ -68,12 +135,178 @@ fn plan_checks_diff_availability_duplicate_groups_and_diff_amounts() {
     assert_violation(check_plan_view(&plan), "plan_diff_group_unique");
     let diff = plan.diff.as_mut().unwrap();
     diff.groups.pop();
-    diff.groups[0].items[0].amounts[0].source = "scenario:".into();
+    diff.groups[0].items[0].amounts[0].source = Some("scenario:".into());
     assert_violation(check_plan_view(&plan), "plan_diff_amount_has_source");
     plan.diff = None;
     assert!(check_plan_view(&plan).is_empty()); // Comparison is available via the separate action.
     plan.diff_available = false;
     assert!(check_plan_view(&plan).is_empty());
+}
+
+#[test]
+fn plan_diff_requires_coverage_and_evidence_even_without_amounts() {
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    for (is_coverage, invalid) in [
+        (true, vec![]),
+        (true, vec!["cov:latest".into()]),
+        (false, vec![]),
+        (false, vec!["not-evidence".into()]),
+        (
+            false,
+            vec!["clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p15:docproc-text@1.0".into()],
+        ),
+    ] {
+        let mut plan = plan.clone();
+        let exclusion = &mut plan.diff.as_mut().unwrap().groups[0].items[1];
+        assert_eq!(exclusion.diff_type, DiffType::NewExclusion);
+        assert!(exclusion.amounts.is_empty());
+        if is_coverage {
+            exclusion.coverage_refs = invalid;
+        } else {
+            exclusion.refs = invalid;
+        }
+        assert_violation(
+            check_plan_view(&plan),
+            "plan_diff_item_has_coverage_and_evidence",
+        );
+    }
+}
+
+#[test]
+fn unknown_and_incomparable_diffs_cannot_carry_known_amounts() {
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let mut diff = plan.diff.unwrap();
+    let group = &mut diff.groups[0];
+    group.group = DiffGroup::CostAndUnknown;
+    group.items.truncate(1);
+    let confirmed = group.items[0].amounts[0].clone();
+    for diff_type in [DiffType::Unknown, DiffType::PriceBasisDiff] {
+        diff.groups[0].items[0].diff_type = diff_type;
+        for krw in [0, 1_000_000] {
+            diff.groups[0].items[0].amounts = vec![Amount {
+                krw: Some(krw),
+                ..confirmed.clone()
+            }];
+            assert_violation(check_plan_diff(&diff), "plan_diff_amount_unavailable");
+        }
+        for amounts in [
+            vec![],
+            vec![Amount {
+                display_status: DisplayStatus::DataMissing,
+                krw: None,
+                source: None,
+                ..confirmed.clone()
+            }],
+        ] {
+            diff.groups[0].items[0].amounts = amounts;
+            assert!(check_plan_diff(&diff).is_empty());
+        }
+    }
+}
+
+#[test]
+fn budget_and_current_payment_use_only_exact_krw() {
+    let mut wire: Value = serde_json::from_str(fixture!("PlanView")).unwrap();
+    wire["budget"]["value_krw"] = json!(150_001);
+    for key in ["value_man", "min_man", "max_man", "step_man"] {
+        wire["budget"][key] = json!(0);
+    }
+    wire["budget"]["current_paid"]["man"] = json!(0);
+    let plan: PlanView = serde_json::from_value(wire).unwrap();
+    let budget = serde_json::to_value(&plan.budget).unwrap();
+    assert_eq!(budget["value_krw"], json!(150_001));
+    assert_eq!(budget["current_paid"]["krw"], json!(120_000));
+    assert_eq!(budget.as_object().unwrap().len(), 6);
+    assert_eq!(budget["current_paid"].as_object().unwrap().len(), 3);
+    assert!(check_plan_view(&plan).is_empty());
+    for invalidate in [
+        |budget: &mut Budget| budget.value_krw = -1,
+        |budget: &mut Budget| budget.min_krw = -1,
+        |budget: &mut Budget| budget.max_krw = MAX_KRW + 1,
+        |budget: &mut Budget| budget.step_krw = -1,
+        |budget: &mut Budget| budget.current_paid.as_mut().unwrap().krw = MAX_KRW + 1,
+    ] {
+        let mut plan = plan.clone();
+        invalidate(&mut plan.budget);
+        assert_violation(check_plan_view(&plan), "plan_budget_uses_exact_krw");
+    }
+    let mut plan = plan;
+    plan.budget.current_paid = None;
+    assert!(check_plan_view(&plan).is_empty());
+}
+
+#[test]
+fn confirmed_zero_price_requires_candidates_and_premium_observations() {
+    let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let price = &mut plan.groups[0].price_line;
+    price.krw = Some(vec![0]);
+    let observations = price.premium_observation_ids.as_mut().unwrap();
+    observations.truncate(1);
+    let observations = observations.clone();
+    for count in [None, Some(0), Some(-1)] {
+        plan.groups[0].price_line.candidates = count;
+        assert_violation(check_plan_view(&plan), "plan_price_candidate_count");
+    }
+    plan.groups[0].price_line.candidates = Some(1);
+    for refs in [
+        vec![],
+        vec!["premium:malformed".into()],
+        vec!["a:01ARZ3NDEKTSV4RRFFQ69G5FAV".into()],
+    ] {
+        plan.groups[0].price_line.premium_observation_ids = Some(refs);
+        assert_violation(check_plan_view(&plan), "plan_price_observation_refs");
+    }
+    plan.groups[0].price_line.premium_observation_ids = Some(observations);
+    plan.groups[1].price_line.candidates = Some(0);
+    assert!(check_plan_view(&plan).is_empty());
+    assert!(serde_json::to_value(&plan).is_ok());
+}
+
+#[test]
+fn price_wire_requires_distinct_observations_and_enough_candidates_for_a_range() {
+    let plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let price = &plan.groups[0].price_line;
+    let refs = price.premium_observation_ids.as_ref().unwrap();
+    for (count, refs, rule) in [
+        (1, refs.clone(), "plan_price_candidate_count"),
+        (2, vec![refs[0].clone()], "plan_price_observation_refs"),
+        (2, vec![refs[0].clone(); 2], "plan_price_observation_refs"),
+        (
+            3,
+            vec![
+                refs[0].clone(),
+                refs[1].clone(),
+                "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDX".into(),
+            ],
+            "plan_price_observation_refs",
+        ),
+        (
+            2,
+            vec![refs[0].clone(), "premium:malformed".into()],
+            "plan_price_observation_refs",
+        ),
+    ] {
+        let mut wire = serde_json::to_value(price).unwrap();
+        wire["candidates"] = json!(count);
+        wire["premium_observation_ids"] = json!(refs);
+        let invalid_price = PriceLine {
+            candidates: Some(count),
+            premium_observation_ids: Some(refs),
+            ..price.clone()
+        };
+        let incoming = serde_json::from_value::<PriceLine>(wire).unwrap_err();
+        assert!(incoming.to_string().contains(rule), "{incoming}");
+        let outgoing = serde_json::to_value(&invalid_price).unwrap_err();
+        assert!(outgoing.to_string().contains(rule), "{outgoing}");
+    }
+    let mut price = price.clone();
+    price.candidates = Some(2);
+    price.krw.as_mut().unwrap().reverse();
+    price.premium_observation_ids.as_mut().unwrap().reverse();
+    assert_eq!(
+        serde_json::from_value::<PriceLine>(serde_json::to_value(&price).unwrap()).unwrap(),
+        price
+    );
 }
 
 #[test]
@@ -94,36 +327,109 @@ fn plan_checks_displayed_and_unavailable_prices() {
     let mut price_with_unavailable_reason = price.clone();
     price_with_unavailable_reason.price_unavailable_reason =
         plan.groups[1].price_line.price_unavailable_reason;
+    let mut unavailable_with_prices = price_with_unavailable_reason.clone();
+    unavailable_with_prices.display_status = DisplayStatus::DataMissing;
     for invalid in [
         price_with_no_basis,
         price_with_bad_date,
         price_with_unavailable_reason,
+        unavailable_with_prices,
+        PriceLine {
+            krw: None,
+            ..price.clone()
+        },
     ]
     .into_iter()
     .chain(
-        [
-            vec![],
-            vec![3.0, 2.0],
-            vec![1.0, 2.0, 3.0],
-            vec![-1.0],
-            vec![f64::INFINITY],
-        ]
-        .into_iter()
-        .map(|values| PriceLine {
-            man: Some(values),
-            ..price.clone()
-        }),
+        [vec![], vec![0, 1, 2], vec![-1]]
+            .into_iter()
+            .map(|krw| PriceLine {
+                krw: Some(krw),
+                ..price.clone()
+            }),
     ) {
         let mut plan = plan.clone();
         plan.groups[0].price_line = invalid;
+        assert!(serde_json::to_value(&plan).is_err());
         assert_violation(
             check_plan_view(&plan),
             "plan_price_has_basis_or_unavailable_reason",
         );
     }
-    let mut exact_zero = plan.clone();
-    exact_zero.groups[0].price_line.man = Some(vec![0.0]);
-    assert!(check_plan_view(&exact_zero).is_empty());
+    for krw in [vec![0], vec![21_049, 21_050], vec![21_050, 21_049]] {
+        let mut plan = plan.clone();
+        let price = &mut plan.groups[0].price_line;
+        price.krw = Some(krw.clone());
+        price
+            .premium_observation_ids
+            .as_mut()
+            .unwrap()
+            .truncate(krw.len());
+        let wire = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            wire["groups"][0]["price_line"]["krw"],
+            serde_json::json!(krw)
+        );
+        assert!(wire["groups"][0]["price_line"].get("man").is_none());
+        assert!(check_plan_view(&plan).is_empty());
+    }
+}
+
+#[test]
+fn plan_krw_preserves_adjacent_amounts_through_the_wire_limit() {
+    let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    let krw = [MAX_KRW - 1, MAX_KRW];
+    let price = &mut plan.groups[0].price_line;
+    price.krw = Some(krw.to_vec());
+    plan.budget.value_krw = MAX_KRW;
+    let decoded: PlanView = serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+    assert_eq!(
+        decoded.groups[0].price_line.krw.as_deref(),
+        Some(krw.as_slice())
+    );
+    assert_eq!(decoded.budget.value_krw, MAX_KRW);
+    assert!(check_plan_view(&decoded).is_empty());
+
+    plan.budget.value_krw = MAX_KRW + 1;
+    let price = &mut plan.groups[0].price_line;
+    let unsafe_krw = [MAX_KRW + 1, MAX_KRW + 2];
+    price.krw = Some(unsafe_krw.to_vec());
+    let violations = check_plan_view(&plan);
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert_violation(violations.clone(), "plan_budget_uses_exact_krw");
+    assert_violation(violations, "plan_price_has_basis_or_unavailable_reason");
+}
+
+#[test]
+fn shared_krw_limit_applies_to_amounts_outside_plan_prices() {
+    let mut detail: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    detail.layers[1].lines[0].amounts.as_mut().unwrap()[0].krw = Some(MAX_KRW + 1);
+    assert_violation(
+        check_coverage_detail(&detail),
+        "coverage_line_values_have_sources",
+    );
+
+    let mut scenario: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let evaluation = scenario.evaluation.as_mut().unwrap();
+    evaluation.payout.amount.as_mut().unwrap().krw = Some(MAX_KRW + 1);
+    assert_violation(check_scenario_result(&scenario), "amount_out_krw_range");
+
+    let mut snapshot: ContractSnapshot =
+        serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    snapshot.components[0].insured_amount_krw = MAX_KRW + 1;
+    assert_violation(
+        check_contract_snapshot(&snapshot),
+        "contract_component_valid",
+    );
+
+    let mut premium: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.full")).unwrap();
+    premium.raw_amount = Some(MAX_KRW + 1);
+    premium.components.as_mut().unwrap()[0].insured_amount_krw = Some(MAX_KRW + 1);
+    let violations = check_premium_observation(&premium);
+    assert_violation(violations.clone(), "chk_premium_amount_range");
+    assert_violation(violations, "chk_premium_priced_subject");
 }
 
 #[test]
@@ -152,7 +458,7 @@ fn coverage_checks_line_refs_amounts_and_value_sources() {
         assert_violation(check_coverage_detail(&detail), "coverage_line_has_evidence");
     }
     let mut bad_amount = detail.clone();
-    bad_amount.layers[1].lines[0].amounts.as_mut().unwrap()[0].source = "scenario: ".into();
+    bad_amount.layers[1].lines[0].amounts.as_mut().unwrap()[0].source = Some("scenario: ".into());
     assert_violation(
         check_coverage_detail(&bad_amount),
         "coverage_line_values_have_sources",
@@ -168,6 +474,94 @@ fn coverage_checks_line_refs_amounts_and_value_sources() {
     assert_violation(
         check_coverage_detail(&misordered),
         "coverage_exclusion_layer_position",
+    );
+}
+
+#[test]
+fn missing_display_data_rejects_zero_at_each_amount_boundary() {
+    let zero = Amount {
+        display_status: DisplayStatus::Confirmed,
+        krw: Some(0),
+        source: Some("scenario:fixture".into()),
+        evidence_kind: None,
+        applicability: None,
+    };
+    let missing = Amount {
+        display_status: DisplayStatus::DataMissing,
+        krw: None,
+        source: None,
+        ..zero.clone()
+    };
+    let mut coverage: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let mut comparison: CompareView = serde_json::from_str(fixture!("CompareView")).unwrap();
+    let mut scenario: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let mut plan: PlanView = serde_json::from_str(fixture!("PlanView")).unwrap();
+    coverage.layers[1].lines[0].amounts = Some(vec![]);
+    comparison.axes[0].per_column[0].amounts = Some(vec![]);
+
+    let invalid_amounts = DisplayStatus::ALL
+        .iter()
+        .copied()
+        .filter(|status| *status != DisplayStatus::Confirmed)
+        .map(|display_status| Amount {
+            display_status,
+            ..zero.clone()
+        })
+        .chain([
+            Amount {
+                krw: None,
+                ..zero.clone()
+            },
+            Amount {
+                source: None,
+                ..zero.clone()
+            },
+        ])
+        .collect::<Vec<_>>();
+    macro_rules! check_amounts {
+        ($document:ident, $field:expr, $check:ident, $rule:literal $(, $parent_status:expr)?) => {
+            $field = vec![zero.clone()];
+            assert!($check(&$document).is_empty());
+            for amount in &invalid_amounts {
+                $field = vec![amount.clone()];
+                assert_violation($check(&$document), $rule);
+            }
+            $(
+                $parent_status = DisplayStatus::DataMissing;
+                $field = vec![zero.clone()];
+                assert_violation($check(&$document), $rule);
+            )?
+            $field = vec![missing.clone()];
+            assert!($check(&$document).is_empty());
+        };
+    }
+    check_amounts!(
+        coverage,
+        *coverage.layers[1].lines[0].amounts.as_mut().unwrap(),
+        check_coverage_detail,
+        "coverage_line_values_have_sources",
+        coverage.layers[1].lines[0].display_status
+    );
+    check_amounts!(
+        comparison,
+        *comparison.axes[0].per_column[0].amounts.as_mut().unwrap(),
+        check_compare_view,
+        "compare_cell_amount_has_source",
+        comparison.axes[0].per_column[0].display_status
+    );
+    check_amounts!(
+        scenario,
+        scenario.explain.as_mut().unwrap().amounts,
+        check_scenario_result,
+        "scenario_explain_amount_matches_state",
+        scenario.display_status
+    );
+    check_amounts!(
+        plan,
+        plan.diff.as_mut().unwrap().groups[0].items[0].amounts,
+        check_plan_view,
+        "plan_diff_amount_has_source"
     );
 }
 
@@ -190,9 +584,20 @@ fn compare_cells_need_evidence_for_facts_applicability_and_amounts() {
         assert_violation(check_compare_view(&view), "compare_cell_has_evidence");
     }
     view.axes[0].per_column[1].applicability = "unverified".into();
+    view.axes[0].per_column[1].amounts = Some(vec![Amount {
+        display_status: DisplayStatus::DataMissing,
+        krw: None,
+        source: None,
+        evidence_kind: None,
+        applicability: None,
+    }]);
+    assert!(check_compare_view(&view).is_empty());
+
+    view.axes[0].per_column[1].display_status = DisplayStatus::UnderReview;
     let amount = Amount {
-        krw: 0,
-        source: "scenario:fixture".into(),
+        display_status: DisplayStatus::Confirmed,
+        krw: Some(0),
+        source: Some("scenario:fixture".into()),
         evidence_kind: None,
         applicability: None,
     };
@@ -201,21 +606,24 @@ fn compare_cells_need_evidence_for_facts_applicability_and_amounts() {
     view.axes[0].per_column[1].refs = view.axes[0].per_column[0].refs.clone();
     for kind in ["scenario", "premium", "candidate", "clause"] {
         view.axes[0].per_column[1].amounts = Some(vec![Amount {
-            source: format!("{kind}:fixture"),
+            source: Some(format!("{kind}:fixture")),
             ..amount.clone()
         }]);
         assert!(check_compare_view(&view).is_empty());
     }
     for bad in [
         Amount {
-            source: "estimated:fixture".into(),
+            source: Some("estimated:fixture".into()),
             ..amount.clone()
         },
         Amount {
-            source: "scenario:".into(),
+            source: Some("scenario:".into()),
             ..amount.clone()
         },
-        Amount { krw: -1, ..amount },
+        Amount {
+            krw: Some(-1),
+            ..amount
+        },
     ] {
         view.axes[0].per_column[1].amounts = Some(vec![bad]);
         assert_violation(check_compare_view(&view), "compare_cell_amount_has_source");

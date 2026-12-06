@@ -49,6 +49,85 @@ def doc(text: str, indent: str = "") -> str:
     return "\n".join(out) + ("\n" if out else "")
 
 
+DART_LIST_HELPER = '''
+List<dynamic> _readBoundedList(Object? value, String path, int minItems, int? maxItems) {
+  final items = value as List<dynamic>;
+  if (items.length < minItems || (maxItems != null && items.length > maxItems)) {
+    throw FormatException('$path: invalid array length');
+  }
+  return items;
+}
+'''
+
+DART_INTEGER_HELPER = '''
+int _readBoundedInteger(Object? value, String path, int maximum, int? minimum) {
+  final integer = value as int;
+  if (integer > maximum || (minimum != null && integer < minimum)) {
+    throw FormatException('$path: integer outside the allowed range');
+  }
+  return integer;
+}
+'''
+
+
+DART_CONDITIONAL_HELPERS = '''
+String? _branchError(Object? value, String path, Object? branch) {
+  if (branch == false) return '$path: forbidden in this state';
+  final rules = branch as Map;
+  final minimum = rules['minimum'] as num?;
+  if (value is num && minimum != null && value < minimum) {
+    return '$path: below minimum';
+  }
+  final minItems = rules['minItems'] as int?;
+  final maxItems = rules['maxItems'] as int?;
+  if (value is List) {
+    if ((minItems != null && value.length < minItems) ||
+        (maxItems != null && value.length > maxItems)) {
+      return '$path: invalid array length';
+    }
+    if (rules['uniqueItems'] == true && value.toSet().length != value.length) {
+      return '$path: duplicate items';
+    }
+  }
+  final pattern = rules['pattern'] as String?;
+  if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
+    return '$path: invalid format';
+  }
+  if (value is List && rules.containsKey('items')) {
+    for (var index = 0; index < value.length; index++) {
+      final error = _branchError(value[index], '$path[$index]', rules['items']);
+      if (error != null) return error;
+    }
+  } else if (value is Map) {
+    final requiredKeys = rules['required'] as List? ?? const [];
+    for (final key in requiredKeys) {
+      if (!value.containsKey(key)) return '$path.$key: missing required field';
+    }
+    final properties = rules['properties'] as Map? ?? const {};
+    for (final property in properties.entries) {
+      final key = property.key;
+      if (value.containsKey(key)) {
+        final error = _branchError(value[key], '$path.$key', property.value);
+        if (error != null) return error;
+      }
+    }
+  }
+  if (rules.containsKey('if')) {
+    final matched = _branchError(value, path, rules['if']) == null ? 'then' : 'else';
+    if (rules.containsKey(matched)) return _branchError(value, path, rules[matched]);
+  }
+  return null;
+}
+
+void _checkConditional(Map<String, dynamic> json, String path, Object condition,
+    Object whenTrue, [Object whenFalse = const <String, Object?>{}]) {
+  final branch = _branchError(json, path, condition) == null ? whenTrue : whenFalse;
+  final error = _branchError(json, path, branch);
+  if (error != null) throw FormatException(error);
+}
+'''
+
+
 def dart_type(t: Type) -> str:
     if t.kind == "string":
         base = "String"
@@ -73,11 +152,14 @@ def dart_type(t: Type) -> str:
     return base + "?" if t.nullable else base
 
 
-def decode(t: Type, src: str) -> str:
+def decode(t: Type, src: str, field: str | None = None) -> str:
     """Expression decoding the non-null JSON value `src` (dynamic) into t."""
     if t.kind == "string":
         return f"{src} as String"
     if t.kind == "integer":
+        bounds = dict(t.constraints)
+        if field and "maximum" in bounds:
+            return f"_readBoundedInteger({src}, '{field}', {bounds['maximum']}, {bounds.get('minimum', 'null')})"
         return f"{src} as int"
     if t.kind == "number":
         return f"({src} as num).toDouble()"
@@ -90,18 +172,22 @@ def decode(t: Type, src: str) -> str:
     if t.kind == "ref":
         return f"{t.name}.fromJson({src} as Map<String, dynamic>)"
     if t.kind == "array":
-        return f"({src} as List<dynamic>).map((e) => {decode_nullable(t.item, 'e')}).toList()"
+        bounds = dict(t.constraints)
+        items = f"({src} as List<dynamic>)"
+        if field and ("minItems" in bounds or "maxItems" in bounds):
+            items = f"_readBoundedList({src}, '{field}', {bounds.get('minItems', 0)}, {bounds.get('maxItems', 'null')})"
+        return f"{items}.map((e) => {decode_nullable(t.item, 'e', field)}).toList()"
     if t.kind == "map":
-        return f"({src} as Map<String, dynamic>).map((k, v) => MapEntry(k, {decode_nullable(t.item, 'v')}))"
+        return f"({src} as Map<String, dynamic>).map((k, v) => MapEntry(k, {decode_nullable(t.item, 'v', field)}))"
     raise AssertionError(t.kind)
 
 
-def decode_nullable(t: Type, src: str) -> str:
+def decode_nullable(t: Type, src: str, field: str | None = None) -> str:
     if t.kind == "any":
         return src
     if t.nullable:
-        return f"{src} == null ? null : {decode(t, src)}"
-    return decode(t, src)
+        return f"{src} == null ? null : {decode(t, src, field)}"
+    return decode(t, src, field)
 
 
 def encode(t: Type, src: str) -> str:
@@ -172,6 +258,12 @@ def emit_types(model: Model, structs=None, imports: str | None = None, header: s
     if imports is None:
         imports = "\nimport 'vocabulary.dart';\n"
     out = [header, imports]
+    shared_contracts = structs is None
+    if shared_contracts:
+        out.append(DART_LIST_HELPER)
+        out.append(DART_INTEGER_HELPER)
+        if any(st.conditional for st in model.structs.values()):
+            out.append(DART_CONDITIONAL_HELPERS)
     for st in (model.structs.values() if structs is None else structs):
         out.append("\n" + doc(st.description or st.name))
         out.append(f"class {st.name} {{\n")
@@ -187,18 +279,33 @@ def emit_types(model: Model, structs=None, imports: str | None = None, header: s
             req = "required " if f.required else ""
             out.append(f"    {req}this.{ident(f.name)},\n")
         out.append("  });\n\n")
-        out.append(f"  factory {st.name}.fromJson(Map<String, dynamic> json) => {st.name}(\n")
+        factory = f"  factory {st.name}.fromJson(Map<String, dynamic> json)"
+        if st.conditional:
+            out.append(f"{factory} {{\n")
+            out.append(f"    _checkConditional(json, '{st.name}',\n")
+            branches = ",\n".join(
+                "      const " + json.dumps(branch, ensure_ascii=False).replace("$", r"\$")
+                if isinstance(branch, dict) else "      false"
+                for branch in st.conditional.values()
+            )
+            out.append(f"{branches},\n    );\n")
+            out.append(f"    return {st.name}(\n")
+        else:
+            out.append(f"{factory} => {st.name}(\n")
         for f in st.fields:
             key = f"json['{f.name}']"
+            field = f"{st.name}.{f.name}" if shared_contracts else None
             if f.required and not f.type.nullable:
-                expr = decode(f.type, key) if f.type.kind != "any" else key
+                expr = decode(f.type, key, field) if f.type.kind != "any" else key
             elif f.type.kind == "any":
                 expr = key
+            elif st.conditional and not f.type.nullable:
+                expr = f"json.containsKey('{f.name}') ? {decode(f.type, key, field)} : null"
             else:
-                t = f.type
-                expr = f"{key} == null ? null : {decode(t, key)}"
-            out.append(f"        {ident(f.name)}: {expr},\n")
-        out.append("      );\n\n")
+                expr = f"{key} == null ? null : {decode(f.type, key, field)}"
+            indent = "      " if st.conditional else "        "
+            out.append(f"{indent}{ident(f.name)}: {expr},\n")
+        out.append("    );\n  }\n\n" if st.conditional else "      );\n\n")
         out.append("  Map<String, dynamic> toJson() => {\n")
         for f in st.fields:
             v = ident(f.name)

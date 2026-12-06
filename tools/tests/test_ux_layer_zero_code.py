@@ -268,7 +268,7 @@ class AmountContractState(unittest.TestCase):
 
     def setUp(self):
         self.amount = amount_def()
-        self.base = {"krw": 1, "source": "x"}
+        self.base = {"display_status": "confirmed", "krw": 1, "source": "scenario:fixture"}
 
     def test_state_matches_record(self):
         missing = dict(self.base)
@@ -288,7 +288,7 @@ class AmountContractState(unittest.TestCase):
 
     def test_helper_rejects_against_a_completed_contract(self):
         # self-test: a schema shaped like T-CT-08's target rejects both documents
-        done = {"required": ["krw", "source", *AXES],
+        done = {"required": ["display_status", *AXES],
                 "properties": {a: {"$ref": f"vocabulary.schema.json#/$defs/{a}"} for a in AXES}}
         self.assertTrue(contract_complete(done))
         self.assertFalse(accepts_amount_fields(done, dict(self.base)))

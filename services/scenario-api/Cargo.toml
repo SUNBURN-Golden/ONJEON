@@ -10,9 +10,7 @@ publish = false
 [dependencies]
 onjeon-api-types = { path = "../../packages/api-types" }
 onjeon-contracts = { path = "../../packages/schemas" }
+onjeon-ontology = { path = "../../packages/ontology" }
 onjeon-rules-engine = { path = "../../packages/rules-engine" }
 onjeon-twin-runtime = { path = "../../packages/twin-runtime" }
 serde_json = "1"
-
-[dev-dependencies]
-onjeon-ontology = { path = "../../packages/ontology" }

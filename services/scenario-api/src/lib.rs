@@ -7,12 +7,12 @@ use onjeon_contracts::{
     errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
     BlockedBy, DisplayStatus, ErrorResponse, Explain, InputJudgement, ResultState, ScenarioResult,
 };
+use onjeon_ontology::in_range;
 use onjeon_rules_engine::{
     confirmed_empty_class_money_list, date::parse_date, rule::InputType, EvalError,
 };
 use onjeon_twin_runtime::{
-    fill, load_rule_artifact, resolve_request, Chain, FillError, FillRequest, JudgedBy,
-    OutsideInput, Snapshot,
+    fill, load_rule_artifact, resolve_request, Chain, FillRequest, JudgedBy, OutsideInput, Snapshot,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -113,10 +113,9 @@ fn prepare_facts(
         .collect()
 }
 
-/// Keep the declared fact key while validating dates read by a judgement. Stage-only
-/// facts may have no DSL input type. A time window requires an anchor and event
-/// dates, while an absent ontology as-of date leaves its judgement unknown.
-fn validate_stage_dates<'a>(
+/// Keep the declared fact key while validating facts read by a judgement. Stage-only
+/// facts may have no DSL input type.
+fn validate_stage_facts<'a>(
     outside: &'a [OutsideInput],
     facts: &Map<String, Value>,
 ) -> Result<(), &'a str> {
@@ -128,16 +127,22 @@ fn validate_stage_dates<'a>(
     for input in outside {
         match input.judged_by {
             JudgedBy::Ontology => {
+                let Some(key) = input.code_fact.as_deref() else {
+                    continue;
+                };
                 // Without a code the runtime returns unknown before reading the as-of date.
-                if input
-                    .code_fact
-                    .as_ref()
-                    .and_then(|key| facts.get(key))
-                    .is_some_and(Value::is_string)
+                let Some(code) = facts.get(key).filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                // Comparing the code with itself uses the ontology's own KCD parser.
+                if !code
+                    .as_str()
+                    .is_some_and(|code| in_range(code, code).is_ok())
                 {
-                    if let Some(key) = &input.as_of_fact {
-                        validate(key, false)?;
-                    }
+                    return Err(key);
+                }
+                if let Some(key) = &input.as_of_fact {
+                    validate(key, false)?;
                 }
             }
             JudgedBy::TimeStage => {
@@ -218,7 +223,7 @@ fn evaluate(
         };
         http_error(code, ctx.trace_id)
     };
-    validate_stage_dates(&outside, &facts).map_err(|key| calculation_error(request_source(key)))?;
+    validate_stage_facts(&outside, &facts).map_err(|key| calculation_error(request_source(key)))?;
     let filled = fill(
         &outside,
         &FillRequest {
@@ -228,12 +233,7 @@ fn evaluate(
             facts: &facts,
         },
     )
-    .map_err(|e| match e {
-        FillError::Ontology(_) => ScenarioError::InputStage(format!("fill: {e}")),
-        // All dates consumed by fill have been checked. A rejected time window
-        // or outside-input declaration comes from the pinned artifact.
-        _ => internal_error(),
-    })?;
+    .map_err(|_| internal_error())?;
     // judge_time leaves the boundary absent when its date arithmetic exceeds
     // the supported range. Preserve that cause before projecting the judgements.
     let date_range_errors = filled

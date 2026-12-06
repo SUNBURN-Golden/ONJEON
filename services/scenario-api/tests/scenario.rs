@@ -4,6 +4,7 @@ use onjeon_contracts::{
     ScenarioResult, Tri,
 };
 use onjeon_ontology::{freeze, Abox, Release};
+use onjeon_rules_engine::EvalError;
 use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext, ScenarioError};
 use onjeon_twin_runtime::{evaluate_request, Request, Snapshot};
 use serde_json::{json, Value};
@@ -12,6 +13,11 @@ use std::{collections::BTreeMap, path::Path};
 const ORIGINAL_COVERAGE: &str = "cov:hana_2_1";
 const COVERAGE: &str = "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7";
 const CONFIG: &str = "sc:hana_2601_3d_v20260701";
+
+fn golden_abox() -> Abox {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
+    Abox::from_dir(&path).unwrap()
+}
 
 fn snapshot(inputs: Value, amount: Value) -> Snapshot {
     rule_snapshot(inputs, json!(true), amount)
@@ -27,8 +33,16 @@ fn rule_snapshot_with_outside(
     amount: Value,
     outside: Value,
 ) -> Snapshot {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
-    let mut abox = Abox::from_dir(&path).unwrap();
+    pin_rule(golden_abox(), inputs, eligibility, amount, outside)
+}
+
+fn pin_rule(
+    mut abox: Abox,
+    inputs: Value,
+    eligibility: Value,
+    amount: Value,
+    outside: Value,
+) -> Snapshot {
     // Use the wire contract's identifier format without changing the shared A-box.
     for record in abox.sections.values_mut().flatten() {
         for key in ["id", "subject", "object"] {
@@ -283,8 +297,7 @@ fn pre_engine_link_block_retains_its_distinct_wire_shape() {
 
 #[test]
 fn release_integrity_is_checked_before_request_facts() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
-    let mut abox = Abox::from_dir(&path).unwrap();
+    let mut abox = golden_abox();
     abox.rule_files
         .insert("규칙/hana-2601-3d-cancer-dx.json".into(), b"{}".to_vec());
     let snap = Snapshot::release(&abox, "rel:case-r26").unwrap();
@@ -353,14 +366,14 @@ fn assert_contract(ctx: ScenarioContext<'_>, facts: Value, status: u16, fixture:
     }
 }
 
-fn window_rule(duration: Value, eligibility: Value, amount: Value) -> Snapshot {
+fn window_rule(duration: Value, counted: bool, eligibility: Value, amount: Value) -> Snapshot {
     rule_snapshot_with_outside(
         json!({"in_window":"bool", "eligible":"bool"}),
         eligibility,
         amount,
         json!([{
             "name":"in_window", "judged_by":"time_stage", "anchor_fact":"start",
-            "duration":duration, "anchor_day_counted":false, "dates_facts":["event"]
+            "duration":duration, "anchor_day_counted":counted, "dates_facts":["event"]
         }]),
     )
 }
@@ -380,10 +393,11 @@ fn required_time_stage_date_overflow_returns_a_held_result() {
             json!({"if":"in_window", "then":{"krw":1}, "else":{"krw":2}}),
         ),
     ] {
-        let rule = window_rule(json!({"value":1,"unit":"day"}), eligibility, amount);
+        let rule = window_rule(json!({"value":1,"unit":"day"}), false, eligibility, amount);
+        let overflow = json!({"start":"2199-12-31", "event":"2199-12-31"});
         assert_contract(
             context(&rule, &verified),
-            json!({"start":"2199-12-31", "event":"2199-12-31"}),
+            overflow.clone(),
             200,
             &held.to_string(),
         );
@@ -393,6 +407,49 @@ fn required_time_stage_date_overflow_returns_a_held_result() {
         ) {
             let result = response.unwrap();
             assert_eq!(result.display_status, DisplayStatus::Confirmed);
+            let evaluation = result.evaluation.unwrap();
+            assert_eq!(evaluation.eligibility, Tri::True);
+            assert_eq!(evaluation.payout.amount.unwrap().krw, Some(1));
+        }
+        let runtime = evaluate_request(
+            &rule,
+            &Request {
+                candidates: &[CONFIG],
+                contract_date: "2026-08-20",
+                coverage: COVERAGE,
+                facts: overflow.as_object().unwrap(),
+            },
+        );
+        assert_eq!(runtime.engine_calls, 1);
+        assert_eq!(runtime.judgements[0].value, Tri::Unknown);
+        let evaluation = runtime.eval.unwrap();
+        assert!(
+            matches!(evaluation, Err(EvalError::DateOutOfRange { .. })),
+            "{evaluation:?}"
+        );
+    }
+}
+
+#[test]
+fn inclusive_windows_can_end_on_the_last_supported_day() {
+    let verified = BTreeMap::new();
+    for (unit, start) in [
+        ("day", "2199-12-31"),
+        ("calendar_month", "2199-12-01"),
+        ("calendar_year", "2199-01-01"),
+    ] {
+        let rule = window_rule(
+            json!({"value":1,"unit":unit}),
+            true,
+            json!("in_window"),
+            json!({"krw":1}),
+        );
+        let dates = json!({"start":start, "event":"2199-12-31"});
+        for (response, _) in calculate_both(context(&rule, &verified), dates) {
+            let result = response.unwrap();
+            assert_eq!(result.display_status, DisplayStatus::Confirmed, "{unit}");
+            assert!(result.result_code.is_none());
+            assert_eq!(result.judgements[0].value, Tri::True);
             let evaluation = result.evaluation.unwrap();
             assert_eq!(evaluation.eligibility, Tri::True);
             assert_eq!(evaluation.payout.amount.unwrap().krw, Some(1));
@@ -407,7 +464,7 @@ fn invalid_pinned_time_stage_duration_returns_the_internal_error() {
         json!({"value":0,"unit":"day"}),
         json!({"value":1,"unit":"bad_unit"}),
     ] {
-        let rule = window_rule(duration, json!("in_window"), json!({"krw":1}));
+        let rule = window_rule(duration, false, json!("in_window"), json!({"krw":1}));
         assert_contract(
             context(&rule, &BTreeMap::new()),
             dates.clone(),
@@ -426,7 +483,19 @@ fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
         (json!({"all":["in_window", false]}), Tri::False),
         (json!({"any":[true, "in_window"]}), Tri::True),
     ] {
-        let rule = window_rule(day.clone(), eligibility, json!({"krw":1}));
+        let rule = window_rule(day.clone(), false, eligibility, json!({"krw":1}));
+        let runtime = evaluate_request(
+            &rule,
+            &Request {
+                candidates: &[CONFIG],
+                contract_date: "2026-08-20",
+                coverage: COVERAGE,
+                facts: dates.as_object().unwrap(),
+            },
+        );
+        assert_eq!(runtime.engine_calls, 1);
+        assert_eq!(runtime.judgements[0].value, Tri::Unknown);
+        let runner_evaluation = runtime.eval.unwrap().unwrap();
         for (response, _) in calculate_both(context(&rule, &verified), dates.clone()) {
             let result = response.unwrap();
             assert_eq!(result.display_status, DisplayStatus::Confirmed);
@@ -438,11 +507,21 @@ fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
                 .trace
                 .iter()
                 .any(|t| t.result.starts_with("error:")));
+            assert_eq!(
+                (
+                    &evaluation.input_snapshot_hash,
+                    serde_json::to_value(&evaluation.trace).unwrap(),
+                ),
+                (
+                    &runner_evaluation.input_snapshot_hash,
+                    serde_json::to_value(&runner_evaluation.trace).unwrap(),
+                ),
+            );
         }
     }
 
     let amount = json!({"if":"in_window", "then":{"krw":1}, "else":{"krw":2}});
-    let rule = window_rule(day, json!("eligible"), amount);
+    let rule = window_rule(day, false, json!("eligible"), amount);
     for (response, _) in calculate_both(context(&rule, &verified), dates) {
         let result = response.unwrap();
         assert_eq!(result.display_status, DisplayStatus::InputMissing);
@@ -462,6 +541,7 @@ fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
 fn time_stage_requires_both_dates_from_the_effective_fact_source() {
     let rule = window_rule(
         json!({"value":1,"unit":"day"}),
+        false,
         json!("in_window"),
         json!({"krw":1}),
     );
@@ -547,6 +627,80 @@ fn input_stage_dates_are_attributed_to_the_source_that_supplied_them() {
         assert_eq!(corrected.judgements[0].input_name, "qualifies");
         assert!(corrected.evaluation.is_some());
     }
+}
+
+#[test]
+fn malformed_ontology_codes_are_attributed_to_the_effective_fact_source() {
+    let rule = rule_snapshot_with_outside(
+        json!({"qualifies":"bool"}),
+        json!("qualifies"),
+        json!({"krw":1}),
+        json!([{"name":"qualifies", "judged_by":"ontology",
+                "code_fact":"dx_code", "as_of_fact":"diagnosis_date"}]),
+    );
+    let empty = BTreeMap::new();
+    for bad_code in [json!(123), json!("not-a-code")] {
+        assert_contract(
+            context(&rule, &empty),
+            json!({"dx_code":bad_code, "diagnosis_date":"2026-08-20"}),
+            400,
+            INVALID_INPUT,
+        );
+        assert_contract(
+            context(&rule, &empty),
+            json!({"dx_code":bad_code}),
+            400,
+            INVALID_INPUT,
+        );
+        let verified = BTreeMap::from([("dx_code".into(), bad_code)]);
+        assert_contract(
+            context(&rule, &verified),
+            json!({"dx_code":"C16", "diagnosis_date":"2026-08-20"}),
+            500,
+            INTERNAL,
+        );
+    }
+    for facts in [json!({}), json!({"dx_code":null})] {
+        for (response, _) in calculate_both(context(&rule, &empty), facts) {
+            let result = response.unwrap();
+            assert_eq!(result.judgements[0].value, Tri::Unknown);
+            assert_eq!(result.display_status, DisplayStatus::InputMissing);
+        }
+    }
+    let verified = BTreeMap::from([("dx_code".into(), json!("C16.1"))]);
+    for (response, _) in calculate_both(
+        context(&rule, &verified),
+        json!({"dx_code":"not-a-code", "diagnosis_date":"2026-08-20"}),
+    ) {
+        let result = response.unwrap();
+        assert_eq!(result.judgements[0].value, Tri::True);
+        assert_eq!(result.display_status, DisplayStatus::Confirmed);
+    }
+}
+
+#[test]
+fn malformed_pinned_ontology_range_returns_the_internal_error() {
+    let mut abox = golden_abox();
+    let codes = abox
+        .sections
+        .values_mut()
+        .flatten()
+        .find(|record| record["id"] == "codes:kcd9_malignant_21")
+        .unwrap();
+    codes["ranges"] = json!(["not-a-code-range"]);
+    let rule = pin_rule(
+        abox,
+        json!({"qualifies":"bool"}),
+        json!("qualifies"),
+        json!({"krw":1}),
+        json!([{"name":"qualifies", "judged_by":"ontology", "code_fact":"dx_code"}]),
+    );
+    assert_contract(
+        context(&rule, &BTreeMap::new()),
+        json!({"dx_code":"C16"}),
+        500,
+        INTERNAL,
+    );
 }
 
 #[test]

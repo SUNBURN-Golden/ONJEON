@@ -10,7 +10,7 @@ Both entry points return a held `ScenarioResult` when a required date calculatio
 
 For invalid calculation input the adapter returns `ScenarioError::Http` with status 400 and code `ONJ-TW-V-013`. A required arithmetic overflow or rule defect returns status 500 and code `ONJ-TW-X-012`. Each error body carries the caller’s trace ID. Reversed dates use the origin of the failing operands to select the response. [Calculation error decision](../../docs/decisions/audit9-engine-error-policy.md)
 
-The same source check applies to dates consumed by an ontology or time-stage judgement, including dates that appear only in the rule’s outside-input declaration. A malformed request date returns 400. If a server-verified value overrides the request date and that value is malformed, the adapter returns 500.
+The same source check applies to diagnosis codes and dates consumed by an ontology or time-stage judgement, including facts declared only in the rule’s outside-input declaration. A malformed request value returns 400. A malformed server-verified value returns 500. A missing or null diagnosis code leaves the judgement unknown. When a code is present, the adapter checks its format even if the as-of date is missing.
 
 A time window requires its anchor and event dates. Omitting a required request date returns 400. With valid dates, a window ending beyond 2199 retains its unknown time-stage judgement. Reading that judgement raises the same date-range error as a DSL date calculation, so a required window gives a held result and a decisive boolean sibling can still determine eligibility. A pinned rule with an invalid duration (for example, zero days) returns the internal 500 response.
 

@@ -784,6 +784,40 @@ fn blocked_scenario_carries_no_engine_result() {
 }
 
 #[test]
+fn date_range_result_carries_a_hold_without_a_payout_or_pre_engine_blockers() {
+    let fixture = fixture!("ScenarioResult.date_out_of_range");
+    round_trip::<ScenarioResult>(fixture);
+    let held: ScenarioResult = serde_json::from_str(fixture).unwrap();
+    assert!(check_scenario_result(&held).is_empty());
+    let blocked: ScenarioResult = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    for invalid in [
+        ScenarioResult {
+            result_code: Some("ONJ-TW-X-012".into()),
+            ..held.clone()
+        },
+        ScenarioResult {
+            display_status: DisplayStatus::Confirmed,
+            ..held.clone()
+        },
+        ScenarioResult {
+            evaluation: evaluated.evaluation,
+            ..held.clone()
+        },
+        ScenarioResult {
+            blocked_by: blocked.blocked_by,
+            ..held
+        },
+    ] {
+        assert_eq!(
+            check_scenario_result(&invalid)[0].rule,
+            "date_range_result_means_hold"
+        );
+    }
+}
+
+#[test]
 fn evaluation_result_invariants_catch_mismatched_kinds() {
     let payable: EvaluationResult =
         serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();

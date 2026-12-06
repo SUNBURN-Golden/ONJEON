@@ -729,7 +729,7 @@
         "tags": [
           "evaluations"
         ],
-        "description": "contract_ids 또는 cov_ids 중 정확히 하나. 합산은 dependency가 partial이고 excluded_contracts를 싣는다. D-11(비회원 서버 저장 없는 계산) 결정 전: `ephemeral` 모드는 이 초안에 없다.",
+        "description": "contract_ids 또는 cov_ids 중 정확히 하나. 합산은 dependency가 partial이고 excluded_contracts를 싣는다. D-11(비회원 서버 저장 없는 계산) 결정 전: `ephemeral` 모드는 이 초안에 없다. 계산 입력 오류는 400 ONJ-TW-V-013, 필수 산술 오버플로·규칙 결함은 500 ONJ-TW-X-012다. 필수 날짜 계산의 지원 범위 초과는 200이며 results[].result.result_code에 ONJ-TW-U-011을 싣는다.",
         "requestBody": {
           "required": true,
           "content": {

@@ -173,7 +173,7 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
         f"assume:{ulid}@1", f"assertion:{ulid}", f"eval:{ulid}", "crit:slug@1", "raw:sha256:" + "0" * 64,
         "seg:0123456789ab:p1-2:terms:v1", "clause:seg:0123456789ab:p1-2:terms:v1/art1#p1:docproc@1.0",
         f"rule:r1@1#{'0' * 12}", "obs:src:org/web/1/2026-01-01T00:00:00Z/" + "0" * 16, "fact:f1",
-        "scenario:s1", "ONJ-AP-V-001", "V", "my_design", "snake_case", "0",
+        "scenario:s1", "ONJ-AP-V-001", "ONJ-TW-U-011", "V", "my_design", "snake_case", "0",
     ]
     if pattern is None:
         return "x"

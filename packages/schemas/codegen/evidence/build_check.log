@@ -6,40 +6,43 @@ Rust: built
 Rust API: built (default and skeleton feature)
 == TypeScript: tsc + Node fixture decoding
 TypeScript: built, fixtures type-check (Version 5.9.3)
-✔ decode Assertion.relation.fixture.json (3.631461ms)
-✔ decode Assertion.value.fixture.json (0.511727ms)
-✔ decode CompareView.fixture.json (0.632304ms)
-✔ decode ContractSnapshot.fixture.json (0.390456ms)
-✔ decode CoverageDetail.fixture.json (0.535217ms)
-✔ decode ErrorResponse.fixture.json (0.179931ms)
-✔ decode EvaluationResult.payable.fixture.json (0.352279ms)
-✔ decode EvaluationResult.undetermined.fixture.json (0.156ms)
-✔ decode EvidenceView.fixture.json (0.877625ms)
-✔ decode NeedResult.fixture.json (0.625888ms)
-✔ decode PlanView.fixture.json (0.717651ms)
-✔ decode PremiumObservation.full.fixture.json (0.361327ms)
-✔ decode PremiumObservation.raw.fixture.json (0.122115ms)
-✔ decode PremiumObservation.unavailable.fixture.json (0.104994ms)
-✔ decode ReleaseManifest.fixture.json (0.757547ms)
-✔ decode ScenarioResult.blocked.fixture.json (0.290013ms)
-✔ decode ScenarioResult.evaluated.fixture.json (0.209926ms)
-✔ decode ScenarioResult.zero_denominator.fixture.json (0.226778ms)
-✔ all vocabulary metadata matches the registry and cannot change wire decoding (3.623711ms)
-✔ two-plan comparison reads the screen text from the change group (0.547475ms)
-✔ decode JSON from another realm and validate its nested enums (1.333261ms)
-✔ reject unknown enums at a document field and inside nested objects and arrays (0.292688ms)
-✔ check present optional enum fields (0.288372ms)
-✔ require keys even for nullable fields and preserve explicit null where allowed (0.439522ms)
-✔ reject missing keys, wrong scalar types and wrong container shapes (1.200855ms)
-✔ ignore unknown struct fields and preserve open map keys (0.271453ms)
-ℹ tests 26
+✔ decode Assertion.relation.fixture.json (2.16847ms)
+✔ decode Assertion.value.fixture.json (0.340207ms)
+✔ decode CompareView.fixture.json (0.477953ms)
+✔ decode ContractSnapshot.fixture.json (0.327719ms)
+✔ decode CoverageDetail.fixture.json (0.384597ms)
+✔ decode ErrorResponse.engine_internal.fixture.json (0.163456ms)
+✔ decode ErrorResponse.engine_validation.fixture.json (0.087313ms)
+✔ decode ErrorResponse.fixture.json (0.070277ms)
+✔ decode EvaluationResult.payable.fixture.json (3.638282ms)
+✔ decode EvaluationResult.undetermined.fixture.json (0.242809ms)
+✔ decode EvidenceView.fixture.json (0.190955ms)
+✔ decode NeedResult.fixture.json (0.284571ms)
+✔ decode PlanView.fixture.json (0.580492ms)
+✔ decode PremiumObservation.full.fixture.json (0.326302ms)
+✔ decode PremiumObservation.raw.fixture.json (0.106764ms)
+✔ decode PremiumObservation.unavailable.fixture.json (0.114682ms)
+✔ decode ReleaseManifest.fixture.json (0.3128ms)
+✔ decode ScenarioResult.blocked.fixture.json (0.190528ms)
+✔ decode ScenarioResult.date_out_of_range.fixture.json (0.091081ms)
+✔ decode ScenarioResult.evaluated.fixture.json (0.178292ms)
+✔ decode ScenarioResult.zero_denominator.fixture.json (0.190913ms)
+✔ all vocabulary metadata matches the registry and cannot change wire decoding (2.615266ms)
+✔ two-plan comparison reads the screen text from the change group (0.273296ms)
+✔ decode JSON from another realm and validate its nested enums (1.396325ms)
+✔ reject unknown enums at a document field and inside nested objects and arrays (0.316455ms)
+✔ check present optional enum fields (0.139389ms)
+✔ require keys even for nullable fields and preserve explicit null where allowed (0.30245ms)
+✔ reject missing keys, wrong scalar types and wrong container shapes (1.535876ms)
+✔ ignore unknown struct fields and preserve open map keys (0.265236ms)
+ℹ tests 29
 ℹ suites 0
-ℹ pass 26
+ℹ pass 29
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 26.244327
+ℹ duration_ms 24.733846
 TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed
 TypeScript API: built, fixtures type-check, skeleton not exported by index.ts
 == Dart: dart analyze + fixture round trip
@@ -51,6 +54,8 @@ ok   Assertion.value.fixture.json
 ok   CompareView.fixture.json
 ok   ContractSnapshot.fixture.json
 ok   CoverageDetail.fixture.json
+ok   ErrorResponse.engine_internal.fixture.json
+ok   ErrorResponse.engine_validation.fixture.json
 ok   ErrorResponse.fixture.json
 ok   EvaluationResult.payable.fixture.json
 ok   EvaluationResult.undetermined.fixture.json
@@ -62,6 +67,7 @@ ok   PremiumObservation.raw.fixture.json
 ok   PremiumObservation.unavailable.fixture.json
 ok   ReleaseManifest.fixture.json
 ok   ScenarioResult.blocked.fixture.json
+ok   ScenarioResult.date_out_of_range.fixture.json
 ok   ScenarioResult.evaluated.fixture.json
 ok   ScenarioResult.zero_denominator.fixture.json
 ok   unknown criticality rejected

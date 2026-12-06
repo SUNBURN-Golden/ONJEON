@@ -1191,6 +1191,9 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
   if (hasField(fields, "evaluation")) {
     result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
   }
+  if (hasField(fields, "result_code")) {
+    result.result_code = readString(fields.result_code, `${path}.result_code`);
+  }
   if (hasField(fields, "explain")) {
     result.explain = parseExplain(fields.explain, `${path}.explain`);
   }

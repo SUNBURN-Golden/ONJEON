@@ -29,12 +29,11 @@ def _effect(core, d, task_id, sid, **args):
 
 
 # ---------------------------------------------------------------- secret patterns and the tree identity function
-def secret_files(core, path):
-    """secret_patterns.scan[preserve_files]: (files that match, match count). Matching files are excluded from
-    the tree (on_match.exclude_from_preserve) and the handoff stops with secret_detected."""
+def secret_files(core, path, tree_oid):
+    """Scan the staged snapshot and return (files that match, match count)."""
     pats = secret_scan.patterns(core.rules)
     flagged, n = [], 0
-    for rel, content in core.ports.git.iter_included_files(path):
+    for rel, content in core.ports.git.iter_tree_files(path, tree_oid):
         k = secret_scan.count(pats, content)
         if k:
             flagged.append(rel)
@@ -42,9 +41,9 @@ def secret_files(core, path):
     return flagged, n
 
 
-def tree_oid(core, path, flagged):
+def tree_oid(core, path):
     fn = getattr(core.ports.git, core.rules.get("preserve_manifest.function"))
-    return fn(path, excludes=tuple(flagged))
+    return fn(path)
 
 
 # ---------------------------------------------------------------- steps
@@ -82,15 +81,15 @@ def step_confirm_quiescent(core, task_id):
     t, hr, lease, path = _info(core, task_id)
     window = core.rules.number("concurrency.quiescence.window_s")
     with core.ports.store.transaction() as d:
+        d["tasks"][task_id]["handoff_record"]["quiescent_tree_oid"] = None
         core.rec.intent(d, task_id, "confirm_quiescent", window_s=window)
     reasons = []
     try:
         if core.ports.process.alive_count(task_id) > 0:
             reasons.append("process_alive")
-        m1, o1 = core.ports.worktree.max_mtime(path), tree_oid(core, path, secret_files(core, path)[0])
+        m1, o1 = core.ports.worktree.max_mtime(path), tree_oid(core, path)
         core.clock.sleep(window)
-        flagged, matches = secret_files(core, path)
-        m2, o2 = core.ports.worktree.max_mtime(path), tree_oid(core, path, flagged)
+        m2, o2 = core.ports.worktree.max_mtime(path), tree_oid(core, path)
         if core.ports.process.alive_count(task_id) > 0 and "process_alive" not in reasons:
             reasons.append("process_alive")
         if core.ports.worktree.open_write_handles(path) > 0:
@@ -99,6 +98,8 @@ def step_confirm_quiescent(core, task_id):
             reasons.append("mtime_changed")
         if o1 != o2:
             reasons.append("tree_oid_changed")
+        if not reasons:
+            flagged, matches = secret_files(core, path, o2)
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:
@@ -110,7 +111,9 @@ def step_confirm_quiescent(core, task_id):
             core.rec.result(d, task_id, "confirm_quiescent", "not_quiescent", reasons=reasons)
         return ("quiescence_failed", {"reason": ",".join(reasons)})
     spec = secret_scan.scan_spec(core.rules, "preserve_files")
-    if flagged and core.snapshot()["tasks"][task_id]["task_state"]["state"] in spec["states"]:
+    if flagged:
+        if t["task_state"]["state"] not in spec["states"]:
+            raise SpecGap("preserve_files scan has no handoff state")
         with core.ports.store.transaction() as d:
             core.rec.result(d, task_id, "confirm_quiescent", "secret_detected", files=flagged, match_count=matches)
         event = core.rules.get("preserve_manifest.secret_patterns.on_match.event")
@@ -125,11 +128,14 @@ def _commit_part(core, task_id):
     t, hr, lease, path = _info(core, task_id)
     if hr["preservation_state"] != "none":
         return None
-    msg = f"WIP lease_id={hr['lease_id']} lease_generation={lease['lease_generation']} tree={hr['quiescent_tree_oid']}"
+    snapshot_oid = hr["quiescent_tree_oid"]
+    if snapshot_oid is None:
+        return ("quiescence_failed", {"reason": "quiescent_tree_missing"})
+    msg = f"WIP lease_id={hr['lease_id']} lease_generation={lease['lease_generation']} tree={snapshot_oid}"
     with core.ports.store.transaction() as d:
-        core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=hr["quiescent_tree_oid"])
+        core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=snapshot_oid)
     try:
-        res = core.ports.git.preserve_commit(path, lease["branch"], msg, excludes=tuple(secret_files(core, path)[0]))
+        res = core.ports.git.preserve_commit(path, lease["branch"], msg, tree_oid=snapshot_oid)
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:

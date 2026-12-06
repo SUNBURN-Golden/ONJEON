@@ -341,7 +341,7 @@ def exclude_pathspecs(patterns):
 
 class RealGit(Git):
     """git_write_tree_oid is the one tree identity function: a temporary index, `git add -A` with the manifest's
-    excludes, `git write-tree`. The stop check and the preserve commit both go through it."""
+    excludes, `git write-tree`. The scan and commit both use the resulting tree object."""
 
     def __init__(self, layout, remote_path, excludes, credentials, extra_env=None, remote_url=None):
         self.layout, self.remote, self.excludes = layout, str(remote_path), list(excludes)
@@ -350,13 +350,20 @@ class RealGit(Git):
         self.clone = layout.clone
         self.env = rv_remote.git_env(layout.home)
         self.env.update(extra_env or {})
+        self.env["GIT_NO_REPLACE_OBJECTS"] = "1"
 
     # ---- plumbing
     def _git(self, args, cwd=None, env=None, check=True, timeout=120, *, text=True):
         full = dict(self.env)
         full.update(env or {})
-        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
-                             timeout=timeout)
+        try:
+            res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
+                                 timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if not check:
+                raise
+            # A timed-out blob read may have captured part of the file.
+            raise CommitFailed("git_timeout") from None
         if check and res.returncode != 0:
             self._raise(res)
         return res
@@ -393,51 +400,41 @@ class RealGit(Git):
     def _tmp_index(self):
         return str(self.layout.tmp / f"index.{os.getpid()}.{new_id('')[:8]}")
 
-    def _staged(self, worktree, excludes):
-        """(tree oid, {path: (mode, blob)}) of what the manifest puts into the tree, via a temporary index."""
+    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
+        """Stage the preservation manifest in a temporary index and return its tree OID."""
         idx = self._tmp_index()
         env = {"GIT_INDEX_FILE": idx}
         try:
-            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in excludes]
+            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in (excludes or ())]
             self._git(["add", "-A", "--", "."] + spec, cwd=worktree, env=env)
-            oid = self._git(["write-tree"], cwd=worktree, env=env).stdout.strip()
-            listing = self._git(["ls-files", "-s", "-z"], cwd=worktree, env=env).stdout
+            return self._git(["write-tree"], cwd=worktree, env=env).stdout.strip()
         finally:
             for suffix in ("", ".lock"):
                 with contextlib.suppress(OSError):
                     os.unlink(idx + suffix)
-        files = {}
-        for ent in filter(None, listing.split("\0")):
-            meta, path = ent.split("\t", 1)
-            mode, blob, _stage = meta.split()
-            files[path] = (mode, blob)
-        return oid, files
-
-    # ---- the one tree identity function
-    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
-        return self._staged(worktree, tuple(excludes or ()))[0]
-
-    def iter_included_files(self, worktree, excludes=()):
-        # Scan the actual staged bytes, including symlink targets and any clean-filter output.
-        _oid, files = self._staged(worktree, tuple(excludes))
-        for path, (mode, blob) in sorted(files.items()):
-            if mode == "160000":  # A gitlink holds a commit ID, with no blob in this tree.
+    def iter_tree_files(self, worktree, tree_oid):
+        listing = self._git(["ls-tree", "-rz", tree_oid], cwd=worktree, text=False).stdout
+        for entry in filter(None, listing.split(b"\0")):
+            meta, name = entry.split(b"\t", 1)
+            _mode, kind, oid = meta.split()
+            path = name.decode("utf-8", errors="replace")
+            if kind == b"commit":  # A gitlink holds a commit ID, with no blob in this tree.
                 yield path, ""
                 continue
-            data = self._git(["cat-file", "blob", blob], cwd=worktree,
-                             env={"GIT_NO_REPLACE_OBJECTS": "1"}, text=False).stdout
+            data = self._git(["cat-file", "blob", oid.decode("ascii")], cwd=worktree, text=False).stdout
             yield path, data.decode("utf-8", errors="replace")
 
     # ---- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
-        tree = self.git_write_tree_oid(worktree, excludes=excludes)
+    def preserve_commit(self, worktree, branch, message, *, tree_oid):
         head = self._git(["rev-parse", "HEAD"], cwd=worktree).stdout.strip()
         # bring the worktree's own index in line with the preserved tree: this is the step that meets index.lock
-        self._git(["read-tree", tree], cwd=worktree)
-        commit = self._git(["commit-tree", tree, "-p", head, "-m", message], cwd=worktree).stdout.strip()
+        self._git(["read-tree", tree_oid], cwd=worktree)
+        commit = self._git(["commit-tree", tree_oid, "-p", head, "-m", message], cwd=worktree).stdout.strip()
+        actual = self._git(["rev-parse", f"{commit}^{{tree}}"], cwd=worktree).stdout.strip()
+        if actual != tree_oid:
+            raise CommitFailed("tree_oid_mismatch")
         self._git(["update-ref", f"refs/heads/{branch}", commit], cwd=worktree)
         self._git(["update-ref", "--no-deref", "HEAD", commit], cwd=worktree)
-        actual = self._git(["rev-parse", f"{commit}^{{tree}}"], cwd=worktree).stdout.strip()
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
     def _branch_task(self, branch):

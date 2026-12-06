@@ -46,7 +46,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 41)
+        self.assertEqual(len(corpus()), 48)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -110,6 +110,14 @@ class SecretCorpus(unittest.TestCase):
         # Only digest values remain exempt.
         digests_only = json.dumps({"sha256": digest, "content_hash": "e5" * 32})
         self.assertEqual(secret_scan.count(self.pats, digests_only), 0)
+
+    def test_large_single_line_checksum_manifest_exempts_only_adjacent_digests(self):
+        digest, key = "c3" * 32, "b2" * 32
+        entry = json.dumps({"archive_sha256": digest})
+        # A single line over 2 MiB exercises many candidates without a line boundary to limit the search.
+        manifest = "[" + (entry + ",") * (2 * 1024 * 1024 // len(entry))
+        self.assertEqual(secret_scan.count(self.pats, manifest + entry + "]"), 0)
+        self.assertEqual(secret_scan.count(self.pats, manifest + json.dumps({"value": key}) + "]"), 1)
 
     def test_corpus_stops_handoff_before_commit_or_push(self):
         for label, value in corpus().items():
@@ -214,7 +222,7 @@ class SecretCorpus(unittest.TestCase):
     def test_unreadable_manifest_blocks_handoff_without_saving_the_error(self):
         env, _ = sc.handoff_bench(str(RULES), str(TASKS))
         value = corpus()["github-classic"]
-        with mock.patch.object(env.core.ports.git, "iter_included_files",
+        with mock.patch.object(env.core.ports.git, "iter_tree_files",
                                side_effect=CommitFailed(value)):
             env.clock.advance(1)
             sc.switch(env)
@@ -223,7 +231,7 @@ class SecretCorpus(unittest.TestCase):
         self.assertFalse(value in json.dumps(env.core.snapshot()))
 
 
-class ManifestExcludes(unittest.TestCase):
+class GitManifest(unittest.TestCase):
     def test_mock_manifest_excludes_env_variants_and_case_variants(self):
         env, path = sc.handoff_bench(str(RULES), str(TASKS))
         for rel in EXCLUDED + KEPT:
@@ -246,7 +254,7 @@ class ManifestExcludes(unittest.TestCase):
 
             def local_git_only(args, **kwargs):
                 self.assertEqual(args[0], "git")
-                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files", "cat-file"})
+                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files", "ls-tree", "cat-file"})
                 return run(args, **kwargs)
 
             with mock.patch("subprocess.run", side_effect=local_git_only):
@@ -288,7 +296,7 @@ class ManifestExcludes(unittest.TestCase):
 
             def local_git_only(args, **kwargs):
                 self.assertEqual(args[0], "git")
-                self.assertIn(args[1], {"init", "add", "write-tree", "ls-files", "cat-file"})
+                self.assertIn(args[1], {"init", "add", "write-tree", "ls-tree", "cat-file"})
                 return run(args, **kwargs)
 
             with mock.patch("subprocess.run", side_effect=local_git_only):
@@ -297,17 +305,97 @@ class ManifestExcludes(unittest.TestCase):
                 (layout.clone / "late.txt").write_bytes(b"\xff" + b" " * (2 * 1024 * 1024) + value)
                 (layout.clone / "clean.txt").write_bytes(b" " * (2 * 1024 * 1024) + b"ordinary text")
                 (layout.clone / "link.txt").symlink_to(value.decode())
-                staged = git._staged
-
-                def remove_after_staging(worktree, excludes):
-                    result = staged(worktree, excludes)
-                    (layout.clone / "late.txt").unlink()
-                    return result
-
-                with mock.patch.object(env.core.ports, "git", git), \
-                     mock.patch.object(git, "_staged", side_effect=remove_after_staging):
-                    self.assertEqual(secret_files(env.core, layout.clone),
+                tree_oid = git.git_write_tree_oid(layout.clone)
+                (layout.clone / "late.txt").unlink()
+                with mock.patch.object(env.core.ports, "git", git):
+                    self.assertEqual(secret_files(env.core, layout.clone, tree_oid),
                                      (["crosses.txt", "late.txt", "link.txt"], 3))
+
+    def test_handoff_preserves_the_scanned_tree_when_a_file_changes_during_the_scan(self):
+        env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            git = RealGit(Layout(tmp).make(), "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+            git.clone.mkdir()
+            git._git(["init", "-q"])
+            target = git.clone / "config.txt"
+            target.write_text("ordinary text", encoding="utf-8")
+            staged_oids = []
+            read_blobs = []
+            blob = git._git(["hash-object", str(target)]).stdout.strip()
+            original_run = subprocess.run
+            value = corpus()["json-token-with-space"]
+            parent_oid, commit_oid = "a" * 40, "b" * 40
+
+            def run(args, **kwargs):
+                _, command, *params = args
+                if command == "commit-tree":
+                    self.assertEqual(len(staged_oids), 2)
+                    self.assertEqual(params[:3], [staged_oids[-1], "-p", parent_oid])
+                    self.assertEqual(read_blobs, [blob])
+                    self.assertEqual(target.read_text(encoding="utf-8"), value)
+                    index = original_run(["git", "ls-files", "-s", "--", target.name], **kwargs)
+                    self.assertEqual(index.stdout.split()[1], blob)
+                    return subprocess.CompletedProcess(args, 0, commit_oid + "\n", "")
+                if command == "rev-parse":
+                    answer = {"HEAD": parent_oid, "refs/remotes/origin/main": parent_oid,
+                              f"{commit_oid}^{{tree}}": staged_oids[-1]}
+                    return subprocess.CompletedProcess(args, 0, answer[params[0]] + "\n", "")
+                if command == "update-ref":
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                self.assertIn(command, {"add", "write-tree", "ls-tree", "cat-file", "read-tree"})
+                result = original_run(args, **kwargs)
+                if command == "write-tree":
+                    staged_oids.append(result.stdout.strip())
+                if command == "ls-tree":
+                    self.assertEqual(params[-1], staged_oids[-1])
+                if command == "cat-file":
+                    read_blobs.append(params[-1])
+                    target.write_text(value, encoding="utf-8")
+                return result
+
+            with mock.patch.object(env.core.ports, "git", git), \
+                 mock.patch.object(env.core.ports.worktree, "path_for", return_value=str(git.clone)), \
+                 mock.patch.object(git, "push", return_value=commit_oid) as push, \
+                 mock.patch("subprocess.run", side_effect=run):
+                env.clock.advance(1)
+                sc.switch(env)
+            self.assertEqual(env.state(sc.HANDOFF), "leased")
+            self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["quiescent_tree_oid"], staged_oids[-1])
+            push.assert_called_once_with("task/T-MOCK-HANDOFF-a1", commit_oid)
+
+    def test_persistent_git_cat_file_timeouts_exhaust_handoff_retries(self):
+        env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            git = RealGit(Layout(tmp).make(), "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+            git.clone.mkdir()
+            git._git(["init", "-q"])
+            (git.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+            output = corpus()["github-classic"]
+            original_run = subprocess.run
+            failed_reads = []
+
+            def run(args, **kwargs):
+                self.assertIn(args[1], {"add", "write-tree", "ls-tree", "cat-file"})
+                if args[1] == "cat-file":
+                    failed_reads.append(args[-1])
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"], output=output.encode())
+                return original_run(args, **kwargs)
+
+            with mock.patch.object(env.core.ports, "git", git), \
+                 mock.patch.object(env.core.ports.worktree, "path_for", return_value=str(git.clone)), \
+                 mock.patch.object(git, "preserve_commit") as commit, mock.patch.object(git, "push") as push, \
+                 mock.patch("subprocess.run", side_effect=run):
+                env.clock.advance(1)
+                sc.switch(env)
+            attempts = env.core.rules.number("handoff_failure_policy.max_attempts.quiescence_failed") + 1
+            self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+            record = env.task(sc.HANDOFF)["handoff_record"]
+            self.assertEqual(record["attempts"]["quiescence_failed"], attempts)
+            self.assertEqual(len(failed_reads), attempts)
+            self.assertIsNone(record["quiescent_tree_oid"])
+            self.assertFalse(output in json.dumps(env.core.snapshot()))
+            commit.assert_not_called()
+            push.assert_not_called()
 
 
 class RunnerPreflight(unittest.TestCase):

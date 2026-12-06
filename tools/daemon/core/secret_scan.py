@@ -20,10 +20,9 @@ REDACTED = "<redacted>"
 # so that another field on the same line cannot suppress detection.
 # `sha[-_]?\d+` and `md\d+` cover the digest labels without spelling a hash algorithm name in the
 # core (the static check keeps hash definitions in git_write_tree_oid only).
-_DIGEST_ASSIGNMENT = re.compile(
+_DIGEST_LABEL = re.compile(
     r"(?i)(?<![A-Za-z0-9])(?:checksum|sha[-_]?[0-9]+|md[0-9]+|digest|integrity|"
-    r"content[_-]?hash|tree[_-]?hash|commit[_-]?(?:id|hash)?|oid|hash)"
-    r"[ \t]*['\"]?[ \t]*[:=][ \t]*['\"]?[ \t]*\Z"
+    r"content[_-]?hash|tree[_-]?hash|commit[_-]?(?:id|hash)?|oid|hash)\Z"
 )
 _HEX_KEY = re.compile(r"(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})")
 
@@ -51,9 +50,27 @@ def count(pats, text):
 
 
 def _is_digest_value(text, match):
-    # endpos keeps the search in the prefix without copying it; \Z anchors at that boundary.
-    return bool(_HEX_KEY.fullmatch(match.group(0))
-                and _DIGEST_ASSIGNMENT.search(text, 0, match.start()))
+    if not _HEX_KEY.fullmatch(match.group(0)):
+        return False
+    separator = _before_quote_and_space(text, match.start())
+    if not separator or text[separator - 1] not in ":=":
+        return False
+    end = _before_quote_and_space(text, separator - 1)
+    start = end
+    # Restrict the search to the adjacent label, including labels with a prefix.
+    while start and (text[start - 1].isalnum() or text[start - 1] in "-_"):
+        start -= 1
+    return _DIGEST_LABEL.search(text, start, end) is not None
+
+
+def _before_quote_and_space(text, end):
+    while end and text[end - 1] in " \t":
+        end -= 1
+    if end and text[end - 1] in "'\"":
+        end -= 1
+        while end and text[end - 1] in " \t":
+            end -= 1
+    return end
 
 
 def _count_string(pats, value, field):

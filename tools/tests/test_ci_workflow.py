@@ -66,6 +66,7 @@ class CodeCIWorkflow(unittest.TestCase):
         step = self.step("rules-engine", "Generated contract builds and previous tagged client compatibility")
         self.assertEqual(block(step, "        env:"), [
             '          ONJ_COMPAT_ALL_CLIENTS: "1"',
+            '          ONJ_REQUIRE_BASELINE: "1"',
             '          ONJ_REQUIRE_TOOLCHAINS: "1"',
         ])
         self.assertIn("        shell: bash", step)

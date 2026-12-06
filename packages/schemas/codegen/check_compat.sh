@@ -2,7 +2,7 @@
 # Compatibility check of packages/schemas against a previous contracts tag (02_구현계약 §5).
 #
 #   bash packages/schemas/codegen/check_compat.sh contracts-0.1.0   # compare with that tag
-#   ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest  # CI
+#   ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest  # CI
 #   bash packages/schemas/codegen/check_compat.sh --selftest         # prove the check fails on a deleted field
 #
 # 1. structural diff (compat.py): field/type/enum removal, newly required -> needs a new major

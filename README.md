@@ -48,15 +48,18 @@
 CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은 셸에서
 실행한다. 전역 Rust 기본값이 없어도 plain `cargo`가 같은 도구 체인을 쓰도록
 작업 트리 경로에만 rustup 재정의를 등록한다. 이 설정은 다른 작업 트리에
-적용되지 않으며, 온톨로지 실행기의 `rust-toolchain.toml`은 해당 디렉터리에만
-적용된다. Cargo 캐시와 Python 가상 환경은 작업 트리의 `target/`에 둔다.
-`cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
+적용되지 않는다. 규칙 엔진과 온톨로지 실행기의 `rust-toolchain.toml`은 각
+디렉터리와 하위 디렉터리에서 실행하는 명령에 적용된다. 저장소 루트에서 실행할
+때는 아래 재정의를 사용한다. `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
+빌드 산출물과 Python 가상 환경은 각 작업 트리의 `target/`에 둔다. `CARGO_TARGET_DIR`를
+명시하면 공용 캐시에서 다른 작업 트리의 경로가 포함된 시험 바이너리를 재사용하는 실패를 피할 수 있다.
 
 ```sh
 rustup toolchain install 1.98.1 --profile minimal
 rustup override set --path "$PWD" 1.98.1
 cargo --version
 export CARGO_HOME="$PWD/target/cargo-home"
+export CARGO_TARGET_DIR="$PWD/target"
 python3 -m venv target/test-venv
 target/test-venv/bin/python -m pip install boto3==1.43.100
 cargo fetch --locked

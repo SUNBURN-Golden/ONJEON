@@ -4,6 +4,7 @@
 
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
+    checks::{check_evaluation_evidence, Violation},
     BlockedBy, DisplayStatus, Explain, InputJudgement, ResultState, ScenarioResult,
 };
 use onjeon_rules_engine::confirmed_empty_class_money_list;
@@ -33,6 +34,7 @@ pub enum ScenarioError {
     InputStage(String),
     Evaluation(onjeon_rules_engine::EvalError),
     Contract(serde_json::Error),
+    Evidence(Vec<Violation>),
 }
 
 /// Calculation for `POST /v1/scenarios` after release and scenario selection.
@@ -159,6 +161,10 @@ fn evaluate(
         let wire = serde_json::to_value(evaluation).map_err(ScenarioError::Contract)?;
         let evaluation: onjeon_contracts::EvaluationResult =
             serde_json::from_value(wire).map_err(ScenarioError::Contract)?;
+        let violations = check_evaluation_evidence(&evaluation);
+        if !violations.is_empty() {
+            return Err(ScenarioError::Evidence(violations));
+        }
         if let Some(issue) = evaluation
             .amount_issues
             .as_ref()

@@ -95,6 +95,56 @@ pub struct Assertion {
     pub created_by_run: String,
 }
 
+/// ClauseWord
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseWord {
+    pub text: String,
+    /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+    pub bbox: Vec<f64>,
+}
+
+/// ClauseExtractor
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseExtractor {
+    pub tool: String,
+    pub version: String,
+}
+
+/// 조항이 나타난 위치와 정확 인용. ID에는 좌표 접미어를 넣지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseOccurrence {
+    pub id: String,
+    pub segment_id: String,
+    pub raw_asset_id: String,
+    pub clause_path: String,
+    pub clause_path_basis: String,
+    pub page: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed_page: Option<String>,
+    pub coordinate_system: String,
+    /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+    pub bbox: Vec<f64>,
+    pub quote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<ClauseWord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_headings: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_cell: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footnotes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_refs: Option<Vec<String>>,
+    pub extraction_edition: String,
+    pub extractor: ClauseExtractor,
+    pub review_status: ReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<HoldReason>,
+    pub origin: AssertionOrigin,
+}
+
 /// 본문 지문. 지문은 근거 중 하나일 뿐 판 동일성을 승인하지 않는다(K14)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fingerprint {
@@ -385,6 +435,21 @@ pub struct CoverageDetail {
     pub result_state: ResultState,
 }
 
+/// 원본의 물리 쪽 구획. 약관 판 연결은 accepted realizes 주장에 둔다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentSegment {
+    pub id: String,
+    pub raw_asset_id: String,
+    pub page_from: i64,
+    pub page_to: i64,
+    pub doc_role: DocRole,
+    pub seg_rule_ver: String,
+    pub boundary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<Fingerprint>,
+    pub origin: AssertionOrigin,
+}
+
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ErrorResponse {
@@ -435,6 +500,9 @@ pub struct TraceEntry {
     pub path: String,
     pub op: String,
     pub result: String,
+    /// 규칙이 이 경로에 명시한 근거. 생략되면 규칙 수준 근거만 사용한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
 }
 
 /// 계약 효과 결과. kind에 따라 effect(applies) 또는 conditional_effect(undetermined). 엔진 ContractEffectOut과 같은 형태
@@ -459,7 +527,7 @@ pub struct EvaluationResult {
     #[serde(deserialize_with = "Option::deserialize")]
     pub release_id: Option<String>,
     pub rule_content_hash: String,
-    /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+    /// 정식 규칙 근거 참조. 과거 시험 전용 결과의 지역 ID는 I6 연결에 사용할 수 없다.
     pub evidence_refs: Vec<String>,
     /// 규칙 DSL 판
     pub schema_version: String,
@@ -767,6 +835,16 @@ pub struct PremiumObservation {
     pub origin: AssertionOrigin,
 }
 
+/// 내용 주소로 보관한 원본 바이트. URL과 시각은 관측 레코드에 둔다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawAsset {
+    pub id: String,
+    pub sha256: String,
+    pub bytes: i64,
+    pub object_key: String,
+    pub observation_refs: Vec<String>,
+}
+
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseMembers {
@@ -831,6 +909,31 @@ pub struct ReleaseManifest {
     pub withdrawal_reason: Option<String>,
 }
 
+/// 정식 근거를 쓰는 규칙 DSL 전송 형식. 표현식과 내용 해시는 엔진이 검증한다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    pub rule_id: String,
+    pub rule_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_id: Option<String>,
+    pub schema_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
+    pub inputs: std::collections::BTreeMap<String, InputType>,
+    pub eligibility: serde_json::Value,
+    pub amount: serde_json::Value,
+    pub unknown_policy: String,
+    pub publication_state: PublicationState,
+    pub evidence_refs: Vec<String>,
+    /// 평가 trace 경로를 규칙 근거 한 건에 연결한다. 키 존재와 소속은 엔진이 검증한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_evidence_refs: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_effect: Option<String>,
+}
+
 /// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputJudgement {
@@ -876,4 +979,36 @@ pub struct ScenarioResult {
     pub result_state: ResultState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependency: Option<DependencyInfo>,
+}
+
+/// 보관된 원본을 받은 한 번의 관측. source_id는 원장의 src: 식별자다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceObservation {
+    pub id: String,
+    /// 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
+    pub source_id: String,
+    pub observed_at: String,
+    pub url: String,
+    pub raw_asset_id: String,
+    pub sha256: String,
+    pub bytes: i64,
+    pub content_type: String,
+    pub doc_role: DocRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+/// TermsEditionPart
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TermsEditionPart {
+    pub role: String,
+    pub fingerprint: Fingerprint,
+}
+
+/// 보통약관 또는 특약 본문 판. 구성의 실현 관계는 accepted realizes 주장이다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TermsEdition {
+    pub id: String,
+    pub edition_status: String,
+    pub parts: Vec<TermsEditionPart>,
 }

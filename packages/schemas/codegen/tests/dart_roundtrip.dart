@@ -32,6 +32,18 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => ContractSnapshot.fromJson(j).toJson();
     case 'ErrorResponse':
       return (j) => ErrorResponse.fromJson(j).toJson();
+    case 'RawAsset':
+      return (j) => RawAsset.fromJson(j).toJson();
+    case 'SourceObservation':
+      return (j) => SourceObservation.fromJson(j).toJson();
+    case 'DocumentSegment':
+      return (j) => DocumentSegment.fromJson(j).toJson();
+    case 'ClauseOccurrence':
+      return (j) => ClauseOccurrence.fromJson(j).toJson();
+    case 'TermsEdition':
+      return (j) => TermsEdition.fromJson(j).toJson();
+    case 'Rule':
+      return (j) => Rule.fromJson(j).toJson();
   }
   throw StateError('no codec for $type');
 }

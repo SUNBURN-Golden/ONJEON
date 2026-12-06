@@ -22,6 +22,7 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "RawAsset", "SourceObservation", "DocumentSegment", "ClauseOccurrence", "TermsEdition", "Rule",
 ]
 
 
@@ -340,14 +341,16 @@ class Fixtures(unittest.TestCase):
         with_origin = {name: doc for name, doc in self.docs.items() if "origin" in doc}
         self.assertEqual(set(with_origin), {
             "Assertion.relation.fixture.json", "Assertion.value.fixture.json",
+            "ClauseOccurrence.fixture.json", "DocumentSegment.fixture.json",
             "PremiumObservation.full.fixture.json", "PremiumObservation.raw.fixture.json",
             "PremiumObservation.unavailable.fixture.json",
         })
         for name, doc in with_origin.items():
             self.assertEqual(doc["origin"], "fixture", name)
-            self.assertNotEqual(doc["review_status"], "accepted", name)
+            self.assertNotEqual(doc.get("review_status"), "accepted", name)
         for name, doc in self.docs.items():
             self.assertFalse(doc.get("comparison_eligible", False), name)
+        self.assertEqual(self.docs["Rule.fixture.json"]["publication_state"], "fixture_only")
         full = self.docs["PremiumObservation.full.fixture.json"]
         self.assertTrue(full["comparison_basis_id"].startswith("cb-fixture"))
         for key in (
@@ -360,6 +363,36 @@ class Fixtures(unittest.TestCase):
         doc = copy.deepcopy(self.docs[name])
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
+
+    def test_chain_schema_requires_typed_join_fields(self):
+        clause = self.docs["ClauseOccurrence.fixture.json"]["id"]
+        cases = [
+            ("ClauseOccurrence", "id", clause + "@12.5,24,38,11"),
+            ("RawAsset", "observation_refs", ["latest"]),
+            ("RawAsset", "object_key", "terms/latest.pdf"),
+            ("SourceObservation", "id", "source"),
+            ("SourceObservation", "source_id", "src:registry/klia_member/1"),
+            ("SourceObservation", "source_id", "KLIA_member"),
+            ("SourceObservation", "raw_asset_id", "raw:latest"),
+            ("DocumentSegment", "id", "seg:latest"),
+            ("ClauseOccurrence", "segment_id", "seg:latest"),
+            ("ClauseOccurrence", "bbox", [0, 0, 1]),
+            ("ClauseOccurrence", "bbox", [0, 0, 1, 1, 2]),
+            ("ClauseOccurrence", "quote", ""),
+            ("TermsEdition", "id", "ted:latest"),
+            ("TermsEdition", "parts", []),
+            ("Rule", "evidence_refs", ["a:01ARZ3NDEKTSV4RRFFQ69G5FAV"]),
+            ("Rule", "trace_evidence_refs", {"eligibility": "local-id"}),
+        ]
+        for name, field, value in cases:
+            with self.subTest(name=name, field=field, value=value):
+                self.assertTrue(self.broken(f"{name}.fixture.json", lambda d: d.update({field: value})))
+
+    def test_evaluation_and_trace_use_evidence_ref_grammar(self):
+        fixture = "EvaluationResult.payable.fixture.json"
+        self.assertTrue(self.broken(fixture, lambda d: d["evidence_refs"].append("local-id")))
+        self.assertTrue(self.broken(fixture, lambda d: d["trace"][0].update(evidence_ref="local-id")))
+        self.assertFalse(self.broken(fixture, lambda d: d["trace"][0].pop("evidence_ref")))
 
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"

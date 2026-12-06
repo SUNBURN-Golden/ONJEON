@@ -244,8 +244,8 @@ class Spool:
         this method never joins them. Exceptions outside transport errors are
         propagated after removing unprepared temporary files.
         """
-        if not isinstance(source_id, str) or not re.fullmatch(r"[a-z0-9_]+", source_id):
-            raise ValueError("source_id must be lower snake_case")
+        if not isinstance(source_id, str) or not re.fullmatch(r"[a-z0-9_-]+", source_id):
+            raise ValueError("source_id must match [a-z0-9_-]+")
         if any(not isinstance(value, str) or not value for value in (url, observed_at)):
             raise ValueError("url and observed_at must be nonempty strings")
         extras = dict(meta or {})

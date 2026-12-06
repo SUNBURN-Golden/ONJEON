@@ -130,7 +130,8 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
     if t.kind == "enum":
         return enum_sample(model, prev, t.name)
     if t.kind == "array":
-        return [minimal_value(model, t.item, files, depth + 1, prev)]
+        length = max(1, int(dict(t.constraints).get("minItems", 0)))
+        return [minimal_value(model, t.item, files, depth + 1, prev) for _ in range(length)]
     if t.kind == "map":
         return {"k": minimal_value(model, t.item, files, depth + 1, prev)}
     if t.kind == "ref":
@@ -174,6 +175,10 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
         "seg:0123456789ab:p1-2:terms:v1", "clause:seg:0123456789ab:p1-2:terms:v1/art1#p1:docproc@1.0",
         f"rule:r1@1#{'0' * 12}", "obs:src:org/web/1/2026-01-01T00:00:00Z/" + "0" * 16, "fact:f1",
         "scenario:s1", "ONJ-AP-V-001", "V", "my_design", "snake_case", "0",
+        "objects/sha256/00/00/" + "0" * 64, "src:org/web/1", "https://example.test/terms.pdf",
+        "confirmed", "printed", "pdf-points-top-left-xmin-ymin-xmax-ymax", "docproc@1.0", "본문",
+        "rule-0.2", "Asia/Seoul", "use_three_valued_logic_never_default_to_zero",
+        "synthetic_not_a_real_product", "none",
     ]
     if pattern is None:
         return "x"

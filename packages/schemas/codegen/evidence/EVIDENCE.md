@@ -1,6 +1,6 @@
 # 공유 계약 검증 증거
 
-Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1로 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+Audit 9의 §5.2 근거 사슬 계약과 어휘 1.9.1로 T-CT-01·T-CT-02 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
@@ -8,12 +8,12 @@ Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `1ccaf009f9f1943d8672d4923c5f24d927006c30` |
+| 수집 시작 시 HEAD | `4d1a6372cc2b501e5d6be2b98ac016fa47d764c6` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `174fc2bde75df9d2cd229803b31538cd53dd6959efd2763510d3d11a3b135142` |
-| 로그 묶음 sha256 | `48b631a80aaeac8e53a8563daa33e439ea9f4ac3a758b7da65ee35683f328b22` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `8fe255c452062c8b7cff1782a4bfb113035177055bfaa052c874cab04d863bfb` |
+| 로그 묶음 sha256 | `1aa54cf400381e00f383af7c221868bdb895268252dd38ea313f00ea82812a4c` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-04 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-06 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
 | 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.13.5 |
@@ -23,7 +23,7 @@ Audit 9에서 `host_access.reachable`의 수집 상태를 정정한 어휘 1.9.1
 
 | 로그 | 명령과 관측 결과 |
 |---|---|
-| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 31개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 런타임 시험과 Dart 픽스처 왕복을 실행했다. 종료 0 |
+| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 31개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. 여섯 근거 사슬 타입과 노드별 참조를 포함해 TypeScript 런타임 시험과 Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 고정 어휘 1.9.0 기준판, 현행 정본, 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
 | 이전 계약 릴리스 호환 검사 | HEAD 이력에 이전 `contracts-*` 태그가 없어 필드 삭제 자체 시험을 실행했다. 이전 릴리스를 요구한 호출은 종료 코드 2를 반환했다. 이전 릴리스와의 호환성은 미검증이다. |

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "raw_asset.schema.json",
+  "title": "RawAsset",
+  "description": "내용 주소로 보관한 원본 바이트. URL과 시각은 관측 레코드에 둔다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/RawRef"
+    },
+    "sha256": {
+      "$ref": "common.schema.json#/$defs/Sha256Hex"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "object_key": {
+      "type": "string",
+      "pattern": "^objects/sha256/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$"
+    },
+    "observation_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ObservationRef"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "id",
+    "sha256",
+    "bytes",
+    "object_key",
+    "observation_refs"
+  ],
+  "additionalProperties": false
+}

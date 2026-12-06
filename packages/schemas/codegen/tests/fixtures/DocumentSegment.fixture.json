@@ -1,0 +1,14 @@
+{
+  "id": "seg:0123456789ab:p12-14:terms:seg-1.0",
+  "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "page_from": 12,
+  "page_to": 14,
+  "doc_role": "terms",
+  "seg_rule_ver": "seg-1.0",
+  "boundary": "confirmed",
+  "fingerprint": {
+    "rule": "fp-0.1",
+    "sha256": "1234123412341234123412341234123412341234123412341234123412341234"
+  },
+  "origin": "fixture"
+}

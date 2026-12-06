@@ -64,6 +64,16 @@ class Raw(Base):
 class Observations(Base):
     args = ("kb_sample", "https://example.org/a", "2026-10-09T04:43:40Z", "a" * 64, 10, "text/html")
 
+    def test_flat_registry_id_can_include_a_hyphen(self):
+        source = "homepage_life-abl"
+        key, state = sa.put_observation(self.raw, source, *self.args[1:])
+        self.assertTrue(key.startswith(f"observations/{source}/"))
+        self.assertEqual(json.loads(self.raw.get(key))["source_id"], source)
+        self.assertEqual(state, "stored")
+        for bad in ("../source", "kb_sample\n"):
+            with self.subTest(source=bad), self.assertRaises(SystemExit):
+                sa.put_observation(self.raw, bad, *self.args[1:])
+
     def test_identical_observation_is_already_present(self):
         k1, s1 = sa.put_observation(self.raw, *self.args, {"note": "x"})
         k2, s2 = sa.put_observation(self.raw, *self.args, {"note": "x"})

@@ -72,6 +72,12 @@ class SpoolTest(unittest.TestCase):
         self.assertEqual(list((self.root / "observations").iterdir()), [])
         self.assertEqual(list(self.spool.list_pending()), [])
 
+    def test_preserves_a_flat_registry_id_with_a_hyphen(self):
+        source = "homepage_life-abl"
+        result = self.spool.write_stream(source, URL, STAMP, iter([BODY]), "pdf", META)
+        self.assertIsInstance(result, Spooled)
+        self.assertEqual(result.entry.observation["source_id"], source)
+
     def test_atomic_object_and_sidecar_match_archive_fields_and_values(self):
         renames = []
         real_rename = os.rename

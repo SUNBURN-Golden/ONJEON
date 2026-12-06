@@ -4,7 +4,7 @@ use onjeon_contracts::{
     ScenarioResult, Tri,
 };
 use onjeon_ontology::{freeze, Abox, Release};
-use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext};
+use onjeon_scenario_api::{create_scenario, evaluate_coverage, ScenarioContext, ScenarioError};
 use onjeon_twin_runtime::{evaluate_request, Request, Snapshot};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -14,6 +14,10 @@ const COVERAGE: &str = "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7";
 const CONFIG: &str = "sc:hana_2601_3d_v20260701";
 
 fn snapshot(inputs: Value, amount: Value) -> Snapshot {
+    snapshot_with_trace(inputs, amount, None)
+}
+
+fn snapshot_with_trace(inputs: Value, amount: Value, evidence: Option<&str>) -> Snapshot {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/ontology/tests/golden");
     let mut abox = Abox::from_dir(&path).unwrap();
     // Use the wire contract's identifier format without changing the shared A-box.
@@ -25,13 +29,17 @@ fn snapshot(inputs: Value, amount: Value) -> Snapshot {
         }
     }
     // Reuse the fixture's existing approved link and freeze the synthetic rule bytes into it.
-    let rule = json!({
+    let mut rule = json!({
         "example_kind": "ontology_case_validation",
         "rule_id": "hana-2601-3d-cancer-dx", "rule_version": "audit-7", "schema_version": "rule-0.2",
         "inputs": inputs, "eligibility": true, "amount": amount,
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
+    if let Some(reference) = evidence {
+        rule["evidence_refs"] = json!([reference]);
+        rule["trace_evidence_refs"] = json!({"amount": reference});
+    }
     abox.rule_files.insert(
         "규칙/hana-2601-3d-cancer-dx.json".to_owned(),
         serde_json::to_vec(&rule).unwrap(),
@@ -56,6 +64,27 @@ fn snapshot(inputs: Value, amount: Value) -> Snapshot {
         freeze: frozen,
     });
     Snapshot::release(&abox, id).unwrap()
+}
+
+#[test]
+fn api_preserves_formal_trace_evidence_and_rejects_fixture_local_annotations() {
+    let canonical = "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let request = serde_json::from_value(json!({
+        "cov_id": COVERAGE, "facts": {}, "assumptions": {}, "idempotency_key": "trace-evidence"
+    }))
+    .unwrap();
+    let verified = BTreeMap::new();
+    let snapshot = snapshot_with_trace(json!({}), json!({"krw": 300}), Some(canonical));
+    let evaluation = create_scenario(&context(&snapshot, &verified), &request)
+        .unwrap()
+        .evaluation
+        .unwrap();
+    assert_eq!(evaluation.trace[1].evidence_ref.as_deref(), Some(canonical));
+
+    let snapshot = snapshot_with_trace(json!({}), json!({"krw": 300}), Some("fixture-local"));
+    let result = create_scenario(&context(&snapshot, &verified), &request);
+    assert!(matches!(result, Err(ScenarioError::Evidence(errors))
+        if errors.iter().any(|error| error.rule == "trace_evidence_ref")));
 }
 
 fn context<'a>(

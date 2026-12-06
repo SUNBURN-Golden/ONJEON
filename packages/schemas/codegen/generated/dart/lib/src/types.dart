@@ -227,6 +227,147 @@ class Assertion {
       };
 }
 
+/// ClauseWord
+class ClauseWord {
+  final String text;
+  /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+  final List<double> bbox;
+
+  const ClauseWord({
+    required this.text,
+    required this.bbox,
+  });
+
+  factory ClauseWord.fromJson(Map<String, dynamic> json) => ClauseWord(
+        text: json['text'] as String,
+        bbox: (json['bbox'] as List<dynamic>).map((e) => (e as num).toDouble()).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'text': text,
+        'bbox': bbox.map((e) => e).toList(),
+      };
+}
+
+/// ClauseExtractor
+class ClauseExtractor {
+  final String tool;
+  final String version;
+
+  const ClauseExtractor({
+    required this.tool,
+    required this.version,
+  });
+
+  factory ClauseExtractor.fromJson(Map<String, dynamic> json) => ClauseExtractor(
+        tool: json['tool'] as String,
+        version: json['version'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'tool': tool,
+        'version': version,
+      };
+}
+
+/// 조항이 나타난 위치와 정확 인용. ID에는 좌표 접미어를 넣지 않는다.
+class ClauseOccurrence {
+  final String id;
+  final String segmentId;
+  final String rawAssetId;
+  final String clausePath;
+  final String clausePathBasis;
+  final int page;
+  final String? printedPage;
+  final String coordinateSystem;
+  /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+  final List<double> bbox;
+  final String quote;
+  final String? quoteBasis;
+  final List<ClauseWord>? words;
+  final List<String>? parentHeadings;
+  final Map<String, Object?>? tableCell;
+  final List<String>? footnotes;
+  final List<String>? definitionRefs;
+  final String extractionEdition;
+  final ClauseExtractor extractor;
+  final ReviewStatus reviewStatus;
+  final HoldReason? holdReason;
+  final AssertionOrigin origin;
+
+  const ClauseOccurrence({
+    required this.id,
+    required this.segmentId,
+    required this.rawAssetId,
+    required this.clausePath,
+    required this.clausePathBasis,
+    required this.page,
+    this.printedPage,
+    required this.coordinateSystem,
+    required this.bbox,
+    required this.quote,
+    this.quoteBasis,
+    this.words,
+    this.parentHeadings,
+    this.tableCell,
+    this.footnotes,
+    this.definitionRefs,
+    required this.extractionEdition,
+    required this.extractor,
+    required this.reviewStatus,
+    this.holdReason,
+    required this.origin,
+  });
+
+  factory ClauseOccurrence.fromJson(Map<String, dynamic> json) => ClauseOccurrence(
+        id: json['id'] as String,
+        segmentId: json['segment_id'] as String,
+        rawAssetId: json['raw_asset_id'] as String,
+        clausePath: json['clause_path'] as String,
+        clausePathBasis: json['clause_path_basis'] as String,
+        page: json['page'] as int,
+        printedPage: json['printed_page'] == null ? null : json['printed_page'] as String,
+        coordinateSystem: json['coordinate_system'] as String,
+        bbox: (json['bbox'] as List<dynamic>).map((e) => (e as num).toDouble()).toList(),
+        quote: json['quote'] as String,
+        quoteBasis: json['quote_basis'] == null ? null : json['quote_basis'] as String,
+        words: json['words'] == null ? null : (json['words'] as List<dynamic>).map((e) => ClauseWord.fromJson(e as Map<String, dynamic>)).toList(),
+        parentHeadings: json['parent_headings'] == null ? null : (json['parent_headings'] as List<dynamic>).map((e) => e as String).toList(),
+        tableCell: json['table_cell'] == null ? null : (json['table_cell'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v)),
+        footnotes: json['footnotes'] == null ? null : (json['footnotes'] as List<dynamic>).map((e) => e as String).toList(),
+        definitionRefs: json['definition_refs'] == null ? null : (json['definition_refs'] as List<dynamic>).map((e) => e as String).toList(),
+        extractionEdition: json['extraction_edition'] as String,
+        extractor: ClauseExtractor.fromJson(json['extractor'] as Map<String, dynamic>),
+        reviewStatus: ReviewStatus.fromJson(json['review_status'] as String),
+        holdReason: json['hold_reason'] == null ? null : HoldReason.fromJson(json['hold_reason'] as String),
+        origin: AssertionOrigin.fromJson(json['origin'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'segment_id': segmentId,
+        'raw_asset_id': rawAssetId,
+        'clause_path': clausePath,
+        'clause_path_basis': clausePathBasis,
+        'page': page,
+        if (printedPage != null) 'printed_page': printedPage!,
+        'coordinate_system': coordinateSystem,
+        'bbox': bbox.map((e) => e).toList(),
+        'quote': quote,
+        if (quoteBasis != null) 'quote_basis': quoteBasis!,
+        if (words != null) 'words': words!.map((e) => e.toJson()).toList(),
+        if (parentHeadings != null) 'parent_headings': parentHeadings!.map((e) => e).toList(),
+        if (tableCell != null) 'table_cell': tableCell!.map((k, v) => MapEntry(k, v)),
+        if (footnotes != null) 'footnotes': footnotes!.map((e) => e).toList(),
+        if (definitionRefs != null) 'definition_refs': definitionRefs!.map((e) => e).toList(),
+        'extraction_edition': extractionEdition,
+        'extractor': extractor.toJson(),
+        'review_status': reviewStatus.toJson(),
+        if (holdReason != null) 'hold_reason': holdReason!.toJson(),
+        'origin': origin.toJson(),
+      };
+}
+
 /// 본문 지문. 지문은 근거 중 하나일 뿐 판 동일성을 승인하지 않는다(K14)
 class Fingerprint {
   /// 정규화 규칙 (예: fp-0.1)
@@ -1023,6 +1164,55 @@ class CoverageDetail {
       };
 }
 
+/// 원본의 물리 쪽 구획. 약관 판 연결은 accepted realizes 주장에 둔다.
+class DocumentSegment {
+  final String id;
+  final String rawAssetId;
+  final int pageFrom;
+  final int pageTo;
+  final DocRole docRole;
+  final String segRuleVer;
+  final String boundary;
+  final Fingerprint? fingerprint;
+  final AssertionOrigin origin;
+
+  const DocumentSegment({
+    required this.id,
+    required this.rawAssetId,
+    required this.pageFrom,
+    required this.pageTo,
+    required this.docRole,
+    required this.segRuleVer,
+    required this.boundary,
+    this.fingerprint,
+    required this.origin,
+  });
+
+  factory DocumentSegment.fromJson(Map<String, dynamic> json) => DocumentSegment(
+        id: json['id'] as String,
+        rawAssetId: json['raw_asset_id'] as String,
+        pageFrom: json['page_from'] as int,
+        pageTo: json['page_to'] as int,
+        docRole: DocRole.fromJson(json['doc_role'] as String),
+        segRuleVer: json['seg_rule_ver'] as String,
+        boundary: json['boundary'] as String,
+        fingerprint: json['fingerprint'] == null ? null : Fingerprint.fromJson(json['fingerprint'] as Map<String, dynamic>),
+        origin: AssertionOrigin.fromJson(json['origin'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'raw_asset_id': rawAssetId,
+        'page_from': pageFrom,
+        'page_to': pageTo,
+        'doc_role': docRole.toJson(),
+        'seg_rule_ver': segRuleVer,
+        'boundary': boundary,
+        if (fingerprint != null) 'fingerprint': fingerprint!.toJson(),
+        'origin': origin.toJson(),
+      };
+}
+
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
 class ErrorResponse {
   /// 오류 클래스. code의 클래스 글자(V A N S L U X T)와 대응한다(02 §4.2). 대응은 checks.rs가 확인
@@ -1141,23 +1331,28 @@ class TraceEntry {
   final String path;
   final String op;
   final String result;
+  /// 규칙이 이 경로에 명시한 근거. 생략되면 규칙 수준 근거만 사용한다.
+  final String? evidenceRef;
 
   const TraceEntry({
     required this.path,
     required this.op,
     required this.result,
+    this.evidenceRef,
   });
 
   factory TraceEntry.fromJson(Map<String, dynamic> json) => TraceEntry(
         path: json['path'] as String,
         op: json['op'] as String,
         result: json['result'] as String,
+        evidenceRef: json['evidence_ref'] == null ? null : json['evidence_ref'] as String,
       );
 
   Map<String, dynamic> toJson() => {
         'path': path,
         'op': op,
         'result': result,
+        if (evidenceRef != null) 'evidence_ref': evidenceRef!,
       };
 }
 
@@ -1196,7 +1391,7 @@ class EvaluationResult {
   /// 규칙이 속한 릴리스. fixture 규칙만 null
   final String? releaseId;
   final String ruleContentHash;
-  /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+  /// 정식 규칙 근거 참조. 과거 시험 전용 결과의 지역 ID는 I6 연결에 사용할 수 없다.
   final List<String> evidenceRefs;
   /// 규칙 DSL 판
   final String schemaVersion;
@@ -2012,6 +2207,39 @@ class PremiumObservation {
       };
 }
 
+/// 내용 주소로 보관한 원본 바이트. URL과 시각은 관측 레코드에 둔다.
+class RawAsset {
+  final String id;
+  final String sha256;
+  final int bytes;
+  final String objectKey;
+  final List<String> observationRefs;
+
+  const RawAsset({
+    required this.id,
+    required this.sha256,
+    required this.bytes,
+    required this.objectKey,
+    required this.observationRefs,
+  });
+
+  factory RawAsset.fromJson(Map<String, dynamic> json) => RawAsset(
+        id: json['id'] as String,
+        sha256: json['sha256'] as String,
+        bytes: json['bytes'] as int,
+        objectKey: json['object_key'] as String,
+        observationRefs: (json['observation_refs'] as List<dynamic>).map((e) => e as String).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'sha256': sha256,
+        'bytes': bytes,
+        'object_key': objectKey,
+        'observation_refs': observationRefs.map((e) => e).toList(),
+      };
+}
+
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 class ReleaseMembers {
   final List<String> rawAssets;
@@ -2203,6 +2431,76 @@ class ReleaseManifest {
       };
 }
 
+/// 정식 근거를 쓰는 규칙 DSL 전송 형식. 표현식과 내용 해시는 엔진이 검증한다.
+class Rule {
+  final String ruleId;
+  final String ruleVersion;
+  final String? releaseId;
+  final String schemaVersion;
+  final String? calendar;
+  final Map<String, InputType> inputs;
+  final Object? eligibility;
+  final Object? amount;
+  final String unknownPolicy;
+  final PublicationState publicationState;
+  final List<String> evidenceRefs;
+  /// 평가 trace 경로를 규칙 근거 한 건에 연결한다. 키 존재와 소속은 엔진이 검증한다.
+  final Map<String, String>? traceEvidenceRefs;
+  final String? exampleKind;
+  final String? contractEffect;
+
+  const Rule({
+    required this.ruleId,
+    required this.ruleVersion,
+    this.releaseId,
+    required this.schemaVersion,
+    this.calendar,
+    required this.inputs,
+    required this.eligibility,
+    required this.amount,
+    required this.unknownPolicy,
+    required this.publicationState,
+    required this.evidenceRefs,
+    this.traceEvidenceRefs,
+    this.exampleKind,
+    this.contractEffect,
+  });
+
+  factory Rule.fromJson(Map<String, dynamic> json) => Rule(
+        ruleId: json['rule_id'] as String,
+        ruleVersion: json['rule_version'] as String,
+        releaseId: json['release_id'] == null ? null : json['release_id'] as String,
+        schemaVersion: json['schema_version'] as String,
+        calendar: json['calendar'] == null ? null : json['calendar'] as String,
+        inputs: (json['inputs'] as Map<String, dynamic>).map((k, v) => MapEntry(k, InputType.fromJson(v as String))),
+        eligibility: json['eligibility'],
+        amount: json['amount'],
+        unknownPolicy: json['unknown_policy'] as String,
+        publicationState: PublicationState.fromJson(json['publication_state'] as String),
+        evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => e as String).toList(),
+        traceEvidenceRefs: json['trace_evidence_refs'] == null ? null : (json['trace_evidence_refs'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
+        exampleKind: json['example_kind'] == null ? null : json['example_kind'] as String,
+        contractEffect: json['contract_effect'] == null ? null : json['contract_effect'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'rule_id': ruleId,
+        'rule_version': ruleVersion,
+        if (releaseId != null) 'release_id': releaseId!,
+        'schema_version': schemaVersion,
+        if (calendar != null) 'calendar': calendar!,
+        'inputs': inputs.map((k, v) => MapEntry(k, v.toJson())),
+        'eligibility': eligibility,
+        'amount': amount,
+        'unknown_policy': unknownPolicy,
+        'publication_state': publicationState.toJson(),
+        'evidence_refs': evidenceRefs.map((e) => e).toList(),
+        if (traceEvidenceRefs != null) 'trace_evidence_refs': traceEvidenceRefs!.map((k, v) => MapEntry(k, v)),
+        if (exampleKind != null) 'example_kind': exampleKind!,
+        if (contractEffect != null) 'contract_effect': contractEffect!,
+      };
+}
+
 /// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
 class InputJudgement {
   final String inputName;
@@ -2333,5 +2631,105 @@ class ScenarioResult {
         'display_status': displayStatus.toJson(),
         'result_state': resultState.toJson(),
         if (dependency != null) 'dependency': dependency!.toJson(),
+      };
+}
+
+/// 보관된 원본을 받은 한 번의 관측. source_id는 원장의 src: 식별자다.
+class SourceObservation {
+  final String id;
+  /// 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
+  final String sourceId;
+  final String observedAt;
+  final String url;
+  final String rawAssetId;
+  final String sha256;
+  final int bytes;
+  final String contentType;
+  final DocRole docRole;
+  final String? format;
+
+  const SourceObservation({
+    required this.id,
+    required this.sourceId,
+    required this.observedAt,
+    required this.url,
+    required this.rawAssetId,
+    required this.sha256,
+    required this.bytes,
+    required this.contentType,
+    required this.docRole,
+    this.format,
+  });
+
+  factory SourceObservation.fromJson(Map<String, dynamic> json) => SourceObservation(
+        id: json['id'] as String,
+        sourceId: json['source_id'] as String,
+        observedAt: json['observed_at'] as String,
+        url: json['url'] as String,
+        rawAssetId: json['raw_asset_id'] as String,
+        sha256: json['sha256'] as String,
+        bytes: json['bytes'] as int,
+        contentType: json['content_type'] as String,
+        docRole: DocRole.fromJson(json['doc_role'] as String),
+        format: json['format'] == null ? null : json['format'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'source_id': sourceId,
+        'observed_at': observedAt,
+        'url': url,
+        'raw_asset_id': rawAssetId,
+        'sha256': sha256,
+        'bytes': bytes,
+        'content_type': contentType,
+        'doc_role': docRole.toJson(),
+        if (format != null) 'format': format!,
+      };
+}
+
+/// TermsEditionPart
+class TermsEditionPart {
+  final String role;
+  final Fingerprint fingerprint;
+
+  const TermsEditionPart({
+    required this.role,
+    required this.fingerprint,
+  });
+
+  factory TermsEditionPart.fromJson(Map<String, dynamic> json) => TermsEditionPart(
+        role: json['role'] as String,
+        fingerprint: Fingerprint.fromJson(json['fingerprint'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'role': role,
+        'fingerprint': fingerprint.toJson(),
+      };
+}
+
+/// 보통약관 또는 특약 본문 판. 구성의 실현 관계는 accepted realizes 주장이다.
+class TermsEdition {
+  final String id;
+  final String editionStatus;
+  final List<TermsEditionPart> parts;
+
+  const TermsEdition({
+    required this.id,
+    required this.editionStatus,
+    required this.parts,
+  });
+
+  factory TermsEdition.fromJson(Map<String, dynamic> json) => TermsEdition(
+        id: json['id'] as String,
+        editionStatus: json['edition_status'] as String,
+        parts: (json['parts'] as List<dynamic>).map((e) => TermsEditionPart.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'edition_status': editionStatus,
+        'parts': parts.map((e) => e.toJson()).toList(),
       };
 }

@@ -65,6 +65,9 @@ pub struct TraceEntry {
     pub path: String,
     pub op: &'static str,
     pub result: String,
+    /// Evidence explicitly assigned to this expression by the rule author.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -122,7 +125,7 @@ pub struct EvaluationResult {
     pub release_id: Option<String>,
     /// Hash of the exact rule content used.
     pub rule_content_hash: String,
-    /// Source clauses the rule encodes (principle 5).
+    /// Evidence declared by the rule (principle 5).
     pub evidence_refs: Vec<String>,
     pub schema_version: String,
     pub engine_version: &'static str,
@@ -182,7 +185,19 @@ impl Ev {
 
 struct Ctx<'a> {
     inputs: &'a BTreeMap<String, Value>,
+    trace_evidence_refs: &'a BTreeMap<String, String>,
     trace: Vec<TraceEntry>,
+}
+
+impl Ctx<'_> {
+    fn trace(&mut self, expr: &Expr, path: &str, result: String) {
+        self.trace.push(TraceEntry {
+            path: path.to_owned(),
+            op: expr.op_name(),
+            result,
+            evidence_ref: self.trace_evidence_refs.get(path).cloned(),
+        });
+    }
 }
 
 fn type_err(path: &str, message: impl Into<String>) -> EvalError {
@@ -345,11 +360,7 @@ fn completed_years(from: i64, at: i64) -> (i64, bool) {
 
 fn eval(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalError> {
     let out = eval_inner(expr, path, ctx)?;
-    ctx.trace.push(TraceEntry {
-        path: path.to_string(),
-        op: expr.op_name(),
-        result: out.v.to_string(),
-    });
+    ctx.trace(expr, path, out.v.to_string());
     Ok(out)
 }
 
@@ -361,11 +372,7 @@ fn eval_deferred(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalE
     let out = eval(expr, path, ctx);
     if let Err(err) = &out {
         ctx.trace.truncate(mark);
-        ctx.trace.push(TraceEntry {
-            path: path.to_string(),
-            op: expr.op_name(),
-            result: format!("error: {err}"),
-        });
+        ctx.trace(expr, path, format!("error: {err}"));
     }
     out
 }
@@ -941,6 +948,7 @@ impl Rule {
         let values = convert_inputs(self, inputs)?;
         let mut ctx = Ctx {
             inputs: &values,
+            trace_evidence_refs: &self.trace_evidence_refs,
             trace: Vec::new(),
         };
         let elig = eval(&self.eligibility, "eligibility", &mut ctx)?;

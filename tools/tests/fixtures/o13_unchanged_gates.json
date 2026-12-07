@@ -246,6 +246,6 @@
     "docs/decisions/ADR-0017-R2-비용-제한.md": "90b82bc0a530c54c6682d12ca8659aefdb6a1b2e67f08715e048e71fa722340a",
     "infra/r2/BUDGET.md": "beae396e95a8bb9575ccfb1b0149fd708c39e3cc052b7af7a901747abe1bb992",
     "infra/r2/budget_policy.json": "e914b74ed5590895fc47b67f3c8934ce1750bc8b95caa94d6e31cdd16ee8fee5",
-    "docs/blueprint/proposals/설계검토_결과/daemon_rules.json": "528637dd650eb4b45e5fc5895a384164f3948f56d7de2606647b75643595f0dd"
+    "docs/blueprint/proposals/설계검토_결과/daemon_rules.json": "96e44ad9daa1364d7349f29f22337874fb3aaf25c6c3aa09a96e81bba00c5603"
   }
 }

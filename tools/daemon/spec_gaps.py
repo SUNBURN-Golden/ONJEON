@@ -12,7 +12,8 @@ core read those fields: `core_reads` says whether the core reads the field now (
 how, and `core_change` keeps what t_op_00_followups asked for. G47 stays partly: the read list itself lives in
 daemon_rules.json, outside this task's paths.
 G51-G57 were found while implementing M1-M25, M27, M31 and M32. G54 is partly closed by structured scope / PR body
-checks (Audit 3); the others remain open. Remaining interpretations are described in `core_took`.
+checks (Audit 3), and G56 is partly closed by the WIP self-report rows (Audit 9). Remaining interpretations are
+described in `core_took`.
 """
 
 D = "daemon_rules.json"
@@ -203,9 +204,11 @@ SPEC_GAPS = [
     {"id": "G55", "status": NEW, "field": "core_contract.store", "where": D,
      "need": "PR 기록(번호·head·base·변경 경로·리뷰/감리 결과·승인 SHA·merge_wait.reason), completion_facts, merged_impl_counter와 묶음, 보류 큐, 관측 멱등 키, 결정 기록 목록을 담을 store 항목이 없다",
      "core_took": "store에 pr, completion_facts(추가만), audit{merged_impl_counter, batches}, held, obs_seen, decisions를 둔다. 결정은 task_state.decisions_recorded에도 복사한다"},
-    {"id": "G56", "status": NEW, "field": "envelopes.result.status_values ↔ transitions", "where": D,
-     "need": "status wip_preserved·completed_no_change·switch_signal·lease_invalid 결과 봉투를 받을 행이 없다. hard_stop.procedure는 grace_s 안의 wip_preserved를 '자기 보고로만 기록(전이 없음)'이라 하고 receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하라 하지만, 현재 임대의 그런 봉투는 수락된 뒤 unmapped_condition(R-03)이 된다",
-     "core_took": "데이터대로(행이 없으면 unmapped_condition). 시나리오는 그 봉투를 현재 임대로 보내지 않는다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
+    {"id": "G56", "status": PARTLY, "field": "envelopes.result.status_values ↔ transitions", "where": D,
+     "resolved_by": "transitions[event=result_wip_preserved].cond·noop_event",
+     "need": "중단 유예 시간 안의 wip_preserved는 자기 보고로 기록한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다",
+     "remaining": "현재 임대의 completed_no_change·switch_signal·lease_invalid 처리 규칙. receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하도록 명시한다",
+     "core_took": "현재 임대의 wip_preserved는 유예 시간 안의 담당자 중단 또는 인계 stop 단계에서 wip_preserved_reported로 기록한다. 나머지 미등록 상태는 unmapped_condition으로 처리한다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
     {"id": "G57", "status": NEW, "field": "switch_policy.forbidden_switch_reasons, return_codes[R-03]", "where": D,
      "need": "R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다",
      "core_took": "허용 출처 밖의 신호는 switch_signal 행의 cond가 거짓이라 전이하지 않고 진단 기록만 남긴다(반송하지 않음)"},

@@ -60,7 +60,10 @@ class DaemonCore:
         return self.ports.store.snapshot()
 
     def register_task(self, task_id, state="blocked", decisions=()):
+        """Create a task once. Reinitializing would erase the lease's fencing and delivery history."""
         with self.ports.store.transaction() as d:
+            if task_id in d["tasks"]:
+                raise PreconditionFailed([f"task already registered: {task_id}"])
             d["tasks"][task_id] = {
                 "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
                                "stop_requested_at": None, "cancelled": False, "return_code": None,

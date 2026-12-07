@@ -1,4 +1,4 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit 78d4100353714948ff1f7463e51aa16d5703589c + tree hash of tools/daemon sources sha256:c48355aa9182ccd15223fcbcdbb9435f16e20fb56ef2e57f5a770f443054638f
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -45,6 +45,7 @@ test_every_m_number_of_05_runs (tools.tests.test_daemon_dry_run.Coverage.test_ev
 test_every_prose_test_line_has_a_passing_scenario (tools.tests.test_daemon_dry_run.Coverage.test_every_prose_test_line_has_a_passing_scenario)
 Each '시험 <id>(Mxx): ...' line of tasks.json is a description, not a command: it maps to the scenario ... ok
 test_every_scenario_prints_expected_and_actual (tools.tests.test_daemon_dry_run.Coverage.test_every_scenario_prints_expected_and_actual) ... ok
+test_every_transition_event_has_a_row (tools.tests.test_daemon_dry_run.Coverage.test_every_transition_event_has_a_row) ... ok
 test_g29_to_g50_are_read_by_the_core (tools.tests.test_daemon_dry_run.Coverage.test_g29_to_g50_are_read_by_the_core)
 spec_gaps: G29-G50 resolved and read by the core, except G47 (its read-list entry is in daemon_rules.json, ... ok
 test_gaps_are_listed_with_field_status_and_need (tools.tests.test_daemon_dry_run.Coverage.test_gaps_are_listed_with_field_status_and_need) ... ok
@@ -344,8 +345,12 @@ test_non_terminal_states_are_still_returned (tools.tests.test_daemon_dry_run.Ter
 test_removing_the_exclusion_reopens_the_finding (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_removing_the_exclusion_reopens_the_finding)
 Without the state predicate and the noop rule the redelivery sends done to returned and SUCC stays blocked. ... ok
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
+test_handoff_stop_report_does_not_advance_preservation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_stop_report_does_not_advance_preservation) ... ok
+test_new_lease_has_its_own_stop_window (tools.tests.test_daemon_dry_run.WipPreservedResult.test_new_lease_has_its_own_stop_window) ... ok
+test_owner_stop_report_is_recorded_once_and_keeps_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_report_is_recorded_once_and_keeps_deadline) ... ok
+test_self_report_requires_an_open_stop_window (tools.tests.test_daemon_dry_run.WipPreservedResult.test_self_report_requires_an_open_stop_window) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 78.710s
+Ran 325 tests in 70.249s
 
 OK

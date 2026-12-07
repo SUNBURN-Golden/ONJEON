@@ -1,8 +1,9 @@
 """Event dispatch over transitions[]: pick the row by from/event, evaluate cond and guard, apply side_effects.
 
 Everything a row does comes from its own fields: cond, guard, side_effects (in order; order=before_cond
-effects run before any cond of the event is looked at, once), return_code, on_cond_fail. noop_rules decide
-which events are noops. Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
+effects run before any cond of the event is looked at, once), return_code, on_cond_fail. A row with noop_event
+records receipt without applying a transition. noop_rules are checked before row selection.
+Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
 runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48). A failure that only waits is marked
 `guard_wait` in the outcome when the row has no explicit on_cond_fail fallback; the caller's transaction is then
 discarded (operations.issue_lease.on_guard_wait, engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
@@ -177,6 +178,10 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
 
 
 def _apply(core, d, task_id, tr, recs, payload, envelope, out):
+    if "noop_event" in tr:
+        core.rec.noop(d, task_id, tr["noop_event"], envelope_id=(envelope or payload).get("envelope_id"))
+        out["noop"] = tr["noop_event"]
+        return
     t = d["tasks"][task_id]
     ts = t["task_state"]
     frm, to, name = ts["state"], tr["to"], tr["event"]

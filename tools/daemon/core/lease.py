@@ -171,6 +171,7 @@ def issue_lease(core, d, task_id, reason, tr, recs):
             t["outbox"].append(row)
         elif sid == "set_task_state":
             t["task_state"]["state"] = tr["to"]
+            t["task_state"]["stop_requested_at"] = ctx.value(eff["args"].get("stop_requested_at"))
         elif sid == "record_transition":
             core.rec.transition(d, task_id, tr["from"], tr["to"], tr["event"], recs or [])
         else:

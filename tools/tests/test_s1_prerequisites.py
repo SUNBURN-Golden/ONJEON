@@ -52,7 +52,7 @@ class S1Prerequisites(unittest.TestCase):
         env.start_task("T-KN-05")
         self.assertEqual(env.state("T-KN-05"), "blocked")
 
-        env.core.register_task("T-CT-10", "merged")
+        env.store.tamper(lambda d: d["tasks"]["T-CT-10"]["task_state"].update(state="merged"))
         env.core.evaluate_prereqs("T-KN-05")
         self.assertEqual(env.state("T-KN-05"), "queued")
 
@@ -66,7 +66,7 @@ class S1Prerequisites(unittest.TestCase):
         self.assertEqual(env.state(MOCK_S1), "blocked")
         self.assertEqual(env.state(REAL_S1), "blocked")
 
-        env.core.register_task("T-KN-06", "audit_queued")
+        env.store.tamper(lambda d: d["tasks"]["T-KN-06"]["task_state"].update(state="audit_queued"))
         env.core.evaluate_prereqs(MOCK_S1)
         env.core.evaluate_prereqs(REAL_S1)
         self.assertEqual(env.state(MOCK_S1), "queued")
@@ -107,7 +107,7 @@ class S1Prerequisites(unittest.TestCase):
         for tid in ("T-KN-08", "T-PS-01"):
             self.assertEqual(env.state(tid), "blocked")
 
-        env.core.register_task("T-DT-03", "done")
+        env.store.tamper(lambda d: d["tasks"]["T-DT-03"]["task_state"].update(state="done"))
         for tid in ("T-KN-08", "T-PS-01"):
             env.core.evaluate_prereqs(tid)
             self.assertEqual(env.state(tid), "queued")

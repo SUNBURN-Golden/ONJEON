@@ -1,5 +1,4 @@
-# generated from parent commit 439cbadc45e895059c3f1ecad43f6131639a7725 + tree hash of tools/daemon sources sha256:c0ad4f4af70dd7c2b5f7bdb85ede4c33e58d5fc834c33ea3ae1b68dceb2ba581
-# merge input main commit ee9331b3660d033b2dcf09df1e5344c081815497
+# generated from parent commit 78d4100353714948ff1f7463e51aa16d5703589c + tree hash of tools/daemon sources sha256:c48355aa9182ccd15223fcbcdbb9435f16e20fb56ef2e57f5a770f443054638f
 # command: python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토_결과/daemon_rules.json --tasks tools/daemon/mock_tasks.json --scenario all --require-all --quiet
 # Full expected/actual: tools/daemon/reports/dry_run.log
 # STATIC = 13 static checks + 2 explanation-key comparisons
@@ -118,5 +117,5 @@
    - G53 [새로 생김] transitions[head_sha_changed, merged_without_valid_approval, pr_merged_observed].side_effects @ daemon_rules.json: R-04(옛 결과 무효)·R-12(무효 병합) 기록과 record_merge_observation(side_effect_ids에 있음)을 내는 전이가 없다. return_code·record_r_code를 단 행이 없다
    - G54 [일부 해소] 결과 봉투 → 사건(result_<status>), 04 §1 (c) touched_paths ⊄ allowed_paths @ daemon_rules.json: R-01 판정(결과 봉투의 touched_paths가 허용 경로 밖·금지 경로 안이면 result_out_of_scope)이 문장뿐이고, 경로 패턴 비교 방법과 canon_change 승인 범위의 예외가 구조화돼 있지 않다. subset_of(scope_within_allowed_paths)는 글자 그대로의 목록 비교라 allowed_paths가 글롭이면 정본 파일을 따로 적어야 한다
    - G55 [새로 생김] core_contract.store @ daemon_rules.json: PR 기록(번호·head·base·변경 경로·리뷰/감리 결과·승인 SHA·merge_wait.reason), completion_facts, merged_impl_counter와 묶음, 보류 큐, 관측 멱등 키, 결정 기록 목록을 담을 store 항목이 없다
-   - G56 [새로 생김] envelopes.result.status_values ↔ transitions @ daemon_rules.json: status wip_preserved·completed_no_change·switch_signal·lease_invalid 결과 봉투를 받을 행이 없다. hard_stop.procedure는 grace_s 안의 wip_preserved를 '자기 보고로만 기록(전이 없음)'이라 하고 receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하라 하지만, 현재 임대의 그런 봉투는 수락된 뒤 unmapped_condition(R-03)이 된다
+   - G56 [일부 해소] envelopes.result.status_values ↔ transitions @ daemon_rules.json: 중단 유예 시간 안의 wip_preserved는 자기 보고로 기록한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다
    - G57 [새로 생김] switch_policy.forbidden_switch_reasons, return_codes[R-03] @ daemon_rules.json: R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다

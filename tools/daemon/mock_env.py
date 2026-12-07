@@ -186,7 +186,8 @@ class MockEnv:
         return self.snap()["journal"]
 
     def bring_to_building(self, task_id):
-        self.start_task(task_id)
+        if task_id not in self.snap()["tasks"]:
+            self.start_task(task_id)
         self.grant(task_id)
         self.run_builders()
         assert self.state(task_id) == "building", self.state(task_id)

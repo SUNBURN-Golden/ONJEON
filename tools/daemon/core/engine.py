@@ -1,11 +1,12 @@
 """DaemonCore: the shared transition and validation core. Callers differ only in the `ports` they supply."""
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from threading import Lock
 
 from . import effects, fencing, handoff, lease as lease_mod, observation, recovery, transition_engine, usage
 from .envelope_validator import build_instruction
 from .gate_evaluator import Clockview, Ctx, Lazy, paths_within_scope
-from .ports import PreconditionFailed, SimulatedCrash, SpecGap
+from .ports import PreconditionFailed, PushFailed, SimulatedCrash, SpecGap, StaleWrite
 from .records import Recorder
 
 # core_contract.operations.handle_event.routes: the operations an event may be routed to
@@ -29,6 +30,10 @@ class _GuardWait(Exception):
         self.out, self.kept = out, kept
 
 
+class _LeasePreparationRequired(Exception):
+    """Retry the transition after obtaining runner availability and the base SHA outside the store."""
+
+
 class DaemonCore:
     def __init__(self, rules, ports):
         self.rules = rules
@@ -37,6 +42,7 @@ class DaemonCore:
         self.rec = Recorder(rules, ports.clock)
         self.effects = effects
         self._lease_base = ContextVar("lease_base", default=None)
+        self._renewal_only = ContextVar("renewal_only", default=False)
         self._local_lease_locks = {}
         self._local_lease_locks_guard = Lock()
         # core_contract.daemon_instance: generated at process start, never reused (lease_lock.holder)
@@ -139,6 +145,34 @@ class DaemonCore:
                    task_of=lambda r: self.ports.catalog.task(r["task_id"]))
 
     # ---- transactions
+    def renewal_only(self):
+        return self._renewal_only.get()
+
+    @contextmanager
+    def _transaction(self, task_id):
+        store = self.ports.store
+        lease_changes = not self.renewal_only()
+        fence = store.lease_fence(task_id) if lease_changes else nullcontext()
+        with fence:
+            transaction = store.transaction(task_id) if lease_changes else store.transaction(task_id, lease_changes=False)
+            with transaction as d:
+                counts = {task: len(items) for task, items in d.get("pending_lease_cleanup", {}).items()}
+                yield d
+                added = [task for task, items in d.get("pending_lease_cleanup", {}).items()
+                         if len(items) > counts.get(task, 0)]
+            for task in added:
+                effects.finish_lease_cleanup(self, task)
+
+    def _renewal_txn(self, task_id, fn):
+        token = self._renewal_only.set(True)
+        try:
+            return self._txn(task_id, fn)
+        except effects.LeaseFenceRequired:
+            pass  # The first transaction rolled back before performing any other effect.
+        finally:
+            self._renewal_only.reset(token)
+        return self._txn(task_id, fn)
+
     def _txn(self, task_id, fn):
         """One store transaction; journal_text secret hits become secret_detected before it commits.
 
@@ -148,7 +182,7 @@ class DaemonCore:
         keep_diagnostics records of that transaction are written again, in a transaction of their own."""
         spec = self.guard_wait
         try:
-            with self.ports.store.transaction(task_id) as d:
+            with self._transaction(task_id) as d:
                 start = len(d["journal"])
                 out = fn(d)
                 if out and out.get("guard_wait"):
@@ -159,7 +193,7 @@ class DaemonCore:
             return out
         except _GuardWait as wait:
             out, kept = wait.out, wait.kept
-        with self.ports.store.transaction(task_id) as d:
+        with self._transaction(task_id) as d:
             for r in kept:
                 self.rec.diagnostic(d, r["task_id"], r["what"],
                                     **{k: v for k, v in r.items() if k not in ("seq", "kind", "task_id", "what", "at")})
@@ -178,6 +212,11 @@ class DaemonCore:
         prepared = self._lease_base.get()
         return prepared[1] if prepared and prepared[0] == task_id else self.ports.git.base_sha(task_id)
 
+    def require_lease_preparation(self, task_id):
+        prepared = self._lease_base.get()
+        if prepared is None or prepared[0] != task_id:
+            raise _LeasePreparationRequired()
+
     def _locked(self, task_id, fn):
         """concurrency.lease_issue.lock around a lease-issuing operation: acquired before the guards, released
         after the transaction, on failure and on error. A crashed process releases nothing."""
@@ -192,6 +231,11 @@ class DaemonCore:
         self.ports.faults.check("lease_lock:acquired")
         crashed = False
         try:
+            try:
+                return fn()
+            except _LeasePreparationRequired:
+                pass
+            effects.finish_lease_cleanup(self, task_id)
             with self.ports.builders.probed():
                 token = self._lease_base.set((task_id, self.ports.git.base_sha(task_id)))
                 try:
@@ -238,8 +282,11 @@ class DaemonCore:
         return out
 
     def submit_envelope(self, task_id, msg_type, envelope):
+        def apply(d):
+            return fencing.accept(self, d, task_id, msg_type, envelope)
+
         def run():
-            return self._txn(task_id, lambda d: fencing.accept(self, d, task_id, msg_type, envelope))
+            return self._txn(task_id, apply)
 
         lease_event = msg_type == "result" and self._issues_lease(fencing.event_for(self, msg_type, envelope, task_id))
         if lease_event:
@@ -247,6 +294,8 @@ class DaemonCore:
             out = self._txn(task_id, lambda d: fencing.check_envelope(self, d, task_id, msg_type, envelope))
             if out is None:
                 out = self._locked(task_id, run)
+        elif msg_type in ("heartbeat", "first_heartbeat"):
+            out = self._renewal_txn(task_id, apply)
         else:
             out = run()
         self._after_commit(out)
@@ -259,6 +308,7 @@ class DaemonCore:
                 tr = transition_engine.row_for_issue(self, d, task_id, reason)
                 if tr is None:
                     raise PreconditionFailed([f"no transition issues a lease for {reason} from the current state"])
+                self.require_lease_preparation(task_id)
                 lease, _row = lease_mod.issue_lease(self, d, task_id, reason, tr, [])
             return lease
 
@@ -278,26 +328,26 @@ class DaemonCore:
         """Clock-driven events. Normal expiry (state_integrity.normal_expiry), then the hard stop events
         (core_contract.operations.hard_stop.trigger_events) whose row from the current state compares clock.now."""
         triggers = self.rules.get("core_contract.operations.hard_stop.trigger_events").values()
-        for task_id in sorted(self.snapshot()["tasks"]):
-            with self.ports.store.transaction(task_id) as d:
-                if recovery.normal_expiry_due(self, d, task_id):
-                    recovery.expire(self, d, task_id)
-                    transition_engine.settle_secrets(self, d, task_id)
+        def check(d, task_id):
+            if recovery.normal_expiry_due(self, d, task_id):
+                recovery.expire(self, d, task_id)
+                return
+            state = d["tasks"][task_id]["task_state"]["state"]
+            names = []
+            for trig in triggers:
+                if state not in trig["states"]:
                     continue
-                state = d["tasks"][task_id]["task_state"]["state"]
-                names = []
-                for trig in triggers:
-                    if state not in trig["states"]:
-                        continue
-                    for name in (trig["event"], trig.get("then")):
-                        if name and name not in names:
-                            names.append(name)
-                for name in names:
-                    rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] == state]
-                    if rows and all(_reads_clock(tr.get("cond")) for tr in rows):
-                        if transition_engine.try_event(self, d, task_id, name, {}):
-                            break
-                transition_engine.settle_secrets(self, d, task_id)
+                for name in (trig["event"], trig.get("then")):
+                    if name and name not in names:
+                        names.append(name)
+            for name in names:
+                rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] == state]
+                if rows and all(_reads_clock(tr.get("cond")) for tr in rows):
+                    if transition_engine.try_event(self, d, task_id, name, {}):
+                        break
+
+        for task_id in sorted(self.snapshot()["tasks"]):
+            self._renewal_txn(task_id, lambda d: check(d, task_id))
 
     def retry_usage(self):
         return usage.retry_pending(self)
@@ -324,13 +374,19 @@ class DaemonCore:
                 continue
             # The request identity and intent are already durable. An adapter error (or a crash before this
             # record) must not unclaim it and blindly repeat a write whose remote outcome may be unknown.
-            if not self.ports.remote.execute(write["kind"], write["task_id"], write["request"]):
-                def reject_if_stale(d):
-                    failed = fencing.check_write(self, d, write["task_id"], write["event"],
-                                                 write["request"], claimed=True)
-                    return fencing.reject_write(self, d, write["task_id"], write["request"], failed) if failed else {}
-
-                out.update(self._txn(write["task_id"], reject_if_stale))
+            error = None
+            try:
+                written = self.ports.remote.execute(write["kind"], write["task_id"], write["request"])
+            except PushFailed as exc:
+                if exc.reason != "permission_denied":
+                    raise
+                error, written = exc, False
+            if not written:
+                rejected = self._txn(write["task_id"], lambda d: fencing.check_write_delivery(
+                    self, d, write, isinstance(error, StaleWrite)))
+                if not rejected and error is not None:
+                    raise error
+                out.update(rejected)
                 continue
             self._txn(write["task_id"], lambda d: self.rec.side_effect(d, write["task_id"], "execute_write",
                                                                     kind=write["kind"]))

@@ -45,6 +45,13 @@ class PushFailed(Exception):
         self.reason = reason
 
 
+class StaleWrite(PushFailed):
+    """The write was rejected because its lease was no longer current, active or unexpired."""
+
+    def __init__(self):
+        super().__init__("permission_denied")
+
+
 class QueryUnavailable(Exception):
     pass
 
@@ -59,8 +66,12 @@ class Clock(ABC):
 
 class Store(ABC):
     @abstractmethod
-    def transaction(self, task_id=None):
-        """Yield mutable state and commit on normal exit. A task scope limits lease changes to that task."""
+    def transaction(self, task_id=None, *, lease_changes=True):
+        """Commit on normal exit. Without the lease fence, only heartbeat renewal and bookkeeping are allowed."""
+
+    def lease_fence(self, task_id):
+        """Serialize changes to lease authority and their cleanup with the receiver's final ref update."""
+        return nullcontext()
 
     @abstractmethod
     def snapshot(self):

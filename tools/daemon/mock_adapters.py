@@ -49,9 +49,10 @@ class MemoryStore(Store):
         self._data = {"tasks": {}, "journal": []}
         self._lock = threading.RLock()
         self._handoff_locks = {}
+        self._lease_fences = {}
 
     @contextlib.contextmanager
-    def transaction(self, task_id=None):
+    def transaction(self, task_id=None, *, lease_changes=True):
         with self._lock:
             work = copy.deepcopy(self._data)
             yield work
@@ -60,6 +61,10 @@ class MemoryStore(Store):
     def handoff_lock(self, task_id):
         with self._lock:
             return self._handoff_locks.setdefault(task_id, threading.Lock())
+
+    def lease_fence(self, task_id):
+        with self._lock:
+            return self._lease_fences.setdefault(task_id, threading.RLock())
 
     def snapshot(self):
         with self._lock:

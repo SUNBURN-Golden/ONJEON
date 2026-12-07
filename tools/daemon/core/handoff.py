@@ -187,7 +187,9 @@ def _push_part(core, task_id):
 def _with_preserve_credential(core, task_id, fn):
     t, hr, lease, path = _info(core, task_id)
     name = effects.credential_name(core, "revoke_preserve_credential")
-    core.ports.credentials.issue(name, task_id, hr["lease_id"])
+    with core.ports.store.lease_fence(task_id):
+        effects.finish_lease_cleanup(core, task_id)
+        core.ports.credentials.issue(name, task_id, hr["lease_id"])
     with core.ports.store.transaction(task_id) as d:
         rec = d["tasks"][task_id]["handoff_record"]
         if name in rec["credentials_revoked"]:
@@ -200,7 +202,7 @@ def _with_preserve_credential(core, task_id, fn):
         raise
     finally:
         if not crashed:
-            with core.ports.store.transaction(task_id) as d:
+            with core._transaction(task_id) as d:
                 _effect(core, d, task_id, "revoke_preserve_credential")
 
 
@@ -221,7 +223,7 @@ def step_preserve_remote(core, task_id):
 def step_revoke_token(core, task_id):
     """Reached only when the phase says revoke_token (a restart in that phase): end the lease as handed off, which
     runs on_lease_end (revoke_token, record_handoff, ...), then mark the token revoked."""
-    with core.ports.store.transaction(task_id) as d:
+    with core._transaction(task_id) as d:
         lease = d["tasks"][task_id]["lease_record"]
         if lease["status"] not in ("handed_off",):
             _effect(core, d, task_id, "end_lease", status="handed_off")

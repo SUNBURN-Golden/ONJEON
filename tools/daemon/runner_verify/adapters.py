@@ -19,7 +19,7 @@ from pathlib import Path
 from ..core import Rules
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
-                          Store, Worktree)
+                          StaleWrite, Store, Worktree)
 from ..mock_adapters import MockCatalog, MockReviewers
 from . import remote as rv_remote
 from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members, lease_fence,
@@ -76,10 +76,11 @@ class FileStore(Store):
         return data if data is not None else {"tasks": {}, "journal": []}
 
     @contextlib.contextmanager
-    def _exclusive(self, task_id):
+    def _exclusive(self, task_id, lease_changes):
         if getattr(self._local, "held", False):
             raise RuntimeError("nested store transaction")
-        with lease_fence(self.layout.store_dir, task_id), file_lock(self.layout.store_lock):
+        fence = self.lease_fence(task_id) if lease_changes else contextlib.nullcontext()
+        with fence, file_lock(self.layout.store_lock):
             self._local.held = True
             try:
                 yield
@@ -87,11 +88,14 @@ class FileStore(Store):
                 self._local.held = False
 
     @contextlib.contextmanager
-    def transaction(self, task_id=None):
-        with self._exclusive(task_id):
+    def transaction(self, task_id=None, *, lease_changes=True):
+        with self._exclusive(task_id, lease_changes):
             work = self._read()
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
+
+    def lease_fence(self, task_id):
+        return lease_fence(self.layout.store_dir, task_id)
 
     def handoff_lock(self, task_id):
         name = hashlib.sha256(task_id.encode()).hexdigest()
@@ -497,14 +501,18 @@ class RealGit(Git):
         return sorted(p for p in res.stdout.split("\0") if p)
 
 
+def receiver_rejection(res):
+    match = re.search(r"RV-REJECT (\w+)", (res.stderr or "") + (res.stdout or ""))
+    return match.group(1) if match else None
+
+
 def classify_push_failure(res):
-    text = (res.stderr or "") + (res.stdout or "")
-    m = re.search(r"RV-REJECT (\w+)", text)
-    if m:
-        reason = m.group(1)
+    reason = receiver_rejection(res)
+    if reason:
         if reason in ("protected_branch", "ref_not_allowed"):
             return "protected_branch"
         return "permission_denied"
+    text = (res.stderr or "") + (res.stdout or "")
     if re.search(r"Connection refused|unable to connect|Could not resolve|does not appear to be a git repository|"
                  r"Could not read from remote|timed out|Network is unreachable", text, re.I):
         return "network"
@@ -547,15 +555,17 @@ class PushRemote(Remote):
             return False
         # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
         lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
-        branch = lease.get("branch") if isinstance(lease, dict) else None
+        if not isinstance(lease, dict) or lease.get("status") != "active":
+            raise StaleWrite()
+        lease_id = lease.get("lease_id")
+        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
+            raise StaleWrite()
+        branch = lease.get("branch")
         sha = request.get("sha")
         if not valid_push_refspec(task_id, sha, branch) or branch != request.get("branch"):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "invalid_refspec", "ns": now_ns()})
             raise PushFailed("other")
-        lease_id = lease.get("lease_id")
-        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
-            raise PushFailed("permission_denied")
         credential = self.credentials.entry("builder_write_credential", task_id)
         if not credential or credential.get("revoked_ns") or credential.get("lease_id") != lease_id:
             raise PushFailed("permission_denied")
@@ -568,6 +578,8 @@ class PushRemote(Remote):
             "lease_generation": request.get("lease_generation"), "envelope_id": request.get("envelope_id"),
             "ns": now_ns()})
         if res.returncode != 0:
+            if receiver_rejection(res) in ("lease_not_current_or_not_active", "lease_expired"):
+                raise StaleWrite()
             raise PushFailed(classify_push_failure(res))
         return True
 

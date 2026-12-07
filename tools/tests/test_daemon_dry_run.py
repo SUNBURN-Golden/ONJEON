@@ -175,7 +175,7 @@ class FencedWriteDedup(unittest.TestCase):
         request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         store = mock.Mock()
         store.snapshot.return_value = {"tasks": {sc.BASIC: {"lease_record": {
-            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1"}}}}
+            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1", "status": "active"}}}}
         for entry in (None, {"lease_id": "other", "token": "fixture-other"},
                       {"lease_id": "L1", "token": "fixture-revoked", "revoked_ns": 1}):
             with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
@@ -971,7 +971,8 @@ class PushRefspecAdapter(unittest.TestCase):
         self.request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         self.store = FileStore(self.layout)
         with self.store.transaction() as d:
-            d["tasks"][sc.BASIC] = {"lease_record": {k: self.request[k] for k in ("lease_id", "branch")}}
+            d["tasks"][sc.BASIC] = {"lease_record": {
+                "lease_id": self.request["lease_id"], "branch": self.request["branch"], "status": "active"}}
         self.remote = PushRemote(self.layout, self.git, self.credentials, self.store)
 
     def tearDown(self):

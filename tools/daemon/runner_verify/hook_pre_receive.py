@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from daemon.runner_verify.common import lease_fence, token_fence  # noqa: E402
+from daemon.runner_verify.common import lease_fence, read_json, token_fence  # noqa: E402
 
 GIT_DIR = os.environ.get("GIT_DIR", ".")
 RV = os.path.join(GIT_DIR, "rv")
@@ -81,12 +81,19 @@ def control(name):
 
 
 def lease_rejection(entry, ref):
-    """Read the atomic state snapshot using the daemon's shifted clock. No tick/revoke is needed to expire a
-    builder. Missing bindings/state and malformed data fail closed. Atomic rename gives the hook a complete
-    snapshot without taking the daemon store lock."""
+    """Read committed lease authority and pending revocations without taking the global store lock."""
+    builder = entry["name"] == "builder_write_credential"
+    if not builder and not entry.get("lease_store"):
+        return None
     try:
-        with open(entry["lease_store"], encoding="utf-8") as f:
-            lease = json.load(f)["tasks"][entry["task_id"]]["lease_record"]
+        snapshot = read_json(entry["lease_store"], {})
+        pending = snapshot.get("pending_lease_cleanup", {}).get(entry["task_id"], [])
+        if any(item.get("credential") == entry["name"] and item["lease_id"] in (None, entry["lease_id"])
+               for item in pending):
+            return "credential_revoked"
+        if not builder:
+            return None  # The daemon's preserve credential can outlive the builder's lease.
+        lease = snapshot["tasks"][entry["task_id"]]["lease_record"]
         offset = 0.0
         try:
             with open(entry["lease_clock"], encoding="utf-8") as f:
@@ -131,10 +138,9 @@ def decide(ref, token):
         return "rejected", "credential_expired", entry
     if entry["name"] not in WRITERS or entry["task_id"] != m.group(1):
         return "rejected", "scope_mismatch", entry
-    if entry["name"] == "builder_write_credential":
-        reason = lease_rejection(entry, ref)
-        if reason:
-            return "rejected", reason, entry
+    reason = lease_rejection(entry, ref)
+    if reason:
+        return "rejected", reason, entry
     return "accepted", "ok", entry
 
 

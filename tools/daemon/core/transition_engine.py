@@ -43,6 +43,16 @@ def _noop_rule(core, d, task_id, name, payload, envelope):
     return None
 
 
+def require_event_preparation(core, d, task_id, name, payload):
+    state = d["tasks"][task_id]["task_state"]["state"]
+    for tr in core.rules.transitions:
+        if tr["event"] == name and tr["from"] in (state, "*"):
+            reason = _issue_reason(tr)
+            if reason is not None and payload.get("reason") in (None, reason):
+                core.require_lease_preparation(task_id)
+                return
+
+
 def _guard_on_fail(core, d, task_id, gr, out, event, tr, payload, envelope):
     """lease_guards[].on_fail of the guards that failed. emit_event runs only in its states and only when the
     guards it depends on passed; otherwise the row fallback runs, or the event waits."""
@@ -140,6 +150,8 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
         if name == "unmapped_condition":
             raise SpecGap("unmapped_condition has no row")
         return apply_event(core, d, task_id, "unmapped_condition", {"original_event": name}, envelope)
+    if core._issues_lease(name):
+        require_event_preparation(core, d, task_id, name, payload)
     # order=before_cond effects: once per distinct effect, before any cond of this event is evaluated
     pre, seen = [], set()
     for tr in cands:

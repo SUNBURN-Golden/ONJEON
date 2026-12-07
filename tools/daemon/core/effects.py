@@ -22,6 +22,55 @@ class Env:
         self.restart_cleanup = restart_cleanup
 
 
+class LeaseFenceRequired(Exception):
+    """Retry a renewal transaction with the task fence if it selects a different effect."""
+
+
+def _queue_cleanup(d, task_id, action, lease_id, **args):
+    pending = d.setdefault("pending_lease_cleanup", {}).setdefault(task_id, [])
+    pending.append({"action": action, "lease_id": lease_id,
+                    "generation": d["tasks"][task_id]["lease_generation"], **args})
+
+
+def finish_lease_cleanup(core, task_id):
+    """Run durable lease-end cleanup after commit. A crash leaves the actions available for restart."""
+    store = core.ports.store
+    with store.lease_fence(task_id):
+        snapshot = store.snapshot()
+        pending = snapshot.get("pending_lease_cleanup", {}).get(task_id)
+        if not pending:
+            return
+        core.ports.faults.check("lease_cleanup:committed")
+        results = []
+        for item in pending:
+            action, lease_id = item["action"], item["lease_id"]
+            if lease_id is None and item["generation"] != snapshot["tasks"][task_id]["lease_generation"]:
+                continue
+            if action == "terminate_process":
+                alive = core.ports.process.alive_count(task_id, lease_id=lease_id) > 0
+                if alive:
+                    core.ports.process.terminate_group(task_id, lease_id=lease_id)
+                results.append((action, "terminated" if alive else "already_stopped", lease_id, {}))
+            elif action == "revoke":
+                name = item["credential"]
+                core.ports.credentials.revoke(name, task_id, lease_id)
+                results.append((action, "revoked", lease_id, {"credential": name}))
+            elif action == "worktree_readonly":
+                core.ports.worktree.set_readonly(item["path"])
+                results.append((action, "readonly", lease_id, {"path": item["path"]}))
+            else:
+                raise SpecGap(f"unknown lease cleanup action {action!r}")
+        with store.transaction(task_id) as d:
+            remaining = d["pending_lease_cleanup"][task_id]
+            del remaining[:len(pending)]
+            if not remaining:
+                del d["pending_lease_cleanup"][task_id]
+            if not d["pending_lease_cleanup"]:
+                del d["pending_lease_cleanup"]
+            for action, outcome, lease_id, args in results:
+                core.rec.result(d, task_id, action, outcome, lease_id=lease_id, **args)
+
+
 def credential_name(core, sid):
     """The always_revoke entry a side-effect id stands for: expected_outputs.credential_of_effect (G36)."""
     table = core.rules.get("core_contract.expected_outputs.credential_of_effect")
@@ -101,18 +150,15 @@ def h_end_lease(core, d, task_id, args, ctx, env):
 
 
 def h_terminate_process(core, d, task_id, args, ctx, env):
-    t = d["tasks"][task_id]
-    lease = t.get("lease_record") or {}
-    alive = core.ports.process.alive_count(task_id) > 0
-    if alive:
-        core.ports.process.terminate_group(task_id)
-    core.rec.side_effect(d, task_id, "terminate_process", lease_id=lease.get("lease_id"), terminated=alive)
+    lease_id = (d["tasks"][task_id].get("lease_record") or {}).get("lease_id")
+    _queue_cleanup(d, task_id, "terminate_process", lease_id)
+    core.rec.side_effect(d, task_id, "terminate_process", lease_id=lease_id, queued=True)
 
 
 def _revoke_one(core, d, task_id, sid):
     lease_id = (d["tasks"][task_id].get("lease_record") or {}).get("lease_id")
     name = credential_name(core, sid)
-    core.ports.credentials.revoke(name, task_id, lease_id)
+    _queue_cleanup(d, task_id, "revoke", lease_id, credential=name)
     record_revocation(core, d, task_id, sid, name, lease_id)
 
 
@@ -145,7 +191,7 @@ def h_revoke_all(core, d, task_id, args, ctx, env):
     names = list(ctx.value(args["which"]))
     if env.restart_cleanup is None:
         for name in names:
-            core.ports.credentials.revoke(name, task_id, lease_id)
+            _queue_cleanup(d, task_id, "revoke", lease_id, credential=name)
     hr = t["handoff_record"]
     fresh = []
     for name in names:
@@ -161,7 +207,7 @@ def h_worktree_readonly(core, d, task_id, args, ctx, env):
     if env.restart_cleanup is None:
         lease_id = hr["lease_id"] if hr else (t.get("lease_record") or {})["lease_id"]
         path = core.ports.worktree.path_for(task_id, lease_id)
-        core.ports.worktree.set_readonly(path)
+        _queue_cleanup(d, task_id, "worktree_readonly", lease_id, path=path)
     else:
         path = env.restart_cleanup["path"]
     if hr is not None:
@@ -439,6 +485,8 @@ def _ctx_for(core, d, task_id, env):
 
 def run_effect(core, d, task_id, eff, env):
     sid = eff["id"]
+    if sid != "renew_lease" and core.renewal_only():
+        raise LeaseFenceRequired()
     if sid not in core.rules.get("core_contract.expected_outputs.side_effect_ids"):
         raise SpecGap(f"side effect id not in side_effect_ids: {sid}")
     handler = HANDLERS.get(sid)

@@ -257,7 +257,7 @@ def resend_outbox(core, task_id, trigger):
     for env_id in pending:
         action = None
         follow = []
-        with core.ports.store.transaction(task_id) as d:
+        with core._transaction(task_id) as d:
             t = d["tasks"][task_id]
             row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
             if row["status"] != "pending":
@@ -289,7 +289,7 @@ def resend_outbox(core, task_id, trigger):
                 if not _mark_sent(core, d, task_id, row, spec, trigger):
                     action = ("not_marked", None)
         elif follow:
-            with core.ports.store.transaction(task_id) as d:
+            with core._transaction(task_id) as d:
                 recovery.follow_up(core, d, task_id, follow, {"detect_id": recovery.detect_id(core, d, task_id)})
         results.append((env_id, action[0]))
     return results

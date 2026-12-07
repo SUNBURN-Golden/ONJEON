@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from daemon.core.ports import PushFailed  # noqa: E402
+from daemon.core.ports import CommitFailed, PushFailed  # noqa: E402
 from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
 from daemon.runner_verify.common import DEFAULT_RULES, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
@@ -479,6 +479,28 @@ class PushRefspecGit(unittest.TestCase):
 
 
 class RunnerProbeFlock(unittest.TestCase):
+    def test_replayed_grant_skips_runner_and_git_even_when_they_are_unavailable(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w:
+            w.init_task(BASIC).result
+            w.grant(BASIC).result
+            core = w.core()
+            for state in ("leased", "building"):
+                if state == "building":
+                    msg = w.envelope_msg(w.latest_instruction(BASIC), "first_heartbeat")
+                    self.assertTrue(core.submit_envelope(BASIC, msg["msg_type"], msg["envelope"])["accepted"])
+                before, mark = w.task(BASIC), w.mark()
+                with (mock.patch.object(core.ports.builders, "probed", side_effect=OSError("runner offline")) as probe,
+                      mock.patch.object(core.ports.git, "base_sha", side_effect=CommitFailed()) as git):
+                    out = core.handle_event({"event": "lease_granted", "task_id": BASIC,
+                                             "payload": {"reason": "from_queue"}})
+                self.assertEqual(out["noop"], "lease_granted_duplicate")
+                self.assertEqual(w.task(BASIC), before)
+                self.assertEqual([r.get("noop_event") for r in w.journal()[mark:]], ["lease_granted_duplicate"])
+                probe.assert_not_called()
+                git.assert_not_called()
+
     def slow_probe(self, w):
         from daemon.runner_verify.common import atomic_write_json, read_json
 
@@ -572,6 +594,79 @@ class RunnerProbeFlock(unittest.TestCase):
             self.assertEqual(w.lease(OTHER)["lease_generation"], 2)
 
 
+class LeaseCleanupFlock(unittest.TestCase):
+    def test_lease_end_waiting_for_isolation_credentials_does_not_block_a_third_task(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from daemon.core import DaemonCore, effects, handoff
+        from daemon.runner_verify import adapters
+        from daemon.runner_verify.harness import BASIC, HANDOFF, OTHER, world
+
+        with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool:
+            rules_path = Path(tmp) / "rules.json"
+            rules = json.loads(RULES.read_text(encoding="utf-8"))
+            rules["concurrency"]["max_parallel_leases"] = 3
+            rules_path.write_text(json.dumps(rules), encoding="utf-8")
+            w = self.enterContext(world(rules=rules_path))
+            instructions = {}
+            for task in (BASIC, HANDOFF, OTHER):
+                w.init_task(task).result
+                self.assertTrue(w.grant(task).result["applied"])
+                instr = instructions[task] = w.latest_instruction(task)
+                msg = w.envelope_msg(instr, "first_heartbeat")
+                self.assertTrue(w.submit(task, msg["msg_type"], msg["envelope"]).result["accepted"])
+                self.assertTrue(w.daemon("issue-credential", task, "builder_write_credential", instr["lease_id"])
+                                .result["issued"])
+            isolator = w.core()
+            ending = DaemonCore(w.rules, adapters.build_ports(w.layout))
+            lease = w.lease(HANDOFF)
+            def stage_handoff(d):
+                t = d["tasks"][HANDOFF]
+                t["task_state"]["state"] = "handoff"
+                t["handoff_record"] = effects.new_handoff_record(isolator, HANDOFF, lease, "isolate", "none")
+
+            w.tamper(stage_handoff)
+            isolation_writing, release_isolation, end_waiting = (Event() for _ in range(3))
+            persist = adapters.atomic_write_json
+            mutate = ending.ports.credentials._mutate
+
+            def pause_isolation(path, data):
+                if path == isolator.ports.credentials.path and not isolation_writing.is_set():
+                    isolation_writing.set()
+                    self.assertTrue(release_isolation.wait(timeout=10))
+                return persist(path, data)
+
+            def observe_end_wait(task, fn):
+                end_waiting.set()
+                return mutate(task, fn)
+
+            with (mock.patch.object(adapters, "atomic_write_json", side_effect=pause_isolation),
+                  mock.patch.object(ending.ports.credentials, "_mutate", side_effect=observe_end_wait)):
+                isolating = pool.submit(handoff.step_isolate, isolator, HANDOFF)
+                try:
+                    self.assertTrue(isolation_writing.wait(timeout=3))
+                    cancelled = pool.submit(ending.handle_event, {"task_id": BASIC, "event": "owner_cancelled"})
+                    self.assertTrue(end_waiting.wait(timeout=3))
+                    self.assertFalse(cancelled.done())
+                    for _ in range(3):
+                        w.advance(w.heartbeat_s())
+                        beat = w.envelope_msg(instructions[OTHER], "heartbeat")
+                        self.assertTrue(w.submit(OTHER, beat["msg_type"], beat["envelope"], timeout=3)
+                                        .result["accepted"])
+                    self.assertEqual(w.lease(BASIC)["status"], "revoked")
+                    self.assertFalse(isolating.done())
+                finally:
+                    release_isolation.set()
+                self.assertEqual(isolating.result(timeout=5), handoff.HANDLED)
+                self.assertTrue(cancelled.result(timeout=5)["applied"])
+            w.tick(timeout=3).result
+            self.assertEqual(w.lease(OTHER)["status"], "active")
+            self.assertFalse(w.snap().get("pending_lease_cleanup"))
+            for task in (BASIC, HANDOFF):
+                self.assertFalse(w.ports().credentials.is_active("builder_write_credential", task))
+
+
 class CredentialLeaseFencing(unittest.TestCase):
     """Audit 6: a 7200 s credential cannot authorize a builder after its 3600 s lease expires, even without
     tick/restart/revoke. Exercise the actual credential issuer and pre-receive hook on a throwaway remote."""
@@ -646,17 +741,26 @@ class CredentialLeaseFencing(unittest.TestCase):
             cancelling.set()
             return self.w.event("owner_cancelled", self.task).result
 
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(2) as pool:
             push = pool.submit(self.push)
             try:
                 wait_for_file(self, started)
                 cancelled = pool.submit(cancel)
                 self.assertTrue(cancelling.wait(timeout=3))
-                heartbeat = self.w.envelope_msg(inst, "heartbeat")
-                beat = pool.submit(self.w.submit, OTHER, heartbeat["msg_type"], heartbeat["envelope"])
-                self.assertTrue(beat.result(timeout=3).result["accepted"])
+                first = self.w.envelope_msg(self.instr, "first_heartbeat")
+                self.assertTrue(self.w.submit(self.task, first["msg_type"], first["envelope"],
+                                              timeout=3).result["accepted"])
+                for _ in range(3):
+                    self.w.advance(self.w.heartbeat_s())
+                    for instruction in (self.instr, inst):
+                        heartbeat = self.w.envelope_msg(instruction, "heartbeat")
+                        self.assertTrue(self.w.submit(instruction["task_id"], heartbeat["msg_type"],
+                                                      heartbeat["envelope"], timeout=3).result["accepted"])
+                self.w.tick(timeout=3).result
                 self.assertFalse(cancelled.done())
+                self.assertFalse(push.done())
                 self.assertEqual(self.w.lease(self.task)["status"], "active")
+                self.assertEqual(self.w.lease(OTHER)["status"], "active")
                 self.assertEqual(self.w.remote_refs(), refs_before)
             finally:
                 release.touch()
@@ -664,6 +768,107 @@ class CredentialLeaseFencing(unittest.TestCase):
             self.assertTrue(cancelled.result(timeout=5)["applied"])
         self.assertEqual(self.w.remote_refs()["refs/heads/" + self.instr["branch"]], self.head)
         self.assertEqual(self.w.lease(self.task)["status"], "revoked")
+
+    def queue_fenced_push(self):
+        msg = self.w.envelope_msg(self.instr, "push_requested", sha=self.head)
+        msg["payload"] = msg.pop("envelope")
+        self.w.queue_file(msg, name="push.json")
+        return msg
+
+    def test_waiting_expiry_rechecks_a_renewal_committed_during_the_ref_update(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        first = self.w.envelope_msg(self.instr, "first_heartbeat")
+        self.assertTrue(self.w.submit(self.task, first["msg_type"], first["envelope"]).result["accepted"])
+        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root,
+                                              "reference-transaction", stage="prepared")
+        core = self.w.core()
+        expiring = Event()
+        fence = core.ports.store.lease_fence
+
+        def observe_expiry(task_id):
+            expiring.set()
+            return fence(task_id)
+
+        with (mock.patch.object(core.ports.store, "lease_fence", side_effect=observe_expiry),
+              ThreadPoolExecutor(2) as pool):
+            push = pool.submit(self.push)
+            try:
+                wait_for_file(self, started)
+                self.w.advance(2 * self.w.heartbeat_s() + 1)
+                expiry_tick = pool.submit(core.tick)
+                self.assertTrue(expiring.wait(timeout=3))
+                self.assertFalse(expiry_tick.done())
+                heartbeat = self.w.envelope_msg(self.instr, "heartbeat")
+                self.assertTrue(self.w.submit(self.task, heartbeat["msg_type"], heartbeat["envelope"],
+                                              timeout=3).result["accepted"])
+                self.assertFalse(expiry_tick.done())
+            finally:
+                release.touch()
+            self.assertEqual(push.result(timeout=5).returncode, 0)
+            expiry_tick.result(timeout=5)
+        self.assertEqual(self.w.lease(self.task)["status"], "active")
+        self.assertEqual(self.w.state(self.task), "building")
+
+    def test_receiver_rejection_after_lease_end_archives_an_r11_outcome(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root, "pre-receive")
+        msg = self.queue_fenced_push()
+        refs_before, mark = self.w.remote_refs(), self.w.mark()
+        with ThreadPoolExecutor(1) as pool:
+            draining = pool.submit(self.w.drain)
+            try:
+                wait_for_file(self, started)
+                self.assertTrue(self.w.event("owner_cancelled", self.task, timeout=3).result["applied"])
+            finally:
+                release.touch()
+            [done] = draining.result(timeout=5).result
+        self.assertTrue(done["ok"], done)
+        self.assertEqual((done["outcome"]["noop"], done["outcome"]["return_code"], done["outcome"]["written"]),
+                         ("late_envelope_rejected", "R-11", False))
+        last = self.w.push_log()[-1]
+        self.assertEqual((last["event"], last["decision"], last["reason"]),
+                         ("ref_commit", "rejected", "credential_revoked"))
+        self.assertEqual(self.w.remote_refs(), refs_before)
+        journal = self.w.journal()[mark:]
+        self.assertEqual([r["envelope_id"] for r in journal if r.get("noop_event") == "late_envelope_rejected"],
+                         [msg["payload"]["envelope_id"]])
+        self.assertFalse(any(r.get("id") == "execute_write" for r in journal))
+        self.assertEqual(self.w.event("push_requested", self.task, msg["payload"]).result["noop"],
+                         "envelope_duplicate_delivery")
+
+    def test_receiver_expiry_rejection_records_r11_with_the_credential_still_active(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root, "pre-receive")
+        self.queue_fenced_push()
+        refs_before = self.w.remote_refs()
+        with ThreadPoolExecutor(1) as pool:
+            draining = pool.submit(self.w.drain)
+            try:
+                wait_for_file(self, started)
+                self.w.advance(self.w.ttl() + 1)
+            finally:
+                release.touch()
+            [done] = draining.result(timeout=5).result
+        self.assertTrue(done["ok"], done)
+        self.assertEqual((done["outcome"]["noop"], done["outcome"]["return_code"], done["outcome"]["written"]),
+                         ("late_envelope_rejected", "R-11", False))
+        self.assertEqual(self.w.lease(self.task)["status"], "active")
+        self.assertTrue(self.w.ports().credentials.is_active("builder_write_credential", self.task))
+        self.assertEqual(self.w.push_log()[-1]["reason"], "lease_expired")
+        self.assertEqual(self.w.remote_refs(), refs_before)
+
+    def test_revoked_credential_of_a_live_lease_keeps_the_push_failure(self):
+        remote.revoke_token(self.w.remote, token_sha(self.token))
+        self.queue_fenced_push()
+        mark = self.w.mark()
+        [done] = self.w.drain().result
+        self.assertFalse(done["ok"], done)
+        self.assertEqual(done["error"], "PushFailed")
+        self.assertFalse(any(r.get("noop_event") == "late_envelope_rejected" for r in self.w.journal()[mark:]))
 
     def test_credential_expiry_still_blocks_a_live_lease(self):
         ref = "refs/heads/" + self.instr["branch"]
@@ -738,6 +943,21 @@ class CredentialLeaseFencing(unittest.TestCase):
         self.assertEqual(self.push(token).returncode, 0)
         remote.revoke_token(self.w.remote, token_sha(token))
         self.assert_rejected("credential_revoked", token)
+
+    def test_committed_cleanup_fences_preserve_writes_and_restarts_after_a_crash(self):
+        credentials = self.w.ports().credentials
+        credentials.issue("preserve_credential", self.task, self.instr["lease_id"])
+        preserve = credentials.token("preserve_credential", self.task)
+        self.w.tamper(lambda d: d["tasks"][self.task].update(outbox=[]))
+        self.assertTrue(self.w.restart(die_at=["lease_cleanup:committed"]).killed)
+        self.assertEqual(self.w.lease(self.task)["status"], "revoked")
+        self.assertTrue(credentials.is_active("builder_write_credential", self.task))
+        self.assertTrue(credentials.is_active("preserve_credential", self.task))
+        self.assert_rejected("credential_revoked", preserve)
+        self.w.restart().result
+        self.assertFalse(self.w.snap().get("pending_lease_cleanup"))
+        self.assertFalse(credentials.is_active("builder_write_credential", self.task))
+        self.assertFalse(credentials.is_active("preserve_credential", self.task))
 
 
 class StatusRules(unittest.TestCase):

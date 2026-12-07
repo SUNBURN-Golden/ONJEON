@@ -116,7 +116,7 @@ def lease_fence(store_dir, task_id):
     held = _LEASE_FENCES.get()
     for directory, task, fds in held:
         if directory == store_dir and (task is None or task == task_id):
-            yield fds  # Lease effects may revoke credentials inside the task's store transaction.
+            yield fds  # A state commit and its post-commit cleanup share the task fence.
             return
     with contextlib.ExitStack() as locks:
         fds = (locks.enter_context(file_lock(store_dir / "lease-fence.lock", shared=task_id is not None)),)

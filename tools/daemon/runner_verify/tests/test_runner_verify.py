@@ -24,6 +24,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from ci import capture_tools_unittest  # noqa: E402
 from daemon.core.ports import PushFailed  # noqa: E402
 from daemon.runner_verify import cli, cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
@@ -39,6 +40,7 @@ CURRENT_EVIDENCE = ROOT / "tools/evidence/T-OP-09/audit9"
 ARCHIVE = ROOT / "docs/vm_check/2026-10-16"
 ARCHIVE_FILES = ("runner_verify.json", "runner_verify.log", "static_checks.log",
                  "unittest.log", "unittest_T-OP-00.log", "unittest_tools_tests.log")
+TOOLS_UNITTEST_LOG = "unittest_tools_tests.log"
 EVIDENCE_OPTIONS = ["--remote", "auto", "--no-cli", "--no-userns"]
 _RESULTS = {}
 
@@ -1063,6 +1065,16 @@ class Cli(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "differs from the published archive"):
                         self.assert_archived_file(record, path)
 
+    def test_historical_tools_unittest_excerpt_is_identified(self):
+        record = json.loads((CURRENT_EVIDENCE / "archive-2026-10-16.json").read_text(encoding="utf-8"))
+        excerpt = (ARCHIVE / TOOLS_UNITTEST_LOG).read_text(encoding="utf-8")
+        named = len(re.findall(r"(?m)^test_\w+ \(", excerpt))
+        reported = int(re.search(r"(?m)^Ran (\d+) tests in ", excerpt)[1])
+        self.assertLess(named, reported)
+        self.assertEqual(record["excerpts"], {
+            TOOLS_UNITTEST_LOG: {"named_test_rows": named, "reported_test_count": reported},
+        })
+
     def assert_report_logs_match(self, directory, report):
         for name, render in (("runner_verify.log", reporting.render_log),
                              ("static_checks.log", reporting.render_static_log)):
@@ -1194,6 +1206,68 @@ class Cli(unittest.TestCase):
 
 
 # ================================================================ the scenarios
+class ToolsUnittestSourceHash(unittest.TestCase):
+    def test_hash_tracks_worktree_sources_and_ignores_published_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            source = root / "tools/tests/test_example.py"
+            log = root / "tools/evidence/T-OP-09/audit9/unittest_tools_tests.log"
+            for path in (source, log):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("original\n", encoding="utf-8")
+            original = capture_tools_unittest.source_hash(root)
+            log.write_text("new capture\n", encoding="utf-8")
+            self.assertEqual(capture_tools_unittest.source_hash(root), original)
+            source.write_text("changed test\n", encoding="utf-8")
+            self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
+            source.unlink()
+            self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
+
+
+class ToolsUnittestEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        run = subprocess.run(
+            ["target/test-venv/bin/python", "-I", "tools/ci/capture_tools_unittest.py"],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", timeout=600,
+        )
+        if run.returncode:
+            raise AssertionError(f"tools unittest capture exited {run.returncode}\n{run.stderr}\n{run.stdout[-6000:]}")
+        cls.replayed = run.stdout
+        cls.published = (CURRENT_EVIDENCE / TOOLS_UNITTEST_LOG).read_text(encoding="utf-8")
+
+    def assert_unittest_matches_replay(self, published):
+        header, _, body = published.partition("\n")
+        sha = re.fullmatch(r"# capture HEAD: ([0-9a-f]{40})", header)
+        self.assertIsNotNone(sha, "tools unittest log must record its capture HEAD")
+        subprocess.run(["git", "cat-file", "-e", sha[1] + "^{commit}"], cwd=ROOT, check=True)
+        self.assertEqual(body.split("\n", 1)[0],
+                         f"# tools unittest source sha256: {capture_tools_unittest.source_hash()}",
+                         "tools unittest evidence source hash is stale")
+        elapsed = r"(?m)^(Ran \d+ tests? in )\d+(?:\.\d+)?s$"
+        observed = self.replayed.partition("\n")[2]
+        self.assertMultiLineEqual(re.sub(elapsed, r"\1<elapsed>", body),
+                                  re.sub(elapsed, r"\1<elapsed>", observed),
+                                  "tools unittest evidence body differs from replay")
+
+    def test_complete_tools_unittest_log_matches_replay(self):
+        self.assert_unittest_matches_replay(self.published)
+
+    def test_trimmed_tools_unittest_log_with_original_hash_and_summary_fails_replay(self):
+        row = re.search(r"(?m)^test_[^\n]+ \.\.\. ok\n", self.published)
+        self.assertIsNotNone(row)
+        shortened = self.published[:row.start()] + self.published[row.end():]
+        with self.assertRaisesRegex(AssertionError, "evidence body differs from replay"):
+            self.assert_unittest_matches_replay(shortened)
+
+    def test_tools_unittest_log_with_stale_source_hash_fails_replay(self):
+        stale = re.sub(r"(?m)^(# tools unittest source sha256: )[0-9a-f]{64}$",
+                       lambda m: m[1] + "0" * 64, self.published)
+        with self.assertRaisesRegex(AssertionError, "source hash is stale"):
+            self.assert_unittest_matches_replay(stale)
+
+
 class Scenarios(unittest.TestCase):
     pass
 

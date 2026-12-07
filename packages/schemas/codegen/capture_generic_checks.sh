@@ -6,8 +6,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 codegen=packages/schemas/codegen
 test_python=target/test-venv/bin/python
 if ! "$test_python" -I -c '
+import platform
+from pathlib import Path
+
 from botocore.session import get_session
 
+expected = Path("tools/ci/evidence-python-version.txt").read_text(encoding="utf-8").strip()
+if platform.python_version() != expected:
+    raise SystemExit(f"evidence capture requires Python {expected}")
 model = get_session().get_service_model("s3")
 if "IfNoneMatch" not in model.operation_model("PutObject").input_shape.members:
     raise SystemExit("botocore lacks conditional S3 PutObject support")
@@ -19,6 +25,7 @@ fi
 exec 8>target/schema-generic-checks.lock
 flock 8
 unset CARGO_TARGET_DIR
+unset ONJEON_ARCHIVE_RAW ONJEON_ARCHIVE_DERIVED
 export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never RUST_TEST_THREADS=1
 export ONJEON_ONTOLOGY_RUNNER="$PWD/target/audit8-ontology/debug/ontology-case-runner"
 

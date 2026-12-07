@@ -8,10 +8,10 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `a2d2d8e2d9c4d9a37b9a285ed64c6a46bea89684` |
+| 수집 시작 시 HEAD | `ab0cb1354f5e4bfba3f2242757d113e55385f497` |
 | 검사 대상 | 위 HEAD를 기준으로 실행한 작업 트리. 아래 SHA-256으로 스키마 파일의 정확한 내용과 경로를 확인한다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `028cd686068fa936d2e772c4176a3fd8be173011a0be64edf3d0c6f3de829571` |
-| 로그 묶음 sha256 | `a23c52535448c7fbe77602bfedd8da6e45959e7f94d84e554293d351b173a148` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `eae427e87b4a2f165ac6c6311b2b59f924f150696a1071b297c0d59948283ac7` |
+| 로그 묶음 sha256 | `12ef15ac83fbbe373dff7e3b50336219b1fca64bd93ad209b707b9b5152e5b12` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-07 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -37,7 +37,7 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 ## 재생성
 
-저장소 루트에서 실행한다. [로컬 시험 안내](../../../../README.md#로컬-시험)에 따라 Cargo 의존성을 준비하고 `target/test-venv`에 boto3를 설치한다. 계약 빌드는 [Audit 8 CI 도구 버전](../../../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md)의 TypeScript와 Dart 준비를 따른다. 재생성 스크립트는 가상 환경의 boto3와 조건부 S3 요청 지원을 먼저 확인한 뒤 같은 가상 환경으로 도구 시험을 실행한다.
+저장소 루트에서 실행한다. [로컬 시험 안내](../../../../README.md#로컬-시험)에 따라 Cargo 의존성을 준비하고, CI와 같은 Python 버전과 의존성으로 `target/test-venv`를 만든다. 계약 빌드는 [Audit 8 CI 도구 버전](../../../../docs/blueprint/audits/2026-11-30_ci_missing_jobs.md)의 TypeScript와 Dart 준비를 따른다. 재생성 스크립트는 가상 환경의 Python 버전, boto3와 조건부 S3 요청 지원을 확인한 뒤 그 환경으로 도구 시험을 실행한다.
 
 ```bash
 bash packages/schemas/codegen/refresh_evidence.sh

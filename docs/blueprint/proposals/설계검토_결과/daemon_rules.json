@@ -307,7 +307,7 @@
     ],
     "_exclude_matching": "Case-insensitive basename globs at any depth; trailing / matches directory components. .env.* includes local and production variants.",
     "empty_dirs": "Git 트리는 빈 디렉터리를 담지 않는다. 보존 대상 아님",
-    "compare": "quiescent_tree_oid(confirm_quiescent의 마지막 git_write_tree_oid 결과) == commit.tree_oid(보존 커밋의 tree). 같은 함수·같은 includes/excludes로 계산한 OID끼리만 비교한다. 다른 해시(파일 목록 SHA-256 등)는 쓰지 않는다",
+    "compare": "quiescent_tree_oid(confirm_quiescent의 마지막 git_write_tree_oid 결과) == commit.tree_oid(보존 커밋의 tree). 마지막 스테이징 트리의 blob을 검사하고, 통과한 트리 OID로 WIP 커밋을 만든다",
     "used_by": [
       "concurrency.quiescence.conditions",
       "switch_policy.handoff_steps preserve(로컬)",
@@ -320,10 +320,13 @@
         "cfut_[A-Za-z0-9_\\-]{20,}",
         "(?:AKIA|ASIA)[0-9A-Z]{16}",
         "-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        "(?i)(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token|password)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
-        "(?:ghp_|ghs_)[A-Za-z0-9]{36}",
+        "(?i)(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
+        "(?i)\"token\"\\s*:\\s*\"(?!(?:<(?:redacted|placeholder)>|\\$(?:[A-Za-z_][A-Za-z0-9_]*|\\{[A-Za-z_][A-Za-z0-9_]*\\})|\\{\\{[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\}\\})\")(?:\\\\[^\\r\\n]|[^\"\\\\\\r\\n])+\"",
+        "(?i)(?<![\\w-])(?<!\\$\\{)[A-Za-z0-9_-]*password['\"]?(?:(?:[ \\t\\r\\n]*:[ \\t\\r\\n]*|[ \\t]*=[ \\t]*)(['\"])(?!(?:<(?:redacted|placeholder|\\.env의 [A-Za-z_][A-Za-z0-9_]*)>|\\$(?:[0-9]+|[A-Za-z_][A-Za-z0-9_]*|\\{[A-Za-z_][A-Za-z0-9_]*\\})|\\{\\{[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\}\\})\\1)(?:\\\\[^\\r\\n]|(?!\\1)[^\\\\\\r\\n])+\\1|[ \\t]*[:=][ \\t]*(?!(?:none|null|true|false|password|(?:<(?:redacted|placeholder|\\.env의 [A-Za-z_][A-Za-z0-9_]*)>|\\$(?:[0-9]+|[A-Za-z_][A-Za-z0-9_]*|\\{[A-Za-z_][A-Za-z0-9_]*\\})|\\{\\{[ \\t]*[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*[ \\t]*\\}\\}))(?=[ \\t]*(?:$|[\\r\\n,;}]|[ \\t]#)))[^\\s\"'\\x60,;{}]+(?=[ \\t]*(?:$|[\\r\\n,;}]|[ \\t]#)))",
+        "(?:ghp_|gho_|ghs_)[A-Za-z0-9]{36}",
         "github_pat_[A-Za-z0-9_]{82}",
-        "(?i)\\bBearer[ \\t]+[A-Za-z0-9._~+/-]{16,}=*",
+        "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
+        "(?i)\\b(?:Authorization['\"]?[ \\t\\r\\n]*:[ \\t\\r\\n]*['\"]?Bearer[ \\t]+[A-Za-z0-9._~+/-]+|Bearer[ \\t]+[A-Za-z0-9._~+/-]{16,})=*",
         "(?i)(?:r2|s3|aws|cloudflare|cf)[_-]?(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?)['\"]?\\s*[:=]\\s*['\"]?(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "(?<![A-Za-z0-9_])(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "xox[baprs]-[A-Za-z0-9-]{10,}"
@@ -331,7 +334,7 @@
       "scan": [
         {
           "id": "preserve_files",
-          "target": "contents of the files in preserve_manifest.includes",
+          "target": "complete blobs of the final quiescent tree staged according to preserve_manifest",
           "at": "handoff.confirm_quiescent",
           "states": [
             "handoff"
@@ -339,7 +342,7 @@
         },
         {
           "id": "result_envelope",
-          "target": "string values of result, signal and heartbeat envelopes",
+          "target": "string keys and values of result, signal and heartbeat envelopes",
           "at": "accept_envelope.before_inbox_seen",
           "after_check": "current_lease_rules",
           "states": [
@@ -348,7 +351,7 @@
         },
         {
           "id": "journal_text",
-          "target": "string values written to the journal and to logs",
+          "target": "string keys and values written to the journal and to logs",
           "at": "record_append",
           "states": [
             "building",
@@ -2874,8 +2877,8 @@
     "handoff_steps": [
       "(stop) 빌더에 정상 중단 요청: stop 봉투 + SIGTERM. 마지막 쓰기 시각 기록. 기한 = hard_stop.grace_s. 빌더의 stopped·wip_preserved 봉투(현재 토큰)는 '쓰기를 멈췄다'는 자기 보고로만 받고 보존으로 치지 않는다",
       "(isolate) 기한 안에 중단이 확인되지 않으면(프로세스 생존 또는 쓰기 계속) 프로세스 그룹 강제 종료(SIGKILL) 또는 작업 트리 쓰기 금지 격리(읽기 전용 재마운트/권한 회수). 확인됐더라도 빌더의 임대별 쓰기 자격을 회수한다. 이후 빌더 쪽 쓰기는 실패한다",
-      "(confirm_quiescent) concurrency.quiescence의 기계 조건 전부 참: 프로세스 그룹 생존 프로세스 0, 작업 트리 최대 mtime이 quiescence_window_s 동안 불변, 열린 쓰기 핸들 0, preserve_manifest.function(git_write_tree_oid)이 window 간격으로 2회 연속 같은 tree OID. 하나라도 거짓이면 quiescence_failed(max_attempts 안 재시도, 넘으면 handoff_blocked). 통과 시 quiescent_tree_oid 기록",
-      "(preserve, 로컬) 데몬이 보존 전용 자격(preserve_credential: 임대별·단기, 데몬만 보유, 보존 브랜치 푸시만 가능)으로 preserve_manifest의 includes/excludes대로 임시 인덱스를 만들어 WIP 커밋(wip_commit_sha). commit.tree_oid == quiescent_tree_oid(preserve_manifest.compare, git_write_tree_oid) 가 아니면 preserve_commit_failed. 커밋 메시지에 lease_id·lease_generation·quiescent_tree_oid 기록. 실패 경우는 handoff_failure_policy(index_lock·disk_full·preserve_commit_failed). 성공 시 preservation_state = local_committed",
+      "(confirm_quiescent) concurrency.quiescence의 기계 조건 전부 참: 프로세스 그룹 생존 프로세스 0, 작업 트리 최대 mtime이 quiescence_window_s 동안 불변, 열린 쓰기 핸들 0, preserve_manifest.function(git_write_tree_oid)이 window 간격으로 2회 연속 같은 tree OID. 하나라도 거짓이면 quiescence_failed(max_attempts 안 재시도, 넘으면 handoff_blocked). 정지 조건 통과 뒤 마지막 트리의 blob을 검사한다. 탐지 시 R-10, 읽기 실패 또는 시간 초과 시 quiescence_failed. 검사 통과 시 quiescent_tree_oid 기록",
+      "(preserve, 로컬) 데몬이 보존 전용 자격(preserve_credential: 임대별·단기, 데몬만 보유, 보존 브랜치 푸시만 가능)으로 검사를 통과한 quiescent_tree_oid로 WIP 커밋(wip_commit_sha). commit.tree_oid == quiescent_tree_oid(preserve_manifest.compare, git_write_tree_oid) 가 아니면 preserve_commit_failed. 커밋 메시지에 lease_id·lease_generation·quiescent_tree_oid 기록. 실패 경우는 handoff_failure_policy(index_lock·disk_full·preserve_commit_failed). 성공 시 preservation_state = local_committed",
       "(preserve, 원격) 같은 자격으로 같은 브랜치에 푸시. remote ref == wip_commit_sha 확인. 실패는 preserve_push_failed(max_attempts·권한 규칙은 handoff_failure_policy). 성공 시 preservation_state = remote_pushed = preserve_succeeded",
       "(finally) 성공이든 실패든 always_revoke(빌더 쓰기 자격·빌더 토큰·preserve_credential)를 반드시 회수한다. 빌더 쓰기 차단은 이미 isolate에서 끝났고 실패 시에도 유지된다. 실패로 멈추면 handoff_blocked(복구 가능 상태)",
       "(revoke_token) 현재 토큰·세대 폐기. 이후 그 토큰·lease_id·세대의 봉투·푸시는 late_envelope_rejected(R-11 기록, 상태 불변)",

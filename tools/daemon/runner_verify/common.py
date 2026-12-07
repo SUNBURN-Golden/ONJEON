@@ -33,6 +33,7 @@ class Layout:
         self.store = self.store_dir / "state.json"
         self.store_lock = self.store_dir / "state.lock"
         self.daemon_inbox = self.root / "daemon_inbox"
+        self.daemon_inflight = self.root / "daemon_inflight"
         self.daemon_done = self.root / "daemon_done"
         self.inbox = self.root / "inbox"  # <runner>/<envelope_id>.json: instructions sent to builder runners
         self.procs = self.root / "procs"

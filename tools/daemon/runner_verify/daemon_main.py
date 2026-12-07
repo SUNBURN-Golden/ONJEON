@@ -12,17 +12,19 @@ import errno
 import json
 import os
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from daemon.core import DaemonCore, Rules  # noqa: E402
+from daemon.core import DaemonCore, Rules, secret_scan  # noqa: E402
 from daemon.runner_verify import adapters  # noqa: E402
-from daemon.runner_verify.common import Layout, append_jsonl, now_ns, read_json  # noqa: E402
+from daemon.runner_verify.common import Layout, append_jsonl, file_lock, now_ns, read_json  # noqa: E402
 
 OUTCOME_KEYS = ("accepted", "noop", "return_code", "transition", "written", "applied", "reason", "restart")
 MSG_EVENTS = {"push_requested", "pr_update_requested"}
+_REDACTED_ARCHIVE = json.dumps(secret_scan.REDACTED).encode("utf-8")
 
 
 def outcome(out):
@@ -52,11 +54,47 @@ def handle_message(core, msg):
     return core.submit_envelope(task_id, kind, msg["envelope"])
 
 
+def _archive_content(pats, raw, msg):
+    """Return safe replacement bytes, or None when the inspected bytes can be archived."""
+    clean, hits = secret_scan.redact(pats, msg)
+    if not hits and not secret_scan.count(pats, raw.decode("utf-8", errors="replace")):
+        return None
+    if msg is not None:
+        content = json.dumps(clean)
+        if not secret_scan.count(pats, content):
+            return content.encode("utf-8")
+    return _REDACTED_ARCHIVE
+
+
 def op_drain(layout, core, args):
+    with file_lock(layout.root / "daemon_drain.lock"):
+        layout.daemon_inflight.mkdir(mode=0o700, exist_ok=True)
+        return _drain(layout, core)
+
+
+def _drain(layout, core):
     done = []
-    for path in sorted(layout.daemon_inbox.glob("*.json")):
+    pats = secret_scan.patterns(core.rules)
+    inflight = {p.name for p in layout.daemon_inflight.glob("*.json")}
+    incoming = {p.name for p in layout.daemon_inbox.glob("*.json")}
+    for name in sorted(inflight | incoming):
+        path = layout.daemon_inflight / name
+        if name not in inflight:
+            try:
+                (layout.daemon_inbox / name).rename(path)
+            except FileNotFoundError:
+                continue
+        content = _REDACTED_ARCHIVE
         try:
-            msg = json.loads(path.read_text(encoding="utf-8"))
+            raw = path.read_bytes()
+            try:
+                msg = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                content = _archive_content(pats, raw, None)
+                raise
+            # Prepare a safe archive even if the core rejects a redelivery before its own scan.
+            # Keep the placeholder if decoding or redacting the message fails.
+            content = _archive_content(pats, raw, msg)
             res = {"name": path.name, "ok": True, "outcome": outcome(handle_message(core, msg)),
                    "msg_type": msg["msg_type"], "task_id": msg["task_id"]}
         except Exception as exc:
@@ -64,7 +102,11 @@ def op_drain(layout, core, args):
             # envelope or file) quarantines that file below and the drain continues with the next one. A narrow
             # catch list let one bad file stop every later delivery until leases expired. Fault points kill with
             # SIGKILL, which no except can intercept, so the crash scenarios are unchanged.
-            res = {"name": path.name, "ok": False, "error": type(exc).__name__, "msg": str(exc)[:300]}
+            message = secret_scan.REDACTED
+            if content is None:
+                message, _ = secret_scan.redact(pats, str(exc))
+            res = {"name": path.name, "ok": False, "error": type(exc).__name__, "msg": message[:300]}
+        res, _ = secret_scan.redact(pats, res)
         if res["ok"] and res["outcome"].get("reason") == core.guard_wait["result"]:
             # issue_lease.on_guard_wait: the envelope was not taken (not seen); the next drain delivers it again
             done.append(res)
@@ -80,7 +122,13 @@ def op_drain(layout, core, args):
                 raise
             # Replacing .json with .log fits wherever the original name fits.
             archived.with_suffix(".log").write_text(record, encoding="utf-8")
-        os.replace(path, archived)
+        # Retire the claim only after writing the inspected bytes or their sanitized replacement.
+        # A producer can publish another file under the same name while this claim is processed.
+        with tempfile.TemporaryDirectory(dir=layout.daemon_done) as tmp:
+            checked = Path(tmp) / "envelope.json"
+            checked.write_bytes(raw if content is None else content)
+            os.replace(checked, archived)
+        path.unlink()
         done.append(res)
     return done
 
@@ -107,6 +155,7 @@ def op_serve(layout, core, args):
     import time
     state = {"n": 0, "lock": threading.Lock()}
     log = layout.root / "http_server.jsonl"
+    pats = secret_scan.patterns(core.rules)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -126,8 +175,15 @@ def op_serve(layout, core, args):
                     body = None
                     res = {"ok": False, "error": type(exc).__name__}
             env = body.get("envelope") if isinstance(body, dict) else None
-            append_jsonl(log, {"n": n, "envelope_id": env.get("envelope_id") if isinstance(env, dict) else None,
-                               "res": res, "ns": now_ns()})
+            envelope_id = env.get("envelope_id") if isinstance(env, dict) else None
+            record = {"n": n, "envelope_id": envelope_id if isinstance(envelope_id, str) else None,
+                      "res": res, "ns": now_ns()}
+            try:
+                record, _ = secret_scan.redact(pats, record)
+            except secret_scan.ScanIncomplete:
+                record["envelope_id"] = secret_scan.REDACTED
+                record, _ = secret_scan.redact(pats, record)
+            append_jsonl(log, record)
             if n == 1 and args.delay_first_response:
                 time.sleep(args.delay_first_response)
             data = json.dumps(res).encode()

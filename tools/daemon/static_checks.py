@@ -16,7 +16,7 @@ ALLOWED_IMPORTS = {
     "copy": {"deepcopy"},
     "fnmatch": {"fnmatch", "fnmatchcase"},
     "hashlib": {"sha1"},
-    "json": {"dumps", "loads", "load"},
+    "json": {"dumps", "loads", "load", "JSONDecodeError"},
     "os": {"path"},
     "os.path": {"join"},
     "pathlib": {"Path"},

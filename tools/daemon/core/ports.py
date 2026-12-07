@@ -111,16 +111,21 @@ class Worktree(ABC):
 
 
 class Git(ABC):
-    """git_write_tree_oid(worktree, includes, excludes) is the one tree-identity function. Its name is read
-    from the rules. `excludes` carries the extra paths (files that matched a secret pattern) that are left out
-    of the tree on top of the manifest's own excludes."""
+    """git_write_tree_oid(worktree, includes, excludes) stages a snapshot and returns its tree OID.
+    Its name is read from the rules. The scanner and commit consume that snapshot by OID."""
 
     @abstractmethod
-    def preserve_commit(self, worktree, branch, message, excludes=()): ...
+    def preserve_commit(self, worktree, branch, message, *, tree_oid):
+        """Create the preservation commit directly from the supplied tree object."""
 
-    @abstractmethod
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
+        tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+        return dict(self.iter_tree_files(worktree, tree_oid))
+
+    @abstractmethod
+    def iter_tree_files(self, worktree, tree_oid):
+        """Yield (relative path, complete content) from the supplied tree object."""
 
     @abstractmethod
     def push(self, branch, sha): ...

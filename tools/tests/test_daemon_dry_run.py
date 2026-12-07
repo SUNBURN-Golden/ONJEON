@@ -3517,14 +3517,19 @@ class Cli(unittest.TestCase):
                        + ["tools/tests/test_daemon_dry_run.py"], key=lambda x: x.encode())
         listing = "".join(f"{hashlib.sha256((ROOT / f).read_bytes()).hexdigest()}  {f}\n" for f in files)
         want = hashlib.sha256(listing.encode()).hexdigest()
-        for name in ("dry_run.log", "unittest.log"):
-            head = [ln for ln in (ROOT / "tools/daemon/reports" / name).read_text(encoding="utf-8").splitlines() if ln.startswith("#")]
+        reports = ROOT / "tools/daemon/reports"
+        provenance = []
+        for path in (reports / "dry_run.log", reports / "unittest.log",
+                     SPEC_TASKS.parent / "검증/실행로그_dry_run.txt"):
+            head = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("#")]
             line = [ln for ln in head if "generated from parent commit" in ln]
-            self.assertEqual(len(line), 1, (name, head))
+            self.assertEqual(len(line), 1, (path.name, head))
             self.assertRegex(line[0], r"parent commit [0-9a-f]{40} \+ tree hash of tools/daemon sources sha256:[0-9a-f]{64}")
-            self.assertIn("sha256:" + want, line[0], name)
-            self.assertNotIn("working tree", "\n".join(head), name)
-            self.assertNotIn("base commit", "\n".join(head), name)
+            self.assertNotIn("working tree", "\n".join(head), path.name)
+            self.assertNotIn("base commit", "\n".join(head), path.name)
+            provenance.append(line[0])
+        self.assertEqual(provenance, [provenance[0]] * 3, "all three reports must identify the same run sources")
+        self.assertIn("sha256:" + want, provenance[0])
 
     def test_single_scenario_by_number_and_by_test_id(self):
         for sel in ("M41", "restart-ttl-expired-no-resend"):

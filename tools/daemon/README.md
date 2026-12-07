@@ -36,19 +36,32 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
-GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+비밀값 검사는 R2/S3/AWS 자격 대입, JSON 토큰, 짧은 패스워드, AWS AKIA·ASIA,
+GitHub ghp_·gho_·ghs_·github_pat_, sk- 키, Authorization Bearer와 Cloudflare·Slack·개인키 형식을 검사한다.
+JSON 패스워드와 Authorization 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
+텍스트 검사에 일치가 없으면 이스케이프가 있는 JSON 객체·배열의 키와 값을 디코딩해 확인한다.
+같은 이름의 키가 반복되어도 각 대입을 검사한다.
+보존 스캔에서 Python 파일의 `password = config.password` 형태와 생성된 Rust 필드, Dart 직렬화 참조,
+TypeScript 파서의 패스워드 필드 읽기를 경로와 구문으로 구분한다. 따옴표 없는 설정 파일의 짧은
+패스워드에서 점, 괄호, 대괄호와 공백이 아닌 유니코드 문자도 탐지한다.
+보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
+검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. 디코딩한 JSON의 키와 값은
+반복 순회로 검사한다. blob 읽기 시간 초과와 JSON 깊이 한도로 검사를 마치지 못한 경우에는 정지 확인을 재시도한다.
+봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.
+저널에서 탐지한 키는 해당 항목을 제거하고, 탐지한 값은 가림 표기로 바꾼다.
+펜싱 검사에서 기록만 하고 거부한 봉투의 ID는 탐지 건수와 함께 가려 기록한다. 이전 임대의 R-11 거부 후에도 현재 임대가 계속된다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
 32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
+봉투와 저널에서는 digest 필드의 문자열 값 전체가 32/64자리 hex일 때 해당 일치만 제외한다.
 40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+[Audit 9 검증 기록](../../docs/blueprint/audits/2026-12-07_daemon_secret_scan_gaps.md)은 개발 도구 범위다.
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 
@@ -112,7 +125,9 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
   echo tools/tests/test_daemon_dry_run.py; } | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 두 로그의 해시가 현재 소스와 맞는지 확인한다. 소스를 고치면 로그를 다시 만들어야 한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 전체 보고서, 단위 시험 로그와
+설계 묶음의 요약 로그에 동일한 부모 커밋과 현재 소스 해시가 기록되어 있는지 확인한다.
+소스를 고치면 세 로그를 다시 만들어야 한다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

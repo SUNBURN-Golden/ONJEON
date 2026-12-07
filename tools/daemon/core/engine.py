@@ -38,6 +38,10 @@ class DaemonCore:
         if rules.unmatched_reads:
             raise SpecGap(f"core_contract.reads lists fields the file does not have: {rules.unmatched_reads}")
         self.known_events = rules.known_events
+        # A receipt-only event must match a row before its envelope can be claimed.
+        receipt_events = {tr["event"] for tr in rules.transitions if "noop_event" in tr}
+        self.receipt_only_events = receipt_events.difference(
+            tr["event"] for tr in rules.transitions if "noop_event" not in tr)
         payload_names = set(rules.get("core_contract.events_in.payloads").keys())
         if payload_names - self.known_events:
             raise SpecGap(f"events_in.payloads names events outside event_catalog: {sorted(payload_names - self.known_events)}")
@@ -128,6 +132,10 @@ class DaemonCore:
                 flat = dict(rec)
                 flat.update(rec.get("args") or {})
                 journal.append(flat)
+        # Handoff records its stop deadline in the same transaction as the switch, even after an owner stop.
+        roots["last_stop_request"] = Lazy(lambda: next(
+            (rec for rec in reversed(journal) if rec["kind"] == "side_effect_record" and rec.get("id") == "request_stop"),
+            {}))
         own = [dict(lease)] if lease else []
         variables = {"task_id": task_id, "next_generation": t["lease_generation"] + 1}
         variables.update(extra_vars or {})

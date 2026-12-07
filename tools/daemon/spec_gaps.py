@@ -208,7 +208,7 @@ SPEC_GAPS = [
      "resolved_by": "transitions[event=result_wip_preserved].cond·noop_event",
      "need": "중단 유예 시간 안의 wip_preserved는 자기 보고로 기록한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다",
      "remaining": "현재 임대의 completed_no_change·switch_signal·lease_invalid 처리 규칙. receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하도록 명시한다",
-     "core_took": "현재 임대의 wip_preserved는 유예 시간 안의 담당자 중단 또는 인계 stop 단계에서 wip_preserved_reported로 기록한다. 나머지 미등록 상태는 unmapped_condition으로 처리한다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
+     "core_took": "현재 임대의 wip_preserved는 담당자 중단 기한 또는 인계 stop 단계의 request_stop 기한 전에만 wip_preserved_reported로 기록한다. 수신 조건을 만족하지 않으면 진단만 남긴다. 미등록 결과 상태는 unmapped_condition으로 처리한다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
     {"id": "G57", "status": NEW, "field": "switch_policy.forbidden_switch_reasons, return_codes[R-03]", "where": D,
      "need": "R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다",
      "core_took": "허용 출처 밖의 신호는 switch_signal 행의 cond가 거짓이라 전이하지 않고 진단 기록만 남긴다(반송하지 않음)"},

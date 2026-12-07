@@ -76,12 +76,18 @@ def accept(core, d, task_id, msg_type, envelope):
             continue
         fkey = check["fail_key"]
         return _report(core, d, task_id, spec["on_fail"][fkey], envelope, check["id"], fkey)
-    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
+    name = event_for(core, msg_type, envelope, task_id)
+    res = None
+    if name in core.receipt_only_events:
+        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
+        if res.get("noop") is None:
+            return dict(out, accepted=False, reason="receipt_not_allowed")
+    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     if msg_type == "result":
         usage.record_result(core, d, task_id, envelope)  # record_after_result: never stops anything
-    name = event_for(core, msg_type, envelope, task_id)
-    res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
+    if res is None:
+        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
     if res["transition"] and res["transition"][1] == "pr_open":
         observation.on_pr_opened(core, d, task_id, envelope)
     out["transition"] = res["transition"]

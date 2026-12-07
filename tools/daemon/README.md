@@ -91,7 +91,7 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 - 필수 시험 ID 33개 전부와 M1~M44(M10a·M10b·M18a·M18b 포함)를 실행한다. 검사 수·실패 수는 `reports/dry_run.log`의 요약을 본다.
 - G29~G50: 코어가 새 필드를 읽는다(`spec_gaps.py`의 `core_reads`). G47만 일부다. 기본값이 든 `envelopes.instruction.limits`를 `core_contract.reads`에 넣는 일은 `daemon_rules.json` 변경이라 이 과제의 허용 경로 밖이다. 코어는 과제 정의의 limits를 쓴다.
 - 문장에서 꺼낸 토큰은 0종이다(`Rules.token_log`).
-- 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 `gate_evaluator`에 명시돼 있다. G56은 중단 유예 시간 안에 현재 임대의 `result_wip_preserved` 봉투를 상태 전이 없이 `wip_preserved_reported`로 기록하도록 일부 해소했다. 새 임대는 중단 요청 시각을 비운 상태에서 시작한다.
+- 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 `gate_evaluator`에 명시돼 있다. G56의 `result_wip_preserved`는 현재 임대의 보고가 담당자 중단 기한 또는 인계 `stop` 단계의 `request_stop` 기한 전에 도착하면 `wip_preserved_reported`를 남긴다. 수신 행의 조건을 통과한 뒤 중복 키와 사용량을 기록한다. 시험 실패 재임대는 담당자의 최초 중단 기한을 이어받는다.
 - 실행기 `init-task`는 과제 ID를 한 번만 초기화한다. 등록된 ID는 저장소 트랜잭션에서 `PreconditionFailed`로 거부하며 기존 임대, 세대 및 처리 기록을 보존한다. [Audit 9 검증](../evidence/audit9-daemon-event-without-row/README.md).
 
 ## 정적 검사 실행과 범위

@@ -1565,8 +1565,8 @@ class WipPreservedResult(unittest.TestCase):
         self.instr = self.env.instr(self.task_id)
         self.grace = int(self.env.rules.number("hard_stop.grace_s"))
 
-    def report(self):
-        return self.builder.result_envelope(self.instr, "wip_preserved")
+    def report(self, **usage):
+        return self.builder.result_envelope(self.instr, "wip_preserved", **usage)
 
     def submit(self, report):
         return self.env.submit(self.task_id, "result", report)
@@ -1586,6 +1586,15 @@ class WipPreservedResult(unittest.TestCase):
         record = next(row for row in journal if row["kind"] == "noop_record")
         self.assertEqual(record["envelope_id"], report["envelope_id"])
 
+    def assert_report_rejected(self, report, diagnostic="cond_not_met"):
+        before = self.env.snap()
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"], out["transition"]), (False, None, None))
+        after = self.env.snap()
+        records = after.pop("journal")[len(before.pop("journal")):]
+        self.assertEqual(after, before)
+        self.assertEqual([(r["kind"], r.get("what")) for r in records], [("diagnostic_record", diagnostic)])
+
     def test_owner_stop_report_is_recorded_once_and_keeps_deadline(self):
         self.env.event("owner_stop", self.task_id)
         self.env.clock.advance(self.grace - 1)
@@ -1604,41 +1613,86 @@ class WipPreservedResult(unittest.TestCase):
         self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
                          (False, "late_envelope_rejected", "R-11"))
 
-    def test_self_report_requires_an_open_stop_window(self):
-        for timing in ("before_stop", "at_deadline"):
-            with self.subTest(timing=timing):
-                if timing == "at_deadline":
-                    self.env.event("owner_stop", self.task_id)
-                    self.env.clock.advance(self.grace)
-                mark = sc.mark(self.env)
-                out = self.submit(self.report())
-                self.assertEqual((out["noop"], out["transition"]), (None, None))
-                self.assertEqual(self.env.state(self.task_id), "building")
-                self.assertEqual([r["what"] for r in self.env.journal()[mark:]
-                                  if r["kind"] == "diagnostic_record"], ["cond_not_met"])
+    def test_premature_report_leaves_key_and_usage_available(self):
+        report = self.report(calls=1, wall_s=2, cost_units=3)
+        self.assert_report_rejected(report)
+
+        self.env.event("owner_stop", self.task_id)
+        self.assert_self_report(dict(report, calls=9, wall_s=10, cost_units=11))
+        usage = self.env.snap()["usage_record"][0]
+        self.assertEqual((usage["calls"], usage["wall_s"], usage["cost_units"]), (9, 10, 11))
+
+    def test_owner_stop_report_is_rejected_at_deadline_before_tick(self):
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace)
+        self.assert_report_rejected(self.report(calls=1, wall_s=2, cost_units=3))
 
     def test_handoff_stop_report_does_not_advance_preservation(self):
         self.env.ports.faults.arm("handoff:stop:start")
         signal = self.builder.signal_envelope(self.instr)
         self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
-        handoff = self.env.task(self.task_id)["handoff_record"]
+        task = self.env.task(self.task_id)
+        self.assertIsNone(task["task_state"]["stop_requested_at"])
+        handoff = task["handoff_record"]
         self.assertEqual((handoff["phase"], handoff["preservation_state"]), ("stop", "none"))
         self.assert_self_report(self.report())
 
-    def test_new_lease_has_its_own_stop_window(self):
+    def test_handoff_report_is_rejected_after_stop_phase(self):
+        self.env.ports.faults.arm("handoff:isolate:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.assertEqual(self.env.task(self.task_id)["handoff_record"]["phase"], "isolate")
+        self.assert_report_rejected(self.report())
+
+    def test_handoff_uses_its_own_deadline_after_owner_stop(self):
         self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace - 1)
+        handoff_started_at = self.env.clock.now()
+        self.env.ports.faults.arm("handoff:stop:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+
+        self.env.clock.advance(1)
+        self.assert_self_report(self.report())
+        self.env.clock.set(handoff_started_at + self.grace)
+        self.assert_report_rejected(self.report())
+
+    def test_failed_test_retry_keeps_owner_stop_deadline(self):
+        self.env.event("owner_stop", self.task_id)
+        stop_requested_at = self.env.task(self.task_id)["task_state"]["stop_requested_at"]
+        self.env.clock.advance(self.grace - 1)
         retried = self.builder.send_result(self.instr, "failed_tests")
         self.assertEqual(retried["transition"], ("building", "building", "result_failed_tests"))
         self.env.run_builders()
         new_instr = self.env.instr(self.task_id)
         self.assertGreater(new_instr["lease_generation"], self.instr["lease_generation"])
-        self.assertIsNone(self.env.task(self.task_id)["task_state"]["stop_requested_at"])
+        repeated_stop = self.env.event("owner_stop", self.task_id)
+        self.assertEqual(repeated_stop["noop"], "owner_stop_already_requested")
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["stop_requested_at"], stop_requested_at)
 
         self.assertEqual(self.submit(self.report())["noop"], "late_envelope_rejected")
         new_report = self.env.builder_for(self.task_id).result_envelope(new_instr, "wip_preserved")
-        out = self.submit(new_report)
-        self.assertEqual((out["noop"], out["transition"]), (None, None))
+        self.assert_self_report(new_report)
+        self.env.clock.advance(1)
+        self.env.core.tick()
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+
+        self.env.event("owner_resolved", self.task_id, resolution_ref="R")
+        self.env.grant(self.task_id)
+        self.env.run_builders()
         self.assertEqual(self.env.state(self.task_id), "building")
+        self.assertIsNone(self.env.task(self.task_id)["task_state"]["stop_requested_at"])
+
+    def test_report_in_leased_state_cannot_return_task(self):
+        self.env = MockEnv(str(RULES), str(TASKS))
+        self.env.start_task(self.task_id)
+        self.env.grant(self.task_id)
+        builder = self.env.builder_for(self.task_id)
+        instr, = self.env.ports.sender.inboxes[builder.runner]
+        self.assertEqual(self.env.state(self.task_id), "leased")
+        self.assert_report_rejected(builder.result_envelope(instr, "wip_preserved"), diagnostic="no_row_for_state")
 
 
 class FollowupBehavior(unittest.TestCase):

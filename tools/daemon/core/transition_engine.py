@@ -3,8 +3,9 @@
 Everything a row does comes from its own fields: cond, guard, side_effects (in order; order=before_cond
 effects run before any cond of the event is looked at, once), return_code, on_cond_fail. A row with noop_event
 records receipt without applying a transition. noop_rules are checked before row selection.
-Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
-runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48). A failure that only waits is marked
+Receipt-only events need a matching row. Other events without a row become unmapped_condition (returned, R-03).
+A lease guard that fails runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48).
+A failure that only waits is marked
 `guard_wait` in the outcome when the row has no explicit on_cond_fail fallback; the caller's transaction is then
 discarded (operations.issue_lease.on_guard_wait, engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
 
@@ -132,6 +133,9 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     cands.sort(key=lambda tr: tr["from"] == "*")
     if name in rules.noop_events or not cands:
         core.rec.diagnostic(d, task_id, "no_row_for_state", event=name, state=ts["state"])
+        if name in core.receipt_only_events:
+            out["rejected"] = ("state", ts["state"])
+            return out
         if name == "unmapped_condition":
             raise SpecGap("unmapped_condition has no row")
         return apply_event(core, d, task_id, "unmapped_condition", {"original_event": name}, envelope)

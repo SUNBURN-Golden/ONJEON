@@ -16,9 +16,11 @@ What must hold:
 """
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -35,6 +37,8 @@ from daemon.mock_env import MockEnv  # noqa: E402
 RULES = ROOT / "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
 TASKS = ROOT / "tools/daemon/mock_tasks.json"
 SPEC_TASKS = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
+REPORTS = ROOT / "tools/daemon/reports"
+UNITTEST_CAPTURE = [sys.executable, "-m", "tools.tests.test_daemon_dry_run", "--capture-unittest"]
 SCEN = {e[0]: e for e in sc.SCENARIOS}
 _CACHE = {}
 
@@ -3508,23 +3512,30 @@ class Cli(unittest.TestCase):
         self.assertIn('"review_approved", "merge_wait"', dry_run.compact(row["actual"]))
 
     def test_evidence_logs_name_the_parent_commit_and_source_hash(self):
-        """The logs are made before the commit that holds them, so they name the parent commit and a content hash of
-        the sources instead of a SHA they cannot match (README, "증거 기록")."""
-        import hashlib
+        """Bind the evidence to the worktree inputs and replay both complete log bodies."""
         files = sorted([str(p.relative_to(ROOT)) for p in (ROOT / "tools/daemon").rglob("*")
                         if p.is_file() and "__pycache__" not in p.parts and (ROOT / "tools/daemon/reports") not in p.parents
                         and (ROOT / "tools/daemon/runner_verify") not in p.parents]
-                       + ["tools/tests/test_daemon_dry_run.py"], key=lambda x: x.encode())
+                       + [str(RULES.relative_to(ROOT)), "tools/tests/test_daemon_dry_run.py"],
+                       key=lambda x: x.encode())
         listing = "".join(f"{hashlib.sha256((ROOT / f).read_bytes()).hexdigest()}  {f}\n" for f in files)
         want = hashlib.sha256(listing.encode()).hexdigest()
         for name in ("dry_run.log", "unittest.log"):
-            head = [ln for ln in (ROOT / "tools/daemon/reports" / name).read_text(encoding="utf-8").splitlines() if ln.startswith("#")]
-            line = [ln for ln in head if "generated from parent commit" in ln]
-            self.assertEqual(len(line), 1, (name, head))
-            self.assertRegex(line[0], r"parent commit [0-9a-f]{40} \+ tree hash of tools/daemon sources sha256:[0-9a-f]{64}")
-            self.assertIn("sha256:" + want, line[0], name)
-            self.assertNotIn("working tree", "\n".join(head), name)
-            self.assertNotIn("base commit", "\n".join(head), name)
+            with self.subTest(log=name):
+                log = (REPORTS / name).read_text(encoding="utf-8")
+                header = log.split("\n", 1)[0]
+                self.assertRegex(header, rf"^# generated from parent commit [0-9a-f]{{40}} \+ tree hash of tools/daemon sources sha256:{want}$")
+        code, output = self.run_cli("--rules", str(RULES), "--tasks", str(TASKS), "--scenario", "all", "--require-all")
+        self.assertEqual(code, 0, output[-2000:])
+        self.assertMultiLineEqual(evidence_body("dry_run.log"), output)
+
+        captured = subprocess.run(UNITTEST_CAPTURE, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  encoding="utf-8")
+        self.assertEqual(captured.returncode, 0, captured.stdout[-4000:])
+        elapsed = r"(?m)^(Ran \d+ tests? in )\d+(?:\.\d+)?s$"
+        self.maxDiff = None
+        self.assertMultiLineEqual(re.sub(elapsed, r"\1<elapsed>", evidence_body("unittest.log")),
+                                  re.sub(elapsed, r"\1<elapsed>", captured.stdout))
 
     def test_single_scenario_by_number_and_by_test_id(self):
         for sel in ("M41", "restart-ttl-expired-no-resend"):
@@ -3592,5 +3603,16 @@ class InboxSeenPruning(unittest.TestCase):
         self.assertEqual((late["accepted"], late["noop"], late["return_code"]), (False, "late_envelope_rejected", "R-11"))
 
 
+def evidence_body(name):
+    _, _, body = (REPORTS / name).read_text(encoding="utf-8").partition("\n")
+    return re.sub(r"^# merge input main commit [0-9a-f]{40}\n", "", body, count=1)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--capture-unittest"]:
+        loaded = unittest.defaultTestLoader.loadTestsFromName("tools.tests.test_daemon_dry_run")
+        # The comparison runs this capture, so exclude only the comparison itself.
+        suite = unittest.TestSuite(test for group in loaded for test in group
+                                   if not test.id().endswith(".test_evidence_logs_name_the_parent_commit_and_source_hash"))
+        sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
     unittest.main()

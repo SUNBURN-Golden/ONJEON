@@ -339,7 +339,7 @@ def r15(rep, cx):
             os.unlink(lock_path(w, i))
     run_case("index.lock(소유 프로세스가 살아 있음)", "index_lock", 4, hold, release, "isolate")
 
-    if userns_available():
+    if cx.with_userns and userns_available():
         wrapper_holder = {}
 
         def big_file(w, instr):
@@ -352,8 +352,10 @@ def r15(rep, cx):
                                                     f"GIT_ALTERNATE_OBJECT_DIRECTORIES={w.layout.clone}/.git/objects"]}
         run_case("가득 찬 디스크(64 KiB tmpfs 마운트에 새 git 객체)", "disk_full", None, lambda w, i: big_file(w, i), lambda w, i: None,
                  "isolate", drain_kw=dkw)
+        rep.used("user namespace tmpfs(가득 찬 디스크)")
     else:
-        rep.unconfirmed("[가득 찬 디스크] 제한 마운트(user namespace + tmpfs)를 만들 수 없는 호스트", "unshare -rm 마운트가 실패했다")
+        reason = "unshare -rm 마운트가 실패했다" if cx.with_userns else "--no-userns로 제한 마운트 검사를 생략했다"
+        rep.unconfirmed("[가득 찬 디스크] 제한 마운트(user namespace + tmpfs)", reason)
 
     run_case("네트워크 차단(닫힌 포트로 간 원격 주소)", "preserve_push_failed", 4, lambda w, i: None, lambda w, i: None, "preserve_remote",
             drain_kw=lambda w: {"net_block": True})

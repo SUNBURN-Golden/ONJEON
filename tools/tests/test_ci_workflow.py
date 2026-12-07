@@ -60,6 +60,20 @@ class CodeCIWorkflow(unittest.TestCase):
                          "Test (golden, mutation, soundness, loader, real clauses, screen numbers)")
         self.assertEqual(step, ["        run: cargo test --all --locked"])
 
+    def test_code_and_runner_replay_use_the_same_python_environment(self):
+        job = block(self.jobs, "  rules-engine:")
+        self.assertIn("    runs-on: ubuntu-24.04", job)
+        self.assertIn("          python-version-file: tools/ci/evidence-python-version.txt", job)
+        setup = self.step("rules-engine", "Python test dependency (pinned environment for evidence replay)")
+        run = block(setup, "        run: |")
+        self.assertEqual(run, [
+            "          python3 -m venv target/test-venv",
+            "          source target/test-venv/bin/activate",
+            "          python3 -m pip install --quiet -r tools/ci/requirements-evidence.txt",
+        ])
+        self.assertLess(job.index("          python-version-file: tools/ci/evidence-python-version.txt"), job.index(run[0]))
+        self.assertLess(job.index(run[-1]), job.index("        run: cargo test --all --locked"))
+
     def test_contract_builds_and_compatibility_require_all_three_clients(self):
         job = block(self.jobs, "  rules-engine:")
         self.assertTrue(any(line.strip().startswith("fetch-depth: 0") for line in job))

@@ -12,6 +12,10 @@ class Rep:
         self.evidence = {}
         self.not_proven = []
         self.findings = []
+        self.components_used = []
+
+    def used(self, *components):
+        self.components_used.extend(components)
 
     def _add(self, name, status, expected=None, actual=None, **extra):
         rec = {"name": name, "status": status, "expected": copy.deepcopy(expected), "actual": copy.deepcopy(actual)}

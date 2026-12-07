@@ -53,15 +53,17 @@ CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은
 때는 아래 재정의를 사용한다. `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
 빌드 산출물과 Python 가상 환경은 각 작업 트리의 `target/`에 둔다. `CARGO_TARGET_DIR`를
 명시하면 공용 캐시에서 다른 작업 트리의 경로가 포함된 시험 바이너리를 재사용하는 실패를 피할 수 있다.
+표준 시험은 게시 증거를 다시 실행해 대조한다. CI와 같이 `tools/ci/evidence-python-version.txt`의
+Python 버전을 `python3`로 사용하고 `tools/ci/requirements-evidence.txt`의 의존성을 설치한다.
 
 ```sh
-rustup toolchain install 1.98.1 --profile minimal
+rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
 rustup override set --path "$PWD" 1.98.1
 cargo --version
 export CARGO_HOME="$PWD/target/cargo-home"
 export CARGO_TARGET_DIR="$PWD/target"
 python3 -m venv target/test-venv
-target/test-venv/bin/python -m pip install boto3==1.43.100
+target/test-venv/bin/python -m pip install -r tools/ci/requirements-evidence.txt
 cargo fetch --locked
 cargo fetch --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked
 cargo fetch --manifest-path services/scenario-api/Cargo.toml --locked

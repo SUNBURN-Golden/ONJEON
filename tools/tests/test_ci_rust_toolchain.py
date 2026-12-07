@@ -68,7 +68,8 @@ class CiRustToolchain(unittest.TestCase):
                 self.assertEqual(expected, channel)
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
-        self.assertIn(f"rustup toolchain install {expected} --profile minimal", readme)
+        self.assertIn(f"rustup toolchain install {expected} --profile minimal --component rustfmt --component clippy",
+                      readme)
         self.assertIn(f'rustup override set --path "$PWD" {expected}', readme)
 
     @unittest.skipUnless(shutil.which("rustup") and shutil.which("cargo"), "Rust tools not installed")

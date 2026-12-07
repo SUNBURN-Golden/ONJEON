@@ -105,14 +105,17 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 
 ## 증거 기록(reports/)
 
-`reports/dry_run.log`(보고서)와 `reports/unittest.log`(시험 실행)의 머리말은 `generated from parent commit <sha> + tree hash of tools/daemon sources`로 시작한다. 로그는 커밋 전에 만들므로 로그 자신이 들어갈 커밋의 SHA를 적을 수 없다. 그래서 부모 커밋(이 변경을 얹은 바로 앞 커밋)과, 그 위에 얹은 소스의 내용 해시를 적는다. PR head는 부모 커밋에 이 변경 커밋 하나를 더한 것과 정확히 같다. main을 병합하는 커밋에 들어갈 로그는 둘째 부모를 `merge input main commit <sha>` 둘째 줄로 적는다. 해시는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외)과 `tools/tests/test_daemon_dry_run.py`의 파일 내용으로 만들고, 같은 소스면 같은 값이 나온다. 저장소 루트에서 다시 계산한다.
+`reports/dry_run.log`와 `reports/unittest.log`의 첫 줄은 수집 시작 시 HEAD와 그 위에서 실행한 작업 트리의 내용 해시를 기록한다. main을 병합하는 커밋에 들어갈 로그는 둘째 부모를 `merge input main commit <sha>` 둘째 줄로 적을 수 있다. 해시에는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외), 모의 코어 시험, 정본 데몬 규칙이 포함된다. 저장소 루트에서 다시 계산한다.
 
 ```sh
 { find tools/daemon -path tools/daemon/reports -prune -o -path tools/daemon/runner_verify -prune -o -path '*/__pycache__' -prune -o -type f -print; \
-  echo tools/tests/test_daemon_dry_run.py; } | LC_ALL=C sort | xargs sha256sum | sha256sum
+  printf '%s\n' tools/tests/test_daemon_dry_run.py docs/blueprint/proposals/설계검토_결과/daemon_rules.json; \
+} | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 두 로그의 해시가 현재 소스와 맞는지 확인한다. 소스를 고치면 로그를 다시 만들어야 한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`는 두 로그의 해시를 다시 계산하고, `--scenario all --require-all`을 새로 실행한 전체 출력을 `dry_run.log` 본문과 비교한다. 별도 Python 프로세스에서 실행한 모의 코어 시험의 이름·결과·집계·종료 문구는 `unittest.log` 본문과 비교한다. 비교에서는 경과 시간만 치환한다.
+
+소스가 바뀌면 위 해시로 두 머리말을 갱신하고, 전체 모의 실행과 `python3 -m tools.tests.test_daemon_dry_run --capture-unittest`의 결합 출력으로 각 본문을 수집한다. 이 수집 모드는 재귀 실행을 피하기 위해 `unittest.log` 본문을 재수집하는 시험 하나를 제외한다. 수집이 끝나면 `python3 -m unittest tools.tests.test_daemon_dry_run -v`로 전체 모음을 확인한다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

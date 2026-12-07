@@ -4,7 +4,7 @@ T-OP-00의 모의 검증이 "규칙 파일대로 전이한다"까지만 증명�
 
 ```sh
 bash tools/daemon/runner_verify/run.sh --remote auto --report docs/vm_check/<날짜>/runner_verify.json \
-  [--scenario R1,R5|<필수 시험 ID>] [--no-cli] [--time-scale 0.05]
+  [--scenario R1,R5|<필수 시험 ID>] [--no-cli] [--no-userns] [--time-scale 0.05]
 python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
 ```
 
@@ -77,6 +77,26 @@ hook은 원자적으로 저장된 현재 리스를 읽어 자격의 `lease_id`�
 ## 결과 파일 (`docs/vm_check/<날짜>/`)
 
 `runner_verify.json`(전체), `runner_verify.log`(검사마다 기대·실제를 줄이지 않고), `RESULTS.md`(R별 표·실패·미확인·증명하지 않은 것), `exit_code_table.md`(05 §1b 채움), `summary.json`(05 §2 형식, 확인하지 않은 칸은 "미확인"), `static_checks.log`, `unittest.log`.
+
+`runner_verify.json`의 `target`과 두 생성 로그는 수집 시작 시 HEAD와 `tree_hash`를 기록한다. 해시에는 공유 코어와 실행기 검증의 Python·JSON·셸 파일, 데몬 패키지 초기화와 공용 모의 어댑터, 실행 시 선택한 규칙·과제 파일이 포함된다. 시나리오 실행 전후 해시가 다르면 보고서 생성을 중단한다.
+
+회귀 시험은 현재 해시를 다시 계산하고 게시된 JSON과 두 로그를 줄 단위로 대조한다. 이어 실제 진입점을 실행해 R1~R22의 검사 이름·상태·기대·실제와 정적·로그 검사 전체를 다시 대조한다. 재실행 비교는 시각, 커밋·임대 ID, 반복 횟수와 R3·R11의 반복 쓰기 결과가 포함된 트리 OID를 치환하고, 고정된 파일로 만든 트리 OID는 그대로 대조한다. R9에서는 빌더가 기한 전에 하트비트를 한 건 남기도록 동기화하고, 강제 종료 후 해당 봉투의 거부 응답 전체를 비교한다. 2026-10-16 보관 기록은 게시 시점 Git 소스의 SHA-256과 당시 실행기 JSON·로그 다섯 개의 SHA-256을 기록한다. 시험은 Git 이력에서 이 해시를 재계산하고 보관본과 대조한다. 보관 실행 중에 계산한 소스 해시는 남아 있지 않다. 당시 도구 unittest 로그는 305개 시험 중 이름이 표시된 행 21개가 남은 발췌본이다. [출처 매니페스트](../../evidence/T-OP-09/audit9/archive-2026-10-16.json) · [당시 도구 unittest 로그](../../../docs/vm_check/2026-10-16/unittest_tools_tests.log)
+
+현재 로컬 증거를 다시 만들려면 아래 명령을 실행하고 `runner_verify.json`, `runner_verify.log`, `static_checks.log`를 [Audit 9 증거 경로](../../evidence/T-OP-09/audit9/)에 복사한다. `--no-cli`는 버전 확인을 포함한 벤더 CLI 실행을 생략하고, `--no-userns`는 R15의 가득 찬 디스크용 제한 마운트만 명시적으로 생략한다. 생략한 관찰은 미확인으로 기록한다. 별도 시나리오 회귀는 기본 옵션으로 호스트가 지원하는 경로를 계속 검사한다.
+
+```sh
+bash tools/daemon/runner_verify/run.sh --remote auto --no-cli --no-userns \
+  --report target/runner-audit9/runner_verify.json
+```
+
+현재 도구 unittest 로그는 `tools/tests` 전체의 상세 출력과 종료 코드를 담는다. 수집 시점 HEAD와 Git 추적 파일 및 무시 규칙이 적용되지 않은 새 파일의 작업 트리 SHA-256을 기록한다. 해시 범위에는 설계 문서와 과거 증거 픽스처가 포함되며, 수집하는 로그 자체는 제외한다. 수집기는 작업 트리 입력과 HEAD가 실행 중에 바뀌면 실패한다. 회귀 시험은 입력 해시를 다시 계산하고 전체 모음을 재실행한 로그를 경과 시간을 제외하고 비교한다. [도구 unittest 로그](../../evidence/T-OP-09/audit9/unittest_tools_tests.log)
+
+가상 환경과 Cargo 의존성을 준비한다. 다른 소스·문서·증거 갱신을 마친 후 아래 명령을 실행하고 성공한 수집 파일을 Audit 9 증거 경로에 복사한다. [로컬 시험 안내](../../../README.md#로컬-시험)
+
+```sh
+target/test-venv/bin/python -I tools/ci/capture_tools_unittest.py \
+  > target/runner-audit9/unittest_tools_tests.log
+```
 
 검사 결과는 `PASS`, `FAIL`, `UNCONFIRMED`(측정하지 못한 사유 기록), `GAP`(명세와 관찰의 차이)으로 기록한다.
 시나리오는 실패한 검사가 하나라도 있으면 `FAIL`, 모든 검사가 통과하면 `PASS`, 검사가 없거나 모두 미확인이면 `UNCONFIRMED`다.

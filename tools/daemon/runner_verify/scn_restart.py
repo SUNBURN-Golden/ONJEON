@@ -392,6 +392,6 @@ def r22(rep, cx):
         damaged = w.layout.store.read_bytes()
         res = w.restart()
         rep.eq("[저장 파일 손상] 읽을 수 없는 상태 파일: 데몬이 실패로 끝나고(종료 코드 0이 아님) 파일을 덮어쓰지 않는다",
-               (True, damaged), (res.rc != 0, w.layout.store.read_bytes()))
+               (True, True), (res.rc != 0, w.layout.store.read_bytes() == damaged))
         rep.eq("[저장 파일 손상] 발송·자동 재발급 0건", 0, len(sent_of(w, BASIC)))
     rep.not_proved("파일 수준 손상에서 데몬은 멈추기만 한다(복구·소유자 결정 절차는 사람 몫이다). 명세가 파일 수준 손상의 R 코드를 정하지 않았다")

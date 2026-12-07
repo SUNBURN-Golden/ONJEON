@@ -140,8 +140,10 @@ class RedirectPolicy(unittest.TestCase):
                     headers["Location"] = target
                     handler = vs.PolicyRedirectHandler()
                     handler.parent = mock.Mock()
-                    with self.assertRaises((vs.FetchRejected, urllib.error.HTTPError)):
+                    with self.assertRaises((vs.FetchRejected, urllib.error.HTTPError)) as rejected:
                         getattr(handler, f"http_error_{code}")(req, response, code, "redirect", headers)
+                    if isinstance(rejected.exception, urllib.error.HTTPError):
+                        rejected.exception.close()
                     handler.parent.open.assert_not_called()
                     self.assertTrue(response.closed)
                     self.assertEqual(response.read_sizes, [])

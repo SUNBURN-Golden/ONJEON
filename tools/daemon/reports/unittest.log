@@ -1,4 +1,4 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit ba74a10200b8f20c3f2aefc09ef2fa8ba397b175 + tree hash of tools/daemon sources sha256:4651d56f8aa6d4d38013ae2d6f013fe545b38c1c7ac4034116674ad9340bd2aa
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -32,8 +32,6 @@ test_transition_target_is_read_from_data (tools.tests.test_daemon_dry_run.Behavi
 test_usage_fields_to_record_are_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_fields_to_record_are_read_from_data) ... ok
 test_usage_is_recorded_whatever_the_amount (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_is_recorded_whatever_the_amount) ... ok
 test_all_scenarios_exit_zero_and_print_expected_and_actual (tools.tests.test_daemon_dry_run.Cli.test_all_scenarios_exit_zero_and_print_expected_and_actual) ... ok
-test_evidence_logs_name_the_parent_commit_and_source_hash (tools.tests.test_daemon_dry_run.Cli.test_evidence_logs_name_the_parent_commit_and_source_hash)
-The logs are made before the commit that holds them, so they name the parent commit and a content hash of ... ok
 test_exit_code_is_one_when_one_check_differs (tools.tests.test_daemon_dry_run.Cli.test_exit_code_is_one_when_one_check_differs) ... ok
 test_pass_rows_print_the_full_transition_columns (tools.tests.test_daemon_dry_run.Cli.test_pass_rows_print_the_full_transition_columns)
 The report is what the final audit (T-OP-08) reads: no column is shortened, PASS rows included. ... ok
@@ -346,6 +344,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 78.710s
+Ran 319 tests in 76.447s
 
 OK

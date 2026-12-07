@@ -36,7 +36,7 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 
 [`codegen/evidence/EVIDENCE.md`](codegen/evidence/EVIDENCE.md)에 현재 공유 계약의 검증 명령, 종료 코드, 실행 환경과 `packages/schemas` 트리 SHA-256을 기록한다. 이 디렉터리의 최상위 로그는 명령의 표준 출력과 표준 오류 전체를 담는다. 과거 개별 과제의 기록은 [T-CT-03](codegen/evidence/ct03/EVIDENCE.md), [T-CT-04](codegen/evidence/ct04/EVIDENCE.md), [Audit 2](../../tools/evidence/audit2-engine-string-literals/README.md), [Audit 7](../../docs/blueprint/audits/2026-11-18_s0_critical_path_merge.md)에서 볼 수 있다.
 
-`codegen/tests/test_evidence.py`는 로그의 형식·결과와 경로·비밀값 누출 여부를 검사하고, 색인의 해시를 `bash packages/schemas/codegen/tree_hash.sh`의 현재 출력과 대조한다. 스키마 트리가 바뀌면 [증거 색인의 재생성 절차](codegen/evidence/EVIDENCE.md#refresh)를 실행한다.
+`codegen/tests/test_evidence.py`는 로그 형식·결과와 경로·비밀값 누출 여부를 검사하고, 색인의 스키마·로그 해시를 파일에서 다시 계산한다. 기본 코드 생성 시험은 공통 검사 아홉 개를 다시 실행해 게시된 `generic_checks.log`와 전체 출력을 대조한다. [로컬 시험 안내](../../README.md#로컬-시험)의 Cargo 의존성과 `target/test-venv`가 필요하다. 스키마 트리가 바뀌면 [증거 색인의 재생성 절차](codegen/evidence/EVIDENCE.md#refresh)를 실행한다.
 
 ## 규칙
 

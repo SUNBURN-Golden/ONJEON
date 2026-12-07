@@ -10,7 +10,7 @@ import re
 from . import lease as lease_mod
 from . import secret_scan, usage
 from .gate_evaluator import Ctx
-from .ports import PreconditionFailed, SpecGap
+from .ports import PreconditionFailed, QueryUnavailable, SpecGap
 
 
 class Env:
@@ -109,17 +109,20 @@ def h_terminate_process(core, d, task_id, args, ctx, env):
 
 
 def _revoke_one(core, d, task_id, sid):
+    lease_id = (d["tasks"][task_id].get("lease_record") or {}).get("lease_id")
+    name = credential_name(core, sid)
+    core.ports.credentials.revoke(name, task_id, lease_id)
+    record_revocation(core, d, task_id, sid, name, lease_id)
+
+
+def record_revocation(core, d, task_id, sid, name, lease_id):
     t = d["tasks"][task_id]
     hr = t.get("handoff_record")
-    lease = t.get("lease_record") or {}
-    name = credential_name(core, sid)
-    core.ports.credentials.revoke(name, task_id, lease.get("lease_id"))
     first = hr is None or name not in hr["credentials_revoked"]
     if hr is not None and name not in hr["credentials_revoked"]:
         hr["credentials_revoked"].append(name)
     if first:
-        core.rec.side_effect(d, task_id, sid, credential=name, lease_id=lease.get("lease_id"))
-    return name
+        core.rec.side_effect(d, task_id, sid, credential=name, lease_id=lease_id)
 
 
 def h_revoke_write_credential(core, d, task_id, args, ctx, env):
@@ -251,30 +254,25 @@ def h_set_handoff_field(core, d, task_id, args, ctx, env):
 _COMPARE = re.compile(r"^\s*(\S+)\s*(==|!=)\s*(\S+)\s*$")
 
 
-def _restart_check(core, d, task_id, check, ctx):
-    """restart_resume.<stage>.check (G31): kind=store evaluates pred; kind=adapter calls the named query and
-    compares its result with true_when (`result <op> <expression>`). Returns (holds, result)."""
-    if check["kind"] == "store":
-        ok, _ = ctx.all(check["pred"])
-        return ok, None
-    if check["kind"] != "adapter":
-        raise SpecGap(f"restart check kind {check['kind']!r}")
+def _restart_query(core, check, args):
     port_name, _, method = check["query"].partition(".")
     fn = getattr(getattr(core.ports, port_name, None), method, None)
     if not callable(fn):
         raise SpecGap(f"restart check query {check['query']!r} has no adapter")
-    result = fn(*[ctx.value(a) for a in check["args"]])
+    return fn(*args)
+
+
+def _restart_answer(check, ctx, result):
     m = _COMPARE.match(check["true_when"])
     if not m or m.group(1) != "result":
         raise SpecGap(f"true_when is not `result <op> <expression>`: {check['true_when']!r}")
     rhs = None if m.group(3) == "null" else ctx.value(m.group(3))
-    return Ctx._compare(result, m.group(2), rhs), result
+    return Ctx._compare(result, m.group(2), rhs)
 
 
 def h_resume_from_phase(core, d, task_id, args, ctx, env):
-    from . import transition_engine
-    from .ports import QueryUnavailable
-    hr = d["tasks"][task_id]["handoff_record"]
+    t = d["tasks"][task_id]
+    hr = t["handoff_record"]
     spec = ctx.value(args["stage"])
     if isinstance(spec, str) or spec is None:
         if spec not in core.rules.phase_values:
@@ -282,15 +280,53 @@ def h_resume_from_phase(core, d, task_id, args, ctx, env):
         hr["phase"] = spec
         core.rec.side_effect(d, task_id, "resume_from_phase", stage=spec, phase=hr["phase"])
         return
+    check = spec["check"]
+    if check["kind"] == "store":
+        _restart_branch(core, d, task_id, spec, ctx.all(check["pred"])[0], None)
+    elif check["kind"] == "adapter" and env.out is not None:
+        env.out.setdefault("restart_queries", []).append({
+            "task_id": task_id, "spec": spec, "event": env.tr["event"], "handoff": copy.deepcopy(hr),
+            "lease_id": (t["lease_record"] or {}).get("lease_id"), "args": [ctx.value(a) for a in check["args"]],
+        })
+    else:
+        raise SpecGap(f"restart check kind {check['kind']!r} needs an after-commit outcome")
+
+
+def finish_restart_query(core, pending):
+    from . import transition_engine
+
+    task_id, spec = pending["task_id"], pending["spec"]
+    check = spec["check"]
+    available = True
     try:
-        holds, result = _restart_check(core, d, task_id, spec["check"], ctx)
+        result = _restart_query(core, check, pending["args"])
     except QueryUnavailable:
-        # cannot verify what already exists: the phase is unreadable, and the data's own row (phase == null)
-        # stops the handoff (handoff_blocked)
-        hr["phase"] = None
-        core.rec.side_effect(d, task_id, "resume_from_phase", check=spec["check"]["id"], holds=None, phase=None)
-        transition_engine.apply_event(core, d, task_id, env.tr["event"], {}, recount=False)
-        return
+        available, result = False, None
+
+    def apply(d):
+        t = d["tasks"][task_id]
+        hr = t["handoff_record"]
+        lease_id = (t["lease_record"] or {}).get("lease_id")
+        if t["task_state"]["state"] != "handoff" or hr != pending["handoff"] or lease_id != pending["lease_id"]:
+            return
+        ctx = core.ctx(d, task_id)
+        if [ctx.value(a) for a in check["args"]] != pending["args"]:
+            return
+        if available:
+            _restart_branch(core, d, task_id, spec, _restart_answer(check, ctx, result), result)
+        else:
+            # The phase cannot be verified. The existing null-phase transition closes the handoff.
+            hr["phase"] = None
+            core.rec.side_effect(d, task_id, "resume_from_phase", check=check["id"], holds=None, phase=None)
+            transition_engine.apply_event(core, d, task_id, pending["event"], {}, recount=False)
+
+    core._txn(task_id, apply)
+
+
+def _restart_branch(core, d, task_id, spec, holds, result):
+    from . import transition_engine
+
+    hr = d["tasks"][task_id]["handoff_record"]
     branch = spec["then"] if holds else spec["else"]
     core.rec.side_effect(d, task_id, "resume_from_phase", check=spec["check"]["id"], holds=holds,
                          branch="then" if holds else "else", stage=branch.get("stage"), emit=branch.get("event"))

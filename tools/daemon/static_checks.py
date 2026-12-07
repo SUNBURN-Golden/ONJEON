@@ -12,7 +12,8 @@ CORE = HERE / "core"
 ALLOWED_IMPORTS = {
     "abc": {"ABC", "abstractmethod"},
     "argparse": {"ArgumentParser", "RawDescriptionHelpFormatter"},
-    "contextlib": {"contextmanager", "suppress"},
+    "contextlib": {"contextmanager", "nullcontext", "suppress"},
+    "contextvars": {"ContextVar"},
     "copy": {"deepcopy"},
     "fnmatch": {"fnmatch", "fnmatchcase"},
     "hashlib": {"sha1"},

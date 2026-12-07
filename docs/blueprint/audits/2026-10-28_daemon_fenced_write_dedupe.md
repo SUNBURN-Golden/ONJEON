@@ -45,6 +45,8 @@ Python skip 6개는 원본 보관소 환경 미설정 2개, 로컬 보관소·pd
 
 ## Fix round 1 — 커밋 후 임대 교체 경쟁 (P1)
 
+이 절은 당시의 잠금 설계를 기록한다. 현재 발송과 수신 시점의 리스 검사는 [Audit 9 검증 증거](../../../tools/evidence/audit9-daemon-io-under-store-flock/README.md)를 따른다.
+
 검토 기준 커밋 `ed017d6a672cde82a67bc2ef2880287edb3afcb5` + 이번 미커밋 변경.
 초기 수정은 커밋 뒤 `remote.execute` 전에 임대가 교체되는 경쟁을 막지 못했다. `PushRemote`가 task 단위로 최신 자격을 읽어 이전 세대의 SHA를 새 임대의 자격으로 쓸 수 있었다.
 

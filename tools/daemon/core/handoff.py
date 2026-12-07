@@ -64,18 +64,38 @@ def step_stop(core, task_id):
     return None
 
 
-def apply_isolation(core, d, task_id):
-    """isolate: process group ended, worktree read-only, the builder's write credential revoked."""
-    for sid, args in (("terminate_process", {}), ("worktree_readonly", {"value": True}), ("revoke_write_credential", {})):
-        effects.run_effect(core, d, task_id, {"id": sid, "args": args}, effects.Env())
+def _at_phase(d, task_id, lease_id, phase):
+    t = d["tasks"][task_id]
+    hr = t["handoff_record"]
+    return (t["task_state"]["state"] == "handoff" and hr["phase"] == phase
+            and hr["lease_id"] == lease_id and (t["lease_record"] or {}).get("lease_id") == lease_id)
 
 
 def step_isolate(core, task_id):
+    _, hr, _, path = _info(core, task_id)
+    lease_id = hr["lease_id"]
     with core.ports.store.transaction() as d:
+        if not _at_phase(d, task_id, lease_id, "isolate"):
+            return WAIT
         core.rec.intent(d, task_id, "isolate")
-        apply_isolation(core, d, task_id)
+    alive = core.ports.process.alive_count(task_id, lease_id=lease_id) > 0
+    if alive:
+        core.ports.process.terminate_group(task_id, lease_id=lease_id)
+    core.ports.worktree.set_readonly(path)
+    sid = "revoke_write_credential"
+    name = effects.credential_name(core, sid)
+    core.ports.credentials.revoke(name, task_id, lease_id)
+    with core.ports.store.transaction() as d:
+        if not _at_phase(d, task_id, lease_id, "isolate"):
+            return WAIT
+        core.rec.side_effect(d, task_id, "terminate_process", lease_id=lease_id, terminated=alive)
+        d["tasks"][task_id]["handoff_record"]["worktree_readonly"] = True
+        core.rec.side_effect(d, task_id, "worktree_readonly", path=path)
+        effects.record_revocation(core, d, task_id, sid, name, lease_id)
         core.rec.result(d, task_id, "isolate", "isolated")
-    return None
+        next_phase = _next_phase(core, "isolate")
+        d["tasks"][task_id]["handoff_record"]["phase"] = next_phase
+    return WAIT if next_phase == "isolate" else HANDLED
 
 
 def step_confirm_quiescent(core, task_id):
@@ -238,6 +258,11 @@ def _next_phase(core, phase):
 
 # ---------------------------------------------------------------- driver
 def run(core, task_id):
+    with core.ports.store.handoff_lock(task_id):
+        _run(core, task_id)
+
+
+def _run(core, task_id):
     for _ in range(500):
         t = core.snapshot()["tasks"][task_id]
         if t["task_state"]["state"] != "handoff":
@@ -254,13 +279,13 @@ def run(core, task_id):
         if result == HANDLED:
             continue
         if result is None:
-            snap = core.snapshot()["tasks"][task_id]
-            if snap["task_state"]["state"] == "handoff" and snap["handoff_record"]["phase"] == phase:
+            with core.ports.store.transaction() as d:
+                if not _at_phase(d, task_id, t["handoff_record"]["lease_id"], phase):
+                    continue
                 nxt = _next_phase(core, phase)
                 if nxt == phase:
                     return
-                with core.ports.store.transaction() as d:
-                    d["tasks"][task_id]["handoff_record"]["phase"] = nxt
+                d["tasks"][task_id]["handoff_record"]["phase"] = nxt
             continue
         event, payload = result
         core.handle_event({"event": event, "task_id": task_id, "payload": payload})
@@ -270,9 +295,10 @@ def run(core, task_id):
 def resume(core, task_id):
     """daemon_restart_during_handoff: the transitions decide resume or handoff_blocked (and re-apply the write
     ban and the credential revocation); on resume the sequence continues from the phase they set."""
-    out = core.handle_event({"event": "daemon_restart_during_handoff", "task_id": task_id, "payload": {}})
-    t = core.snapshot()["tasks"][task_id]
-    if not out["applied"] or t["task_state"]["state"] != "handoff":
+    with core.ports.store.handoff_lock(task_id):
+        if core.snapshot()["tasks"][task_id]["task_state"]["state"] != "handoff":
+            return {"applied": False}
+        out = core.handle_event({"event": "daemon_restart_during_handoff", "task_id": task_id, "payload": {}})
+        if out["applied"]:
+            _run(core, task_id)
         return out
-    run(core, task_id)
-    return out

@@ -1,4 +1,4 @@
-# generated from parent commit 360e996ef06f4312a2743ebbe5bc07258b5df44c + tree hash of tools/daemon sources sha256:ede3144b303fc57138f31d03802bf6e24513ceadf75ff1283b3e7535b2f2e712
+# generated from parent commit 78d4100353714948ff1f7463e51aa16d5703589c + tree hash of tools/daemon sources sha256:b76b77d0828a6453d3635f5b51f4d14d35feb971d7eba4d9acc39a78b39f3c5f
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -84,11 +84,10 @@ test_completion_record_failure_does_not_unclaim_successful_remote_write (tools.t
 test_concurrent_replay_dispatches_once (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_concurrent_replay_dispatches_once) ... ok
 test_crash_after_commit_before_dispatch_keeps_intent_without_automatic_resend (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_crash_after_commit_before_dispatch_keeps_intent_without_automatic_resend) ... ok
 test_dispatch_rejects_lease_replaced_ended_or_expired_after_commit (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_dispatch_rejects_lease_replaced_ended_or_expired_after_commit) ... ok
-test_dispatch_serializes_lease_replacement_through_remote_execution (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_dispatch_serializes_lease_replacement_through_remote_execution) ... ok
 test_distinct_ids_are_independent_writes (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_distinct_ids_are_independent_writes) ... ok
 test_effect_failure_rolls_back_without_remote_write_and_allows_retry (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_effect_failure_rolls_back_without_remote_write_and_allows_retry) ... ok
-test_file_dispatch_guard_blocks_another_process_without_a_transaction (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_file_dispatch_guard_blocks_another_process_without_a_transaction) ... ok
 test_file_store_releases_transaction_before_dispatch_and_persists_dedup (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_file_store_releases_transaction_before_dispatch_and_persists_dedup) ... ok
+test_heartbeats_commit_while_remote_dispatch_is_blocked (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_heartbeats_commit_while_remote_dispatch_is_blocked) ... ok
 test_late_precedes_duplicate_but_duplicate_precedes_expiry (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_late_precedes_duplicate_but_duplicate_precedes_expiry) ... ok
 test_missing_identity_is_rejected_without_marking_seen (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_missing_identity_is_rejected_without_marking_seen) ... ok
 test_push_adapter_requires_the_requests_lease_credential (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_push_adapter_requires_the_requests_lease_credential) ... ok
@@ -147,6 +146,9 @@ test_the_entry_is_catalog_data (tools.tests.test_daemon_dry_run.HandleEventFenci
 test_the_envelope_path_still_applies (tools.tests.test_daemon_dry_run.HandleEventFencing.test_the_envelope_path_still_applies) ... ok
 test_end_lease_drops_keys_of_older_generations_and_keeps_its_own (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_end_lease_drops_keys_of_older_generations_and_keeps_its_own) ... ok
 test_pruning_does_not_change_how_old_envelopes_are_classified (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_pruning_does_not_change_how_old_envelopes_are_classified) ... ok
+test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase (tools.tests.test_daemon_dry_run.IsolateFlock.test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase) ... ok
+test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase (tools.tests.test_daemon_dry_run.IsolateFlock.test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase) ... ok
+test_isolation_failure_leaves_the_phase_retryable (tools.tests.test_daemon_dry_run.IsolateFlock.test_isolation_failure_leaves_the_phase_retryable) ... ok
 test_clock_is_virtual (tools.tests.test_daemon_dry_run.Journal.test_clock_is_virtual) ... ok
 test_journal_is_append_only_and_ordered (tools.tests.test_daemon_dry_run.Journal.test_journal_is_append_only_and_ordered) ... ok
 test_transition_record_has_the_contract_fields (tools.tests.test_daemon_dry_run.Journal.test_transition_record_has_the_contract_fields) ... ok
@@ -346,6 +348,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 320 tests in 78.710s
+Ran 322 tests in 72.632s
 
 OK

@@ -20,7 +20,7 @@ def _candidate_lease(core, d, task_id, reason, lease_id="(new)"):
         "fencing_token": t["lease_generation"] + 1,
         "builder": builder["name"] if builder else None, "runner": builder["runner"] if builder else None,
         "branch": branch_name(core, task_id, ts["attempt"]),
-        "base_sha": core.ports.git.base_sha(task_id), "issued_at": now,
+        "base_sha": core.lease_base_sha(task_id), "issued_at": now,
         "expires_at": now + core.rules.number("concurrency.lease.ttl_s"),
         "last_heartbeat_at": None, "status": "active",
     }

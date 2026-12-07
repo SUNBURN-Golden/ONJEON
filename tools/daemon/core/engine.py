@@ -1,4 +1,7 @@
 """DaemonCore: the shared transition and validation core. Callers differ only in the `ports` they supply."""
+from contextvars import ContextVar
+from threading import Lock
+
 from . import effects, fencing, handoff, lease as lease_mod, observation, recovery, transition_engine, usage
 from .envelope_validator import build_instruction
 from .gate_evaluator import Clockview, Ctx, Lazy, paths_within_scope
@@ -33,6 +36,9 @@ class DaemonCore:
         self.clock = ports.clock
         self.rec = Recorder(rules, ports.clock)
         self.effects = effects
+        self._lease_base = ContextVar("lease_base", default=None)
+        self._local_lease_locks = {}
+        self._local_lease_locks_guard = Lock()
         # core_contract.daemon_instance: generated at process start, never reused (lease_lock.holder)
         self.instance_id = ports.ids.new_id()
         if rules.unmatched_reads:
@@ -163,22 +169,35 @@ class DaemonCore:
         out = dict(out, accepted=False, applied=False, transition=None, post=[], emitted=[], reason=spec["result"])
         return out
 
-    def _issues_lease(self, task_id, name):
-        t = self.snapshot()["tasks"].get(task_id)
-        if t is None:
-            return False
-        state = t["task_state"]["state"]
-        return any(tr["event"] == name and tr["from"] in (state, "*") and tr.get("guard")
+    def _issues_lease(self, name):
+        # State can change before the transaction starts. Prepare all events whose rows can issue a lease.
+        return any(tr["event"] == name and transition_engine._issue_reason(tr) is not None
                    for tr in self.rules.transitions)
+
+    def lease_base_sha(self, task_id):
+        prepared = self._lease_base.get()
+        return prepared[1] if prepared and prepared[0] == task_id else self.ports.git.base_sha(task_id)
 
     def _locked(self, task_id, fn):
         """concurrency.lease_issue.lock around a lease-issuing operation: acquired before the guards, released
         after the transaction, on failure and on error. A crashed process releases nothing."""
+        # The stored holder identifies a daemon instance, so threads within it share a per-task lock.
+        with self._local_lease_locks_guard:
+            local = self._local_lease_locks.setdefault(task_id, Lock())
+        with local:
+            return self._with_lease_lock(task_id, fn)
+
+    def _with_lease_lock(self, task_id, fn):
         lease_mod.acquire_lock(self, task_id)
         self.ports.faults.check("lease_lock:acquired")
         crashed = False
         try:
-            return fn()
+            with self.ports.builders.probed():
+                token = self._lease_base.set((task_id, self.ports.git.base_sha(task_id)))
+                try:
+                    return fn()
+                finally:
+                    self._lease_base.reset(token)
         except SimulatedCrash:
             crashed = True
             raise
@@ -208,7 +227,13 @@ class DaemonCore:
         def run():
             return self._txn(task_id, lambda d: transition_engine.apply_event(self, d, task_id, name, payload))
 
-        out = self._locked(task_id, run) if self._issues_lease(task_id, name) else run()
+        if self._issues_lease(name):
+            out = self._locked(task_id, run)
+        elif name == "no_builder":
+            with self.ports.builders.probed():
+                out = run()
+        else:
+            out = run()
         self._after_commit(out)
         return out
 
@@ -216,7 +241,7 @@ class DaemonCore:
         def run():
             return self._txn(task_id, lambda d: fencing.accept(self, d, task_id, msg_type, envelope))
 
-        lease_event = msg_type == "result" and self._issues_lease(task_id, fencing.event_for(self, msg_type, envelope, task_id))
+        lease_event = msg_type == "result" and self._issues_lease(fencing.event_for(self, msg_type, envelope, task_id))
         out = self._locked(task_id, run) if lease_event else run()
         self._after_commit(out)
         return out
@@ -279,19 +304,18 @@ class DaemonCore:
         return {"applied": False, "restart": True}
 
     def _after_commit(self, out):
+        for pending in out.get("restart_queries", []):
+            effects.finish_restart_query(self, pending)
         for write in out.get("writes", []):
-            # This lock is shared with every store mutation, but opens no write transaction. A replacement
-            # committed before we acquired it must be rejected; a replacement arriving during dispatch waits.
-            with self.ports.store.dispatch_guard() as d:
-                failed = fencing.check_write(self, d, write["task_id"], write["event"], write["request"], claimed=True)
-                if failed is None:
-                    self.ports.remote.execute(write["kind"], write["task_id"], write["request"])
+            failed = fencing.check_write(self, self.snapshot(), write["task_id"], write["event"],
+                                         write["request"], claimed=True)
             if failed is not None:
                 out.update(self._txn(write["task_id"], lambda d: fencing.reject_write(
                     self, d, write["task_id"], write["request"], failed)))
                 continue
             # The request identity and intent are already durable. An adapter error (or a crash before this
             # record) must not unclaim it and blindly repeat a write whose remote outcome may be unknown.
+            self.ports.remote.execute(write["kind"], write["task_id"], write["request"])
             self._txn(write["task_id"], lambda d: self.rec.side_effect(d, write["task_id"], "execute_write",
                                                                     kind=write["kind"]))
             out["written"] = True

@@ -48,27 +48,18 @@ class MemoryStore(Store):
     def __init__(self):
         self._data = {"tasks": {}, "journal": []}
         self._lock = threading.RLock()
-        self._dispatching = False
+        self._handoff_locks = {}
 
     @contextlib.contextmanager
     def transaction(self):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("store mutation during remote dispatch")
             work = copy.deepcopy(self._data)
             yield work
             self._data = work  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
+    def handoff_lock(self, task_id):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("nested remote dispatch")
-            self._dispatching = True
-            try:
-                yield copy.deepcopy(self._data)
-            finally:
-                self._dispatching = False
+            return self._handoff_locks.setdefault(task_id, threading.Lock())
 
     def snapshot(self):
         with self._lock:
@@ -125,14 +116,17 @@ class MockFaults(Faults):
 class MockCredentials(Credentials):
     def __init__(self):
         self.active = set()
+        self.leases = {}
         self.log = []
 
     def issue(self, name, task_id, lease_id):
         self.active.add((name, task_id))
+        self.leases[name, task_id] = lease_id
         self.log.append(("issue", name, task_id))
 
     def revoke(self, name, task_id, lease_id):
-        self.active.discard((name, task_id))
+        if lease_id is None or self.leases.get((name, task_id)) == lease_id:
+            self.active.discard((name, task_id))
         self.log.append(("revoke", name, task_id))
 
     def is_active(self, name, task_id):
@@ -407,12 +401,17 @@ class MockProcessControl(ProcessControl):
     def spawn(self, proc):
         self.procs[proc.task_id] = proc
 
-    def alive_count(self, task_id):
+    def _proc(self, task_id, lease_id):
         p = self.procs.get(task_id)
+        if p and (lease_id is None or p.path.rsplit("/", 1)[-1] == lease_id):
+            return p
+
+    def alive_count(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         return 1 if p and p.alive else 0
 
-    def terminate_group(self, task_id):
-        p = self.procs.get(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         if p:
             p.kill()
 

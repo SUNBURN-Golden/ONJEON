@@ -13,6 +13,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from ..core import Rules
@@ -77,7 +78,7 @@ class FileStore(Store):
     @contextlib.contextmanager
     def _exclusive(self):
         if getattr(self._local, "held", False):
-            raise RuntimeError("nested store transaction or dispatch")
+            raise RuntimeError("nested store transaction")
         with file_lock(self.layout.store_lock):
             self._local.held = True
             try:
@@ -92,10 +93,9 @@ class FileStore(Store):
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
-        with self._exclusive():
-            yield self._read()  # committed state, no write/rename on exit
+    def handoff_lock(self, task_id):
+        name = hashlib.sha256(task_id.encode()).hexdigest()
+        return file_lock(self.layout.store_dir / f"handoff-{name}.lock")
 
     def _write(self, data):
         text = json.dumps(data, ensure_ascii=False, sort_keys=True)
@@ -194,7 +194,7 @@ class RemoteCredentials(Credentials):
     def revoke(self, name, task_id, lease_id):
         def mark(data):
             cur = data.get(self.key(name, task_id))
-            if cur and not cur.get("revoked_ns"):
+            if cur and not cur.get("revoked_ns") and (lease_id is None or cur["lease_id"] == lease_id):
                 cur["revoked_ns"] = now_ns()
                 rv_remote.revoke_token(self.remote, token_sha(cur["token"]))
                 return cur
@@ -229,8 +229,10 @@ class GroupProcessControl(ProcessControl):
         self.layout = layout
         self.log = layout.procs / "events.jsonl"
 
-    def _rec(self, task_id):
-        return read_json(self.layout.procs / f"{task_id}.json")
+    def _rec(self, task_id, lease_id=None):
+        rec = read_json(self.layout.procs / f"{task_id}.json")
+        if rec and (lease_id is None or rec["lease_id"] == lease_id):
+            return rec
 
     def register(self, task_id, pid, pgid, lease_id, runner):
         atomic_write_json(self.layout.procs / f"{task_id}.json",
@@ -238,12 +240,12 @@ class GroupProcessControl(ProcessControl):
         append_jsonl(self.log, {"event": "spawn", "task_id": task_id, "pid": pid, "pgid": pgid, "lease_id": lease_id,
                                 "ns": now_ns()})
 
-    def alive_count(self, task_id):
-        rec = self._rec(task_id)
+    def alive_count(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         return len(group_members(rec["pgid"])) if rec else 0
 
-    def terminate_group(self, task_id):
-        rec = self._rec(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         if not rec:
             return
         members = [pid for pid, _ in group_members(rec["pgid"])]
@@ -543,7 +545,7 @@ class PushRemote(Remote):
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
             return
-        # The core holds dispatch_guard during this call. Read the committed lease without taking a second lock.
+        # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
         lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
         branch = lease.get("branch") if isinstance(lease, dict) else None
         sha = request.get("sha")
@@ -585,12 +587,24 @@ class ProbedBuilderPool(BuilderPool):
 
     def __init__(self, layout, builders):
         self.layout, self.builders = layout, builders
+        self._available_names = ContextVar("available_builders")
 
     def _unavailable(self):
         return set((read_json(self.layout.root / "unavailable.json", []) or []))
 
+    @contextlib.contextmanager
+    def probed(self):
+        unavailable = self._unavailable()
+        names = frozenset(b["name"] for b in self.builders
+                          if b["name"] not in unavailable and probe_runner(b["probe"]))
+        token = self._available_names.set(names)
+        try:
+            yield
+        finally:
+            self._available_names.reset(token)
+
     def _ok(self, b):
-        return b["name"] not in self._unavailable() and probe_runner(b["probe"])
+        return b["name"] in self._available_names.get()
 
     def _avail(self):
         return [b for b in self.builders if self._ok(b)]

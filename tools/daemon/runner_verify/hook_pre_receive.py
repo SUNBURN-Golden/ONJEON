@@ -8,9 +8,9 @@ Rules, in this order, for every ref a push updates:
      that may write, and issued for the task the branch belongs to        -> RV-REJECT permission_denied |
                                                                              credential_revoked | credential_expired |
                                                                              scope_mismatch
-  4. builder writes require their current, active, unexpired lease        -> RV-REJECT lease_unavailable |
+  4. builder writes require their current, active, unexpired lease and its ref -> RV-REJECT lease_unavailable |
                                                                              lease_not_current_or_not_active |
-                                                                             lease_expired
+                                                                             lease_expired | scope_mismatch
      (preserve credentials are the daemon's separate handoff authority)
 Every decision is appended to rv/push_log.jsonl before the ref is touched. Standard library only.
 """
@@ -71,10 +71,10 @@ def control(name):
         return None
 
 
-def lease_rejection(entry):
+def lease_rejection(entry, ref):
     """Read the atomic state snapshot using the daemon's shifted clock. No tick/revoke is needed to expire a
-    builder. Missing bindings/state and malformed data fail closed. Do not take the store lock: a daemon
-    preserve push can run inside its transaction, and readers see either complete snapshot after rename."""
+    builder. Missing bindings/state and malformed data fail closed. Atomic rename gives the hook a complete
+    snapshot without taking the daemon store lock."""
     try:
         with open(entry["lease_store"], encoding="utf-8") as f:
             lease = json.load(f)["tasks"][entry["task_id"]]["lease_record"]
@@ -88,6 +88,8 @@ def lease_rejection(entry):
             return "lease_unavailable"
         if lease.get("lease_id") != entry["lease_id"] or lease.get("status") != "active":
             return "lease_not_current_or_not_active"
+        if ref != "refs/heads/" + lease["branch"]:
+            return "scope_mismatch"
         expires = lease["expires_at"]
         if type(expires) not in (int, float) or not math.isfinite(expires):
             return "lease_unavailable"
@@ -121,7 +123,7 @@ def decide(ref, token):
     if entry["name"] not in WRITERS or entry["task_id"] != m.group(1):
         return "rejected", "scope_mismatch", entry
     if entry["name"] == "builder_write_credential":
-        reason = lease_rejection(entry)
+        reason = lease_rejection(entry, ref)
         if reason:
             return "rejected", reason, entry
     return "accepted", "ok", entry

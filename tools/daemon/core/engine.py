@@ -225,10 +225,17 @@ class DaemonCore:
         return out
 
     def submit_envelope(self, task_id, msg_type, envelope):
-        def run():
-            return self._txn(task_id, lambda d: fencing.accept(self, d, task_id, msg_type, envelope))
+        result_event = fencing.event_for(self, msg_type, envelope, task_id) if msg_type == "result" else None
 
-        lease_event = msg_type == "result" and self._issues_lease(task_id, fencing.event_for(self, msg_type, envelope, task_id))
+        def accept(d):
+            if result_event is not None and result_event not in self.receipt_only_events:
+                recovery.enforce_owner_stop(self, d, task_id)
+            return fencing.accept(self, d, task_id, msg_type, envelope)
+
+        def run():
+            return self._txn(task_id, accept)
+
+        lease_event = result_event is not None and self._issues_lease(task_id, result_event)
         out = self._locked(task_id, run) if lease_event else run()
         self._after_commit(out)
         return out

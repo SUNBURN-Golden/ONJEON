@@ -1,4 +1,4 @@
-# generated from parent commit 0ea9075667f0fc5ca17804523b30a290f7cf40a4 + tree hash of tools/daemon sources sha256:e61eff343ba88e919c9b448de372e4d9c01bcdda223f3d93aa3f45cc71d90cba
+# generated from parent commit e1505aba3b6a9b7a23eeabc94b80e9d60c3cb67c + tree hash of tools/daemon sources sha256:902a2aff958945a6e3648a05efb43675e1e9eff27aca800ac7d8d42e92fb40d9
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -356,10 +356,15 @@ test_owner_stop_report_is_recorded_once_and_keeps_deadline (tools.tests.test_dae
 test_owner_stop_report_is_rejected_at_deadline_before_tick (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_report_is_rejected_at_deadline_before_tick) ... ok
 test_pending_owner_stop_blocks_ci_retry_after_pr_opened (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_ci_retry_after_pr_opened) ... ok
 test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline) ... ok
+test_pr_result_at_or_after_owner_stop_deadline_expires_lease_before_tick (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pr_result_at_or_after_owner_stop_deadline_expires_lease_before_tick) ... ok
 test_premature_report_leaves_key_and_usage_available (tools.tests.test_daemon_dry_run.WipPreservedResult.test_premature_report_leaves_key_and_usage_available) ... ok
 test_report_in_leased_state_cannot_return_task (tools.tests.test_daemon_dry_run.WipPreservedResult.test_report_in_leased_state_cannot_return_task) ... ok
+test_restart_before_deadline_skips_commit_if_credential_issue_reaches_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_restart_before_deadline_skips_commit_if_credential_issue_reaches_deadline) ... ok
+test_restart_before_deadline_skips_push_if_commit_reaches_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_restart_before_deadline_skips_push_if_commit_reaches_deadline) ... ok
+test_restart_before_deadline_stops_if_quiescence_reaches_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_restart_before_deadline_stops_if_quiescence_reaches_deadline) ... ok
+test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_restart_expires_overdue_handoff_before_preservation) ... ok
 
 ----------------------------------------------------------------------
-Ran 334 tests in 81.829s
+Ran 339 tests in 82.549s
 
 OK

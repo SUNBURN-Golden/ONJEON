@@ -198,6 +198,7 @@ def h_increment_attempt(core, d, task_id, args, ctx, env):
     ts = d["tasks"][task_id]["task_state"]
     ts["attempt"] += 1
     ts["return_code"] = None
+    ts["stop_requested_at"] = None
     core.rec.side_effect(d, task_id, "increment_attempt", attempt=ts["attempt"])
 
 
@@ -211,8 +212,8 @@ def h_create_handoff_record(core, d, task_id, args, ctx, env):
 
 def h_request_stop(core, d, task_id, args, ctx, env):
     ts = d["tasks"][task_id]["task_state"]
-    if args.get("record_owner_stop", True) and ts["stop_requested_at"] is None:
-        ts["stop_requested_at"] = core.clock.now()
+    if args.get("record_owner_stop"):
+        ts["stop_requested_at"] = ctx.value("clock.now")
     core.rec.side_effect(d, task_id, "request_stop", deadline=ctx.value(args.get("deadline")))
 
 

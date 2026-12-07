@@ -1,4 +1,4 @@
-# generated from parent commit 3d93d82e136055ad160e02aa0b2dc4b2c4fdff6d + tree hash of tools/daemon sources sha256:c4b2b978237984f59a6571a012fddfe2d715eec311b87c8ccbd5470c228d2c24
+# generated from parent commit 0ea9075667f0fc5ca17804523b30a290f7cf40a4 + tree hash of tools/daemon sources sha256:e61eff343ba88e919c9b448de372e4d9c01bcdda223f3d93aa3f45cc71d90cba
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -345,16 +345,21 @@ test_non_terminal_states_are_still_returned (tools.tests.test_daemon_dry_run.Ter
 test_removing_the_exclusion_reopens_the_finding (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_removing_the_exclusion_reopens_the_finding)
 Without the state predicate and the noop rule the redelivery sends done to returned and SUCC stays blocked. ... ok
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
-test_failed_test_retry_keeps_owner_stop_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_failed_test_retry_keeps_owner_stop_deadline) ... ok
 test_handoff_report_is_rejected_after_stop_phase (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_report_is_rejected_after_stop_phase) ... ok
 test_handoff_stop_report_does_not_advance_preservation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_stop_report_does_not_advance_preservation) ... ok
-test_handoff_uses_its_own_deadline_after_owner_stop (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_uses_its_own_deadline_after_owner_stop) ... ok
+test_legacy_handoff_cannot_issue_replacement_with_pending_owner_stop (tools.tests.test_daemon_dry_run.WipPreservedResult.test_legacy_handoff_cannot_issue_replacement_with_pending_owner_stop) ... ok
+test_legacy_handoff_timestamp_does_not_authorize_report_or_start_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_legacy_handoff_timestamp_does_not_authorize_report_or_start_deadline) ... ok
+test_legacy_handoff_uses_its_own_receipt_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_legacy_handoff_uses_its_own_receipt_deadline) ... ok
+test_owner_stop_deadline_revokes_legacy_handoff_preserve_credential (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_deadline_revokes_legacy_handoff_preserve_credential) ... ok
+test_owner_stop_deadline_wins_when_heartbeat_expiry_is_also_due (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_deadline_wins_when_heartbeat_expiry_is_also_due) ... ok
 test_owner_stop_report_is_recorded_once_and_keeps_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_report_is_recorded_once_and_keeps_deadline) ... ok
 test_owner_stop_report_is_rejected_at_deadline_before_tick (tools.tests.test_daemon_dry_run.WipPreservedResult.test_owner_stop_report_is_rejected_at_deadline_before_tick) ... ok
+test_pending_owner_stop_blocks_ci_retry_after_pr_opened (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_ci_retry_after_pr_opened) ... ok
+test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline) ... ok
 test_premature_report_leaves_key_and_usage_available (tools.tests.test_daemon_dry_run.WipPreservedResult.test_premature_report_leaves_key_and_usage_available) ... ok
 test_report_in_leased_state_cannot_return_task (tools.tests.test_daemon_dry_run.WipPreservedResult.test_report_in_leased_state_cannot_return_task) ... ok
 
 ----------------------------------------------------------------------
-Ran 329 tests in 77.300s
+Ran 334 tests in 81.829s
 
 OK

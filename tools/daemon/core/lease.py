@@ -1,8 +1,9 @@
 """issue_lease (the only place that changes lease_generation), the lease lock, lease guards, outbox send and resend."""
 from . import usage
 from .envelope_validator import build_instruction, validate_instruction
-from .gate_evaluator import Clockview, Ctx, GuardResult
+from .gate_evaluator import Clockview, Ctx, GuardResult, Lazy
 from .ports import PreconditionFailed, SpecGap
+from .records import owner_stop_deadline
 
 
 def branch_name(core, task_id, attempt):
@@ -95,7 +96,8 @@ def run_guards(core, d, task_id, reason="from_queue"):
     # The guard predicates name their own scope (task_id != this.task_id, G29): the collection is every lease.
     leases = [dict(v["lease_record"]) for v in d["tasks"].values() if v.get("lease_record")]
     roots = {"this": this, "lease_lock": _LockView(core, d), "usage_record": usage.UsageView(core, d),
-             "lease_record": t.get("lease_record") or {}}
+             "lease_record": t.get("lease_record") or {},
+             "owner_stop": Lazy(lambda: {"deadline": owner_stop_deadline(d["journal"], task_id)})}
     found = {}
 
     def valid(_arg):
@@ -170,10 +172,7 @@ def issue_lease(core, d, task_id, reason, tr, recs):
         elif sid == "create_outbox":
             t["outbox"].append(row)
         elif sid == "set_task_state":
-            ts, args = t["task_state"], eff["args"]
-            ts["state"] = tr["to"]
-            if "stop_requested_at" in args and reason not in args.get("keep_stop_requested_at_for", []):
-                ts["stop_requested_at"] = ctx.value(args["stop_requested_at"])
+            t["task_state"]["state"] = tr["to"]
         elif sid == "record_transition":
             core.rec.transition(d, task_id, tr["from"], tr["to"], tr["event"], recs or [])
         else:

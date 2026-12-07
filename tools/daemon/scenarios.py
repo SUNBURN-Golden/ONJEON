@@ -1046,7 +1046,7 @@ def m38(rep, R, T):
 # =============================================================== M30
 GUARD_FOR = {"conflict": "no_conflict_lease", "writer": "single_writer", "lock": "lock_acquired",
              "parallel": "max_parallel_leases", "slot": "usage_slot_ready", "envelope": "instruction_envelope_valid",
-             "builder": "builder_available"}
+             "builder": "builder_available", "owner_stop": "no_pending_owner_stop"}
 # no runner available also makes the candidate instruction unbuildable, so two guards fail together
 FAILS_WITH = {"builder": ["builder_available", "instruction_envelope_valid"]}
 ALL_TASKS = (BASIC, HANDOFF, OTHER)
@@ -1088,6 +1088,10 @@ def inject(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = None
     elif kind == "builder":
         env.ports.builders.unavailable.update({"mock-builder-1", "mock-builder-2"})
+    elif kind == "owner_stop":
+        # Isolate the common guard from the earlier switch and failed-test noops.
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "!="
 
 
 def release(env, kind, task):
@@ -1103,6 +1107,9 @@ def release(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = env._saved_inputs
     elif kind == "builder":
         env.ports.builders.unavailable.clear()
+    elif kind == "owner_stop":
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "=="
 
 
 def _to_pr_open(env, t):

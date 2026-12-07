@@ -1,4 +1,4 @@
-# generated from parent commit 3d93d82e136055ad160e02aa0b2dc4b2c4fdff6d + tree hash of tools/daemon sources sha256:c4b2b978237984f59a6571a012fddfe2d715eec311b87c8ccbd5470c228d2c24
+# generated from parent commit 0ea9075667f0fc5ca17804523b30a290f7cf40a4 + tree hash of tools/daemon sources sha256:e61eff343ba88e919c9b448de372e4d9c01bcdda223f3d93aa3f45cc71d90cba
 # command: python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토_결과/daemon_rules.json --tasks tools/daemon/mock_tasks.json --scenario all --require-all --quiet
 # Full expected/actual: tools/daemon/reports/dry_run.log
 # STATIC = 13 static checks + 2 explanation-key comparisons
@@ -87,7 +87,7 @@
   M27     hard-stop-heartbeating-job               PASS      검사 9건 중 통과 9
   M28     late-result-no-state-change              PASS      검사 10건 중 통과 10
   M29     handoff-order                            PASS      검사 7건 중 통과 7
-  M30     lease-guards-all-paths                   PASS      검사 187건 중 통과 187
+  M30     lease-guards-all-paths                   PASS      검사 215건 중 통과 215
   M31     merge-observation-fields                 PASS      검사 5건 중 통과 5
   M32     envelope-permission-rejects-missing      PASS      검사 14건 중 통과 14
   M33     handoff-quiescent-before-preserve        PASS      검사 13건 중 통과 13
@@ -103,7 +103,7 @@
   M43     restart-valid-pending-resend             PASS      검사 14건 중 통과 14
   M44     restart-corrupt-record-returned          PASS      검사 19건 중 통과 19
   STATIC  static-checks                            PASS      검사 15건 중 통과 15
-  검사 695건, 실패 0건, 명세 공백 표시 0건
+  검사 723건, 실패 0건, 명세 공백 표시 0건
   필수 시험 ID 33개 중 이번에 실행한 것 33개, 실행하지 않은 것 0개(이번 범위 밖)
   실행하지 않은 시험 ID:
   필수 목록에 없는 시험 ID 0개

@@ -3,7 +3,7 @@ from . import effects, fencing, handoff, lease as lease_mod, observation, recove
 from .envelope_validator import build_instruction
 from .gate_evaluator import Clockview, Ctx, Lazy, paths_within_scope
 from .ports import PreconditionFailed, SimulatedCrash, SpecGap
-from .records import Recorder
+from .records import Recorder, owner_stop_deadline
 
 # core_contract.operations.handle_event.routes: the operations an event may be routed to
 _ROUTES = ("restart_recovery", "accept_envelope", "fenced_write")
@@ -132,7 +132,8 @@ class DaemonCore:
                 flat = dict(rec)
                 flat.update(rec.get("args") or {})
                 journal.append(flat)
-        # Handoff records its stop deadline in the same transaction as the switch, even after an owner stop.
+        roots["owner_stop"] = Lazy(lambda: {"deadline": owner_stop_deadline(d["journal"], task_id)})
+        # Handoff records its own stop deadline in the same transaction as the switch.
         roots["last_stop_request"] = Lazy(lambda: next(
             (rec for rec in reversed(journal) if rec["kind"] == "side_effect_record" and rec.get("id") == "request_stop"),
             {}))
@@ -273,7 +274,7 @@ class DaemonCore:
                         if name and name not in names:
                             names.append(name)
                 for name in names:
-                    rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] == state]
+                    rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] in (state, "*")]
                     if rows and all(_reads_clock(tr.get("cond")) for tr in rows):
                         if transition_engine.try_event(self, d, task_id, name, {}):
                             break

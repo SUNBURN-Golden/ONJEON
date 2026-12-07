@@ -10,21 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ONTOLOGY_RUNNER = "docs/blueprint/proposals/온톨로지/검증/runner"
 ONTOLOGY_TARGET = "target/audit8-ontology"
-CODE_PATHS = (
-    "tools", ".github/workflows", "packages/rules-engine", "packages/schemas", "data/registry",
-    "Cargo.toml", "Cargo.lock", "infra/compose",
-    "docs/blueprint/proposals/온톨로지",
-    "docs/blueprint/proposals/설계검토_결과/daemon_rules.json",
-    "docs/blueprint/proposals/설계검토_결과/tasks.json",
-    ":(exclude)tools/evidence", ":(exclude)tools/tests/evidence", ":(exclude)tools/ci/evidence",
-    ":(exclude)tools/daemon/reports", ":(exclude)packages/schemas/codegen/evidence",
-)
+PUBLISHED_LOG = "tools/evidence/T-OP-09/audit9/unittest_tools_tests.log"
 COMMAND = ("-m", "unittest", "discover", "-s", "tools/tests", "-v")
 
 
 def source_hash(root=ROOT):
+    # The suite reads docs, application code, and historical evidence as well as test code.
+    # Exclude the capture being produced so publishing it leaves its source digest valid.
     listing = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *CODE_PATHS], cwd=root,
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+         f":(top,exclude,literal){PUBLISHED_LOG}"], cwd=root,
     )
     digest = hashlib.sha256()
     for name in sorted(set(listing.split(b"\0")) - {b""}):

@@ -34,6 +34,11 @@ tree_hash() { bash "$codegen/tree_hash.sh"; }
 capture() { bash "$codegen/capture_evidence.sh" "$@"; }
 source_hash=$(tree_hash)
 head=$(git rev-parse HEAD)
+head_tree=$(git rev-parse --verify "$head:packages/schemas")
+if [[ $(git cat-file -t "$head_tree") != tree ]]; then
+  echo 'The capture HEAD must contain the packages/schemas directory.' >&2
+  exit 1
+fi
 logs=(build_check.log cargo_test.log check_compat.log generic_checks.log rule02.log vocab_check.log)
 unset CARGO_TARGET_DIR
 export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never RUST_TEST_THREADS=1
@@ -63,11 +68,15 @@ capture env ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --o
 } >"$stage/rule02.log"
 
 cp -R "$evidence/ct03" "$evidence/ct04" "$stage/"
-logs_hash=$(cd "$stage" && sha256sum "${logs[@]}" | sha256sum | cut -d' ' -f1)
+logs_hash=$(
+  cd "$stage"
+  { printf '%s\n' "$head" "$head_tree" "$source_hash"; sha256sum "${logs[@]}"; } | sha256sum | cut -d' ' -f1
+)
 sed -E \
   -e "s/^(\| 수집 시작 시 HEAD \| \x60)[0-9a-f]{40}(\x60 \|)$/\1$head\2/" \
+  -e "s/^(\| 수집 시작 HEAD의 \x60packages\/schemas\x60 Git 트리 \| \x60)[0-9a-f]{40}(\x60 \|)$/\1$head_tree\2/" \
   -e "s/^(\| \x60packages\/schemas\x60 트리 sha256 .* \| \x60)[0-9a-f]{64}(\x60 \|)$/\1$source_hash\2/" \
-  -e "s/^(\| 로그 묶음 sha256 \| \x60)[0-9a-f]{64}(\x60 \|)$/\1$logs_hash\2/" \
+  -e "s/^(\| 수집 출처와 로그 묶음 sha256 \| \x60)[0-9a-f]{64}(\x60 \|)$/\1$logs_hash\2/" \
   -e "s~^\| 이전 계약 릴리스 호환 검사 \| .* \|$~$baseline_row~" \
   "$evidence/EVIDENCE.md" >"$stage/EVIDENCE.md"
 

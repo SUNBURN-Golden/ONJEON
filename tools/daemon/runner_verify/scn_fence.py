@@ -308,36 +308,43 @@ def r3(rep, cx):
 def r9(rep, cx):
     with cx.world() as w:
         late_go = str(w.layout.root / "late_go")
+        grace = int(w.rules.number("hard_stop.grace_s"))
+        heartbeat_gates = [w.layout.root / f"heartbeat_{i}" for i in range(1, 4)]
         script = [{"op": "ignore_term"}, {"op": "write", "path": "src/job.txt", "content": "job\n"},
                   late_actor(late_go, "task/T-MOCK-OTHER-a1"),
                   {"op": "spawn_child", "name": "loop", "script": [{"op": "ignore_term"},
-                                                                    {"op": "loop_write", "path": "progress.txt", "interval": 0.01}]},
-                  {"op": "heartbeat_forever", "every": 0.15}]
+                                                                    {"op": "loop_write", "path": "progress.txt", "interval": 0.01}]}]
+        for gate in heartbeat_gates:
+            script.extend([{"op": "wait_file", "path": str(gate), "timeout": 300}, {"op": "heartbeat"}])
+        script.append({"op": "sleep", "s": 3600})
         instr, h, _ = w.lease_to_building(OTHER, script)
         w.wait_log(h, "spawn_child")
-        grace = int(w.rules.number("hard_stop.grace_s"))
         w.event("owner_stop", OTHER, {"stop_ref": "STOP-R9"}).result
         stop_at = w.task(OTHER)["task_state"]["stop_requested_at"]
+        deadline = stop_at + grace
         w.ports().sender.request_stop(OTHER, instr["builder"])  # the stop request reaches the process (SIGTERM)
         time.sleep(0.5)
         rep.eq("중단 지시 직후: 상태는 building(전이는 stop 요청), SIGTERM을 무시한 프로세스는 살아 있다", ("building", True),
                (w.state(OTHER), w.ports().process.alive_count(OTHER) > 0))
-        beats_before = 0
-        while stop_at + grace - w.clock.now() > 12:
-            w.advance(min(20, stop_at + grace - w.clock.now() - 12))
-            time.sleep(0.4)
+        before_deadline = []
+        for count, (gate, at) in enumerate(zip(heartbeat_gates[:2], (stop_at + grace // 2, deadline - 12)), 1):
+            w.advance(max(0, at - w.clock.now()))
+            gate.touch()
+            w.wait_log(h, "heartbeat", count=count)
             out = drain_ok(w)
-            beats_before += sum(1 for o in finished(out) if o.get("accepted"))
-            w.tick()
-            if w.state(OTHER) != "building":
-                break
-        rep.ok("기한(grace_s) 전에는 하트비트가 계속 수락되고 building이 유지된다", beats_before > 0 and w.state(OTHER) == "building",
-               {"수락된 하트비트": beats_before, "남은 초": stop_at + grace - w.clock.now()})
-        w.advance(max(0, stop_at + grace - w.clock.now()) + 1)
-        time.sleep(0.4)
-        drain_ok(w)
+            w.tick().result
+            before_deadline.append(([o.get("accepted") for o in finished(out)], w.state(OTHER)))
+        rep.eq("기한(grace_s) 전에는 두 하트비트가 수락되고 building이 유지된다",
+               [([True], "building")] * 2, before_deadline)
+
+        # The builder queues exactly one more heartbeat before the deadline. Read it after the hard stop.
+        heartbeat_gates[2].touch()
+        w.wait_log(h, "heartbeat", count=3)
+        rep.eq("기한 전 하트비트 한 건이 수신함에 남아 있다", (True, 1),
+               (w.clock.now() < deadline, len(list(w.layout.daemon_inbox.glob("*.json")))))
+        w.advance(max(0, deadline - w.clock.now()) + 1)
         m = w.mark()
-        w.tick()
+        w.tick().result
         js = w.journal()[m:]
         rep.eq("grace_s 경과: hard_stop_deadline → returned(R-07), 임대 종료(expired)", ([("building", "returned", "hard_stop_deadline")], ["R-07"], "expired"),
                (tr(js), rets(js), w.lease(OTHER)["status"]))
@@ -348,9 +355,10 @@ def r9(rep, cx):
         rep.eq("쓰기 자격은 원격 기록에서도 회수(원격이 revoked로 거절)", True,
                "credential_revoked" in w.git(["push", str(w.remote), "HEAD:refs/heads/task/T-MOCK-OTHER-a1"], cwd=instr["worktree"],
                                                check=False, env={"RV_PUSH_CREDENTIAL": h.token}).stderr)
-        leftover = finished(drain_ok(w))  # heartbeats written just before the kill and not yet read
-        rep.ok("죽기 직전에 쓴 하트비트가 남아 있었다면 모두 late로 거부된다(수락 0건)",
-               all(not o.get("accepted") and o.get("noop") == "late_envelope_rejected" for o in leftover), leftover)
+        rep.eq("죽기 직전에 쓴 하트비트 한 건은 late로 거부된다(R-11)",
+               [{"accepted": False, "noop": "late_envelope_rejected", "return_code": "R-11",
+                 "transition": None, "reason": "expired"}],
+               finished(drain_ok(w)))
         time.sleep(1.0)
         rep.eq("그룹이 죽은 뒤에는 새 하트비트 파일이 오지 않는다", 0, len(list(w.layout.daemon_inbox.glob("*.json"))))
         rep.eq("데몬 보존 없음(daemon_preserve=false): 커밋·푸시 기록 0, 원격에 task 브랜치 없음", (0, 0, []),

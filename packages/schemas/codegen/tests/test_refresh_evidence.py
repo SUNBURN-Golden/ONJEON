@@ -12,6 +12,7 @@ from pathlib import Path
 CODEGEN = Path(__file__).resolve().parent.parent
 HEAD = "1" * 40
 TREE_HASH = "2" * 64
+HEAD_TREE = "3" * 40
 LOGS = ("build_check.log", "cargo_test.log", "check_compat.log", "generic_checks.log", "rule02.log", "vocab_check.log")
 
 
@@ -29,8 +30,9 @@ class EvidenceRefresh(unittest.TestCase):
             (self.evidence / name).write_text("previous capture\n", encoding="utf-8")
         (self.evidence / "EVIDENCE.md").write_text(
             f"| 수집 시작 시 HEAD | `{'0' * 40}` |\n"
+            f"| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `{'0' * 40}` |\n"
             f"| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `{'0' * 64}` |\n"
-            f"| 로그 묶음 sha256 | `{'0' * 64}` |\n"
+            f"| 수집 출처와 로그 묶음 sha256 | `{'0' * 64}` |\n"
             "| 이전 계약 릴리스 호환 검사 | 이전 릴리스와의 호환성은 미검증이다. |\n", encoding="utf-8",
         )
         self.before = self.evidence_bytes()
@@ -75,7 +77,19 @@ fi
 """)
         self.stub("bin/git", f"""
 if [[ $1 == rev-parse ]]; then
-  echo {HEAD}
+  if [[ $* == 'rev-parse --verify {HEAD}:packages/schemas' ]]; then
+    echo {HEAD_TREE}
+  elif [[ $* == 'rev-parse HEAD' ]]; then
+    echo {HEAD}
+  else
+    exit 1
+  fi
+elif [[ $* == 'cat-file -t {HEAD_TREE}' ]]; then
+  if [[ $REFRESH_FAILURE == not-tree ]]; then
+    echo blob
+  else
+    echo tree
+  fi
 elif [[ -n $REFRESH_BASELINE && $REFRESH_BASELINE != setup-error ]]; then
   echo contracts-0.1.0
 fi
@@ -144,6 +158,12 @@ fi
         self.assertIn("validated staged evidence", result.stdout)
         self.assertEqual(self.evidence_bytes(), self.before)
 
+    def test_head_without_a_schema_tree_preserves_prior_index_and_logs(self):
+        result = self.refresh("not-tree")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("capture HEAD must contain the packages/schemas directory", result.stderr)
+        self.assertEqual(self.evidence_bytes(), self.before)
+
     def test_success_publishes_validated_logs_and_index(self):
         index_path = self.evidence / "EVIDENCE.md"
         index = index_path.read_text(encoding="utf-8")
@@ -154,10 +174,11 @@ fi
         self.assertIn("validated staged evidence", result.stdout)
         index = index_path.read_text(encoding="utf-8")
         self.assertIn(f"`{HEAD}`", index)
+        self.assertIn(f"`{HEAD_TREE}`", index)
         self.assertIn(f"`{TREE_HASH}`", index)
         self.assertIn("이전 릴리스와의 호환성은 미검증이다.", index)
         self.assertNotIn("이전 클라이언트 탐침을 통과했다.", index)
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(f"{HEAD}\n{HEAD_TREE}\n{TREE_HASH}\n".encode("ascii"))
         for name in LOGS:
             contents = (self.evidence / name).read_bytes()
             self.assertNotEqual(contents, self.before[Path(name)])

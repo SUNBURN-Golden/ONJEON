@@ -82,8 +82,7 @@ def comparable_scenario(result, capture_time):
                 # Deduplication keys have random suffixes. Preserve the task, generation and event kind.
                 rows = sorted((key.rsplit("|", 1)[0], json.dumps(normalize(row), sort_keys=True))
                               for key, row in value["inbox_seen"].items())
-                # The number of periodic heartbeats received before hard stop can vary.
-                fields["inbox_seen"] = sorted(set(rows)) if result["r"] == "R9" else rows
+                fields["inbox_seen"] = rows
             return fields
         if isinstance(value, list):
             return [normalize(item) for item in value]
@@ -100,15 +99,6 @@ def comparable_scenario(result, capture_time):
                 return "<timestamp>"
         return value
 
-    if result["r"] == "R9":
-        for check in result["checks"]:
-            if check["name"].startswith("기한(grace_s) 전에는"):
-                detail = check["detail"]
-                detail["수락된 하트비트"] = detail["수락된 하트비트"] > 0
-                detail["남은 초"] = detail["남은 초"] > 0
-            elif check["name"].startswith("죽기 직전에 쓴 하트비트"):
-                check["detail"] = all(row["accepted"] is False and row["noop"] == "late_envelope_rejected"
-                                      for row in check["detail"])
     for check in result["checks"]:
         name = check["name"]
         # These trees contain files written by a loop whose iteration count depends on process timing.
@@ -1127,7 +1117,7 @@ class Cli(unittest.TestCase):
 
     def test_matching_logs_with_changed_observations_fail_replay(self):
         fresh = replayed_report()
-        for kind in ("scenario", "static", "fixture tree hash"):
+        for kind in ("scenario", "static", "fixture tree hash", "R9 changed code", "R9 missing observation"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
                 changed = deepcopy(fresh)
                 if kind == "scenario":
@@ -1135,11 +1125,21 @@ class Cli(unittest.TestCase):
                         row["checks"].clear()
                 elif kind == "static":
                     changed["static_checks"].clear()
-                else:
+                elif kind == "fixture tree hash":
                     r14 = next(row for row in changed["results"] if row["r"] == "R14")
                     check = next(check for check in r14["checks"] if check["name"].startswith("기준: 변경 없는 작업 트리"))
                     self.assertRegex(check["actual"], r"^[0-9a-f]{40}$")
                     check["expected"] = check["actual"] = "f" * 40
+                else:
+                    r9 = next(row for row in changed["results"] if row["r"] == "R9")
+                    check = next(check for check in r9["checks"] if check["name"].startswith("죽기 직전에 쓴 하트비트"))
+                    self.assertEqual([row["return_code"] for row in check["actual"]], ["R-11"])
+                    if kind == "R9 changed code":
+                        check["expected"][0]["return_code"] = "R-99"
+                        check["actual"][0]["return_code"] = "R-99"
+                    else:
+                        check["expected"].clear()
+                        check["actual"].clear()
                 path = Path(directory)
                 (path / "runner_verify.log").write_text(reporting.render_log(changed), encoding="utf-8")
                 (path / "static_checks.log").write_text(reporting.render_static_log(changed), encoding="utf-8")
@@ -1207,22 +1207,28 @@ class Cli(unittest.TestCase):
 
 # ================================================================ the scenarios
 class ToolsUnittestSourceHash(unittest.TestCase):
-    def test_hash_tracks_worktree_sources_and_ignores_published_logs(self):
+    def test_hash_tracks_worktree_sources_and_ignores_its_own_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
-            source = root / "tools/tests/test_example.py"
             log = root / "tools/evidence/T-OP-09/audit9/unittest_tools_tests.log"
-            for path in (source, log):
+            inputs = [root / name for name in ("tools/tests/test_example.py", "docs/BLUEPRINT.md",
+                      "tools/tests/evidence/audit1_independent_review_path/review_records.log",
+                      "docs/vm_check/2026-10-16/runner_verify.json", "services/ai-gateway/README.md")]
+            for path in (*inputs, log):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("original\n", encoding="utf-8")
             original = capture_tools_unittest.source_hash(root)
             log.write_text("new capture\n", encoding="utf-8")
             self.assertEqual(capture_tools_unittest.source_hash(root), original)
-            source.write_text("changed test\n", encoding="utf-8")
-            self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
-            source.unlink()
-            self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
+            for path in inputs:
+                with self.subTest(input=path.relative_to(root)):
+                    path.write_text("changed input\n", encoding="utf-8")
+                    self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
+                    path.unlink()
+                    self.assertNotEqual(capture_tools_unittest.source_hash(root), original)
+                    path.write_text("original\n", encoding="utf-8")
+                    self.assertEqual(capture_tools_unittest.source_hash(root), original)
 
 
 class ToolsUnittestEvidence(unittest.TestCase):

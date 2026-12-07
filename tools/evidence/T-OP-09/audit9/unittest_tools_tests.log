@@ -1,5 +1,5 @@
-# capture HEAD: ab0cb1354f5e4bfba3f2242757d113e55385f497
-# tools unittest source sha256: c5c09cb3fd02dc1c8186decf2c6cb802ed9c6ecf7d79a1b235ccd424acd1d3ba
+# capture HEAD: bfa9758519591db43e775987d424dc872f961c61
+# tools unittest source sha256: 023cebd295ecbb0c7ebd5cd0ff8742eeebbf9f9e36766e1c0070dbf4378349e7
 $ target/test-venv/bin/python -m unittest discover -s tools/tests -v
 test_adr0006_reserves_policy_to_one_human_owner (test_audit5_confirm_agent_made_decisions.CanonWordingSeparatesDelegationFromConfirmation.test_adr0006_reserves_policy_to_one_human_owner) ... ok
 test_blueprint_s12_1_keeps_delegation_distinct_and_d16_unrun (test_audit5_confirm_agent_made_decisions.CanonWordingSeparatesDelegationFromConfirmation.test_blueprint_s12_1_keeps_delegation_distinct_and_d16_unrun) ... ok
@@ -1966,7 +1966,7 @@ test_lock_files_pin_and_hash_each_requirement (test_workflow_sources.WorkflowSou
 test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSources.test_only_artifact_uploads_run_unconditionally) ... ok
 
 ----------------------------------------------------------------------
-Ran 1910 tests in 349.291s
+Ran 1910 tests in 362.260s
 
 OK (skipped=6)
 detect:  (of 0)

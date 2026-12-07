@@ -23,11 +23,12 @@ LOGS = ["build_check.log", "cargo_test.log", "vocab_check.log", "check_compat.lo
 GENERIC_LOG = "generic_checks.log"
 TOOLS_COMMAND = "target/test-venv/bin/python -m unittest discover -s tools/tests -v"
 HEAD_ROW = re.compile(r"^\| 수집 시작 시 HEAD \| `([0-9a-f]{40})` \|$", re.M)
+HEAD_TREE_ROW = re.compile(r"^\| 수집 시작 HEAD의 `packages/schemas` Git 트리 \| `([0-9a-f]{40})` \|$", re.M)
 TREE_HASH_ROW = re.compile(
     r"^\| `packages/schemas` 트리 sha256 \(`codegen/evidence/` 제외\) \| `([0-9a-f]{64})` \|$",
     re.M,
 )
-LOGS_HASH_ROW = re.compile(r"^\| 로그 묶음 sha256 \| `([0-9a-f]{64})` \|$", re.M)
+LOGS_HASH_ROW = re.compile(r"^\| 수집 출처와 로그 묶음 sha256 \| `([0-9a-f]{64})` \|$", re.M)
 # absolute paths, credentials, and the message cargo prints when two builds collide
 LEAK = re.compile(
     r"/workspace|/home/|/Users/|[A-Z]:\\\\|AKIA[0-9A-Z]{12}|sk-[A-Za-z0-9]{16}|ghp_[A-Za-z0-9]{20}|"
@@ -43,8 +44,8 @@ def exit_codes(text):
     return [int(m) for m in re.findall(r"^exit code: (\d+)$", text, re.M)]
 
 
-def log_bundle_hash(evidence):
-    digest = hashlib.sha256()
+def log_bundle_hash(evidence, *, head, head_tree, worktree_hash):
+    digest = hashlib.sha256(f"{head}\n{head_tree}\n{worktree_hash}\n".encode("ascii"))
     for name in sorted(LOGS):
         log_hash = hashlib.sha256((evidence / name).read_bytes()).hexdigest()
         digest.update(f"{log_hash}  {name}\n".encode("ascii"))
@@ -124,15 +125,46 @@ class EvidenceFiles(unittest.TestCase):
         text = self.read("EVIDENCE.md")
         for name in LOGS:
             self.assertIn(name, text)
-        commits = HEAD_ROW.findall(text)
-        self.assertEqual(len(commits), 1, "EVIDENCE.md must record one source HEAD")
-        subprocess.run(["git", "-C", str(CODEGEN), "cat-file", "-e", f"{commits[0]}^{{commit}}"], check=True)
+        self.assert_capture_head_tree(text)
         self.assertIn("tree_hash.sh", text)
         self.assertIn("T-CT-01", text)
 
+    def assert_capture_head_tree(self, index):
+        head = self.index_value(HEAD_ROW, index)
+        want = self.index_value(HEAD_TREE_ROW, index)
+        git = ["git", "-C", str(CODEGEN)]
+        commit = subprocess.run([*git, "cat-file", "-t", head], capture_output=True, text=True)
+        self.assertEqual(commit.stdout.strip(), "commit", "schema capture HEAD must be a commit")
+        tree_path = f"{head}:packages/schemas"
+        kind = subprocess.run([*git, "cat-file", "-t", tree_path], capture_output=True, text=True)
+        self.assertEqual(kind.stdout.strip(), "tree", "schema capture HEAD must contain packages/schemas")
+        tree = subprocess.check_output([*git, "rev-parse", "--verify", tree_path], text=True).strip()
+        self.assertEqual(tree, want, "schema capture HEAD has a different packages/schemas Git tree")
+
+    def index_value(self, pattern, index):
+        values = pattern.findall(index)
+        self.assertEqual(len(values), 1, f"EVIDENCE.md must record one value for {pattern.pattern}")
+        return values[0]
+
+    def test_capture_head_from_before_schemas_is_rejected(self):
+        index = self.read("EVIDENCE.md")
+        roots = subprocess.check_output(["git", "-C", str(CODEGEN), "rev-list", "--max-parents=0",
+                                         self.index_value(HEAD_ROW, index)], text=True).splitlines()
+        for root in roots:
+            with self.subTest(commit=root):
+                changed = index.replace(self.index_value(HEAD_ROW, index), root)
+                with self.assertRaisesRegex(AssertionError, "schema capture HEAD must contain packages/schemas"):
+                    self.assert_capture_head_tree(changed)
+
+    def test_capture_head_with_a_different_schema_tree_is_rejected(self):
+        index = self.read("EVIDENCE.md")
+        older_commit = "a521c445cde4f22c8199f72f8693e5131ef5cac5"  # the historical T-CT-01/02 capture
+        changed = index.replace(self.index_value(HEAD_ROW, index), older_commit)
+        with self.assertRaisesRegex(AssertionError, "schema capture HEAD has a different packages/schemas Git tree"):
+            self.assert_capture_head_tree(changed)
+
     def test_tree_hash_matches_current_schema_tree(self):
-        hashes = TREE_HASH_ROW.findall(self.read("EVIDENCE.md"))
-        self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one schema tree SHA-256")
+        want = self.index_value(TREE_HASH_ROW, self.read("EVIDENCE.md"))
         schemas = CODEGEN.parent
         paths = (path for path in schemas.rglob("*") if path.is_file() and not path.is_symlink()
                  and CODEGEN / "evidence" not in path.parents and "__pycache__" not in path.parts)
@@ -144,12 +176,23 @@ class EvidenceFiles(unittest.TestCase):
                 name = name.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")
                 file_hash = b"\\" + file_hash
             digest.update(file_hash + b"  " + name + b"\n")
-        self.assertEqual(hashes[0], digest.hexdigest(), "schema evidence is stale; run refresh_evidence.sh")
+        self.assertEqual(want, digest.hexdigest(), "schema evidence is stale; run refresh_evidence.sh")
 
     def test_log_bytes_match_the_index(self):
-        hashes = LOGS_HASH_ROW.findall(self.read("EVIDENCE.md"))
-        self.assertEqual(len(hashes), 1, "EVIDENCE.md must record one SHA-256 for the logs")
-        self.assertEqual(hashes[0], log_bundle_hash(EVIDENCE), "evidence logs differ from the published index")
+        self.assert_log_bundle_matches_index(self.read("EVIDENCE.md"))
+
+    def assert_log_bundle_matches_index(self, index):
+        self.assertEqual(self.index_value(LOGS_HASH_ROW, index),
+                         log_bundle_hash(EVIDENCE, head=self.index_value(HEAD_ROW, index),
+                                         head_tree=self.index_value(HEAD_TREE_ROW, index),
+                                         worktree_hash=self.index_value(TREE_HASH_ROW, index)),
+                         "evidence provenance or logs differ from the published index")
+
+    def test_log_bundle_binds_capture_head(self):
+        index = self.read("EVIDENCE.md")
+        changed = HEAD_ROW.sub("| 수집 시작 시 HEAD | `" + "0" * 40 + "` |", index)
+        with self.assertRaisesRegex(AssertionError, "evidence provenance or logs differ"):
+            self.assert_log_bundle_matches_index(changed)
 
     def test_generic_checks_log_passes(self):
         text = self.read(GENERIC_LOG)
@@ -226,7 +269,10 @@ class GenericChecksReplay(unittest.TestCase):
             self.assertIsNotNone(line, "expected a Rust test result to remove")
             log.write_bytes(contents[:line.start()] + contents[line.end():])
             original = (EVIDENCE / "EVIDENCE.md").read_text(encoding="utf-8")
-            updated = original.replace(log_bundle_hash(EVIDENCE), log_bundle_hash(evidence))
+            digest = log_bundle_hash(evidence, head=HEAD_ROW.search(original)[1],
+                                     head_tree=HEAD_TREE_ROW.search(original)[1],
+                                     worktree_hash=TREE_HASH_ROW.search(original)[1])
+            updated = original.replace(LOGS_HASH_ROW.search(original)[1], digest)
             (evidence / "EVIDENCE.md").write_text(updated, encoding="utf-8")
             with mock.patch(__name__ + ".EVIDENCE", evidence):
                 EvidenceFiles("test_log_bytes_match_the_index").test_log_bytes_match_the_index()

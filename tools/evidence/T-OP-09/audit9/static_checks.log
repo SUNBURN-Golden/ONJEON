@@ -1,5 +1,5 @@
 # static and log checks of runner_verify
-# target: {'parent_commit': 'ab0cb1354f5e4bfba3f2242757d113e55385f497', 'branch': 'grokbot/onjeon-audit9-evidence-logs-staleable', 'tree_hash': '371cc9f50e2452a63ee279a2d1064d45d9cb082a15f91a55345af451d487feee'}
+# target: {'parent_commit': 'bfa9758519591db43e775987d424dc872f961c61', 'branch': 'grokbot/onjeon-audit9-evidence-logs-staleable', 'tree_hash': '76c96637bd9fd5d1e47bfa9bdba1d1b15fe80ca338321b9d30f38d686a8fe261'}
 [PASS] 병합 API·호스팅 서비스 호출 없음
 [PASS] 제품 저장소 경로(ROOT)는 거부·읽기에만 쓴다
 [PASS] git push 대상이 리터럴 주소·제품 원격이 아니다

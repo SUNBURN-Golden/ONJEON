@@ -53,14 +53,33 @@ def handle_message(core, msg):
     return core.submit_envelope(task_id, kind, msg["envelope"])
 
 
+def _archive_content(pats, raw, msg):
+    """Return a safe replacement, or None when the original can be archived."""
+    clean, hits = secret_scan.redact(pats, msg)
+    if not hits and not secret_scan.count(pats, raw.decode("utf-8", errors="replace")):
+        return None
+    if msg is not None:
+        content = json.dumps(clean)
+        if not secret_scan.count(pats, content):
+            return content
+    return json.dumps(secret_scan.REDACTED)
+
+
 def op_drain(layout, core, args):
     done = []
     pats = secret_scan.patterns(core.rules)
     for path in sorted(layout.daemon_inbox.glob("*.json")):
-        raw, msg = b"", None
+        content = json.dumps(secret_scan.REDACTED)
         try:
             raw = path.read_bytes()
-            msg = json.loads(raw.decode("utf-8"))
+            try:
+                msg = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                content = _archive_content(pats, raw, None)
+                raise
+            # Prepare a safe archive even if the core rejects a redelivery before its own scan.
+            # Keep the placeholder if decoding or redacting the message fails.
+            content = _archive_content(pats, raw, msg)
             res = {"name": path.name, "ok": True, "outcome": outcome(handle_message(core, msg)),
                    "msg_type": msg["msg_type"], "task_id": msg["task_id"]}
         except Exception as exc:
@@ -68,7 +87,9 @@ def op_drain(layout, core, args):
             # envelope or file) quarantines that file below and the drain continues with the next one. A narrow
             # catch list let one bad file stop every later delivery until leases expired. Fault points kill with
             # SIGKILL, which no except can intercept, so the crash scenarios are unchanged.
-            message, _ = secret_scan.redact(pats, str(exc))
+            message = secret_scan.REDACTED
+            if content is None:
+                message, _ = secret_scan.redact(pats, str(exc))
             res = {"name": path.name, "ok": False, "error": type(exc).__name__, "msg": message[:300]}
         res, _ = secret_scan.redact(pats, res)
         if res["ok"] and res["outcome"].get("reason") == core.guard_wait["result"]:
@@ -77,12 +98,6 @@ def op_drain(layout, core, args):
             continue
         core.ports.faults.check("drain:processed_unmoved")
         archived = layout.daemon_done / path.name
-        # Recheck the queued content before archiving, including redelivery after a crash
-        # when the core can reject an already revoked lease before its envelope scan.
-        clean, hits = secret_scan.redact(pats, msg)
-        redact_archive = hits or secret_scan.count(pats, raw.decode("utf-8", errors="replace"))
-        if redact_archive and "msg" in res:
-            res["msg"] = secret_scan.REDACTED
         # Escape Unicode in diagnostics so lone surrogates cannot prevent quarantine.
         record = json.dumps(res)
         try:
@@ -92,10 +107,7 @@ def op_drain(layout, core, args):
                 raise
             # Replacing .json with .log fits wherever the original name fits.
             archived.with_suffix(".log").write_text(record, encoding="utf-8")
-        if redact_archive:
-            content = json.dumps(clean if msg is not None else secret_scan.REDACTED)
-            if secret_scan.count(pats, content):
-                content = json.dumps(secret_scan.REDACTED)
+        if content is not None:
             with tempfile.TemporaryDirectory(dir=layout.daemon_done) as tmp:
                 sanitized = Path(tmp) / "envelope.json"
                 sanitized.write_text(content, encoding="utf-8")
@@ -129,6 +141,7 @@ def op_serve(layout, core, args):
     import time
     state = {"n": 0, "lock": threading.Lock()}
     log = layout.root / "http_server.jsonl"
+    pats = secret_scan.patterns(core.rules)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -148,8 +161,11 @@ def op_serve(layout, core, args):
                     body = None
                     res = {"ok": False, "error": type(exc).__name__}
             env = body.get("envelope") if isinstance(body, dict) else None
-            append_jsonl(log, {"n": n, "envelope_id": env.get("envelope_id") if isinstance(env, dict) else None,
-                               "res": res, "ns": now_ns()})
+            envelope_id = env.get("envelope_id") if isinstance(env, dict) else None
+            record = {"n": n, "envelope_id": envelope_id if isinstance(envelope_id, str) else None,
+                      "res": res, "ns": now_ns()}
+            record, _ = secret_scan.redact(pats, record)
+            append_jsonl(log, record)
             if n == 1 and args.delay_first_response:
                 time.sleep(args.delay_first_response)
             data = json.dumps(res).encode()

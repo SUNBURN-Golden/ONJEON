@@ -51,6 +51,8 @@ CASES = (
     "env-password-bare-dotted-identifier",
     "env-password-none-prefix",
     "env-password-hash",
+    "env-password-parentheses",
+    "env-password-parenthesized",
     "single-quoted-token",
     "mixed-case-assignment",
     "aws-long-lived",
@@ -126,6 +128,8 @@ def corpus():
         "env-password-bare-dotted-identifier": password_field + "=" + ".".join(("a", "b")),
         "env-password-none-prefix": password_assignment + "none!7",
         "env-password-hash": password_assignment + "none#7",
+        "env-password-parentheses": "DB_" + password_assignment + "none" + "(7)",
+        "env-password-parenthesized": "DB_" + password_assignment + "(z)",
         "single-quoted-token": "'token': '" + opaque + "'",
         "mixed-case-assignment": 'r2_Secret_Access_Key = "' + opaque + '"',
         "aws-long-lived": "AKIA" + "Z" * 16,
@@ -213,6 +217,9 @@ def source_examples():
         "rust-password-field": ("src/types.rs", f"    pub {password_field}: Option<String>,"),
         "dart-password-serializer": (
             "lib/types.dart", f"        if (password != null) '{password_field}': password!,"),
+        "typescript-password-parser": (
+            "generated/parsers.ts",
+            f"    result.{password_field} = readers.readString(fields.password, `${{path}}.password`);"),
     }
 
 

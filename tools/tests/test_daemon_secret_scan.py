@@ -4,12 +4,16 @@ Values are assembled at runtime so fixture source cannot be confused with a cred
 The Git integration exercises only a temporary index and tree, never a commit or remote.
 """
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -24,7 +28,7 @@ from daemon.mock_env import MockEnv
 from daemon.runner_verify import cli, daemon_main, secret_scan_preflight
 from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret, source_examples
 from daemon.runner_verify.adapters import RealGit
-from daemon.runner_verify.common import Layout
+from daemon.runner_verify.common import Layout, read_jsonl
 
 RULES = ROOT / "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
 TASKS = ROOT / "tools/daemon/mock_tasks.json"
@@ -46,7 +50,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 57)
+        self.assertEqual(len(corpus()), 59)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -170,12 +174,16 @@ class SecretCorpus(unittest.TestCase):
                 self.assertEqual(env.state(sc.HANDOFF), "leased")
                 self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (1, 1))
 
-    def test_password_source_reference_is_only_exempt_in_python_source(self):
-        for rel in ("settings.conf", "src/settings.py"):
+    def test_password_source_references_require_the_matching_path_and_expression(self):
+        cases = (
+            ("settings.conf", source_examples()["password-source-attribute"][1]),
+            ("settings.conf", source_examples()["typescript-password-parser"][1]),
+            ("src/settings.py", corpus()["env-password-dotted-identifier"]),
+            ("src/settings.ts", corpus()["env-password-parentheses"]),
+        )
+        for rel, value in cases:
             with self.subTest(path=rel):
                 env, path = sc.handoff_bench(str(RULES), str(TASKS))
-                value = (source_examples()["password-source-attribute"][1] if rel.endswith(".conf")
-                         else corpus()["env-password-dotted-identifier"])
                 env.ports.worktree.write(path, rel, value + "\n")
                 env.clock.advance(1)
                 sc.switch(env)
@@ -292,6 +300,36 @@ class SecretCorpus(unittest.TestCase):
 
 
 class QueueArchive(unittest.TestCase):
+    def test_deeply_nested_message_is_quarantined_and_the_next_heartbeat_is_processed(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        heartbeat = {"msg_type": "heartbeat", "task_id": sc.BASIC,
+                     "envelope": env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))}
+        secret = "tZ!"
+        # JSON parsing and the recursive scanner can reach their limits at different depths.
+        # Exercise a credential whose field name also needs JSON decoding to be recognized.
+        depth = 2 * sys.getrecursionlimit()
+        nested = "[" * depth + r'{"tok\u0065n":' + json.dumps(secret) + "}" + "]" * depth
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            (layout.daemon_inbox / "1.json").write_text(nested, encoding="utf-8")
+            (layout.daemon_inbox / "2.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+
+            failed, accepted = daemon_main.op_drain(layout, env.core, None)
+
+            self.assertEqual((failed["ok"], failed["error"], failed["msg"]),
+                             (False, "RecursionError", secret_scan.REDACTED))
+            self.assertEqual((accepted["name"], accepted["ok"], accepted["outcome"]["accepted"]),
+                             ("2.json", True, True))
+            self.assertFalse(list(layout.daemon_inbox.iterdir()))
+            self.assertEqual(json.loads((layout.daemon_done / "1.json").read_text(encoding="utf-8")),
+                             secret_scan.REDACTED)
+            self.assertEqual(json.loads((layout.daemon_done / "1.json.out").read_text(encoding="utf-8")),
+                             failed)
+            self.assertEqual(json.loads((layout.daemon_done / "2.json").read_text(encoding="utf-8")),
+                             heartbeat)
+            self.assertFalse(secret in json.dumps(env.journal()))
+
     def test_secret_rejection_and_redelivery_never_archive_the_original_envelope(self):
         for interruption in (None, "processed-unmoved", "archive-rename-failed"):
             with self.subTest(interruption=interruption), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
@@ -350,6 +388,52 @@ class QueueArchive(unittest.TestCase):
                 self.assertEqual(json.loads(archive.read_text(encoding="utf-8")), secret_scan.REDACTED)
                 self.assertEqual(json.loads(archive.with_suffix(".json.out").read_text(encoding="utf-8")),
                                  outcome)
+
+
+class HttpLog(unittest.TestCase):
+    def test_r10_rejection_redacts_the_envelope_id_before_logging(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+        message = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+        safe_id = envelope["envelope_id"]
+        secret_id = corpus()["github-oauth"]
+        args = SimpleNamespace(port=0, duration=5, delay_first_response=0)
+
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp, ThreadPoolExecutor(max_workers=1) as pool:
+            layout = Layout(tmp).make()
+            server = pool.submit(daemon_main.op_serve, layout, env.core, args)
+            try:
+                port_file = layout.root / "http_port"
+                deadline = time.monotonic() + args.duration
+                port = ""
+                while not port and not server.done() and time.monotonic() < deadline:
+                    if port_file.exists():
+                        port = port_file.read_text(encoding="utf-8")
+                    if not port:
+                        time.sleep(0.01)
+                self.assertTrue(port, "HTTP server did not publish its loopback port")
+                for envelope_id, should_accept in ((safe_id, True), (secret_id, False)):
+                    envelope["envelope_id"] = envelope_id
+                    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+                    try:
+                        conn.request("POST", "/message", json.dumps(message))
+                        response = conn.getresponse()
+                        result = json.loads(response.read())
+                    finally:
+                        conn.close()
+                    self.assertEqual((response.status, result["ok"], result["outcome"]["accepted"]),
+                                     (200, True, should_accept))
+            finally:
+                (layout.root / "http_stop").touch()
+            self.assertEqual(server.result(), {"served": 2})
+            self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+            log_path = layout.root / "http_server.jsonl"
+            self.assertFalse(secret_id in log_path.read_text(encoding="utf-8"))
+            good, rejected = read_jsonl(log_path)
+            self.assertEqual(good["envelope_id"], safe_id)
+            self.assertEqual(rejected["envelope_id"], secret_scan.REDACTED)
+            self.assertEqual(rejected["res"], result)
 
 
 class GitManifest(unittest.TestCase):

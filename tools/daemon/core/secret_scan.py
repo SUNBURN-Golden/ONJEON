@@ -72,6 +72,10 @@ def _is_source_password(text, match, path):
         return (value == "password: Option<String>" and text.endswith("pub ", 0, match.start()))
     if path.endswith(".dart"):
         return (value == "password': password!" and text.endswith("if (password != null) '", 0, match.start()))
+    if path.endswith(".ts"):
+        return (value == "password = readers.readString(fields.password"
+                and text.endswith("result.", 0, match.start())
+                and text.startswith(", `${path}.password`);", match.end()))
     return False
 
 

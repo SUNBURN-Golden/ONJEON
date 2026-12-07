@@ -41,8 +41,9 @@ GitHub ghp_·gho_·ghs_·github_pat_, sk- 키, Authorization Bearer와 Cloudflar
 JSON 패스워드와 Authorization 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
 텍스트 검사에 일치가 없으면 이스케이프가 있는 JSON 객체·배열의 키와 값을 디코딩해 확인한다.
 같은 이름의 키가 반복되어도 각 대입을 검사한다.
-보존 스캔에서 Python 파일의 `password = config.password` 형태, 생성된 Rust 필드와 Dart 직렬화 참조를
-소스 구문으로 구분한다. 설정 파일의 점 구분 패스워드와 `DB_PASSWORD` 대입 값은 탐지한다.
+보존 스캔에서 Python 파일의 `password = config.password` 형태와 생성된 Rust 필드, Dart 직렬화 참조,
+TypeScript 파서의 패스워드 필드 읽기를 경로와 구문으로 구분한다. 점 또는 괄호를 포함한 따옴표 없는
+설정 파일의 패스워드와 짧은 `DB_PASSWORD` 대입 값도 탐지한다.
 보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
 검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. blob 읽기 시간 초과도 정지 확인 실패 재시도에 포함한다.
 봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.
@@ -122,7 +123,9 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
   echo tools/tests/test_daemon_dry_run.py; } | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 두 로그의 해시가 현재 소스와 맞는지 확인한다. 소스를 고치면 로그를 다시 만들어야 한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 전체 보고서, 단위 시험 로그와
+설계 묶음의 요약 로그에 동일한 부모 커밋과 현재 소스 해시가 기록되어 있는지 확인한다.
+소스를 고치면 세 로그를 다시 만들어야 한다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

@@ -1,4 +1,4 @@
-# generated from parent commit bd2f7f9de4c3c1cef2d6bf15e286e1bfcfc896b0 + tree hash of tools/daemon sources sha256:e56cfd2b7eef0884b4303b0db1eeddc51d6808b04c92111c93077d4f1cc31f16
+# generated from parent commit 5460a59f8d81aa2fce2132d8bb59db34a27910cc + tree hash of tools/daemon sources sha256:cbf9933f220718c811e4e1d2de78b4ba26ef784e381bd99b3330d9a5fdf3144c
 # command: python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토_결과/daemon_rules.json --tasks tools/daemon/mock_tasks.json --scenario all --require-all --quiet
 # Full expected/actual: tools/daemon/reports/dry_run.log
 # STATIC = 13 static checks + 2 explanation-key comparisons

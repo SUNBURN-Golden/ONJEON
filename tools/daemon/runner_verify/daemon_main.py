@@ -20,10 +20,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from daemon.core import DaemonCore, Rules, secret_scan  # noqa: E402
 from daemon.runner_verify import adapters  # noqa: E402
-from daemon.runner_verify.common import Layout, append_jsonl, now_ns, read_json  # noqa: E402
+from daemon.runner_verify.common import Layout, append_jsonl, file_lock, now_ns, read_json  # noqa: E402
 
 OUTCOME_KEYS = ("accepted", "noop", "return_code", "transition", "written", "applied", "reason", "restart")
 MSG_EVENTS = {"push_requested", "pr_update_requested"}
+_REDACTED_ARCHIVE = json.dumps(secret_scan.REDACTED).encode("utf-8")
 
 
 def outcome(out):
@@ -54,22 +55,36 @@ def handle_message(core, msg):
 
 
 def _archive_content(pats, raw, msg):
-    """Return a safe replacement, or None when the original can be archived."""
+    """Return safe replacement bytes, or None when the inspected bytes can be archived."""
     clean, hits = secret_scan.redact(pats, msg)
     if not hits and not secret_scan.count(pats, raw.decode("utf-8", errors="replace")):
         return None
     if msg is not None:
         content = json.dumps(clean)
         if not secret_scan.count(pats, content):
-            return content
-    return json.dumps(secret_scan.REDACTED)
+            return content.encode("utf-8")
+    return _REDACTED_ARCHIVE
 
 
 def op_drain(layout, core, args):
+    with file_lock(layout.root / "daemon_drain.lock"):
+        layout.daemon_inflight.mkdir(mode=0o700, exist_ok=True)
+        return _drain(layout, core)
+
+
+def _drain(layout, core):
     done = []
     pats = secret_scan.patterns(core.rules)
-    for path in sorted(layout.daemon_inbox.glob("*.json")):
-        content = json.dumps(secret_scan.REDACTED)
+    inflight = {p.name for p in layout.daemon_inflight.glob("*.json")}
+    incoming = {p.name for p in layout.daemon_inbox.glob("*.json")}
+    for name in sorted(inflight | incoming):
+        path = layout.daemon_inflight / name
+        if name not in inflight:
+            try:
+                (layout.daemon_inbox / name).rename(path)
+            except FileNotFoundError:
+                continue
+        content = _REDACTED_ARCHIVE
         try:
             raw = path.read_bytes()
             try:
@@ -107,14 +122,13 @@ def op_drain(layout, core, args):
                 raise
             # Replacing .json with .log fits wherever the original name fits.
             archived.with_suffix(".log").write_text(record, encoding="utf-8")
-        if content is not None:
-            with tempfile.TemporaryDirectory(dir=layout.daemon_done) as tmp:
-                sanitized = Path(tmp) / "envelope.json"
-                sanitized.write_text(content, encoding="utf-8")
-                os.replace(sanitized, archived)
-            path.unlink()
-        else:
-            os.replace(path, archived)
+        # Retire the claim only after writing the inspected bytes or their sanitized replacement.
+        # A producer can publish another file under the same name while this claim is processed.
+        with tempfile.TemporaryDirectory(dir=layout.daemon_done) as tmp:
+            checked = Path(tmp) / "envelope.json"
+            checked.write_bytes(raw if content is None else content)
+            os.replace(checked, archived)
+        path.unlink()
         done.append(res)
     return done
 
@@ -164,7 +178,11 @@ def op_serve(layout, core, args):
             envelope_id = env.get("envelope_id") if isinstance(env, dict) else None
             record = {"n": n, "envelope_id": envelope_id if isinstance(envelope_id, str) else None,
                       "res": res, "ns": now_ns()}
-            record, _ = secret_scan.redact(pats, record)
+            try:
+                record, _ = secret_scan.redact(pats, record)
+            except secret_scan.ScanIncomplete:
+                record["envelope_id"] = secret_scan.REDACTED
+                record, _ = secret_scan.redact(pats, record)
             append_jsonl(log, record)
             if n == 1 and args.delay_first_response:
                 time.sleep(args.delay_first_response)

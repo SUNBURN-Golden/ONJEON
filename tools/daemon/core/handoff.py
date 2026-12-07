@@ -104,7 +104,7 @@ def step_confirm_quiescent(core, task_id):
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:
         return ("disk_full", {})
-    except CommitFailed:
+    except (CommitFailed, secret_scan.ScanIncomplete):
         return ("quiescence_failed", {"reason": "preserve_scan_failed"})
     if reasons:
         with core.ports.store.transaction() as d:

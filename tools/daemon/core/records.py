@@ -36,9 +36,18 @@ class Recorder:
             raise SpecGap(f"side effect id not in expected_outputs.side_effect_ids: {sid}")
         return self._add(d, "side_effect_record", task_id=task_id, id=sid, at=self.clock.now(), args=args)
 
-    def noop(self, d, task_id, noop_event, envelope_id=None, return_code=None, **extra):
+    def noop(self, d, task_id, noop_event, envelope_id=None, return_code=None, *, rejected_envelope=False, **extra):
         if noop_event is not None and noop_event not in self._noops:
             raise SpecGap(f"noop event not in noop_events: {noop_event}")
+        if rejected_envelope:
+            # A rejected envelope's ID is diagnostic data and has no authority over the lease.
+            try:
+                envelope_id, hits = secret_scan.redact(self._pats, envelope_id)
+                if hits:
+                    extra["match_count"] = hits
+            except (secret_scan.ScanIncomplete, RecursionError):
+                envelope_id = secret_scan.REDACTED
+                extra["scan_incomplete"] = True
         rec = self._add(d, "noop_record", task_id=task_id, noop_event=noop_event, envelope_id=envelope_id,
                         at=self.clock.now(), return_code=return_code, **extra)
         if return_code:

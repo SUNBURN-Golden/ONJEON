@@ -521,18 +521,19 @@ class ProxyTests(unittest.TestCase):
 
 class DrainGuardWait(unittest.TestCase):
     """audit2-daemon-guard-fail-partial-commit: an envelope the core did not take because a lease guard waits
-    (issue_lease.on_guard_wait) stays in the daemon inbox, so the next drain delivers it again."""
+    (issue_lease.on_guard_wait) stays pending, so the next drain delivers it again."""
 
-    def test_a_waiting_envelope_stays_in_the_inbox(self):
+    def test_a_waiting_envelope_is_delivered_again(self):
         from types import SimpleNamespace
         from daemon.runner_verify import daemon_main
         class Core:
             rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
             guard_wait = rules.get("core_contract.operations.issue_lease.on_guard_wait")
             ports = SimpleNamespace(faults=SimpleNamespace(check=lambda point: None))
+            waiting = True
 
             def submit_envelope(self, task_id, kind, envelope):
-                if envelope["envelope_id"] == "WAIT":
+                if self.waiting and envelope["envelope_id"] == "WAIT":
                     return {"accepted": False, "applied": False, "transition": None,
                             "reason": self.guard_wait["result"]}
                 return {"accepted": True, "transition": ("building", "pr_open", "result_pr_opened")}
@@ -542,10 +543,16 @@ class DrainGuardWait(unittest.TestCase):
             for name, eid in (("1.json", "WAIT"), ("2.json", "TAKEN")):
                 (layout.daemon_inbox / name).write_text(json.dumps(
                     {"msg_type": "result", "task_id": "T", "envelope": {"envelope_id": eid}}), encoding="utf-8")
-            done = daemon_main.op_drain(layout, Core(), None)
+            core = Core()
+            done = daemon_main.op_drain(layout, core, None)
             self.assertEqual([(r["name"], r["outcome"]["accepted"]) for r in done], [("1.json", False), ("2.json", True)])
-            self.assertEqual(sorted(p.name for p in layout.daemon_inbox.iterdir()), ["1.json"])
+            self.assertEqual(sorted(p.name for p in layout.daemon_inflight.iterdir()), ["1.json"])
             self.assertEqual(sorted(p.name for p in layout.daemon_done.iterdir()), ["2.json", "2.json.out"])
+
+            core.waiting = False
+            retried, = daemon_main.op_drain(layout, core, None)
+            self.assertEqual((retried["name"], retried["outcome"]["accepted"]), ("1.json", True))
+            self.assertFalse(list(layout.daemon_inflight.iterdir()))
 
 
 class DrainPoisonMessage(unittest.TestCase):
@@ -617,8 +624,8 @@ class DrainPoisonMessage(unittest.TestCase):
         layout, done = self._run_drain([("1.json", wait), ("2.json", poison), ("3.json", good)], PushFailed("network"))
         self.assertEqual([(r["name"], r["ok"]) for r in done],
                          [("1.json", True), ("2.json", False), ("3.json", True)])
-        self.assertEqual([p.name for p in layout.daemon_inbox.iterdir()], ["1.json"],
-                         "the waiting envelope is still redelivered by the next drain")
+        self.assertEqual([p.name for p in layout.daemon_inflight.iterdir()], ["1.json"],
+                         "the waiting envelope remains pending for the next drain")
 
     def test_real_drain_quarantines_poison_and_delivers_the_rest(self):
         """The real daemon process over the real adapters: `"envelope": "x"` raises AttributeError in the core,

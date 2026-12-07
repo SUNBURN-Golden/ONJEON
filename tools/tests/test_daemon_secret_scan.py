@@ -50,7 +50,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 59)
+        self.assertEqual(len(corpus()), 61)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -139,7 +139,8 @@ class SecretCorpus(unittest.TestCase):
         for label, value in corpus().items():
             with self.subTest(case=label):
                 env, path = sc.handoff_bench(str(RULES), str(TASKS))
-                env.ports.worktree.write(path, "src/config.txt", value)
+                suffix = "ini" if label.startswith("ini-") else "txt"
+                env.ports.worktree.write(path, f"src/config.{suffix}", value)
                 env.clock.advance(1)
                 sc.switch(env)
                 self.assertEqual((env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
@@ -233,6 +234,33 @@ class SecretCorpus(unittest.TestCase):
                     if label == "nested-key":
                         self.assertFalse(corpus()["github-classic"] in json.dumps(env.core.snapshot()))
 
+    def test_stale_envelope_redacts_its_id_without_affecting_the_current_lease(self):
+        for kind in ("heartbeat", "push_requested"):
+            with self.subTest(kind=kind):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                lease = env.lease(sc.BASIC)
+                envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+                secret_id = corpus()["github-oauth"]
+                stale = dict(envelope, envelope_id=secret_id, lease_generation=lease["lease_generation"] - 1)
+                before = env.task(sc.BASIC)
+                mark = len(env.journal())
+                if kind == "heartbeat":
+                    out = env.submit(sc.BASIC, kind, stale)
+                else:
+                    out = env.core.handle_event({"event": kind, "task_id": sc.BASIC,
+                                                 "payload": dict(stale, sha="a" * 40)})
+                self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                self.assertEqual(env.task(sc.BASIC), before)
+                records = env.journal()[mark:]
+                self.assertEqual(sc.tr(records), [])
+                rejection, = [r for r in records if r["kind"] == "noop_record"]
+                self.assertEqual(rejection["envelope_id"], secret_scan.REDACTED)
+                self.assertEqual(rejection["match_count"], 1)
+                self.assertFalse(secret_id in json.dumps(env.core.snapshot()))
+                self.assertTrue(env.submit(sc.BASIC, "heartbeat", envelope)["accepted"])
+
     def test_corpus_is_redacted_before_journal_append(self):
         for label, value in corpus().items():
             with self.subTest(case=label):
@@ -298,8 +326,79 @@ class SecretCorpus(unittest.TestCase):
         self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
         self.assertFalse(value in json.dumps(env.core.snapshot()))
 
+    def test_deeply_nested_decodable_json_is_scanned_before_preservation(self):
+        for label, obj in (("credential", r'{"tok\u0065n":"z!"}'), ("clean", r'{"not\u0065":"ordinary"}')):
+            with self.subTest(case=label):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                depth = sys.getrecursionlimit() * 3 // 4
+                text = "[" * depth + obj + "]" * depth
+                self.assertIsInstance(json.loads(text), list)
+                env.ports.worktree.write(path, "settings.json", text)
+                env.clock.advance(1)
+                sc.switch(env)
+                calls = env.ports.git.commit_count, env.ports.git.push_count
+                if label == "credential":
+                    self.assertEqual(env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+                    self.assertEqual(calls, (0, 0))
+                else:
+                    self.assertEqual(env.state(sc.HANDOFF), "leased")
+                    self.assertEqual(calls, (1, 1))
+
+    def test_json_scan_failure_exhausts_preservation_retries(self):
+        env, path = sc.handoff_bench(str(RULES), str(TASKS))
+        text = r'[{"tok\u0065n":"z!"}]'
+        loads = json.loads
+
+        def decode(raw, **kwargs):
+            if raw == text:
+                raise RecursionError("synthetic JSON decoder depth limit")
+            return loads(raw, **kwargs)
+
+        env.ports.worktree.write(path, "settings.json", text)
+        env.clock.advance(1)
+        with mock.patch.object(json, "loads", side_effect=decode):
+            sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+        record = env.task(sc.HANDOFF)["handoff_record"]
+        attempts = env.core.rules.number("handoff_failure_policy.max_attempts.quiescence_failed") + 1
+        self.assertEqual(record["attempts"]["quiescence_failed"], attempts)
+        self.assertIsNone(record["quiescent_tree_oid"])
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertTrue(all(failure["reason"] == "preserve_scan_failed" for failure in record["failure_log"]))
+
 
 class QueueArchive(unittest.TestCase):
+    def test_archive_uses_scanned_bytes_when_the_inbox_path_is_replaced(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+        msg = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+        raw = json.dumps(msg, indent=2).encode() + b"\r\n"
+        secret_id = corpus()["github-oauth"]
+        replacement = dict(msg, envelope=dict(envelope, envelope_id=secret_id))
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            inbox = layout.daemon_inbox / "heartbeat.json"
+            inbox.write_bytes(raw)
+            archive = layout.daemon_done / inbox.name
+
+            def replace_inbox(point):
+                self.assertEqual(point, "drain:processed_unmoved")
+                pending = inbox.with_suffix(".tmp")
+                pending.write_text(json.dumps(replacement), encoding="utf-8")
+                pending.replace(inbox)
+
+            with mock.patch.object(env.ports.faults, "check", side_effect=replace_inbox):
+                first, = daemon_main.op_drain(layout, env.core, None)
+            self.assertTrue(first["outcome"]["accepted"])
+            self.assertEqual(archive.read_bytes(), raw)
+            self.assertTrue(inbox.exists())
+            second, = daemon_main.op_drain(layout, env.core, None)
+            self.assertFalse(second["outcome"]["accepted"])
+            self.assertFalse(inbox.exists())
+            archived = json.loads(archive.read_text(encoding="utf-8"))
+            self.assertEqual(archived["envelope"]["envelope_id"], secret_scan.REDACTED)
+
     def test_deeply_nested_message_is_quarantined_and_the_next_heartbeat_is_processed(self):
         env = MockEnv(str(RULES), str(TASKS))
         env.bring_to_building(sc.BASIC)
@@ -354,13 +453,15 @@ class QueueArchive(unittest.TestCase):
                         with self.assertRaisesRegex(OSError, "archive rename failed"):
                             daemon_main.op_drain(layout, env.core, None)
                 if interruption:
-                    self.assertTrue(inbox.exists())
+                    self.assertFalse(inbox.exists())
+                    self.assertTrue((layout.daemon_inflight / inbox.name).exists())
                     self.assertFalse(archive.exists())
                 outcome, = daemon_main.op_drain(layout, env.core, None)
                 self.assertTrue(outcome["ok"])
                 self.assertFalse(outcome["outcome"]["accepted"])
                 self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
                 self.assertFalse(inbox.exists())
+                self.assertFalse(list(layout.daemon_inflight.iterdir()))
                 self.assertEqual(json.loads(archive.read_text(encoding="utf-8"))["envelope"]["details"],
                                  [{"token": secret_scan.REDACTED, "keep": "safe"}])
                 outputs = [archive.read_text(encoding="utf-8"),
@@ -391,16 +492,25 @@ class QueueArchive(unittest.TestCase):
 
 
 class HttpLog(unittest.TestCase):
-    def test_r10_rejection_redacts_the_envelope_id_before_logging(self):
+    def test_rejected_heartbeats_redact_the_envelope_id_before_logging(self):
         env = MockEnv(str(RULES), str(TASKS))
         env.bring_to_building(sc.BASIC)
         envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
         message = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
         safe_id = envelope["envelope_id"]
         secret_id = corpus()["github-oauth"]
+        unreadable_id = r'[{"tok\u0065n":"z!"}]'
+        loads = json.loads
         args = SimpleNamespace(port=0, duration=5, delay_first_response=0)
+        generation = envelope["lease_generation"]
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as tmp, ThreadPoolExecutor(max_workers=1) as pool:
+        def decode(raw, **kwargs):
+            if raw == unreadable_id:
+                raise RecursionError("synthetic JSON decoder depth limit")
+            return loads(raw, **kwargs)
+
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp, ThreadPoolExecutor(max_workers=1) as pool, \
+             mock.patch.object(json, "loads", side_effect=decode):
             layout = Layout(tmp).make()
             server = pool.submit(daemon_main.op_serve, layout, env.core, args)
             try:
@@ -413,8 +523,13 @@ class HttpLog(unittest.TestCase):
                     if not port:
                         time.sleep(0.01)
                 self.assertTrue(port, "HTTP server did not publish its loopback port")
-                for envelope_id, should_accept in ((safe_id, True), (secret_id, False)):
-                    envelope["envelope_id"] = envelope_id
+                for envelope_id, msg_generation, should_accept in (
+                    (safe_id, generation, True),
+                    (secret_id, generation - 1, False),
+                    (unreadable_id, generation - 1, False),
+                    (secret_id, generation, False),
+                ):
+                    envelope.update(envelope_id=envelope_id, lease_generation=msg_generation)
                     conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
                     try:
                         conn.request("POST", "/message", json.dumps(message))
@@ -424,16 +539,22 @@ class HttpLog(unittest.TestCase):
                         conn.close()
                     self.assertEqual((response.status, result["ok"], result["outcome"]["accepted"]),
                                      (200, True, should_accept))
+                    if msg_generation != generation:
+                        self.assertEqual(result["outcome"]["return_code"], "R-11")
+                        self.assertEqual(env.lease(sc.BASIC)["status"], "active")
             finally:
                 (layout.root / "http_stop").touch()
-            self.assertEqual(server.result(), {"served": 2})
+            self.assertEqual(server.result(), {"served": 4})
             self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
             log_path = layout.root / "http_server.jsonl"
             self.assertFalse(secret_id in log_path.read_text(encoding="utf-8"))
-            good, rejected = read_jsonl(log_path)
+            good, stale, unreadable, rejected = read_jsonl(log_path)
             self.assertEqual(good["envelope_id"], safe_id)
             self.assertEqual(rejected["envelope_id"], secret_scan.REDACTED)
             self.assertEqual(rejected["res"], result)
+            for entry in (stale, unreadable):
+                self.assertEqual(entry["envelope_id"], secret_scan.REDACTED)
+                self.assertEqual(entry["res"]["outcome"]["return_code"], "R-11")
 
 
 class GitManifest(unittest.TestCase):

@@ -28,6 +28,10 @@ _HEX_KEY = re.compile(r"(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})")
 _PY_PASSWORD_REFERENCE = re.compile(r"password[ \t]*=[ \t]*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 
 
+class ScanIncomplete(ValueError):
+    """The scanner could not finish inspecting the supplied text."""
+
+
 def patterns(rules):
     return [re.compile(p) for p in rules.get("preserve_manifest.secret_patterns.patterns")]
 
@@ -58,8 +62,11 @@ def count(pats, text, *, field=None, path=None):
     try:
         decoded = json.loads(text, object_pairs_hook=lambda pairs: [{key: value} for key, value in pairs])
         return count_in(pats, decoded)
-    except (ValueError, RecursionError):
+    except json.JSONDecodeError:
+        # Non-JSON text has already been checked by the text patterns.
         return 0
+    except (ValueError, RecursionError):
+        raise ScanIncomplete("JSON secret scan did not complete") from None
 
 
 def _is_source_password(text, match, path):
@@ -115,17 +122,20 @@ def _count_string(pats, value, field):
 
 def count_in(pats, value, *, field=None):
     """Matches in string keys, values and credential assignments in a nested value."""
-    if isinstance(value, str):
-        return _count_string(pats, value, field)
-    if isinstance(value, dict):
-        hits = 0
-        for key, item in value.items():
-            key_hits = count(pats, key)
-            hits += key_hits + count_in(pats, item, field=None if key_hits else key)
-        return hits
-    if isinstance(value, (list, tuple)):
-        return sum(count_in(pats, v) for v in value)
-    return 0
+    pending = [(value, field)]
+    hits = 0
+    while pending:
+        value, field = pending.pop()
+        if isinstance(value, str):
+            hits += _count_string(pats, value, field)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                key_hits = count(pats, key)
+                hits += key_hits
+                pending.append((item, None if key_hits else key))
+        elif isinstance(value, (list, tuple)):
+            pending.extend((item, None) for item in value)
+    return hits
 
 
 def redact(pats, value, *, field=None):

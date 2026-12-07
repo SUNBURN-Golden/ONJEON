@@ -57,8 +57,8 @@ def r12(rep, cx):
         w.queue_file(hb2, name=f"{time.time_ns()}-crash.json")
         res = w.drain(die_at=["drain:processed_unmoved"])
         snap_after_crash = snapshot_task(w, BASIC)
-        rep.ok("처리한 뒤 파일을 옮기기 전에 데몬이 죽었다: 파일은 큐에 남고 처리 결과는 저장되어 있다",
-               res.killed and any(p.name.endswith("crash.json") for p in w.layout.daemon_inbox.glob("*.json")))
+        rep.ok("처리한 뒤 보관하기 전에 데몬이 죽었다: 파일은 처리 중인 큐에 남고 처리 결과는 저장되어 있다",
+               res.killed and any(p.name.endswith("crash.json") for p in w.layout.daemon_inflight.glob("*.json")))
         m = w.mark()
         out = finished(drain_ok(w))
         rep.eq("재시작 뒤 같은 파일이 다시 전달되면 noop이고 상태는 첫 처리 뒤와 같다",

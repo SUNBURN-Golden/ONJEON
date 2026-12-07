@@ -60,7 +60,9 @@ hook은 원자적으로 저장된 현재 리스를 읽어 자격의 `lease_id`�
 저장소에서 읽은 브랜치로 refspec을 만들고 `--` 뒤에 전달한다. 내부 발송 값이 같은 작업의 다른 시도
 브랜치를 가리켜도 자격 조회와 Git 실행 전에 거부한다. [Audit 8 증거](../../evidence/audit8-daemon-fenced-write-binding/README.md).
 
-푸시가 전송되는 동안 `FileStore`의 전역 잠금을 해제한 상태다. 시험 원격의 수신 hook은 발송 직전 검사 뒤 바뀐 리스도 푸시 수락 시 확인한다. 임대 발급은 한 번 조회한 러너 가용성으로 검증과 선택을 수행하고 다음 발급 요청에서 다시 조회한다. HTTP 검증 실행기는 요청 번호를 매길 때만 공용 잠금을 잡으므로 한 요청의 프로브가 다른 요청의 하트비트를 지연시키지 않는다. [Audit 9 검증 증거](../../evidence/audit9-daemon-io-under-store-flock/README.md).
+전송과 ref 갱신은 `FileStore`의 전역 잠금 밖에서 실행한다. 시험 원격의 `pre-receive`는 푸시 유입을 검사한다. `proc-receive`는 자격과 리스를 다시 확인하고 Git의 old OID를 조건으로 ref를 갱신한다. 과제별 잠금이 그 구간과 같은 과제의 리스 변경을 직렬화하고, 토큰별 잠금이 해당 자격 회수를 직렬화한다. 승인 뒤 권한을 잃은 푸시는 `ref_commit` 거부 기록을 남긴다. 시험 원격을 생성하거나 재사용하려면 `proc-receive`를 지원하는 Git이 필요하다. 재사용하는 도구 생성 원격에는 `proc-receive` 훅과 `receive.procReceiveRefs` 설정이 있어야 한다. [Git hook 명세](https://git-scm.com/docs/githooks#proc-receive).
+
+재발급을 일으킬 수 있는 결과 봉투는 러너와 Git 조회 전에 검증한다. 이미 늦은 결과는 파일 큐에서도 R-11을 기록한다. 임대 발급은 요청마다 한 번 조회한 러너 가용성으로 검증과 선택을 수행한다. HTTP 검증 실행기는 요청 번호를 매길 때만 공용 잠금을 잡으므로 한 요청의 프로브가 다른 요청의 하트비트를 지연시키지 않는다. 시험 원격은 PR 갱신 요청에 `written=false`를 반환한다. [Audit 9 검증 증거](../../evidence/audit9-daemon-io-under-store-flock/README.md).
 
 ## 구성
 

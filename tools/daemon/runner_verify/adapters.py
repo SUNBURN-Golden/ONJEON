@@ -22,7 +22,7 @@ from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFul
                           Store, Worktree)
 from ..mock_adapters import MockCatalog, MockReviewers
 from . import remote as rv_remote
-from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members,
+from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members, lease_fence,
                      new_id, now_ns, open_handles, pid_alive, read_json, read_jsonl)
 
 
@@ -76,10 +76,10 @@ class FileStore(Store):
         return data if data is not None else {"tasks": {}, "journal": []}
 
     @contextlib.contextmanager
-    def _exclusive(self):
+    def _exclusive(self, task_id):
         if getattr(self._local, "held", False):
             raise RuntimeError("nested store transaction")
-        with file_lock(self.layout.store_lock):
+        with lease_fence(self.layout.store_dir, task_id), file_lock(self.layout.store_lock):
             self._local.held = True
             try:
                 yield
@@ -87,8 +87,8 @@ class FileStore(Store):
                 self._local.held = False
 
     @contextlib.contextmanager
-    def transaction(self):
-        with self._exclusive():
+    def transaction(self, task_id=None):
+        with self._exclusive(task_id):
             work = self._read()
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
@@ -160,8 +160,8 @@ class RemoteCredentials(Credentials):
         self.lock = layout.creds / "tokens.lock"
         self.log = layout.creds / "log.jsonl"
 
-    def _mutate(self, fn):
-        with file_lock(self.lock):
+    def _mutate(self, task_id, fn):
+        with lease_fence(self.layout.store_dir, task_id), file_lock(self.lock):
             data = read_json(self.path, {}) or {}
             out = fn(data)
             atomic_write_json(self.path, data)
@@ -183,11 +183,11 @@ class RemoteCredentials(Credentials):
             data[self.key(name, task_id)] = {"token": token, "lease_id": lease_id, "name": name, "task_id": task_id,
                                              "issued_ns": now_ns(), "revoked_ns": None}
 
-        self._mutate(put)
-        # Builder writes are fenced by the current lease at the remote, even when the daemon never ticks.
-        # Preserve credentials belong to the daemon's handoff and may need to write after the lease ends.
-        rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
-                                 lease_layout=self.layout if name == "builder_write_credential" else None)
+        with lease_fence(self.layout.store_dir, task_id):
+            self._mutate(task_id, put)
+            # The binding supplies the task fence for both credentials. Only builder writes require a live lease.
+            rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
+                                     lease_layout=self.layout)
         append_jsonl(self.log, {"op": "issue", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(token)[:12], "ns": now_ns(), "pid": os.getpid()})
 
@@ -200,7 +200,7 @@ class RemoteCredentials(Credentials):
                 return cur
             return None
 
-        cur = self._mutate(mark)
+        cur = self._mutate(task_id, mark)
         append_jsonl(self.log, {"op": "revoke", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(cur["token"])[:12] if cur else None, "was_active": bool(cur),
                                 "ns": now_ns(), "pid": os.getpid()})
@@ -544,7 +544,7 @@ class PushRemote(Remote):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
-            return
+            return False
         # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
         lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
         branch = lease.get("branch") if isinstance(lease, dict) else None
@@ -569,6 +569,7 @@ class PushRemote(Remote):
             "ns": now_ns()})
         if res.returncode != 0:
             raise PushFailed(classify_push_failure(res))
+        return True
 
 
 # ---------------------------------------------------------------- builders and guards

@@ -1,4 +1,4 @@
-"""pre-receive / post-receive hook of the verification remote (stand-in for a Git host's protected branch and its
+"""Receive hooks of the verification remote (stand-in for a Git host's protected branch and its
 short-lived push credentials). Runs inside `git receive-pack`; the pusher's credential arrives in RV_PUSH_CREDENTIAL.
 
 Rules, in this order, for every ref a push updates:
@@ -12,22 +12,31 @@ Rules, in this order, for every ref a push updates:
                                                                              lease_not_current_or_not_active |
                                                                              lease_expired | scope_mismatch
      (preserve credentials are the daemon's separate handoff authority)
-Every decision is appended to rv/push_log.jsonl before the ref is touched. Standard library only.
+The proc-receive hook repeats authorization at the ref transaction, holding the task's lease fence
+through the ref update. Every ingress decision and late rejection is appended to rv/push_log.jsonl.
 """
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from daemon.runner_verify.common import lease_fence, token_fence  # noqa: E402
 
 GIT_DIR = os.environ.get("GIT_DIR", ".")
 RV = os.path.join(GIT_DIR, "rv")
 WRITERS = {"builder_write_credential", "preserve_credential"}
 PROTECTED = (re.compile(r"^refs/heads/main$"), re.compile(r"^refs/heads/release/"))
 WRITABLE = re.compile(r"^refs/heads/task/(T-MOCK-[A-Za-z0-9_-]+)-a\d+$")
+ZERO_OID = "0" * 40
 
 
 def append(name, record):
@@ -129,9 +138,94 @@ def decide(ref, token):
     return "accepted", "ok", entry
 
 
+def log_decision(event, command, decision, reason, entry):
+    old, new, ref = command
+    append("push_log.jsonl", {
+        "ts_ns": time.time_ns(), "event": event, "ref": ref, "old": old, "new": new,
+        "decision": decision, "reason": reason, "client": os.environ.get("RV_PUSH_CLIENT", ""),
+        "credential_name": (entry or {}).get("name"), "task_id": (entry or {}).get("task_id"),
+        "lease_id": (entry or {}).get("lease_id")})
+
+
+def read_packet():
+    stream = sys.stdin.buffer
+    length = int(stream.read(4), 16)
+    if length == 0:
+        return None
+    if length < 4:
+        raise ValueError("invalid proc-receive packet length")
+    data = stream.read(length - 4)
+    if len(data) != length - 4:
+        raise ValueError("truncated proc-receive packet")
+    return data
+
+
+def send_packets(lines):
+    stream = sys.stdout.buffer
+    for line in lines:
+        data = line.encode()
+        stream.write(f"{len(data) + 4:04x}".encode() + data)
+    stream.write(b"0000")
+    stream.flush()
+
+
+def update_refs(commands, token):
+    """Run the receiver's ref CAS. Object checks run before the fence, with the old OID pinned by Git."""
+    for old, new, _ in commands:
+        if new == ZERO_OID:
+            return "deletion denied"
+        if old != ZERO_OID and subprocess.run(["git", "merge-base", "--is-ancestor", old, new]).returncode:
+            return "non-fast-forward"
+
+    entry = credential_state(token)
+    with ExitStack() as locks:
+        fds = ()
+        if entry and entry.get("lease_store"):
+            fds = locks.enter_context(lease_fence(Path(entry["lease_store"]).parent, entry["task_id"]))
+        if entry:
+            fds += (locks.enter_context(token_fence(RV, entry["token_sha"])),)
+        for command in commands:
+            decision, reason, current = decide(command[2], token)
+            if decision == "rejected":
+                log_decision("ref_commit", command, decision, reason, current)
+                sys.stderr.write(f"RV-REJECT {reason}\n")
+                return reason
+        updates = "".join(f"update {ref} {new} {old}\n" for old, new, ref in commands)
+        # Git retains the locks if the hook is interrupted while the ref transaction is still running.
+        res = subprocess.run(["git", "update-ref", "--no-deref", "--stdin"], input=updates, text=True,
+                             stdout=subprocess.DEVNULL, pass_fds=fds)
+        return "ref update failed" if res.returncode else None
+
+
+def proc_receive(token):
+    version, _, features = read_packet().strip().partition(b"\0")
+    if version != b"version=1":
+        raise ValueError("unsupported proc-receive protocol")
+    if read_packet() is not None:
+        raise ValueError("missing proc-receive version flush")
+    atomic = b"atomic" in features.split()
+    send_packets(["version=1\0atomic\n" if atomic else "version=1\n"])
+    commands = []
+    while (data := read_packet()) is not None:
+        old, new, ref = data.decode().split()
+        if not re.fullmatch(r"[0-9a-f]{40}", old) or not re.fullmatch(r"[0-9a-f]{40}", new):
+            raise ValueError("invalid proc-receive object ID")
+        commands.append((old, new, ref))
+    batches = [commands] if atomic else [[command] for command in commands]
+    replies = []
+    for batch in batches:
+        reason = update_refs(batch, token)
+        for _, _, ref in batch:
+            replies.append(f"ng {ref} {reason}\n" if reason else f"ok {ref}\n")
+    send_packets(replies)
+    return 0
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     token = os.environ.get("RV_PUSH_CREDENTIAL", "")
+    if mode == "commit":
+        return proc_receive(token)
     lines = [ln.split() for ln in sys.stdin.read().splitlines() if ln.strip()]
     if mode == "post":
         for old, new, ref in lines:
@@ -141,11 +235,7 @@ def main():
     rejected = None
     for old, new, ref in lines:
         decision, reason, entry = decide(ref, token)
-        append("push_log.jsonl", {
-            "ts_ns": time.time_ns(), "event": "pre_receive", "ref": ref, "old": old, "new": new,
-            "decision": decision, "reason": reason, "client": os.environ.get("RV_PUSH_CLIENT", ""),
-            "credential_name": (entry or {}).get("name"), "task_id": (entry or {}).get("task_id"),
-            "lease_id": (entry or {}).get("lease_id")})
+        log_decision("pre_receive", (old, new, ref), decision, reason, entry)
         if decision == "rejected" and rejected is None:
             rejected = reason
     if rejected:

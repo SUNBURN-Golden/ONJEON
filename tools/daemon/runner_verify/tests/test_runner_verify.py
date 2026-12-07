@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +31,39 @@ RULES = DEFAULT_RULES
 TASKS_JSON = ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json"
 RUN_SH = ROOT / "tools/daemon/runner_verify/run.sh"
 _RESULTS = {}
+
+
+def pause_receive_hook(test, remote_path, scratch, name, stage=None):
+    """Pause a real receive at a known hook boundary using two files shared with the test."""
+    hook = remote_path / "hooks" / name
+    original = hook.with_suffix(".original") if hook.exists() else None
+    if original:
+        hook.rename(original)
+    started, release = scratch / "receive-started", scratch / "receive-release"
+    invoke = f"subprocess.run([{str(original)!r}], check=True)\n" if original else "sys.stdin.buffer.read()\n"
+    hook.write_text(
+        f"#!{sys.executable}\nimport pathlib, subprocess, sys, time\n" + invoke
+        + f"if sys.argv[1:] == {([stage] if stage else [])!r}:\n"
+        + f"    pathlib.Path({str(started)!r}).touch()\n"
+        + f"    deadline = time.monotonic() + 10\n"
+        + f"    while not pathlib.Path({str(release)!r}).exists():\n"
+        + "        if time.monotonic() >= deadline: sys.exit(1)\n        time.sleep(0.02)\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+    def restore():
+        hook.unlink()
+        if original:
+            original.rename(hook)
+
+    test.addCleanup(restore)
+    return started, release
+
+
+def wait_for_file(test, path):
+    deadline = time.monotonic() + 5
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    test.assertTrue(path.exists(), f"{path.name} was not created")
 
 
 def results():
@@ -239,6 +273,23 @@ class RemoteTests(unittest.TestCase):
     def test_a_marked_repository_is_accepted(self):
         self.assertEqual(remote.check_accepts(self.path), self.path)
 
+    def test_a_remote_without_ref_commit_routing_is_refused(self):
+        old = remote.run_git(["config", "--get", "receive.procReceiveRefs"], cwd=self.path).stdout.strip()
+        self.addCleanup(remote.run_git, ["config", "receive.procReceiveRefs", old], cwd=self.path)
+        remote.run_git(["config", "--unset", "receive.procReceiveRefs"], cwd=self.path)
+        with self.assertRaisesRegex(remote.RemoteRefused, "ref update configuration"):
+            remote.check_accepts(self.path)
+
+    def test_git_without_proc_receive_cannot_provision_or_reuse_a_remote(self):
+        legacy = subprocess.CompletedProcess(["git", "help", "--config"], 0, "receive.denyDeletes\n", "")
+        path = Path(self.tmp.name) / "no-proc-receive.git"
+        with mock.patch.object(remote, "run_git", return_value=legacy):
+            with self.assertRaisesRegex(remote.RemoteRefused, "Git with proc-receive support"):
+                remote.provision(path, self.home)
+            with self.assertRaisesRegex(remote.RemoteRefused, "Git with proc-receive support"):
+                remote.check_accepts(self.path)
+        self.assertFalse(path.exists())
+
 
 class PushRefspecGit(unittest.TestCase):
     """audit6-daemon-push-refspec-validation, against a real git remote: the push adapters refuse an option-shaped
@@ -323,6 +374,43 @@ class PushRefspecGit(unittest.TestCase):
                 self.assertEqual(self.decisions()[-1]["reason"], reason)
                 self.assertEqual(remote.refs(self.path, self.home), refs_before)
 
+    def test_receiver_rejects_lease_changes_after_pre_receive_approval(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        started, release = pause_receive_hook(self, self.path, self.layout.root, "pre-receive")
+        store = FileStore(self.layout)
+        refs_before = remote.refs(self.path, self.home)
+        for changes, reason in (
+            ({"status": "revoked"}, "lease_not_current_or_not_active"),
+            ({"lease_id": "L2"}, "lease_not_current_or_not_active"),
+            ({"expires_at": 0}, "lease_expired"),
+            (None, "credential_revoked"),
+        ):
+            with self.subTest(changes=changes), ThreadPoolExecutor(1) as pool:
+                started.unlink(missing_ok=True)
+                release.unlink(missing_ok=True)
+                with store.transaction("T-MOCK-BASIC") as d:
+                    d["tasks"]["T-MOCK-BASIC"]["lease_record"].update(
+                        lease_id="L1", status="active", expires_at=ClockFile(self.layout.clock).now() + 600)
+                push = pool.submit(self.push_remote.execute, "push", "T-MOCK-BASIC", self.request)
+                try:
+                    wait_for_file(self, started)
+                    self.assertEqual(self.decisions()[-1]["decision"], "accepted")
+                    self.assertEqual(remote.refs(self.path, self.home), refs_before)
+                    if changes is None:
+                        self.credentials.revoke("builder_write_credential", "T-MOCK-BASIC", "L1")
+                    else:
+                        with store.transaction("T-MOCK-BASIC") as d:
+                            d["tasks"]["T-MOCK-BASIC"]["lease_record"].update(changes)
+                finally:
+                    release.touch()
+                with self.assertRaises(PushFailed):
+                    push.result(timeout=5)
+                self.assertEqual(remote.refs(self.path, self.home), refs_before)
+                record = remote.push_log(self.path)[-1]
+                self.assertEqual((record["event"], record["decision"], record["reason"]),
+                                 ("ref_commit", "rejected", reason))
+
     def test_revocation_for_the_old_lease_keeps_the_replacement_credential(self):
         self.credentials.issue("builder_write_credential", "T-MOCK-BASIC", "L2")
         current = self.credentials.entry("builder_write_credential", "T-MOCK-BASIC")
@@ -330,6 +418,22 @@ class PushRefspecGit(unittest.TestCase):
         self.assertEqual(self.credentials.entry("builder_write_credential", "T-MOCK-BASIC"), current)
         with mock.patch.object(hook_pre_receive, "RV", str(self.path / "rv")):
             self.assertIsNone(hook_pre_receive.credential_state(current["token"])["revoked_ns"])
+
+    def test_atomic_push_preserves_both_refs_when_one_update_is_denied(self):
+        task_id = "T-MOCK-BASIC"
+        self.credentials.issue("preserve_credential", task_id, "L1")
+        env = {"RV_PUSH_CREDENTIAL": self.credentials.token("preserve_credential", task_id)}
+        refs = ["refs/heads/task/T-MOCK-BASIC-a81", "refs/heads/task/T-MOCK-BASIC-a80"]
+        base = self.git._git(["rev-parse", "HEAD^"]).stdout.strip()
+        push = ["push", "--atomic", str(self.path), "--"]
+        self.git._git(push + [f"{self.sha}:{ref}" for ref in refs], env=env)
+        tree = self.git._git(["rev-parse", "HEAD^{tree}"]).stdout.strip()
+        ahead = self.git._git(["commit-tree", tree, "-p", self.sha, "-m", "atomic fixture"]).stdout.strip()
+        res = self.git._git(push + [f"{ahead}:{refs[0]}", f"+{base}:{refs[1]}"], env=env, check=False)
+        self.assertNotEqual(res.returncode, 0, res.stderr)
+        self.assertIn("non-fast-forward", res.stderr)
+        remote_refs = remote.refs(self.path, self.home)
+        self.assertEqual([remote_refs[ref] for ref in refs], [self.sha, self.sha])
 
     def test_invalid_refspec_never_reaches_git_or_the_remote(self):
         bad = [{"sha": s} for s in ("--receive-pack=/bin/sh", "--force", "+" + self.sha, self.sha[:39], self.sha + "0",
@@ -390,14 +494,6 @@ class RunnerProbeFlock(unittest.TestCase):
         atomic_write_json(w.layout.config, config)
         return started, release, builder["name"]
 
-    def wait_for_file(self, path):
-        import time
-
-        deadline = time.monotonic() + 5
-        while not path.exists() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        self.assertTrue(path.exists(), f"{path.name} was not created")
-
     def test_a_blocked_version_probe_does_not_delay_heartbeats_in_other_processes(self):
         from daemon.runner_verify.harness import BASIC, OTHER, world
 
@@ -413,7 +509,7 @@ class RunnerProbeFlock(unittest.TestCase):
 
             with w.daemon_async("grant", OTHER) as granting:
                 try:
-                    self.wait_for_file(started)
+                    wait_for_file(self, started)
                     for _ in range(3):
                         w.advance(w.heartbeat_s())
                         heartbeat = w.envelope_msg(inst, "heartbeat")
@@ -457,10 +553,10 @@ class RunnerProbeFlock(unittest.TestCase):
             with w.daemon_async("serve", "--duration", "30") as server, ThreadPoolExecutor(2) as pool:
                 try:
                     try:
-                        self.wait_for_file(port_file)
+                        wait_for_file(self, port_file)
                         result = w.envelope_msg(instructions[OTHER], "result")
                         retry = pool.submit(post, result, 15)
-                        self.wait_for_file(started)
+                        wait_for_file(self, started)
                         replay = pool.submit(post, result, 15)
                         for _ in range(3):
                             w.advance(w.heartbeat_s())
@@ -529,6 +625,45 @@ class CredentialLeaseFencing(unittest.TestCase):
                 self.assertEqual(hook_pre_receive.decide(ref, self.token)[:2], ("accepted", "ok"))
             with mock.patch.object(hook_pre_receive.time, "time", return_value=expiry):
                 self.assertEqual(hook_pre_receive.decide(ref, self.token)[:2], ("rejected", "lease_expired"))
+
+    def test_ref_update_serializes_only_with_its_own_lease(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from daemon.runner_verify.harness import OTHER
+
+        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root,
+                                              "reference-transaction", stage="prepared")
+        self.w.init_task(OTHER).result
+        self.w.grant(OTHER).result
+        inst = self.w.latest_instruction(OTHER)
+        first = self.w.envelope_msg(inst, "first_heartbeat")
+        self.assertTrue(self.w.submit(OTHER, first["msg_type"], first["envelope"]).result["accepted"])
+        refs_before = self.w.remote_refs()
+        cancelling = Event()
+
+        def cancel():
+            cancelling.set()
+            return self.w.event("owner_cancelled", self.task).result
+
+        with ThreadPoolExecutor(3) as pool:
+            push = pool.submit(self.push)
+            try:
+                wait_for_file(self, started)
+                cancelled = pool.submit(cancel)
+                self.assertTrue(cancelling.wait(timeout=3))
+                heartbeat = self.w.envelope_msg(inst, "heartbeat")
+                beat = pool.submit(self.w.submit, OTHER, heartbeat["msg_type"], heartbeat["envelope"])
+                self.assertTrue(beat.result(timeout=3).result["accepted"])
+                self.assertFalse(cancelled.done())
+                self.assertEqual(self.w.lease(self.task)["status"], "active")
+                self.assertEqual(self.w.remote_refs(), refs_before)
+            finally:
+                release.touch()
+            self.assertEqual(push.result(timeout=5).returncode, 0)
+            self.assertTrue(cancelled.result(timeout=5)["applied"])
+        self.assertEqual(self.w.remote_refs()["refs/heads/" + self.instr["branch"]], self.head)
+        self.assertEqual(self.w.lease(self.task)["status"], "revoked")
 
     def test_credential_expiry_still_blocks_a_live_lease(self):
         ref = "refs/heads/" + self.instr["branch"]
@@ -696,6 +831,34 @@ class DrainGuardWait(unittest.TestCase):
             self.assertEqual([(r["name"], r["outcome"]["accepted"]) for r in done], [("1.json", False), ("2.json", True)])
             self.assertEqual(sorted(p.name for p in layout.daemon_inbox.iterdir()), ["1.json"])
             self.assertEqual(sorted(p.name for p in layout.daemon_done.iterdir()), ["2.json", "2.json.out"])
+
+    def test_stale_failed_tests_report_is_rejected_without_probes_or_base_sha(self):
+        from daemon.core import DaemonCore
+        from daemon.runner_verify import daemon_main
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w:
+            w.init_task(BASIC).result
+            w.grant(BASIC).result
+            instr = w.latest_instruction(BASIC)
+            first = w.envelope_msg(instr, "first_heartbeat")
+            self.assertTrue(w.submit(BASIC, first["msg_type"], first["envelope"]).result["accepted"])
+            old = w.envelope_msg(instr, "result", status="failed_tests")
+            retry = w.envelope_msg(instr, "result", status="failed_tests")
+            self.assertTrue(w.submit(BASIC, retry["msg_type"], retry["envelope"]).result["accepted"])
+            self.assertEqual(w.lease(BASIC)["lease_generation"], instr["lease_generation"] + 1)
+            w.queue_file(old, name="stale.json")
+            core = DaemonCore(w.rules, w.ports())
+
+            with (mock.patch.object(core.ports.builders, "probed", side_effect=OSError("runner offline")) as probe,
+                  mock.patch.object(core.ports.git, "base_sha", side_effect=OSError("Git offline")) as git):
+                [done] = daemon_main.op_drain(w.layout, core, None)
+            self.assertTrue(done["ok"], done)
+            self.assertEqual((done["outcome"]["noop"], done["outcome"]["return_code"]),
+                             ("late_envelope_rejected", "R-11"))
+            self.assertEqual(json.loads((w.layout.daemon_done / "stale.json.out").read_text()), done)
+            probe.assert_not_called()
+            git.assert_not_called()
 
 
 class DrainPoisonMessage(unittest.TestCase):

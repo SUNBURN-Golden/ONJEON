@@ -53,8 +53,8 @@ def _secret_check(core, d, task_id, msg_type, envelope):
             "secret_detected": n}
 
 
-def accept(core, d, task_id, msg_type, envelope):
-    """Run inside a transaction. Returns an outcome dict."""
+def check_envelope(core, d, task_id, msg_type, envelope):
+    """Run the ordered checks and record a rejection, without claiming an admissible envelope."""
     rules = core.rules
     t = d["tasks"][task_id]
     key = ev.dedup_key(rules, task_id, msg_type, envelope)
@@ -76,6 +76,15 @@ def accept(core, d, task_id, msg_type, envelope):
             continue
         fkey = check["fail_key"]
         return _report(core, d, task_id, spec["on_fail"][fkey], envelope, check["id"], fkey)
+
+
+def accept(core, d, task_id, msg_type, envelope):
+    """Recheck against the state in the transaction that claims the envelope."""
+    rejected = check_envelope(core, d, task_id, msg_type, envelope)
+    if rejected is not None:
+        return rejected
+    t = d["tasks"][task_id]
+    key = ev.dedup_key(core.rules, task_id, msg_type, envelope)
     t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
     if msg_type == "result":

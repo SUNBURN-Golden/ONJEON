@@ -51,7 +51,7 @@ class MemoryStore(Store):
         self._handoff_locks = {}
 
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, task_id=None):
         with self._lock:
             work = copy.deepcopy(self._data)
             yield work
@@ -531,11 +531,19 @@ class MockGuards(GuardChecks):
 
 
 class MockRemote(Remote):
-    def __init__(self):
+    def __init__(self, store, clock):
+        self.store, self.clock = store, clock
         self.writes = []
 
     def execute(self, kind, task_id, request):
-        self.writes.append((kind, task_id, request.get("lease_generation"), request.get("envelope_id")))
+        with self.store._lock:
+            lease = self.store.snapshot()["tasks"][task_id]["lease_record"] or {}
+            if (lease.get("status") != "active" or lease["expires_at"] < self.clock.now()
+                    or any(lease.get(key) != request[key] for key in ("lease_id", "lease_generation", "fencing_token"))
+                    or (kind == "push" and lease.get("branch") != request.get("branch"))):
+                return False
+            self.writes.append((kind, task_id, request["lease_generation"], request["envelope_id"]))
+            return True
 
 
 def build_ports(clock, tasks, builders, excludes):
@@ -544,8 +552,9 @@ def build_ports(clock, tasks, builders, excludes):
     proc = MockProcessControl(clock)
     pool = MockBuilderPool(builders)
     catalog = MockCatalog(tasks)
+    store = MemoryStore()
     return Ports(
-        clock=clock, store=MemoryStore(), sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
+        clock=clock, store=store, sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
         git=MockGit(wt, excludes), guards=MockGuards(pool), builders=pool,
-        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(), reviewers=MockReviewers(builders),
+        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(store, clock), reviewers=MockReviewers(builders),
     )

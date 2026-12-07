@@ -1,4 +1,4 @@
-# generated from parent commit 78d4100353714948ff1f7463e51aa16d5703589c + tree hash of tools/daemon sources sha256:b76b77d0828a6453d3635f5b51f4d14d35feb971d7eba4d9acc39a78b39f3c5f
+# generated from parent commit 4a85126771ae6164bad909276ab5330668ed568d + tree hash of tools/daemon sources sha256:1d74977838c03e5a984696c7bfde84c009a30547e44dc8c65a4235f5f5e6c90c
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -79,6 +79,7 @@ test_guard_field_also_uses_the_row_fallback (tools.tests.test_daemon_dry_run.Fai
 test_guard_specific_invalid_instruction_keeps_R13_priority (tools.tests.test_daemon_dry_run.FailedTestsGuardFallback.test_guard_specific_invalid_instruction_keeps_R13_priority) ... ok
 test_passing_guards_reissue_once (tools.tests.test_daemon_dry_run.FailedTestsGuardFallback.test_passing_guards_reissue_once) ... ok
 test_third_failure_keeps_R06_even_if_guards_fail (tools.tests.test_daemon_dry_run.FailedTestsGuardFallback.test_third_failure_keeps_R06_even_if_guards_fail) ... ok
+test_cancelled_pr_update_is_not_recorded_as_written (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_cancelled_pr_update_is_not_recorded_as_written) ... ok
 test_commit_failure_never_writes_remote_and_allows_retry (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_commit_failure_never_writes_remote_and_allows_retry) ... ok
 test_completion_record_failure_does_not_unclaim_successful_remote_write (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_completion_record_failure_does_not_unclaim_successful_remote_write) ... ok
 test_concurrent_replay_dispatches_once (tools.tests.test_daemon_dry_run.FencedWriteDedup.test_concurrent_replay_dispatches_once) ... ok
@@ -147,8 +148,11 @@ test_the_envelope_path_still_applies (tools.tests.test_daemon_dry_run.HandleEven
 test_end_lease_drops_keys_of_older_generations_and_keeps_its_own (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_end_lease_drops_keys_of_older_generations_and_keeps_its_own) ... ok
 test_pruning_does_not_change_how_old_envelopes_are_classified (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_pruning_does_not_change_how_old_envelopes_are_classified) ... ok
 test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase (tools.tests.test_daemon_dry_run.IsolateFlock.test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase) ... ok
+test_heartbeat_keeps_another_tasks_pending_revocation_for_its_own_transaction (tools.tests.test_daemon_dry_run.IsolateFlock.test_heartbeat_keeps_another_tasks_pending_revocation_for_its_own_transaction) ... ok
+test_interrupted_restart_cleanup_can_retry_before_terminal_transition (tools.tests.test_daemon_dry_run.IsolateFlock.test_interrupted_restart_cleanup_can_retry_before_terminal_transition) ... ok
 test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase (tools.tests.test_daemon_dry_run.IsolateFlock.test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase) ... ok
 test_isolation_failure_leaves_the_phase_retryable (tools.tests.test_daemon_dry_run.IsolateFlock.test_isolation_failure_leaves_the_phase_retryable) ... ok
+test_restart_at_isolate_does_not_hold_the_store_during_cleanup (tools.tests.test_daemon_dry_run.IsolateFlock.test_restart_at_isolate_does_not_hold_the_store_during_cleanup) ... ok
 test_clock_is_virtual (tools.tests.test_daemon_dry_run.Journal.test_clock_is_virtual) ... ok
 test_journal_is_append_only_and_ordered (tools.tests.test_daemon_dry_run.Journal.test_journal_is_append_only_and_ordered) ... ok
 test_transition_record_has_the_contract_fields (tools.tests.test_daemon_dry_run.Journal.test_transition_record_has_the_contract_fields) ... ok
@@ -348,6 +352,6 @@ Without the state predicate and the noop rule the redelivery sends done to retur
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 
 ----------------------------------------------------------------------
-Ran 322 tests in 72.632s
+Ran 326 tests in 70.524s
 
 OK

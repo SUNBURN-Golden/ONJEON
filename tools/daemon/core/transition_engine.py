@@ -87,7 +87,7 @@ def try_event(core, d, task_id, name, payload=None):
     return None
 
 
-def settle_secrets(core, d):
+def settle_secrets(core, d, scope):
     """journal_text hits queued by the recorder become secret_detected in the states the scan names."""
     hits = d.pop("secret_hits", [])
     if not hits:
@@ -96,8 +96,14 @@ def settle_secrets(core, d):
     event = core.rules.get("preserve_manifest.secret_patterns.on_match.event")
     totals = {}
     for h in hits:
-        if h["task_id"] in d["tasks"]:
-            totals[h["task_id"]] = totals.get(h["task_id"], 0) + h["match_count"]
+        task_id = h["task_id"]
+        if task_id not in d["tasks"]:
+            continue
+        if scope is not None and task_id != scope:
+            # A secret event can revoke a lease. Keep it for a transaction with the right task scope.
+            d.setdefault("secret_hits", []).append(h)
+        else:
+            totals[task_id] = totals.get(task_id, 0) + h["match_count"]
     for task_id, n in totals.items():
         if d["tasks"][task_id]["task_state"]["state"] in spec["states"]:
             apply_event(core, d, task_id, event, secret_scan.event_payload(core.rules, "journal_text", n))
@@ -176,10 +182,18 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     return out
 
 
-def _apply(core, d, task_id, tr, recs, payload, envelope, out):
+def apply_restart(core, d, pending, path, out):
+    _apply(core, d, pending["task_id"], pending["tr"], pending["recs"], pending["payload"],
+           None, out, restart_cleanup={"path": path})
+
+
+def _apply(core, d, task_id, tr, recs, payload, envelope, out, restart_cleanup=None):
     t = d["tasks"][task_id]
     ts = t["task_state"]
     frm, to, name = ts["state"], tr["to"], tr["event"]
+    if name == "daemon_restart_during_handoff" and restart_cleanup is None:
+        out["restart_cleanup"] = effects.stage_restart_cleanup(core, d, task_id, tr, payload, recs)
+        return
     effs = tr.get("side_effects", [])
     issues = any(e["id"] == "issue_lease" for e in effs)
     out["applied"] = True
@@ -188,7 +202,7 @@ def _apply(core, d, task_id, tr, recs, payload, envelope, out):
         # a row that issues a lease gets its transition record and its new state from issue_lease (effects_atomic)
         core.rec.transition(d, task_id, frm, to, name, recs)
         ts["state"] = to
-    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs)
+    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs, restart_cleanup=restart_cleanup)
     effects.run_effects(core, d, task_id, effs, env, skip_before_cond=True)
     code = tr.get("return_code")
     if code and not any(e["id"] == "record_r_code" for e in effs):

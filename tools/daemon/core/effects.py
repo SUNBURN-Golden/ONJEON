@@ -16,9 +16,10 @@ from .ports import PreconditionFailed, QueryUnavailable, SpecGap
 class Env:
     """What an effect may look at besides the store: the transition row, the event payload, the envelope."""
 
-    def __init__(self, tr=None, payload=None, envelope=None, only_envelope=None, out=None, recs=None):
+    def __init__(self, tr=None, payload=None, envelope=None, only_envelope=None, out=None, recs=None, restart_cleanup=None):
         self.tr, self.payload, self.envelope = tr, payload or {}, envelope
         self.only_envelope, self.out, self.recs = only_envelope, out, recs or []
+        self.restart_cleanup = restart_cleanup
 
 
 def credential_name(core, sid):
@@ -140,12 +141,14 @@ def h_revoke_token(core, d, task_id, args, ctx, env):
 
 def h_revoke_all(core, d, task_id, args, ctx, env):
     t = d["tasks"][task_id]
-    hr = t["handoff_record"]
     lease_id = (t.get("lease_record") or {}).get("lease_id")
     names = list(ctx.value(args["which"]))
+    if env.restart_cleanup is None:
+        for name in names:
+            core.ports.credentials.revoke(name, task_id, lease_id)
+    hr = t["handoff_record"]
     fresh = []
     for name in names:
-        core.ports.credentials.revoke(name, task_id, lease_id)
         if name not in hr["credentials_revoked"]:
             hr["credentials_revoked"].append(name)
             fresh.append(name)
@@ -155,9 +158,12 @@ def h_revoke_all(core, d, task_id, args, ctx, env):
 def h_worktree_readonly(core, d, task_id, args, ctx, env):
     t = d["tasks"][task_id]
     hr = t.get("handoff_record")
-    lease_id = hr["lease_id"] if hr else (t.get("lease_record") or {})["lease_id"]
-    path = core.ports.worktree.path_for(task_id, lease_id)
-    core.ports.worktree.set_readonly(path)
+    if env.restart_cleanup is None:
+        lease_id = hr["lease_id"] if hr else (t.get("lease_record") or {})["lease_id"]
+        path = core.ports.worktree.path_for(task_id, lease_id)
+        core.ports.worktree.set_readonly(path)
+    else:
+        path = env.restart_cleanup["path"]
     if hr is not None:
         hr["worktree_readonly"] = bool(ctx.value(args.get("value", True)))
     core.rec.side_effect(d, task_id, "worktree_readonly", path=path)
@@ -292,6 +298,51 @@ def h_resume_from_phase(core, d, task_id, args, ctx, env):
         raise SpecGap(f"restart check kind {check['kind']!r} needs an after-commit outcome")
 
 
+def stage_restart_cleanup(core, d, task_id, tr, payload, recs):
+    t = d["tasks"][task_id]
+    ctx = core.ctx(d, task_id, event=payload)
+    actions = []
+    for eff in tr["side_effects"]:
+        if eff["id"] == "revoke_all":
+            actions.append(("revoke_all", list(ctx.value(eff["args"]["which"]))))
+        elif eff["id"] == "worktree_readonly":
+            actions.append(("worktree_readonly", t["handoff_record"]["lease_id"]))
+    lease_id = (t["lease_record"] or {}).get("lease_id")
+    core.rec.intent(d, task_id, "restart_cleanup", lease_id=lease_id)
+    return {"task_id": task_id, "lease_id": lease_id, "handoff": copy.deepcopy(t["handoff_record"]),
+            "tr": tr, "payload": payload, "recs": recs, "actions": actions}
+
+
+def _restart_is_current(t, pending):
+    return (t["task_state"]["state"] == pending["tr"]["from"]
+            and t["handoff_record"] == pending["handoff"]
+            and (t["lease_record"] or {}).get("lease_id") == pending["lease_id"])
+
+
+def finish_restart_cleanup(core, pending):
+    from . import transition_engine
+
+    task_id = pending["task_id"]
+    if not _restart_is_current(core.snapshot()["tasks"][task_id], pending):
+        return {}
+    path = None
+    for action, value in pending["actions"]:
+        if action == "revoke_all":
+            for name in value:
+                core.ports.credentials.revoke(name, task_id, pending["lease_id"])
+        else:
+            path = core.ports.worktree.path_for(task_id, value)
+            core.ports.worktree.set_readonly(path)
+
+    def apply(d):
+        out = {}
+        if _restart_is_current(d["tasks"][task_id], pending):
+            transition_engine.apply_restart(core, d, pending, path, out)
+        return out
+
+    return core._txn(task_id, apply)
+
+
 def finish_restart_query(core, pending):
     from . import transition_engine
 
@@ -308,19 +359,20 @@ def finish_restart_query(core, pending):
         hr = t["handoff_record"]
         lease_id = (t["lease_record"] or {}).get("lease_id")
         if t["task_state"]["state"] != "handoff" or hr != pending["handoff"] or lease_id != pending["lease_id"]:
-            return
+            return {}
         ctx = core.ctx(d, task_id)
         if [ctx.value(a) for a in check["args"]] != pending["args"]:
-            return
+            return {}
         if available:
             _restart_branch(core, d, task_id, spec, _restart_answer(check, ctx, result), result)
         else:
             # The phase cannot be verified. The existing null-phase transition closes the handoff.
             hr["phase"] = None
             core.rec.side_effect(d, task_id, "resume_from_phase", check=check["id"], holds=None, phase=None)
-            transition_engine.apply_event(core, d, task_id, pending["event"], {}, recount=False)
+            return transition_engine.apply_event(core, d, task_id, pending["event"], {}, recount=False)
+        return {}
 
-    core._txn(task_id, apply)
+    return core._txn(task_id, apply)
 
 
 def _restart_branch(core, d, task_id, spec, holds, result):

@@ -64,7 +64,7 @@ def restart_recovery(core):
     post = []
     for task_id in sorted(snap["tasks"]):
         # 1 classify: corruption first, then normal expiry
-        with core.ports.store.transaction() as d:
+        with core.ports.store.transaction(task_id) as d:
             found = detect_id(core, d, task_id)
             if found:
                 corrupt(core, d, task_id, found)

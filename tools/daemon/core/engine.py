@@ -66,7 +66,7 @@ class DaemonCore:
         return self.ports.store.snapshot()
 
     def register_task(self, task_id, state="blocked", decisions=()):
-        with self.ports.store.transaction() as d:
+        with self.ports.store.transaction(task_id) as d:
             d["tasks"][task_id] = {
                 "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
                                "stop_requested_at": None, "cancelled": False, "return_code": None,
@@ -148,24 +148,24 @@ class DaemonCore:
         keep_diagnostics records of that transaction are written again, in a transaction of their own."""
         spec = self.guard_wait
         try:
-            with self.ports.store.transaction() as d:
+            with self.ports.store.transaction(task_id) as d:
                 start = len(d["journal"])
                 out = fn(d)
                 if out and out.get("guard_wait"):
                     kept = [r for r in d["journal"][start:]
                             if r["kind"] == "diagnostic_record" and r["what"] in spec["keep_diagnostics"]]
                     raise _GuardWait(out, kept)
-                transition_engine.settle_secrets(self, d)
+                transition_engine.settle_secrets(self, d, task_id)
             return out
         except _GuardWait as wait:
             out, kept = wait.out, wait.kept
-        with self.ports.store.transaction() as d:
+        with self.ports.store.transaction(task_id) as d:
             for r in kept:
                 self.rec.diagnostic(d, r["task_id"], r["what"],
                                     **{k: v for k, v in r.items() if k not in ("seq", "kind", "task_id", "what", "at")})
             self.rec.diagnostic(d, task_id, spec["diagnostic"], event=out["guard_wait"]["event"],
                                 failed=out["guard_wait"]["failed"], envelope_id=out["guard_wait"].get("envelope_id"))
-            transition_engine.settle_secrets(self, d)
+            transition_engine.settle_secrets(self, d, task_id)
         out = dict(out, accepted=False, applied=False, transition=None, post=[], emitted=[], reason=spec["result"])
         return out
 
@@ -242,14 +242,20 @@ class DaemonCore:
             return self._txn(task_id, lambda d: fencing.accept(self, d, task_id, msg_type, envelope))
 
         lease_event = msg_type == "result" and self._issues_lease(fencing.event_for(self, msg_type, envelope, task_id))
-        out = self._locked(task_id, run) if lease_event else run()
+        if lease_event:
+            # Reject stale, malformed, duplicate or secret-bearing reports before preparing a new lease.
+            out = self._txn(task_id, lambda d: fencing.check_envelope(self, d, task_id, msg_type, envelope))
+            if out is None:
+                out = self._locked(task_id, run)
+        else:
+            out = run()
         self._after_commit(out)
         return out
 
     def issue_lease(self, task_id, reason):
         """Direct call of the one issuing function: it needs the row that leads out of the task's state."""
         def run():
-            with self.ports.store.transaction() as d:
+            with self.ports.store.transaction(task_id) as d:
                 tr = transition_engine.row_for_issue(self, d, task_id, reason)
                 if tr is None:
                     raise PreconditionFailed([f"no transition issues a lease for {reason} from the current state"])
@@ -273,10 +279,10 @@ class DaemonCore:
         (core_contract.operations.hard_stop.trigger_events) whose row from the current state compares clock.now."""
         triggers = self.rules.get("core_contract.operations.hard_stop.trigger_events").values()
         for task_id in sorted(self.snapshot()["tasks"]):
-            with self.ports.store.transaction() as d:
+            with self.ports.store.transaction(task_id) as d:
                 if recovery.normal_expiry_due(self, d, task_id):
                     recovery.expire(self, d, task_id)
-                    transition_engine.settle_secrets(self, d)
+                    transition_engine.settle_secrets(self, d, task_id)
                     continue
                 state = d["tasks"][task_id]["task_state"]["state"]
                 names = []
@@ -291,7 +297,7 @@ class DaemonCore:
                     if rows and all(_reads_clock(tr.get("cond")) for tr in rows):
                         if transition_engine.try_event(self, d, task_id, name, {}):
                             break
-                transition_engine.settle_secrets(self, d)
+                transition_engine.settle_secrets(self, d, task_id)
 
     def retry_usage(self):
         return usage.retry_pending(self)
@@ -304,8 +310,11 @@ class DaemonCore:
         return {"applied": False, "restart": True}
 
     def _after_commit(self, out):
+        cleanup = out.get("restart_cleanup")
+        if cleanup is not None:
+            out.update(effects.finish_restart_cleanup(self, cleanup))
         for pending in out.get("restart_queries", []):
-            effects.finish_restart_query(self, pending)
+            self._after_commit(effects.finish_restart_query(self, pending))
         for write in out.get("writes", []):
             failed = fencing.check_write(self, self.snapshot(), write["task_id"], write["event"],
                                          write["request"], claimed=True)
@@ -315,7 +324,14 @@ class DaemonCore:
                 continue
             # The request identity and intent are already durable. An adapter error (or a crash before this
             # record) must not unclaim it and blindly repeat a write whose remote outcome may be unknown.
-            self.ports.remote.execute(write["kind"], write["task_id"], write["request"])
+            if not self.ports.remote.execute(write["kind"], write["task_id"], write["request"]):
+                def reject_if_stale(d):
+                    failed = fencing.check_write(self, d, write["task_id"], write["event"],
+                                                 write["request"], claimed=True)
+                    return fencing.reject_write(self, d, write["task_id"], write["request"], failed) if failed else {}
+
+                out.update(self._txn(write["task_id"], reject_if_stale))
+                continue
             self._txn(write["task_id"], lambda d: self.rec.side_effect(d, write["task_id"], "execute_write",
                                                                     kind=write["kind"]))
             out["written"] = True

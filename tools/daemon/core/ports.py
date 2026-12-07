@@ -59,8 +59,8 @@ class Clock(ABC):
 
 class Store(ABC):
     @abstractmethod
-    def transaction(self):
-        """Context manager yielding a mutable dict. Commit on normal exit, discard on exception, all or nothing."""
+    def transaction(self, task_id=None):
+        """Yield mutable state and commit on normal exit. A task scope limits lease changes to that task."""
 
     @abstractmethod
     def snapshot(self):
@@ -186,7 +186,8 @@ class Remote(ABC):
     to request.lease_id. An error leaves that identity claimed to prevent replay of an ambiguous remote write."""
 
     @abstractmethod
-    def execute(self, kind, task_id, request): ...
+    def execute(self, kind, task_id, request):
+        """Return True for an applied write, False when the adapter did not apply it."""
 
 
 class IdSource(ABC):

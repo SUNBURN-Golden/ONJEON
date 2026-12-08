@@ -60,6 +60,12 @@ python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py "$PWD/
 - 조치: 두 의도를 모두 보존하도록 병합했다. T-WB-01·T-MB-03은 실제 빌드 수락 시험과 릴리스 문구 린트·T-CT-06 선행을 함께 가지며, T-OP-07은 실제 리허설 환경·산출물 해시와 `released-surfaces-no-review-claims`를 함께 가진다. `test_ci_checkers.py`의 자체 시험·CLI 루프는 `check_release_copy`와 `check_build_evidence`를 모두 실행한다. 기계 검사·제품 목적·결정 색인·bootstrap 정적 검사는 병합 뒤 다시 통과했다.
 - 시험: `tools/ci/tests` 28개, `tools/tests` 1,937개(6개 건너뜀), `spec_check.py` 기계 47/47·존재 72/72, `check_build_evidence.py`·`check_release_copy.py`·`check_bootstrap.py --strict-paths` 각 종료 코드 0.
 
+## 수정 라운드 5 (main #805 병합)
+
+- 지적: `origin/main`(`audit9-plan-history-and-denominator-gaps`, PR #805)과 병합하면서 `docs/BLUEPRINT.md`·`03_작업명세.md`·`tasks.json`·`tools/ci/tests/test_ci_checkers.py`가 충돌했다. main은 `T-DT-07`(서로 다른 두 경로의 조사 에이전트·대조 에이전트), 판매 중지·과거 판본·개정 이력 열거(`history-editions-enumerated`), 독립 경로 분모 근거(`coverage-denominator-basis-independent`), 일일 확인 달성률(`daily-check-achievement-rate`), `check_history_denominator.py`를 추가했다.
+- 조치: 두 의도를 모두 보존했다. `I15`·`I16`의 부분 구현 상태는 이 브랜치의 문구 린트·롤백 드릴 증거를, `I17`은 main의 두 경로 조사·독립 분모 계획을 함께 적었다. `T-AP-04`는 `coverage-status-counts-acquired-only`·`coverage-copy-requires-denominator`·`coverage-denominator-basis-independent` 세 시험을 모두 필수로 두고, I17 대응표 행도 두 I17 시험을 함께 연결한다. `T-DT-07` 상세 행과 `check_history_denominator.py` CI 단계를 유지했고, `test_ci_checkers.py`의 자체 시험·CLI 루프는 `check_release_copy`·`check_build_evidence`·`check_history_denominator`를 모두 실행한다.
+- 시험: `tools/ci/tests` 29개 통과. `tools/tests` 1,953개 통과(6개 건너뜀). `check_release_copy.py`·`check_history_denominator.py`·`check_product_purpose.py`·`check_leak.py`·`check_build_evidence.py`·`check_bootstrap.py --strict-paths`·`rollback.sh`는 각각 종료 코드 0, `spec_check.py`는 기계 47/47·존재 72/72 통과. `release_readiness/check.py`는 P행 open=20, 기능 open=64, 불변식 open=18, 종료 코드 1(미완료)로 I17의 두 시험을 모두 미등록 증거로 지목한다.
+
 ## 한계
 
 - 이 증거는 합성 픽스처·정적 검사·로컬 회귀 결과다. 실제 공시·실제 서비스 릴리스·후보 서비스 롤백 실행은 T-OP-05·T-OP-07·T-OP-08과 09의 완료 증거에서 별도로 판정한다.

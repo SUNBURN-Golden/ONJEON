@@ -20,7 +20,7 @@
 | I14 | `T-KN-06/review-disagreement-holds` |
 | I15 | `T-CT-06/release-copy-phrase-lint`, `T-OP-07/released-surfaces-no-review-claims` |
 | I16 | `T-KN-07/release-frozen-members`, `T-KN-07/release-referenced-nodes-frozen`, `T-KN-07/release-usage-restriction-separate`, `T-OP-05/rollback-manifest-swap` |
-| I17 | `T-AP-04/coverage-copy-requires-denominator` |
+| I17 | `T-AP-04/coverage-copy-requires-denominator`, `T-AP-04/coverage-denominator-basis-independent` |
 | I18 | `T-TW-02/evaluation-deterministic` |
 
 T-OP-08의 `invariant-tests-all-verified`는 누락·중복 행, 미등록 과제 및 해당 과제의 `required_test_ids`·`tests` 불일치를 입력 오류로 처리한다. 각 행에 소유 과제의 병합·검토 증거와 성공 실행 기록이 필요하다. [증거 등록 방법](../../tools/release_readiness/README.md#invariant-evidence).

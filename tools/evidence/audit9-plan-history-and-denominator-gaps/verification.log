@@ -1,0 +1,105 @@
+# Audit 9 plan history/denominator verification — 2026-12-08T04:49:46Z
+
+$ python3 -I tools/ci/check_history_denominator.py --selftest
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_history_denominator.py
+history/denominator plan: past editions, two-path survey, independent denominator basis and daily check rate are required by the plan
+exit=0
+
+$ python3 -I tools/ci/check_bootstrap.py --strict-paths
+bootstrap-clean-main: no G1/G2/G31 violations or unavailable test-command paths (static check)
+exit=0
+
+$ python3 -I tools/ci/check_product_purpose.py
+product-purpose: 09 P01..P20 task links, row evidence owners and product-purpose test IDs registered on assigned tasks (static only)
+exit=0
+
+$ python3 -I tools/ci/check_build_evidence.py --selftest
+check_build_evidence selftest ok: 7 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_build_evidence.py
+build-evidence: real builds and a rehearsal deploy are required
+exit=0
+
+$ python3 tools/decision_status.py
+Decision index and tables are synchronized
+exit=0
+
+$ python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py | tail -4
+
+요약: 기계 검사 47/47 · 존재 검사 72/72 · 전체 통과
+주의: '기계' 검사는 JSON 구조·그래프를 계산해서 판정하지만, 명세의 정합성만 본다. 실제 데몬·서비스의 동작 검증이 아니다.
+      '존재 검사'는 필드·문구가 있는지만 본다. 판단 기준 관리·부분 보류 등 제품 의미의 적절성은 사람 검토 대상이다.
+exit=0
+
+$ python3 -m unittest discover -s tools/tests | tail -6
+----------------------------------------------------------------------
+Ran 1941 tests in 253.583s
+
+OK (skipped=6)
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+detect:  (of 0)
+exit=0
+
+$ python3 -m unittest discover -s tools/ci/tests | tail -4
+check_skeleton selftest ok: 18 violations each caught for its intended rule, 5 clean case(s) pass
+check_bootstrap selftest ok: 14 violations each caught for its intended rule, 6 clean case(s) pass
+check_build_evidence selftest ok: 7 violations each caught for its intended rule, 1 clean case(s) pass
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ cargo test --all --locked --offline | tail -6
+   Doc-tests onjeon_twin_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
+
+done
+
+# Post-cleanup rerun (removed an unused helper; behavior unchanged) — 2026-12-08T04:55:06Z
+
+$ python3 -I tools/ci/check_history_denominator.py --selftest
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_history_denominator.py
+history/denominator plan: past editions, two-path survey, independent denominator basis and daily check rate are required by the plan
+exit=0
+
+$ python3 -I -m unittest discover -s tools/tests -p test_audit9_history_denominator.py | tail -4
+Ran 16 tests in 0.025s
+
+OK
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+# Final rerun after adding the explicit '모든 상품' I17 assertion — 2026-12-08T04:55:30Z
+
+$ python3 -I tools/ci/check_history_denominator.py --selftest
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_history_denominator.py
+history/denominator plan: past editions, two-path survey, independent denominator basis and daily check rate are required by the plan
+exit=0
+
+$ python3 -I -m unittest discover -s tools/tests -p test_audit9_history_denominator.py | tail -4
+Ran 16 tests in 0.026s
+
+OK
+check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_product_purpose.py
+product-purpose: 09 P01..P20 task links, row evidence owners and product-purpose test IDs registered on assigned tasks (static only)
+exit=0
+
+$ python3 -I tools/ci/check_bootstrap.py --strict-paths
+bootstrap-clean-main: no G1/G2/G31 violations or unavailable test-command paths (static check)
+exit=0

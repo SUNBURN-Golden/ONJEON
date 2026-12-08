@@ -32,6 +32,7 @@ ROW_RUNS = {
 REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RELEASE = "rel:20261201-1"
 SOURCE = "raw:sha256:" + "a" * 64
+RAW_ASSET = next(iter(json.loads(C.PINNED_R2_LISTING.read_text(encoding="utf-8"))["objects"].values()))
 SEGMENT = "seg:aaaaaaaaaaaa:p1-2:terms:rules"
 EDITION = "ted:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 REALIZES = "a:01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -81,12 +82,13 @@ class ReleaseReadinessTests(unittest.TestCase):
                                   "acceptance_tests": ["screen flow", "data trace"],
                                   "excluded": False, "scope_decision": None}],
         }
-        self.table = "| # | 구현 작업 |\n|---|---|\n" + "".join(
-            f"| P{i:02} | T-AA-{i:02} |\n" for i in range(1, 21))
+        self.table = "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n" + "".join(
+            f"| P{i:02} | T-AA-{i:02} | E-P{i:02} |\n" for i in range(1, 21))
         self.manifest = {
             "version": 1,
             "rows": {f"P{i:02}": self.record(f"P{i:02}") for i in range(1, 21)},
             "features": {"feature": self.record("feature", ["screen flow", "data trace"])},
+            "evidence_records": {},
         }
         self.write_example_traces()
         self.ledger = {"version": 1, "tasks": {}}
@@ -119,6 +121,66 @@ class ReleaseReadinessTests(unittest.TestCase):
         path = f"{name}.capture"
         (self.evidence / path).write_bytes(f"stand-in for reviewed capture of {name}".encode())
         return {"path": path, "sha256": self.digest(path)}
+
+    def producer_for(self, owners):
+        group, key = owners[0]
+        return f"T-AA-{int(key[1:]):02d}" if group == "rows" else "T-AA-01"
+
+    def evidence_id_for(self, owners, number):
+        row_keys = {key for group, key in owners if group == "rows"}
+        if len(owners) == 1 and owners[0][0] == "rows":
+            base = f"E-{owners[0][1]}-"
+        elif len(owners) == 1 and owners[0][0] == "features":
+            base = f"E-F-{owners[0][1]}-"
+        elif len(row_keys) == 1 and all(group == "rows" for group, _ in owners):
+            base = f"E-{row_keys.pop()}-"
+        else:
+            base = C.SHARED_EVIDENCE_ID
+        return f"{base}{number:02d}"
+
+    def sync_provenance(self):
+        """Register a valid record for every referenced path unless a test replaced it."""
+        if not isinstance(self.manifest, dict):
+            return
+        records = self.manifest.setdefault("evidence_records", {})
+        if not isinstance(records, dict):
+            return
+        owners = {}
+        for group in ("rows", "features"):
+            group_records = self.manifest.get(group)
+            if not isinstance(group_records, dict):
+                continue
+            for key, record in group_records.items():
+                if not isinstance(record, dict):
+                    continue
+                for path in C.item_paths(record):
+                    owners.setdefault(path, []).append((group, key))
+        used = {record.get("path") for record in records.values() if isinstance(record, dict)}
+        number = len(records) + 1
+        for path, path_owners in sorted(owners.items()):
+            if path in used:
+                continue
+            while True:
+                evidence_id = self.evidence_id_for(list(path_owners), number)
+                if evidence_id not in records:
+                    break
+                number += 1
+            number += 1
+            kind = ("acceptance_log" if path.endswith(".log")
+                    else "screen_capture" if path.endswith(".capture")
+                    else "coverage_report")
+            records[evidence_id] = {
+                "path": path, "kind": kind, "release_id": RELEASE,
+                "raw_asset_sha256": RAW_ASSET,
+                "producing_task": self.producer_for(path_owners),
+                "environment": "release", "origin": "pipeline",
+            }
+
+    def record_id(self, path):
+        matches = [key for key, value in self.manifest["evidence_records"].items()
+                   if value["path"] == path]
+        self.assertEqual(1, len(matches), matches)
+        return matches[0]
 
     def write_example_traces(self):
         families = ["family-a", "family-b"]
@@ -223,7 +285,9 @@ class ReleaseReadinessTests(unittest.TestCase):
             return flutter_log(name.removeprefix("integration_test "), messages=[(7, run_marker(binding))])
         return cargo_log(name, stdout=() if binding is None else [run_marker(binding)])
 
-    def write(self):
+    def write(self, sync=True):
+        if sync:
+            self.sync_provenance()
         self.registry.write_text(json.dumps(self.data))
         self.purpose.write_text(self.table)
         self.tasks_state.write_text(json.dumps(self.ledger))
@@ -240,6 +304,12 @@ class ReleaseReadinessTests(unittest.TestCase):
         result = self.cli()
         self.assertEqual(code, result.returncode, result.stdout + result.stderr)
         return json.loads(result.stdout)
+
+    def raw_report(self, code):
+        self.write(sync=False)
+        result = self.cli()
+        self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+        return result
 
     def assert_open(self, report, key, reason):
         group = "rows" if key.startswith("P") else "features"
@@ -353,7 +423,7 @@ class ReleaseReadinessTests(unittest.TestCase):
 
     def test_all_tasks_in_a_row_are_required_and_repeated_headers_work(self):
         self.table = self.table.replace("| P01 | T-AA-01 |", "| P01 | `T-AA-01`, `T-AA-02` |")
-        self.table = self.table.replace("| P10 |", "\n| # | 구현 작업 |\n|---|---|\n| P10 |")
+        self.table = self.table.replace("| P10 |", "\n| # | 구현 작업 | 증거 ID |\n|---|---|---|\n| P10 |")
         self.report(0)
         del self.ledger["tasks"]["T-AA-02"]
         self.assert_open(self.report(1), "P01", "T-AA-02")
@@ -1039,6 +1109,142 @@ class ReleaseReadinessTests(unittest.TestCase):
             with self.subTest(reference=reference):
                 self.manifest["rows"]["P01"]["evidence"] = [reference]
                 self.assertEqual("open", self.report(1)["rows"]["P01"]["status"])
+
+    def test_every_referenced_evidence_and_log_requires_a_provenance_record(self):
+        self.report(0)
+        saved = copy.deepcopy(self.manifest["evidence_records"])
+        for path, reason in (("P01.txt", "missing provenance record for evidence: P01.txt"),
+                             ("P01.log", "missing provenance record for acceptance log")):
+            with self.subTest(path=path):
+                self.manifest["evidence_records"].pop(self.record_id(path))
+                report = self.raw_report(1)
+                self.assert_open(json.loads(report.stdout), "P01", reason)
+                self.manifest["evidence_records"] = copy.deepcopy(saved)
+
+    def test_evidence_record_rejects_test_fixture_and_invalid_release(self):
+        self.report(0)
+        evidence_id = self.record_id("P01.txt")
+        record = self.manifest["evidence_records"][evidence_id]
+        saved = dict(record)
+        for change, reason in (
+            ({"environment": "test"}, "environment=test"),
+            ({"origin": "fixture"}, "origin=fixture"),
+            ({"release_id": "rel:case-r26"}, "release_id=rel:case-r26 is test or invalid"),
+            ({"release_id": "rel:not-a-release"}, "is test or invalid"),
+        ):
+            with self.subTest(change=change):
+                record.update(change)
+                report = self.report(1)
+                self.assert_open(report, "P01", reason)
+                self.assertEqual("closed", report["rows"]["P02"]["status"])
+                record.clear()
+                record.update(saved)
+        record["environment"] = "production"
+        self.report(0)
+
+    def test_evidence_record_rejects_off_listing_raw_asset_and_unlinked_producer(self):
+        self.report(0)
+        evidence_id = self.record_id("P01.txt")
+        record = self.manifest["evidence_records"][evidence_id]
+        saved = dict(record)
+        for change, reason in (
+            ({"raw_asset_sha256": "0" * 64}, "absent from the pinned R2 listing"),
+            ({"raw_asset_sha256": "A" * 64}, "must be 64 lowercase hex"),
+            ({"producing_task": "T-AA-02"}, "not linked to any item"),
+        ):
+            with self.subTest(change=change):
+                record.update(change)
+                report = self.report(1)
+                self.assert_open(report, "P01", reason)
+                record.clear()
+                record.update(saved)
+
+    def test_evidence_path_under_a_task_directory_must_match_its_producer(self):
+        (self.evidence / "T-AA-02/misplaced.txt").write_text("synthetic\n")
+        self.manifest["rows"]["P01"]["evidence"].append("T-AA-02/misplaced.txt")
+        report = self.report(1)
+        self.assert_open(report, "P01", "does not own evidence path T-AA-02/misplaced.txt")
+
+    def test_evidence_record_ids_must_be_declared_by_the_row(self):
+        self.report(0)
+        evidence_id = self.record_id("P01.txt")
+        record = self.manifest["evidence_records"].pop(evidence_id)
+        self.manifest["evidence_records"]["E-P02-99"] = record
+        report = self.raw_report(1)
+        self.assert_open(json.loads(report.stdout), "P01", "E-P02-99: evidence ID is not declared for P01")
+
+        for path in ("P01.txt", "P01.log"):
+            self.manifest["evidence_records"].pop(self.record_id(path))
+        report = self.raw_report(1)
+        self.assert_open(json.loads(report.stdout), "P01",
+                         "missing evidence record for declared evidence ID E-P01")
+
+    def test_acceptance_log_record_must_have_the_acceptance_log_kind(self):
+        self.report(0)
+        record = self.manifest["evidence_records"][self.record_id("P01.log")]
+        record["kind"] = "coverage_report"
+        self.assert_open(self.report(1), "P01",
+                         "acceptance log provenance kind is not acceptance_log")
+
+    def test_malformed_provenance_records_are_input_errors(self):
+        self.report(0)
+        baseline = copy.deepcopy(self.manifest["evidence_records"])
+        evidence_id = self.record_id("P01.txt")
+        cases = []
+        for change in ({"kind": "invented_kind"}, {"producing_task": "T-AA-99"},
+                       {"release_id": 3}, {"path": ""}, {"environment": None}):
+            records = copy.deepcopy(baseline)
+            records[evidence_id].update(change)
+            cases.append(records)
+        missing = copy.deepcopy(baseline)
+        del missing[evidence_id]["origin"]
+        cases.append(missing)
+        duplicate = copy.deepcopy(baseline)
+        duplicate["E-P01-99"] = dict(duplicate[evidence_id])
+        cases.append(duplicate)
+        bad_id = copy.deepcopy(baseline)
+        bad_id["not-an-id"] = bad_id.pop(evidence_id)
+        cases.append(bad_id)
+        for records in cases:
+            with self.subTest(records=records):
+                self.manifest["evidence_records"] = records
+                self.raw_report(2)
+        self.manifest["evidence_records"] = baseline
+        self.manifest["evidence_records"] = []
+        self.raw_report(2)
+
+    def test_purpose_table_requires_evidence_ids_in_each_row_namespace(self):
+        self.report(0)
+        self.table = "| # | 구현 작업 |\n|---|---|\n" + "".join(
+            f"| P{i:02} | T-AA-{i:02} |\n" for i in range(1, 21))
+        self.raw_report(2)
+
+        self.table = "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n" + "".join(
+            f"| P{i:02} | T-AA-{i:02} | {'E-P01' if i == 2 else f'E-P{i:02}'} |\n"
+            for i in range(1, 21))
+        self.raw_report(2)
+
+        self.table = "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n" + "".join(
+            f"| P{i:02} | T-AA-{i:02} | {'NOT-AN-ID' if i == 2 else f'E-P{i:02}'} |\n"
+            for i in range(1, 21))
+        self.raw_report(2)
+
+        self.table = "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n" + "".join(
+            f"| P{i:02} | T-AA-{i:02} | {'E-P03' if i == 2 else f'E-P{i:02}'} |\n"
+            for i in range(1, 21))
+        self.raw_report(2)
+
+    def test_feature_evidence_uses_its_own_namespace_and_shared_ids_are_allowed(self):
+        self.report(0)
+        self.assertTrue(any(key.startswith(C.SHARED_EVIDENCE_ID)
+                            for key in self.manifest["evidence_records"]))
+        for path in ("feature.txt", "feature.log"):
+            evidence_id = self.record_id(path)
+            record = self.manifest["evidence_records"].pop(evidence_id)
+            self.manifest["evidence_records"][f"E-P01-{len(self.manifest['evidence_records']) + 90}"] = record
+        report = self.raw_report(1)
+        self.assert_open(json.loads(report.stdout), "feature",
+                         "feature evidence ID must start with E-F-")
 
     def test_invalid_inputs_exit_2_without_success_counts(self):
         original = copy.deepcopy(self.manifest)

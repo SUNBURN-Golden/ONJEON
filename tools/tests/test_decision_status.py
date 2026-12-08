@@ -64,13 +64,16 @@ class DecisionStatusSync(unittest.TestCase):
 
     def test_purpose_displays_task_gates_and_scope_decisions(self):
         rows = {}
+        status_column = None
         lines = self.purpose.splitlines()
         for i, line in enumerate(lines):
             if line.startswith("| # |"):
-                self.assertEqual(len(sync.table_cells(line)), len(sync.table_cells(lines[i + 1])))
+                header = sync.table_cells(line)
+                self.assertEqual(len(header), len(sync.table_cells(lines[i + 1])))
+                status_column = header.index(sync.PURPOSE_COLUMN)
             if re.match(r"^\| P\d{2} \|", line):
                 cells = sync.table_cells(line)
-                rows[cells[0]] = cells[-2]
+                rows[cells[0]] = cells[status_column]
         self.assertEqual(set(rows), {f"P{i:02}" for i in range(1, 21)})
         for purpose, phrases in {
             "P01": ("O19 ‒ 미정",),
@@ -87,9 +90,12 @@ class DecisionStatusSync(unittest.TestCase):
         self.assertFalse(any("결정 대기" in cell for cell in rows.values()))
 
     def test_generating_09_replaces_only_the_status_cell(self):
+        header = next(sync.table_cells(line) for line in self.purpose.splitlines()
+                      if line.startswith("| # |"))
+        status_column = header.index(sync.PURPOSE_COLUMN)
         original = next(line for line in self.purpose.splitlines() if line.startswith("| P14 |"))
         cells = original.split("|")
-        cells[-3] = " 결정 대기 "
+        cells[status_column + 1] = " 결정 대기 "
         edited = self.purpose.replace(original, "|".join(cells))
         self.assertEqual(
             self.purpose, sync.render_purpose(edited, self.index, self.registry["tasks"])

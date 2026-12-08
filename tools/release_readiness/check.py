@@ -18,6 +18,24 @@ TASKS_STATE = ROOT / "docs/blueprint/progress/tasks_state.json"
 POST_MERGE = frozenset({"merged", "audit_queued", "done"})
 ROW_IDS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
+# Completion evidence is a reviewed record, not merely a nonempty file. Each
+# record names the artifact kind, the release it was observed against, the
+# preserved raw asset it derives from and the task that produced it.
+PINNED_R2_LISTING = ROOT / "docs/blueprint/validation/source_checks/archive_listing_raw.json"
+RELEASE_ID = re.compile(r"rel:[0-9]{8}-[0-9]+")
+TEST_RELEASE_MARKERS = ("test", "fixture", "synthetic", "golden", "case", "mock")
+EVIDENCE_ID = re.compile(r"E-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+SHARED_EVIDENCE_ID = "E-SHARED-"
+FEATURE_EVIDENCE_ID = "E-F-"
+EVIDENCE_KINDS = frozenset({
+    "raw_asset", "disclosure_record", "release_record", "coverage_report",
+    "review_audit", "screen_capture", "acceptance_log", "sample_approval",
+})
+EVIDENCE_RECORD_FIELDS = frozenset({
+    "path", "kind", "release_id", "raw_asset_sha256", "producing_task",
+    "environment", "origin",
+})
+RELEASE_ENVIRONMENTS = ("release", "production")
 # Artifacts named by a reviewed execution trace, per 09's completion column.
 ROW_CHECKS = {
     "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
@@ -73,22 +91,34 @@ def read_contract(registry, purpose):
         tasks.add(tid)
     require(tasks, "empty task registry")
 
-    rows, columns = {}, None
+    rows, columns, evidence_columns = {}, None, None
+    declared_evidence = set()
     for line in purpose.read_text(encoding="utf-8").splitlines():
         if not line.lstrip().startswith("|"):
-            columns = None
+            columns = evidence_columns = None
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if cells[0] == "#":
             columns = [i for i, c in enumerate(cells) if c.startswith("구현 작업")]
+            evidence_columns = [i for i, c in enumerate(cells) if c.startswith("증거 ID")]
         elif re.fullmatch(r"P\d+", cells[0]):
             pid = cells[0]
             require(pid in ROW_IDS and pid not in rows, f"unexpected/duplicate row: {pid}")
             require(columns and len(columns) == 1 and columns[0] < len(cells),
                     f"{pid}: missing implementation tasks column")
+            require(evidence_columns and len(evidence_columns) == 1
+                    and evidence_columns[0] < len(cells),
+                    f"{pid}: missing evidence ID column")
             refs = [s.strip().strip("`") for s in cells[columns[0]].split(",")]
             require(strings(refs) and set(refs) <= tasks, f"{pid}: invalid/unknown tasks")
-            rows[pid] = {"tasks": refs, "row": pid}
+            ids = [s.strip().strip("`") for s in cells[evidence_columns[0]].split(",")]
+            require(strings(ids) and all(EVIDENCE_ID.fullmatch(i) for i in ids),
+                    f"{pid}: invalid evidence IDs")
+            require(all(i == f"E-{pid}" or i.startswith(f"E-{pid}-") for i in ids),
+                    f"{pid}: evidence IDs must use the row's E-{pid} namespace")
+            require(not (set(ids) & declared_evidence), f"{pid}: duplicate evidence ID")
+            declared_evidence.update(ids)
+            rows[pid] = {"tasks": refs, "row": pid, "evidence_ids": ids}
             if pid in ROW_CHECKS:
                 rows[pid]["acceptance_tests"] = [ROW_CHECKS[pid][0]]
     require(set(rows) == ROW_IDS, f"missing purpose rows: {sorted(ROW_IDS - rows.keys())}")
@@ -113,20 +143,37 @@ def read_manifest(directory, tasks, rows, features):
     path = directory / "readiness.json"
     # Missing evidence is incomplete, never an empty passing denominator.
     if not directory.exists():
-        return {"rows": {}, "features": {}}
+        return {"rows": {}, "features": {}, "evidence_records": {}}
     require(directory.is_dir(), "evidence must be a directory")
     if not path.exists():
-        return {"rows": {}, "features": {}}
+        return {"rows": {}, "features": {}, "evidence_records": {}}
     data = read_json(path)
     require(isinstance(data, dict), "readiness.json must be an object")
     require(type(data.get("version")) is int and data["version"] == 1,
             "readiness.json version must be 1")
-    require({"version", "rows", "features"} <= set(data) <= {"version", "task_states", "rows", "features"},
-            "readiness.json requires version, rows, features, with optional legacy task_states")
+    require({"version", "rows", "features"} <= set(data) <=
+            {"version", "task_states", "evidence_records", "rows", "features"},
+            "readiness.json requires version, rows, features, with optional task_states and evidence_records")
     legacy_states = data.pop("task_states", {})
     require(isinstance(legacy_states, dict) and set(legacy_states) <= tasks
             and all(isinstance(state, str) for state in legacy_states.values()),
             "legacy task_states must map registered task IDs to state strings")
+    records = data.pop("evidence_records", {})
+    require(isinstance(records, dict), "evidence_records must be an object")
+    paths = set()
+    for eid, record in records.items():
+        require(isinstance(eid, str) and EVIDENCE_ID.fullmatch(eid),
+                f"invalid evidence record ID: {eid}")
+        require(isinstance(record, dict) and set(record) == EVIDENCE_RECORD_FIELDS,
+                f"{eid}: expected {', '.join(sorted(EVIDENCE_RECORD_FIELDS))}")
+        require(all(nonempty(record[field]) for field in EVIDENCE_RECORD_FIELDS),
+                f"{eid}: evidence record fields must be nonempty strings")
+        require(record["kind"] in EVIDENCE_KINDS, f"{eid}: unknown evidence kind")
+        require(record["producing_task"] in tasks,
+                f"{eid}: unknown producing task {record['producing_task']}")
+        require(record["path"] not in paths, f"{eid}: duplicate evidence path")
+        paths.add(record["path"])
+    data["evidence_records"] = records
     for key, known in (("rows", rows), ("features", features)):
         require(isinstance(data[key], dict), f"{key} must be an object")
         require(set(data[key]) <= set(known), f"{key}: unknown IDs {sorted(set(data[key]) - set(known))}")
@@ -201,6 +248,85 @@ def task_state_problems(items, states, directory):
 
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def read_pinned_listing(path=None):
+    data = read_json(Path(path) if path else PINNED_R2_LISTING)
+    require(isinstance(data, dict) and data.get("listing_rule") == "key-sha256-v1"
+            and isinstance(data.get("objects"), dict) and data["objects"],
+            "pinned R2 listing must be a nonempty key-sha256-v1 object map")
+    return data["objects"]
+
+
+def item_paths(record):
+    paths = record.get("evidence")
+    paths = list(paths) if isinstance(paths, list) else []
+    logs = record.get("acceptance_tests")
+    if isinstance(logs, list):
+        paths.extend(log["log"] for log in logs
+                     if isinstance(log, dict) and isinstance(log.get("log"), str))
+    return [path for path in paths if isinstance(path, str)]
+
+
+def evidence_record_problem(record, linked_tasks, listing):
+    environment = record["environment"]
+    if environment not in RELEASE_ENVIRONMENTS:
+        return f"environment={environment} is not release/production"
+    if record["origin"] != "pipeline":
+        return f"origin={record['origin']} is not pipeline"
+    release_id = record["release_id"]
+    if (not RELEASE_ID.fullmatch(release_id)
+            or any(marker in release_id.lower() for marker in TEST_RELEASE_MARKERS)):
+        return f"release_id={release_id} is test or invalid"
+    digest = record["raw_asset_sha256"]
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return "raw_asset_sha256 must be 64 lowercase hex characters"
+    key = f"objects/sha256/{digest[:2]}/{digest[2:4]}/{digest}"
+    if listing.get(key) != digest:
+        return f"raw asset {digest} is absent from the pinned R2 listing"
+    if linked_tasks is not None and record["producing_task"] not in linked_tasks:
+        return (f"producing task {record['producing_task']} is not linked to any item "
+                "that references this evidence")
+    parts = Path(record["path"]).parts
+    if parts and TASK_ID.fullmatch(parts[0]) and parts[0] != record["producing_task"]:
+        return (f"producing task {record['producing_task']} does not own evidence path "
+                f"{record['path']}")
+    return None
+
+
+def evidence_problems(items, records, listing):
+    """Validate every referenced record against the tasks that own it."""
+    owners = {}
+    for item, record in items:
+        for path in item_paths(record):
+            owners.setdefault(path, set()).update(item["tasks"])
+    problems = {}
+    for eid, record in records.items():
+        problem = evidence_record_problem(record, owners.get(record["path"]), listing)
+        if problem:
+            problems[eid] = problem
+    return problems
+
+
+def evidence_id_problem(item, record, records_by_path):
+    referenced = [records_by_path[path] for path in item_paths(record)
+                  if path in records_by_path]
+    if item.get("row"):
+        row = item["row"]
+        declared = item.get("evidence_ids", [])
+        for eid in referenced:
+            if eid.startswith(SHARED_EVIDENCE_ID):
+                continue
+            if not any(eid == base or eid.startswith(base + "-") for base in declared):
+                return f"{eid}: evidence ID is not declared for {row}"
+        for base in declared:
+            if not any(eid == base or eid.startswith(base + "-") for eid in referenced):
+                return f"{row}: missing evidence record for declared evidence ID {base}"
+    else:
+        for eid in referenced:
+            if not (eid.startswith(FEATURE_EVIDENCE_ID) or eid.startswith(SHARED_EVIDENCE_ID)):
+                return f"{eid}: feature evidence ID must start with {FEATURE_EVIDENCE_ID}"
+    return None
 
 
 def service_record(data, name):
@@ -647,8 +773,12 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
         check_boundary_run(trace, reports, artifact, definitions, output)
 
 
-def inspect_item(item, record, task_problems, directory):
+def inspect_item(item, record, task_problems, directory, evidence_records=None,
+                 evidence_problem_map=None):
     reasons = []
+    evidence_records = evidence_records or {}
+    evidence_problem_map = evidence_problem_map or {}
+    records_by_path = {value["path"]: key for key, value in evidence_records.items()}
     # No current P row or feature has approved whole-item exclusion. In
     # particular, ADR-0018's narrower denominator does not exclude P01.
     if (record.get("excluded", False) is not False or record.get("scope_decision")
@@ -666,6 +796,12 @@ def inspect_item(item, record, task_problems, directory):
             problem = artifact_problem(directory, reference)
             if problem:
                 reasons.append(problem)
+                continue
+            evidence_id = records_by_path.get(reference)
+            if evidence_id is None:
+                reasons.append(f"missing provenance record for evidence: {reference}")
+            elif evidence_id in evidence_problem_map:
+                reasons.append(f"{evidence_id}: {evidence_problem_map[evidence_id]}")
             else:
                 valid_evidence.add(reference)
     logs = record.get("acceptance_tests")
@@ -688,11 +824,22 @@ def inspect_item(item, record, task_problems, directory):
             problem = artifact_problem(directory, log["log"])
             if problem:
                 reasons.append(f"{name}: {problem}")
+                continue
+            evidence_id = records_by_path.get(log["log"])
+            if evidence_id is None:
+                reasons.append(f"{name}: missing provenance record for acceptance log")
+            elif evidence_id in evidence_problem_map:
+                reasons.append(f"{name}: {evidence_id}: {evidence_problem_map[evidence_id]}")
+            elif evidence_records[evidence_id]["kind"] != "acceptance_log":
+                reasons.append(f"{name}: acceptance log provenance kind is not acceptance_log")
             elif type(log["exit_code"]) is int and log["exit_code"] == 0:
                 valid_logs[name] = log["log"]
     for name in item.get("acceptance_tests", []):
         if name not in names:
             reasons.append(f"missing acceptance test: {name}")
+    id_problem = evidence_id_problem(item, record, records_by_path)
+    if id_problem:
+        reasons.append(id_problem)
     row = item.get("row")
     if row in ROW_CHECKS:
         try:
@@ -707,10 +854,16 @@ def check(registry, purpose, directory, tasks_state=TASKS_STATE):
     states = read_task_states(tasks_state, tasks)
     manifest = read_manifest(directory, tasks, rows, features)
     problems = task_state_problems([*rows.values(), *features.values()], states, directory)
+    listing = read_pinned_listing()
+    items = [(item, manifest[group].get(key, {}))
+             for group, known in (("rows", rows), ("features", features))
+             for key, item in known.items()]
+    evidence_problem_map = evidence_problems(items, manifest["evidence_records"], listing)
     report = {"scope": "evidence coverage only; not T-OP-08 completion or release approval"}
     for group, items in (("rows", rows), ("features", features)):
         report[group] = {
-            key: inspect_item(item, manifest[group].get(key, {}), problems, directory)
+            key: inspect_item(item, manifest[group].get(key, {}), problems, directory,
+                              manifest["evidence_records"], evidence_problem_map)
             for key, item in sorted(items.items())
         }
         report[group + "_counts"] = {

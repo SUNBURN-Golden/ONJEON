@@ -54,7 +54,10 @@ and conflict locks. Product tasks write their artifacts and acceptance logs to
 `docs/release-readiness/evidence/<task-id>/`. T-OP-08 writes its audit reports and
 acceptance logs to `docs/release-readiness/evidence/T-OP-08/`. Its aggregate
 release-readiness grant lets it review the evidence and maintain the shared
-`docs/release-readiness/evidence/readiness.json`. References in the manifest
+`docs/release-readiness/evidence/readiness.json`. The `증거 ID` column in 09
+fixes the evidence ID namespace for each purpose row; that column belongs to the
+plan owner, so T-OP-08 cannot add a row-to-evidence mapping of its own.
+References in the manifest
 are relative to the evidence directory, e.g.
 `T-DT-04/denominator-report.md` and `T-DT-04/acceptance.log`. Evidence may be
 referenced by multiple purpose rows/features without copying it.
@@ -106,13 +109,15 @@ The evidence directory contains `readiness.json` for reviewed row and feature
 completion evidence. An empty manifest is shown below. Existing version 1
 manifests may still contain `task_states`. The reader validates that legacy field
 for compatibility and uses the ledger as the sole source of task state.
+`evidence_records` is optional only while nothing is registered; every artifact
+or execution log referenced by a row or feature must have one.
 
 ```json
-{"version": 1, "rows": {}, "features": {}}
+{"version": 1, "evidence_records": {}, "rows": {}, "features": {}}
 ```
 
 `rows` is keyed by P01–P20; `features` is keyed by the feature registry IDs.
-Missing entries stay open. An individual record has this shape (illustration
+Missing entries stay open. An individual item record has this shape (illustration
 only; these files and outcomes are not supplied by the scaffold):
 
 ```json
@@ -126,14 +131,65 @@ only; these files and outcomes are not supplied by the scaffold):
 ```
 
 An item needs nonempty completion artifacts, nonempty acceptance execution logs,
-and integer exit code 0 for every registered execution. For features, every name
-in the contract's `acceptance_tests` must have a matching execution entry. Each
-purpose row requires a named acceptance execution. Five rows require specific
+and integer exit code 0 for every registered execution. Every path in `evidence`
+and every `acceptance_tests[].log` must also resolve to exactly one
+`evidence_records` entry described below. For features, every name in the
+contract's `acceptance_tests` must have a matching execution entry. Each purpose
+row requires a named acceptance execution. Five rows require specific
 executions and input provenance. Duplicate test names, fixture/test
 environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
 paths are relative to that directory. JSON keys must be unique; unknown IDs and
 record fields are errors. Logs are read as artifacts and never executed.
+
+### Evidence provenance records
+
+`evidence_records` maps a stable evidence ID to the provenance of one artifact.
+IDs are unique, match `E-<alnum>(-<alnum>)*`, and a record's `path` must be
+unique. A row's evidence IDs come from the `증거 ID` column in 09: every ID
+referenced by that row must equal or start with `E-P<nn>-` (or the shared
+`E-SHARED-` prefix when several rows review the same artifact). Every declared
+row ID must have at least one referenced record. Feature evidence uses
+`E-F-<feature-id>-` or `E-SHARED-`.
+
+```json
+{
+  "E-P01-01": {
+    "path": "T-DT-04/denominator-report.md",
+    "kind": "coverage_report",
+    "release_id": "rel:20261201-1",
+    "raw_asset_sha256": "<64 lowercase hex>",
+    "producing_task": "T-DT-04",
+    "environment": "release",
+    "origin": "pipeline"
+  }
+}
+```
+
+The checker fails the affected item when any of the following is not true:
+
+- `kind` is one of `raw_asset`, `disclosure_record`, `release_record`,
+  `coverage_report`, `review_audit`, `screen_capture`, `acceptance_log` or
+  `sample_approval`; an acceptance execution's log record must be
+  `acceptance_log`.
+- `release_id` matches `rel:<yyyymmdd>-<n>` and is not a test/fixture/synthetic,
+  golden, case or mock release.
+- `raw_asset_sha256` is a lowercase SHA-256 present in the Git-pinned R2 listing
+  `docs/blueprint/validation/source_checks/archive_listing_raw.json`
+  (`objects/sha256/<aa>/<bb>/<sha>` maps to the same digest).
+- `producing_task` is a registered task linked to at least one item that
+  references the record. When the path begins with a task directory, that
+  directory must equal `producing_task`. T-OP-08 cannot close a row with its own
+  audit files.
+- `environment` is `release` or `production`; `test` is rejected.
+- `origin` is `pipeline`; `fixture` is rejected.
+
+Malformed record shapes, unknown kinds, unknown task IDs, duplicate paths and
+invalid IDs are input errors (exit 2). A record that is well formed but fails a
+provenance rule leaves the referencing items open. These checks let T-OP-08
+reject a fixture or self-authored file even though a nonempty log exists. They
+do not replace the human review of the artifact's meaning, which stays with
+T-OP-08 and the owner decisions in ADR-0023.
 
 ### Row provenance
 
@@ -299,9 +355,10 @@ rows. Supporting future whole-item exclusions requires a reviewed canonical
 scope change and a checker update that verifies that authority; a manifest
 cannot grant it.
 
-The checker verifies state strings, SHA format, coverage metadata and local
-artifact presence. The integration maintainer verifies the SHA against Git and
-the approval record. T-OP-08 reviews evidence provenance, freshness, actual-data
-coverage and screen semantics. Positive tests use synthetic temporary files to
-verify checker mechanics. Keep regression logs under `tools/evidence/` and use
-reviewed actual-data, actual-screen and release artifacts for completion evidence.
+The checker verifies state strings, SHA format, coverage metadata, local
+artifact presence and the provenance record described above. The integration
+maintainer verifies the merge SHA against Git and the approval record. T-OP-08
+reviews evidence freshness, actual-data coverage and screen semantics. Positive
+tests use synthetic temporary files to verify checker mechanics. Keep regression
+logs under `tools/evidence/` and use reviewed actual-data, actual-screen and
+release artifacts for completion evidence.

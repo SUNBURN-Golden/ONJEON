@@ -16,16 +16,22 @@ class PurposeTableDecisionSync(unittest.TestCase):
     def setUp(self):
         self.text = PURPOSE.read_text(encoding="utf-8")
         self.rows = {}
+        self.scope_index = self.column_count = None
         for line in self.text.splitlines():
+            if line.startswith("| # |"):
+                header = [cell.strip() for cell in line.strip("|").split("|")]
+                self.column_count = len(header)
+                self.scope_index = next(i for i, cell in enumerate(header)
+                                        if cell.startswith("축소·후속"))
             if re.match(r"^\| P\d{2} \|", line):
                 cells = [cell.strip() for cell in line.strip("|").split("|")]
-                self.assertEqual(11, len(cells))
+                self.assertEqual(self.column_count, len(cells))
                 self.assertNotIn(cells[0], self.rows)
                 self.rows[cells[0]] = cells
         self.assertEqual({f"P{i:02}" for i in range(1, 21)}, self.rows.keys())
 
     def require_scope(self, row, *phrases):
-        scope = self.rows[row][-1]
+        scope = self.rows[row][self.scope_index]
         for phrase in phrases:
             with self.subTest(row=row, phrase=phrase):
                 self.assertIn(phrase, scope)
@@ -89,7 +95,7 @@ class PurposeTableDecisionSync(unittest.TestCase):
             "P19": {"D-16": ("T-UX-01", "start")},
         }
         for row, gates in expected.items():
-            scope = self.rows[row][-1]
+            scope = self.rows[row][self.scope_index]
             self.assertNotIn("결정 대기", scope, row)
             self.assertNotIn("초안만", scope, row)
             for gate, (task, phase) in gates.items():

@@ -40,13 +40,57 @@ class RepoIsClean(unittest.TestCase):
 
     def test_bootstrap_clean_main(self):
         tasks = C.ROOT / check_bootstrap.DEFAULT_TASKS
-        self.assertEqual([], check_bootstrap.check(C.ROOT, tasks, strict_paths=False, advisory=[]))
+        self.assertEqual([], check_bootstrap.check(C.ROOT, tasks, strict_paths=True))
 
     def test_cli_exit_codes_under_isolated_mode(self):
         for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+
+class BootstrapTaskPaths(unittest.TestCase):
+    def setUp(self):
+        registry = C.load_json(C.ROOT / check_bootstrap.DEFAULT_TASKS)
+        self.tasks = {task["id"]: task for task in registry["tasks"]}
+
+    def test_api_contract_harness_is_owned_by_the_prerequisite(self):
+        path = "services/api/contract_test.sh"
+        owner = self.tasks["T-AP-01"]
+        self.assertTrue(C.match(path, owner["allowed_paths"]))
+        self.assertIn(path, owner["conflict_paths"])
+        self.assertIn("path:" + path, owner["produces"])
+        for tid, mode in (("T-AP-03", "scenarios"), ("T-AP-05", "personal")):
+            with self.subTest(tid=tid):
+                task = self.tasks[tid]
+                self.assertIn("T-AP-01", task["prereq_tasks"])
+                self.assertIn("path:" + path, task["consumes"])
+                self.assertIn(f"bash {path} {mode}", task["tests"])
+                self.assertFalse(C.match(path, task["allowed_paths"]))
+
+    def test_operations_drills_have_individual_write_grants(self):
+        task = self.tasks["T-OP-05"]
+        for script in ("circuit_breaker.sh", "rollback.sh"):
+            path = f"tools/drills/{script}"
+            with self.subTest(path=path):
+                self.assertIn(path, task["allowed_paths"])
+                self.assertIn(path, task["conflict_paths"])
+                self.assertIn("path:" + path, task["produces"])
+                self.assertIn(f"bash {path}", task["tests"])
+        self.assertFalse(C.match("tools/drills/unrelated.sh", task["allowed_paths"]))
+
+    def test_strict_cli_fails_when_a_future_script_loses_its_write_grant(self):
+        path = "tools/drills/rollback.sh"
+        task = self.tasks["T-OP-05"]
+        task["allowed_paths"].remove(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, {check_bootstrap.DEFAULT_TASKS: json.dumps({"tasks": list(self.tasks.values())})})
+            result = subprocess.run(
+                [sys.executable, "-I", str(CI / "check_bootstrap.py"),
+                 "--root", tmp, "--strict-paths"], capture_output=True, text=True,
+            )
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn(f"[BOOT-PATH] tasks.json: T-OP-05: test command names {path}", result.stdout)
 
 
 class ProviderSdkRule(unittest.TestCase):

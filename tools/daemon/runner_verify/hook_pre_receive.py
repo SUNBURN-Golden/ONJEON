@@ -12,8 +12,9 @@ Rules, in this order, for every ref a push updates:
                                                                              lease_not_current_or_not_active |
                                                                              lease_expired | scope_mismatch
      (preserve credentials are the daemon's separate handoff authority)
-The proc-receive hook repeats authorization at the ref transaction, holding the task's lease fence
-through the ref update. Every ingress decision and late rejection is appended to rv/push_log.jsonl.
+The proc-receive hook repeats authorization before preparing the ref transaction and again before
+sending commit. It holds the task's lease fence through the ref update. Every ingress decision and
+late rejection is appended to rv/push_log.jsonl.
 """
 from contextlib import ExitStack
 import fcntl
@@ -175,6 +176,14 @@ def send_packets(lines):
     stream.flush()
 
 
+def ref_update_rejection(commands, token):
+    for command in commands:
+        decision, reason, entry = decide(command[2], token)
+        if decision == "rejected":
+            return command, reason, entry
+    return None
+
+
 def update_refs(commands, token):
     """Run the receiver's ref CAS. Object checks run before the fence, with the old OID pinned by Git."""
     for old, new, _ in commands:
@@ -190,17 +199,28 @@ def update_refs(commands, token):
             fds = locks.enter_context(lease_fence(Path(entry["lease_store"]).parent, entry["task_id"]))
         if entry:
             fds += (locks.enter_context(token_fence(RV, entry["token_sha"])),)
-        for command in commands:
-            decision, reason, current = decide(command[2], token)
-            if decision == "rejected":
-                log_decision("ref_commit", command, decision, reason, current)
-                sys.stderr.write(f"RV-REJECT {reason}\n")
-                return reason
-        updates = "".join(f"update {ref} {new} {old}\n" for old, new, ref in commands)
-        # Git retains the locks if the hook is interrupted while the ref transaction is still running.
-        res = subprocess.run(["git", "update-ref", "--no-deref", "--stdin"], input=updates, text=True,
-                             stdout=subprocess.DEVNULL, pass_fds=fds)
-        return "ref update failed" if res.returncode else None
+        rejection = ref_update_rejection(commands, token)
+        if rejection is None:
+            updates = "".join(f"update {ref} {new} {old}\n" for old, new, ref in commands)
+            # Git keeps the fences if the hook is interrupted and aborts on EOF before an explicit commit.
+            try:
+                with subprocess.Popen(["git", "update-ref", "--no-deref", "--stdin"], text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=fds) as git:
+                    git.stdin.write(f"start\n{updates}prepare\n")
+                    git.stdin.flush()
+                    if git.stdout.readline() != "start: ok\n" or git.stdout.readline() != "prepare: ok\n":
+                        return "ref update failed"
+                    # Preparing can block in Git's ref locks or hooks long enough for time-based authority to expire.
+                    rejection = ref_update_rejection(commands, token)
+                    git.communicate("commit\n" if rejection is None else "abort\n")
+            except BrokenPipeError:
+                return "ref update failed"
+            if rejection is None:
+                return "ref update failed" if git.returncode else None
+        command, reason, current = rejection
+        log_decision("ref_commit", command, "rejected", reason, current)
+        sys.stderr.write(f"RV-REJECT {reason}\n")
+        return reason
 
 
 def proc_receive(token):

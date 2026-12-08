@@ -1,6 +1,22 @@
 # Audit 9 데몬 저장소 잠금 범위
 
-노드 `audit9-daemon-io-under-store-flock` · 최초 기준 커밋 `78d41003` · 수정 1차 검토 기준 `4a851267` · 수정 2차 검토 기준 `7d431905`.
+노드 `audit9-daemon-io-under-store-flock` · 최초 기준 커밋 `78d41003` · 수정 1차 검토 기준 `4a851267` · 수정 2차 검토 기준 `7d431905` · 수정 3차 검토 기준 `9ab9f910`.
+
+## 수정 3차
+
+기준 코드에서 기존 브랜치의 fast-forward 푸시를 Git `reference-transaction`의 `prepared` 단계에서 멈췄다. 리스 만료 시각을 지나게 한 뒤 훅을 재개하자 ref가 새 OID로 바뀌었다. 같은 경합의 파일 큐 결과도 `written=true`였다. [실행기 회귀](../../daemon/runner_verify/tests/test_runner_verify.py).
+
+수신기는 Git에 명시적으로 `prepare`를 보내고 준비 완료 응답을 기다린다. ref 잠금과 준비 훅이 끝난 뒤 최신 리스·자격을 다시 검사해 `commit` 또는 `abort`를 보낸다. 같은 회귀에서 기존 OID가 유지됐고 파일 큐와 저널에 `late_envelope_rejected`(R-11)가 기록됐다. 자격은 활성 상태였고 쓰기 완료 효과는 없었다. 준비 중 하트비트로 갱신한 리스의 푸시와 다른 과제의 하트비트도 통과했다. [수신 훅](../../daemon/runner_verify/hook_pre_receive.py) · [실행기 회귀](../../daemon/runner_verify/tests/test_runner_verify.py).
+
+| 실행 | 수정 3차 결과 |
+|---|---|
+| `python3 -m unittest discover -s tools/tests -v` | 1,915개 중 1,909개 통과. 로컬 보관 원본이 필요한 5개와 구버전 botocore 전용 1개 건너뜀. 임시 경로는 심볼릭 링크를 해석한 `TMPDIR`을 사용 |
+| `python3 -m unittest discover -s tools/daemon/runner_verify/tests -v` | 103개 통과. 준비 중 만료·갱신·취소 경합 시험은 별도로 3회 반복 통과 |
+| 데몬 모의 전체 실행 `--scenario all --require-all` | 검사 695건 통과, 필수 시험 ID 33/33 |
+| 코어 정적 검사와 설계 명세 검사 | 코어 13/13, 명세 기계 검사 47/47, 존재 검사 72/72 |
+| `cargo test --all --locked --offline` | 574개 통과, 픽스처 재생성 시험 1개 ignored |
+| 별도 Cargo 작업공간 시험 | 규칙 순서 2개, 시나리오 API 4개, 온톨로지 실행기 4개 통과 |
+| `ONJEON_SMOKE_STATIC_ONLY=1 bash infra/compose/smoke.sh` | 정적 검사 40개 통과, ShellCheck 부재로 1개 건너뜀. Docker Compose 부재로 실기동 생략 |
 
 ## 수정 2차
 

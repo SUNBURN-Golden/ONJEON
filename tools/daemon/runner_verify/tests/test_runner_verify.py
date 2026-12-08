@@ -685,9 +685,12 @@ class CredentialLeaseFencing(unittest.TestCase):
     def issue(self, name="builder_write_credential"):
         return self.w.daemon("issue-credential", self.task, name, self.instr["lease_id"]).result
 
-    def push(self, token=None):
+    def advance_head(self):
         tree = self.w.git(["rev-parse", "HEAD^{tree}"]).stdout.strip()
         self.head = self.w.git(["commit-tree", tree, "-p", self.head, "-m", "lease fencing fixture"]).stdout.strip()
+
+    def push(self, token=None):
+        self.advance_head()
         return self.w.git(["push", str(self.w.remote), "--", f"{self.head}:refs/heads/{self.instr['branch']}"],
                           check=False, env={"RV_PUSH_CREDENTIAL": token or self.token, "RV_PUSH_CLIENT": "builder"})
 
@@ -840,26 +843,43 @@ class CredentialLeaseFencing(unittest.TestCase):
                          "envelope_duplicate_delivery")
 
     def test_receiver_expiry_rejection_records_r11_with_the_credential_still_active(self):
+        self.assert_receiver_expiry_rejection("pre-receive")
+
+    def test_prepared_ref_transaction_rejects_lease_expiry(self):
+        self.assertEqual(self.push().returncode, 0)
+        self.advance_head()
+        self.assert_receiver_expiry_rejection("reference-transaction", stage="prepared")
+
+    def assert_receiver_expiry_rejection(self, hook, stage=None):
         from concurrent.futures import ThreadPoolExecutor
 
-        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root, "pre-receive")
-        self.queue_fenced_push()
-        refs_before = self.w.remote_refs()
+        started, release = pause_receive_hook(self, self.w.remote, self.w.layout.root, hook, stage)
+        msg = self.queue_fenced_push()
+        refs_before, mark = self.w.remote_refs(), self.w.mark()
+        push_mark = len(self.w.push_log())
         with ThreadPoolExecutor(1) as pool:
             draining = pool.submit(self.w.drain)
             try:
                 wait_for_file(self, started)
+                self.assertEqual(self.w.push_log()[-1]["decision"], "accepted")
+                self.assertEqual(self.w.remote_refs(), refs_before)
                 self.w.advance(self.w.ttl() + 1)
             finally:
                 release.touch()
             [done] = draining.result(timeout=5).result
+        self.assertEqual(self.w.remote_refs(), refs_before)
         self.assertTrue(done["ok"], done)
         self.assertEqual((done["outcome"]["noop"], done["outcome"]["return_code"], done["outcome"]["written"]),
                          ("late_envelope_rejected", "R-11", False))
         self.assertEqual(self.w.lease(self.task)["status"], "active")
         self.assertTrue(self.w.ports().credentials.is_active("builder_write_credential", self.task))
-        self.assertEqual(self.w.push_log()[-1]["reason"], "lease_expired")
-        self.assertEqual(self.w.remote_refs(), refs_before)
+        ingress, rejection = self.w.push_log()[push_mark:]
+        self.assertEqual((ingress["event"], rejection["event"], rejection["decision"], rejection["reason"]),
+                         ("pre_receive", "ref_commit", "rejected", "lease_expired"))
+        journal = self.w.journal()[mark:]
+        self.assertEqual([r["envelope_id"] for r in journal if r.get("noop_event") == "late_envelope_rejected"],
+                         [msg["payload"]["envelope_id"]])
+        self.assertFalse(any(r.get("id") == "execute_write" for r in journal))
 
     def test_revoked_credential_of_a_live_lease_keeps_the_push_failure(self):
         remote.revoke_token(self.w.remote, token_sha(self.token))

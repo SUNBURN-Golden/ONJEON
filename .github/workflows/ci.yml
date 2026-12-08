@@ -129,6 +129,10 @@ jobs:
           python3 -I tools/ci/check_bootstrap.py --selftest
           python3 -I tools/ci/check_bootstrap.py --strict-paths
           python3 -I -m unittest discover -s tools/ci/tests -k BootstrapTaskPaths
+      - name: Real build and rehearsal deploy acceptance
+        run: |
+          python3 -I tools/ci/check_build_evidence.py --selftest
+          python3 -I tools/ci/check_build_evidence.py
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Ontology case runner (rules engine only; computes nothing itself)

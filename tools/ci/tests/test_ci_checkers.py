@@ -11,6 +11,7 @@ from pathlib import Path
 CI = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CI))
 import check_bootstrap  # noqa: E402
+import check_build_evidence  # noqa: E402
 import check_deps  # noqa: E402
 import check_leak  # noqa: E402
 import check_skeleton  # noqa: E402
@@ -26,7 +27,7 @@ def write(root, files):
 
 class SelfTests(unittest.TestCase):
     def test_each_selftest_passes(self):
-        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap):
+        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap, check_build_evidence):
             with self.subTest(mod.__name__):
                 self.assertEqual(0, mod.selftest())
 
@@ -42,8 +43,13 @@ class RepoIsClean(unittest.TestCase):
         tasks = C.ROOT / check_bootstrap.DEFAULT_TASKS
         self.assertEqual([], check_bootstrap.check(C.ROOT, tasks, strict_paths=True))
 
+    def test_build_evidence_is_required_by_the_task_contract(self):
+        registry = C.load_json(C.ROOT / check_build_evidence.DEFAULT_TASKS)
+        self.assertEqual([], check_build_evidence.check(registry))
+
     def test_cli_exit_codes_under_isolated_mode(self):
-        for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py"):
+        for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py",
+                       "check_build_evidence.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)

@@ -4639,7 +4639,7 @@
           "해당 사건(result_*/switch_signal/first_heartbeat/heartbeat)으로 전이표 적용"
         ],
         "_order_note": "G25·G40. 이전 세대 봉투는 duplicate보다 late를 먼저 판정한다(lease_matches가 not_seen 앞). 이미 수락한 같은 봉투의 재전달은 임대가 그 봉투로 끝났어도 duplicate다(not_seen이 lease_active_unexpired 앞). 처음 보는 봉투가 끝난 임대로 오면 late(R-11)",
-        "_owner_stop_note": "자기 보고 전용 사건을 제외한 결과 봉투는 검사 전 같은 트랜잭션에서 담당자 중단 기한을 집행한다. 기한에 도달하면 hard_stop_deadline(R-07)으로 임대가 종료되고, 처음 보는 결과는 R-11로 거부된다.",
+        "_owner_stop_note": "모든 결과 봉투는 검사 전 같은 트랜잭션에서 담당자 중단 기한을 집행한다. 기한에 도달하면 hard_stop_deadline(R-07)으로 임대가 종료되고, 처음 보는 유효 형식의 결과는 R-11로 거부된다. 자기 보고 전용 사건은 검사 뒤에도 기한을 다시 확인하고, 수신 행의 조건을 충족해야 범위 검사 실패가 전이를 일으킬 수 있다.",
         "idempotency_key_fields": [
           "task_id",
           "lease_generation",
@@ -4716,8 +4716,9 @@
           "store 읽기",
           "state_integrity 분류(정상 / 정상 만료 / 상태 손상)",
           "상태 손상 → corruption.effects + returned(R-08). 자동 재발급 없음",
-          "담당자 중단 기한 도달 → hard_stop_deadline(R-07), 재발송·인계 재개 생략. 재개 중에도 보존 자격 발급·커밋·푸시 전에 기한을 다시 확인",
+          "담당자 중단 기한 도달 → hard_stop_deadline(R-07), 재발송·인계 재개 생략. 재개 중에도 보존 자격 발급 전, 작업 트리 스캔 뒤 커밋 전, 푸시 전에 기한을 다시 확인",
           "정상 만료 → 만료 전이, pending void(expired)",
+          "blocked 과제의 선행 과제와 시작 관문을 재평가",
           "정상 → resend_outbox(pending), sent는 하트비트 대기",
           "handoff 중이면 handoff_record.phase·preservation_state부터 재개(daemon_restart_during_handoff 사건 발생)",
           "의도 레코드만 있고 결과 없는 외부 호출은 외부 상태 조회로 복원, 불가면 returned(R-08)"

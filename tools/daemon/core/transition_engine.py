@@ -107,9 +107,10 @@ def settle_secrets(core, d):
             core.rec.diagnostic(d, task_id, "secret_redacted_outside_scan_states", match_count=n)
 
 
-def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True):
+def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True, *, record_receipt=True):
     """recount=False: the event is fed back by an effect of the row that already counted it (before_cond
-    increment_counter), so the counter is not incremented a second time."""
+    increment_counter), so the counter is not incremented a second time.
+    record_receipt=False checks a receipt row without recording acceptance of an invalid envelope."""
     rules = core.rules
     t = d["tasks"][task_id]
     ts = t["task_state"]
@@ -169,7 +170,12 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
             if first_fail is None:
                 first_fail = (tr, recs)
             continue
-        _apply(core, d, task_id, tr, recs, payload, envelope, out)
+        if "noop_event" in tr:
+            out["noop"] = tr["noop_event"]
+            if record_receipt:
+                core.rec.noop(d, task_id, tr["noop_event"], envelope_id=(envelope or payload).get("envelope_id"))
+        else:
+            _apply(core, d, task_id, tr, recs, payload, envelope, out)
         return out
     tr, recs = first_fail if first_fail else (None, [])
     core.rec.diagnostic(d, task_id, "cond_not_met", event=name, state=ts["state"], cond=recs)
@@ -182,10 +188,6 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
 
 
 def _apply(core, d, task_id, tr, recs, payload, envelope, out):
-    if "noop_event" in tr:
-        core.rec.noop(d, task_id, tr["noop_event"], envelope_id=(envelope or payload).get("envelope_id"))
-        out["noop"] = tr["noop_event"]
-        return
     t = d["tasks"][task_id]
     ts = t["task_state"]
     frm, to, name = ts["state"], tr["to"], tr["event"]

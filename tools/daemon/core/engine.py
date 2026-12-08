@@ -64,16 +64,28 @@ class DaemonCore:
         return self.ports.store.snapshot()
 
     def register_task(self, task_id, state="blocked", decisions=()):
-        """Create a task once. Reinitializing would erase the lease's fencing and delivery history."""
+        """Create a task once in the supplied state."""
         with self.ports.store.transaction() as d:
-            if task_id in d["tasks"]:
-                raise PreconditionFailed([f"task already registered: {task_id}"])
-            d["tasks"][task_id] = {
-                "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
-                               "stop_requested_at": None, "cancelled": False, "return_code": None,
-                               "decisions_recorded": list(decisions)},
-                "lease_generation": 0, "lease_record": None, "outbox": [], "inbox_seen": {}, "handoff_record": None,
-            }
+            self._register_task(d, task_id, state, decisions)
+
+    def initialize_task(self, task_id, decisions=()):
+        """Register and evaluate the start gates in one transaction."""
+        def initialize(d):
+            self._register_task(d, task_id, "blocked", decisions)
+            observation.evaluate_prereqs(self, d, task_id)
+            return {"state": d["tasks"][task_id]["task_state"]["state"]}
+
+        return self._txn(task_id, initialize)
+
+    def _register_task(self, d, task_id, state, decisions):
+        if task_id in d["tasks"]:
+            raise PreconditionFailed([f"task already registered: {task_id}"])
+        d["tasks"][task_id] = {
+            "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
+                           "stop_requested_at": None, "cancelled": False, "return_code": None,
+                           "decisions_recorded": list(decisions)},
+            "lease_generation": 0, "lease_record": None, "outbox": [], "inbox_seen": {}, "handoff_record": None,
+        }
 
     def current_lease(self, task_id):
         """daemon.current_lease(task_id): what a builder adapter checks an instruction against."""
@@ -228,7 +240,7 @@ class DaemonCore:
         result_event = fencing.event_for(self, msg_type, envelope, task_id) if msg_type == "result" else None
 
         def accept(d):
-            if result_event is not None and result_event not in self.receipt_only_events:
+            if result_event is not None:
                 recovery.enforce_owner_stop(self, d, task_id)
             return fencing.accept(self, d, task_id, msg_type, envelope)
 
@@ -260,7 +272,7 @@ class DaemonCore:
         return observation.observe(self, task_id, kind, payload)
 
     def evaluate_prereqs(self, task_id):
-        return observation.evaluate_prereqs(self, task_id)
+        return self._txn(task_id, lambda d: observation.evaluate_prereqs(self, d, task_id))
 
     def tick(self):
         """Clock-driven events. Normal expiry (state_integrity.normal_expiry), then the hard stop events

@@ -1623,10 +1623,53 @@ class WipPreservedResult(unittest.TestCase):
         usage = self.env.snap()["usage_record"][0]
         self.assertEqual((usage["calls"], usage["wall_s"], usage["cost_units"]), (9, 10, 11))
 
-    def test_owner_stop_report_is_rejected_at_deadline_before_tick(self):
+    def test_out_of_scope_report_cannot_return_task_before_receipt_window(self):
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"], calls=1))
+
+    def test_out_of_scope_report_within_receipt_window_returns_r01(self):
         self.env.event("owner_stop", self.task_id)
-        self.env.clock.advance(self.grace)
-        self.assert_report_rejected(self.report(calls=1, wall_s=2, cost_units=3))
+        before = self.env.task(self.task_id)
+        out = self.submit(self.report(touched_paths=["docs/outside.md"], calls=1))
+        self.assertEqual((out["accepted"], out["transition"], out["return_code"]),
+                         (False, ("building", "returned", "result_out_of_scope"), "R-01"))
+        self.assertEqual(self.env.task(self.task_id)["inbox_seen"], before["inbox_seen"])
+        self.assertEqual(sc.noops(self.env.journal()), [])
+
+    def assert_report_enforces_owner_stop(self, report, state="building"):
+        before = self.env.snap()
+        mark = sc.mark(self.env)
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                         (False, "late_envelope_rejected", "R-11"))
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+        self.assertEqual(task["inbox_seen"], before["tasks"][self.task_id]["inbox_seen"])
+        self.assertEqual(self.env.snap()["usage_record"], before["usage_record"])
+        self.env.core.tick()
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+        self.assertEqual(sc.tr(self.env.journal()[mark:]), [(state, "returned", "hard_stop_deadline")])
+        self.assertEqual(sc.noops(self.env.journal()[mark:]), [("late_envelope_rejected", "R-11")])
+
+    def test_owner_stop_report_enforces_deadline_before_tick(self):
+        for paths in ([], ["docs/outside.md"]):
+            for delay in (0, 1):
+                with self.subTest(paths=paths, delay=delay):
+                    self.setUp()
+                    self.env.event("owner_stop", self.task_id)
+                    self.env.clock.advance(self.grace + delay)
+                    self.assert_report_enforces_owner_stop(self.report(touched_paths=paths, calls=1))
+
+    def test_owner_stop_report_enforces_deadline_if_scope_check_reaches_it(self):
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace - 1)
+
+        def scope_at_deadline(*args):
+            self.env.clock.advance(1)
+            return False
+
+        with mock.patch("daemon.core.engine.paths_within_scope", side_effect=scope_at_deadline):
+            self.assert_report_enforces_owner_stop(self.report(touched_paths=["docs/outside.md"]))
 
     def test_owner_stop_deadline_wins_when_heartbeat_expiry_is_also_due(self):
         heartbeat_timeout = 2 * int(self.env.rules.number("concurrency.lease.heartbeat_s"))
@@ -1692,12 +1735,19 @@ class WipPreservedResult(unittest.TestCase):
         self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
         self.env.new_core()
 
-    def test_legacy_handoff_uses_its_own_receipt_deadline(self):
+    def test_handoff_stop_report_is_rejected_at_its_receipt_deadline(self):
+        self.env.ports.faults.arm("handoff:stop:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.env.clock.advance(self.grace)
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"]))
+
+    def test_legacy_handoff_report_enforces_earlier_owner_stop_deadline(self):
         self.start_legacy_handoff_after_owner_stop()
-        self.env.clock.advance(self.grace - 1)
+        self.env.clock.advance(self.grace - 2)
         self.assert_self_report(self.report())
         self.env.clock.advance(1)
-        self.assert_report_rejected(self.report())
+        self.assert_report_enforces_owner_stop(self.report(touched_paths=["docs/outside.md"]), state="handoff")
 
     def test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline(self):
         self.env.event("owner_stop", self.task_id)
@@ -1822,6 +1872,35 @@ class WipPreservedResult(unittest.TestCase):
         self.assertEqual(task["handoff_record"]["preservation_state"], "local_committed")
         self.assertEqual((git.commit_count, git.push_count), (1, 0))
         self.assertFalse(self.env.ports.credentials.is_active("preserve_credential", self.task_id))
+
+    def test_restart_before_deadline_skips_commit_if_worktree_scan_reaches_deadline(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop(crash_at="handoff:preserve:start")
+        git = self.env.ports.git
+        included_files = git.included_files
+        credentials = self.env.ports.credentials
+        mark = sc.mark(self.env)
+        preservation_scan_reached_deadline = False
+
+        def scan_at_deadline(*args, **kwargs):
+            nonlocal preservation_scan_reached_deadline
+            files = included_files(*args, **kwargs)
+            # Restart repeats the quiescence scans before issuing the preservation credential.
+            if credentials.is_active("preserve_credential", self.task_id):
+                self.env.clock.set(deadline)
+                preservation_scan_reached_deadline = True
+            return files
+
+        with mock.patch.object(git, "included_files", side_effect=scan_at_deadline):
+            self.env.restart()
+
+        self.assertTrue(preservation_scan_reached_deadline)
+        self.assertEqual((git.commit_count, git.push_count), (0, 0))
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["handoff_record"]["preservation_state"]), ("returned", "R-07", "none"))
+        self.assertFalse(credentials.is_active("preserve_credential", self.task_id))
+        self.assertFalse(any(r.get("action") == "preserve_commit" for r in self.env.journal()[mark:]))
 
     def test_owner_stop_deadline_revokes_legacy_handoff_preserve_credential(self):
         deadline = self.env.clock.now() + self.grace

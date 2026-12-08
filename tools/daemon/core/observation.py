@@ -355,7 +355,7 @@ def settle(core, d, task_id):
     if _state(d, task_id) in post:
         for other in sorted(d["tasks"]):
             if d["tasks"][other]["task_state"]["state"] == "blocked":
-                _prereqs(core, d, other)
+                evaluate_prereqs(core, d, other)
 
 
 # ---------------------------------------------------------------- prerequisites and start gates
@@ -370,7 +370,7 @@ def prereq_tasks_in(core, d, task_id, path):
     return True
 
 
-def _prereqs(core, d, task_id):
+def evaluate_prereqs(core, d, task_id):
     """blocked -> queued: every prerequisite task in post_merge_states and decision_gates.start recorded (04 §2.2).
     Both are the row's cond: prereq_tasks_in(post_merge_states) (audit2-spec-check-reads-prose-when) and
     task.decision_gates.start subset_of task_state.decisions_recorded, so an unrecorded or missing start list keeps
@@ -383,10 +383,6 @@ def _prereqs(core, d, task_id):
     if not prereq_tasks_in(core, d, task_id, "post_merge_states"):
         return None
     return _apply(core, d, task_id, "prereqs_satisfied", {})
-
-
-def evaluate_prereqs(core, task_id):
-    return core._txn(task_id, lambda d: _prereqs(core, d, task_id))
 
 
 # ---------------------------------------------------------------- entry point
@@ -413,7 +409,7 @@ def _observe(core, d, task_id, kind, p):
         _sync_decisions(d)
         core.rec.diagnostic(d, None, "decision_recorded", decision_id=dec, source_ref=p.get("source_ref"))
         for other in sorted(d["tasks"]):
-            _prereqs(core, d, other)
+            evaluate_prereqs(core, d, other)
             settle(core, d, other)
         return {"applied": True, "transition": None}
     if kind == "batch_audit_result":

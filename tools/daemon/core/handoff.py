@@ -124,12 +124,13 @@ def _commit_part(core, task_id):
     if hr["preservation_state"] != "none":
         return None
     msg = f"WIP lease_id={hr['lease_id']} lease_generation={lease['lease_generation']} tree={hr['quiescent_tree_oid']}"
-    with core.ports.store.transaction() as d:
-        if _preservation_stopped(core, d, task_id):
-            return HANDLED
-        core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=hr["quiescent_tree_oid"])
     try:
-        res = core.ports.git.preserve_commit(path, lease["branch"], msg, excludes=tuple(secret_files(core, path)[0]))
+        excludes = tuple(secret_files(core, path)[0])
+        with core.ports.store.transaction() as d:
+            if _preservation_stopped(core, d, task_id):
+                return HANDLED
+            core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=hr["quiescent_tree_oid"])
+        res = core.ports.git.preserve_commit(path, lease["branch"], msg, excludes=excludes)
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:

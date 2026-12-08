@@ -1,5 +1,5 @@
 """restart_recovery, normal expiry and state corruption (state_integrity)."""
-from . import lease as lease_mod, transition_engine
+from . import lease as lease_mod, observation, transition_engine
 from .records import owner_stop_deadline
 
 
@@ -87,6 +87,9 @@ def restart_recovery(core):
             if normal_expiry_due(core, d, task_id):
                 expire(core, d, task_id)
                 continue
+            if d["tasks"][task_id]["task_state"]["state"] == "blocked":
+                observation.evaluate_prereqs(core, d, task_id)
+                transition_engine.settle_secrets(core, d)
         # 2 normal: resend pending, sent waits for a heartbeat
         lease_mod.resend_outbox(core, task_id, "daemon_restart")
         # 3 handoff in progress: resume from handoff_record.phase

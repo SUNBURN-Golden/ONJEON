@@ -152,8 +152,7 @@ class MockEnv:
 
     def start_task(self, task_id):
         """Register the task as blocked; the core moves it to queued when its prerequisites and start gates hold."""
-        self.core.register_task(task_id, "blocked")
-        self.core.evaluate_prereqs(task_id)
+        self.core.initialize_task(task_id)
 
     def grant(self, task_id, reason="from_queue"):
         return self.event("lease_granted", task_id, reason=reason)

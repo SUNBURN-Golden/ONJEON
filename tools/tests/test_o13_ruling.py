@@ -193,6 +193,9 @@ class RulingAccessGates(unittest.TestCase):
         expected_tasks["T-OP-02"]["merge"] = ["D-02"]
         # Audit 8 restores the reverse index of the already existing O19 gate.
         expected_index["O19"] = {**dict.fromkeys(PHASES, []), "real_data": ["T-DT-04"]}
+        # Audit 9 adds the rehearsal-environment task to the already existing D-03 start gate.
+        expected_tasks.setdefault("T-OP-11", {}).setdefault("start", []).append("D-03")
+        expected_index["D-03"]["start"] = ["T-OP-11", "T-OP-07"]
         self.assertEqual(expected_tasks, actual)
         self.assertEqual(expected_index,
                          {k: {phase: v[phase] for phase in PHASES}

@@ -43,6 +43,30 @@ EVIDENCE_RECORD_FIELDS = frozenset({
     "environment", "origin",
 })
 RELEASE_ENVIRONMENTS = ("release", "production")
+VOCABULARY = ROOT / "packages/schemas/vocabulary.json"
+
+
+def vocabulary_codes(axis):
+    """Read one canonical axis from packages/schemas/vocabulary.json."""
+    data = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    for entry in data["axes"]:
+        if entry["id"] == axis:
+            return tuple(value["code"] for value in entry["values"])
+    raise ValueError(f"unknown vocabulary axis: {axis}")
+
+
+# The home/contract view covers every canonical holdings state, not a fixed four.
+POLICY_HOLDINGS_STATES = vocabulary_codes("policy_holdings_status")
+
+
+def holdings_state_expected(result):
+    """Expected per-state API/screen payload for P10, derived from the vocabulary."""
+    expected = {"confirmed": {"result_ref": result}, "none_declared": {"basis": "user_declaration"}}
+    for state in POLICY_HOLDINGS_STATES:
+        expected.setdefault(state, {"holdings_amount": None})
+    return expected
+
+
 # Artifacts named by a reviewed execution trace, per 09's completion column.
 ROW_CHECKS = {
     "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
@@ -52,8 +76,9 @@ ROW_CHECKS = {
             ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold")),
     "P08": ("integration_test what_if_boundary_days",
             ("disclosure", "d02", "release", "boundary_calculation", "mobile_boundary")),
-    "P10": ("integration_test home_states_4",
-            ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
+    "P10": (f"integration_test home_states_{len(POLICY_HOLDINGS_STATES)}",
+            ("sample_approval", "confirmed_snapshot", "calculation",
+             "holdings_states_api", "holdings_states_screens")),
 }
 ENROLLMENT_KINDS = ("real_enrollment_pdf", "redacted_enrollment_pdf")
 INPUT_KINDS = ("public_disclosure", "released_product_twin", *ENROLLMENT_KINDS)
@@ -714,7 +739,8 @@ def check_private_sample(trace, reports, artifact, row, output):
             and snapshot.get("user_confirmed") is True and nonempty(snapshot.get("id"))
             and snapshot.get("snapshot_id", snapshot["id"]) == snapshot["id"],
             "confirmed snapshot does not trace to approved sample")
-    roles = ("contract_detail", "partial_hold") if row == "P07" else ("calculation", "four_state_api", "four_state_screens")
+    roles = ("contract_detail", "partial_hold") if row == "P07" else (
+        "calculation", "holdings_states_api", "holdings_states_screens")
     for role in roles:
         report = reports[role]
         require(report.get("sample_id") == sample and report.get("snapshot_id") == snapshot["id"]
@@ -733,12 +759,12 @@ def check_private_sample(trace, reports, artifact, row, output):
     else:
         result = reports["calculation"].get("result_ref")
         require(nonempty(result), "missing confirmed calculation result")
-        api = reports["four_state_api"].get("states")
-        screens = reports["four_state_screens"]
-        expected = {"confirmed": {"result_ref": result}, "none_declared": {"basis": "user_declaration"},
-                    "unknown": {"holdings_amount": None}, "skipped": {"holdings_amount": None}}
+        api = reports["holdings_states_api"].get("states")
+        screens = reports["holdings_states_screens"]
+        expected = holdings_state_expected(result)
         require(api == expected and screens.get("displayed_states") == api,
-                "API and screens must agree on confirmed, declared and unsubmitted states")
+                "API and screens must agree on every canonical holdings state "
+                "(confirmed, pending_confirmation, none_declared, unknown, skipped)")
         check_captures(screens, expected, artifact)
     check_run_binding(output, trace, sample_id=sample, snapshot_id=snapshot["id"])
 

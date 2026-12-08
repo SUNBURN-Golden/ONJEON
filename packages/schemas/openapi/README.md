@@ -21,7 +21,7 @@
 - 개인·관제 문서: 오류를 포함한 모든 응답이 `Cache-Control` 헤더를 선언하고 값이 `private, no-store` 하나로 고정된다. 문서 최상위 `x-onjeon-cache-policy`가 금지 지시어(`public`, `s-maxage`, `max-age`, `stale-while-revalidate`, `stale-if-error`, `immutable`)를 적고, 개인·관제 연산에는 `x-onjeon-cache-key`가 없다.
 - 공개 문서: GET만 공개 캐시 가능하고 캐시 키에 `release_id`가 있다. 비교·시나리오처럼 입력이 결과를 정하는 POST는 `no-store`다(서버 안 캐시 키는 입력 해시 + `release_id` + `comparison_basis_id`).
 - 업로드·계산 요청(`policy-imports`, `scenarios`, `evaluations`, `need-assessments`(공개·개인), `plans`)은 본문에 필수 `idempotency_key`가 있다(시험 `test_calculation_and_upload_requests_carry_an_idempotency_key`; 생성기 lint가 아니다). 상태·결과 조회 경로(`GET`)는 `policy-imports`, `evaluations`, `plans`에만 있다. 시나리오·필요 진단 결과는 저장하지 않으므로 조회 경로가 없고, 이를 검사하는 lint나 시험도 없다.
-- 알 수 없는 enum은 Rust·Dart 역직렬화와 TypeScript의 생성 `parse<Type>` 파서에서 오류다. TypeScript 호출부는 JSON을 읽은 직후 OpenAPI 구조체에는 `ts-api`의 파서(예: `parseProductListResponse`), 공유 계약 본문에는 `ts`의 파서(예: `parseScenarioResult`·`parseErrorResponse`)를 호출한다. 파서는 중첩 객체와 배열의 어휘 값까지 검사하고 오류에 필드 경로를 담는다.
+- 알 수 없는 enum은 Rust·Dart 역직렬화와 TypeScript의 생성 `parse<Type>` 파서에서 오류다. TypeScript 호출부는 JSON을 읽은 직후 OpenAPI 구조체에는 `ts-api`의 파서(예: `parseProductListResponse`), 공유 계약 본문에는 `ts`의 파서(예: `parseScenarioResult`·`parseErrorResponse`)를 호출한다. 파서는 중첩 객체와 배열의 어휘 값까지 검사하고 오류에 필드 경로를 담는다. 따라서 v1 응답 필드가 이미 읽는 축에 값을 추가하면 구버전 앱이 그 응답을 거부하므로 contracts 계약의 major 변경이고, 새 축·새 선택 필드에만 쓰는 값 추가는 minor다. 클라이언트 능력 헤더로 옛 값을 대신 보여 주는 fallback은 이 초안에 없다.
 - 금액은 정수 원(`Krw`). 부동소수점은 원본 영역 bbox 좌표뿐이다(시험이 고정).
 
 ## 스켈레톤 (제3부 §58)

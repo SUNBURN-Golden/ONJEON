@@ -1,0 +1,6 @@
+$ bash packages/schemas/codegen/check_compat.sh --selftest
+== self-test: a deleted field must fail the check
+   structural diff: deleted field detected
+   compile probe: previous client cannot read documents without the deleted field
+self-test ok
+exit code: 0

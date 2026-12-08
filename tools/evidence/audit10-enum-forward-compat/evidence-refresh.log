@@ -1,0 +1,270 @@
+Capturing schema evidence in target/audit8-evidence.mFTpFr
+   Compiling version_check v0.9.5
+   Compiling proc-macro2 v1.0.107
+   Compiling typenum v1.20.1
+   Compiling unicode-ident v1.0.26
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.3
+   Compiling cpufeatures v0.2.17
+   Compiling itoa v1.0.18
+   Compiling generic-array v0.14.7
+   Compiling syn v3.0.8
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling serde_derive v1.0.229
+   Compiling onjeon-rules-engine v0.1.0 (/workspace/onjeon-run/wt/audit10-enum-forward-compat/packages/rules-engine)
+   Compiling ontology-case-runner v0.0.0 (/workspace/onjeon-run/wt/audit10-enum-forward-compat/docs/blueprint/proposals/온톨로지/검증/runner)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.67s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_ai_gateway-30ef85d975ea53d9)
+  Executable tests/gateway.rs (target/debug/deps/gateway-0d3f40fd418bacb4)
+  Executable tests/provider_sdk_only_here.rs (target/debug/deps/provider_sdk_only_here-e4f557ba295f2d08)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_api_types-7c4a02dd950953e7)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_collect-12e9f749582ab16b)
+  Executable unittests src/main.rs (target/debug/deps/onjeon_collect-0d938c33ba987883)
+  Executable tests/conformance.rs (target/debug/deps/conformance-9976efb6de68b741)
+  Executable tests/http_conformance.rs (target/debug/deps/http_conformance-8497427e04334c66)
+  Executable tests/s3_conformance.rs (target/debug/deps/s3_conformance-e43cc30b0344f2d4)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_contracts-a6f716113cd32f4d)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_criteria-52d9bb73ad12e5b2)
+  Executable tests/conformance.rs (target/debug/deps/conformance-9c33d52e6f813826)
+  Executable tests/load_validate.rs (target/debug/deps/load_validate-0bdfcc8692a31c8b)
+  Executable tests/release_changes.rs (target/debug/deps/release_changes-630460bddf3604be)
+  Executable tests/versioning.rs (target/debug/deps/versioning-0945c4417cb34a83)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_ontology-dd70b7f222cd519b)
+  Executable tests/editions.rs (target/debug/deps/editions-e829bf146644c68c)
+  Executable tests/fixture_origin/main.rs (target/debug/deps/fixture_origin-6100793664c375aa)
+  Executable tests/golden.rs (target/debug/deps/golden-d8a64bd75aa36b14)
+  Executable tests/input_link.rs (target/debug/deps/input_link-1231b0b0d3aeb649)
+  Executable tests/mutations.rs (target/debug/deps/mutations-2fe0b5e130225d6c)
+  Executable tests/profile.rs (target/debug/deps/profile-f326ed27baa1f467)
+  Executable tests/releases.rs (target/debug/deps/releases-80628cdb137411d1)
+  Executable tests/tbox.rs (target/debug/deps/tbox-7ff757a10a57e324)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_rules_engine-46883c887d216cb6)
+  Executable tests/all_any_errors.rs (target/debug/deps/all_any_errors-13afaee0138aa697)
+  Executable tests/content_hash_scope.rs (target/debug/deps/content_hash_scope-4da944e772be22b3)
+  Executable tests/date_format.rs (target/debug/deps/date_format-c73c2d489faeeeca)
+  Executable tests/days_between.rs (target/debug/deps/days_between-470e13cb4e0feaea)
+  Executable tests/fixture_supplements.rs (target/debug/deps/fixture_supplements-5c73c7add3657f0c)
+  Executable tests/golden.rs (target/debug/deps/golden-b070bb5f85ed9bcc)
+  Executable tests/harness_guards.rs (target/debug/deps/harness_guards-8eaa0054003b66ac)
+  Executable tests/identity_evidence.rs (target/debug/deps/identity_evidence-61b825b05ec1fee8)
+  Executable tests/immutable_rule_doctests.rs (target/debug/deps/immutable_rule_doctests-1d29f698468c1c69)
+  Executable tests/irrelevant_branch_errors.rs (target/debug/deps/irrelevant_branch_errors-862acd0406084b58)
+  Executable tests/loader_and_arith.rs (target/debug/deps/loader_and_arith-581a38e2763dfe88)
+  Executable tests/loader_rejections.rs (target/debug/deps/loader_rejections-51deec59cc8e1299)
+  Executable tests/loader_tightening.rs (target/debug/deps/loader_tightening-d15d4590190f2629)
+  Executable tests/mutation.rs (target/debug/deps/mutation-30bcc153d15232c8)
+  Executable tests/ontology_rules.rs (target/debug/deps/ontology_rules-af56b7b9020c56ca)
+  Executable tests/overflow.rs (target/debug/deps/overflow-a7a24fbf3280fcac)
+  Executable tests/range_comparisons.rs (target/debug/deps/range_comparisons-52c9a26577a11945)
+  Executable tests/rate_format.rs (target/debug/deps/rate_format-7b280eb83be55e86)
+  Executable tests/readme_test_table.rs (target/debug/deps/readme_test_table-bdb6fdb8fb6e9c5d)
+  Executable tests/real_clauses.rs (target/debug/deps/real_clauses-15dc6296a8f95d44)
+  Executable tests/review_fixes.rs (target/debug/deps/review_fixes-89e86f8d87d7639f)
+  Executable tests/rule_02.rs (target/debug/deps/rule_02-c69f0843eb660f70)
+  Executable tests/snapshot_hash.rs (target/debug/deps/snapshot_hash-8f3c0914b196cffd)
+  Executable tests/soundness.rs (target/debug/deps/soundness-7683122ddc54e9c2)
+  Executable tests/static_types.rs (target/debug/deps/static_types-e121bb97a3bf2b90)
+  Executable tests/string_literals.rs (target/debug/deps/string_literals-0f2e732b37dab48e)
+  Executable tests/unknown_branch_errors.rs (target/debug/deps/unknown_branch_errors-042ef5e7e77aab11)
+  Executable tests/vocabulary.rs (target/debug/deps/vocabulary-45281aec3561603e)
+  Executable unittests src/lib.rs (target/debug/deps/onjeon_twin_runtime-d57f2c61b1a66eff)
+  Executable unittests src/bin/case-runner.rs (target/debug/deps/case_runner-c6dcefdc43872b58)
+  Executable tests/cli.rs (target/debug/deps/cli-d0a84c56e4aa2c46)
+  Executable tests/config_select.rs (target/debug/deps/config_select-b5858dc26ccb15b4)
+  Executable tests/golden_questions.rs (target/debug/deps/golden_questions-baf4b453d5b06156)
+  Executable tests/input_link.rs (target/debug/deps/input_link-533f6b366b074abb)
+  Executable tests/input_stage.rs (target/debug/deps/input_stage-9e3594e5806d56a6)
+  Executable tests/integrity.rs (target/debug/deps/integrity-a5b7140d654b6380)
+  Executable tests/regen_fixture.rs (target/debug/deps/regen_fixture-90781bdd0c70eed1)
+  Executable tests/static_guards.rs (target/debug/deps/static_guards-edd3894a383e4a7c)
+test_a_field_outside_the_list_fails_and_is_named (test_allowlist.CheckEvent.test_a_field_outside_the_list_fails_and_is_named) ... ok
+test_field_names_for_the_leak_scanner (test_allowlist.CheckEvent.test_field_names_for_the_leak_scanner) ... ok
+test_purpose_only_on_consent_changed (test_allowlist.CheckEvent.test_purpose_only_on_consent_changed) ... ok
+test_required_fields_event_names_and_shape (test_allowlist.CheckEvent.test_required_fields_event_names_and_shape) ... ok
+test_value_shapes (test_allowlist.CheckEvent.test_value_shapes) ... ok
+test_checks_event_files (test_allowlist.CommandLine.test_checks_event_files) ... ok
+test_fails_on_a_leaking_copy (test_allowlist.CommandLine.test_fails_on_a_leaking_copy) ... ok
+test_passes_on_the_committed_file (test_allowlist.CommandLine.test_passes_on_the_committed_file) ... ok
+test_selftest_option (test_allowlist.CommandLine.test_selftest_option) ... ok
+test_setup_errors_exit_2 (test_allowlist.CommandLine.test_setup_errors_exit_2) ... ok
+test_contracts_version_is_the_crate_version (test_allowlist.CommittedFile.test_contracts_version_is_the_crate_version) ... ok
+test_error_class_is_the_vocabulary_axis (test_allowlist.CommittedFile.test_error_class_is_the_vocabulary_axis) ... ok
+test_every_02_event_and_field_is_listed (test_allowlist.CommittedFile.test_every_02_event_and_field_is_listed) ... ok
+test_examples_pass_and_fail_as_declared (test_allowlist.CommittedFile.test_examples_pass_and_fail_as_declared) ... ok
+test_file_is_consistent (test_allowlist.CommittedFile.test_file_is_consistent) ... ok
+test_forbidden_categories_cover_the_02_list (test_allowlist.CommittedFile.test_forbidden_categories_cover_the_02_list) ... ok
+test_logs_are_complete_and_indexed (test_allowlist.Ct04Evidence.test_logs_are_complete_and_indexed) ... ok
+test_an_event_rule_naming_an_unlisted_field_is_a_problem (test_allowlist.PlantedDefects.test_an_event_rule_naming_an_unlisted_field_is_a_problem) ... ok
+test_listing_a_forbidden_looking_field_is_a_problem (test_allowlist.PlantedDefects.test_listing_a_forbidden_looking_field_is_a_problem) ... ok
+test_listing_a_passing_example_as_rejected_fails (test_allowlist.PlantedDefects.test_listing_a_passing_example_as_rejected_fails) ... ok
+test_moving_a_rejected_example_to_valid_fails (test_allowlist.PlantedDefects.test_moving_a_rejected_example_to_valid_fails) ... ok
+test_only_events_is_enforced_both_ways (test_allowlist.PlantedDefects.test_only_events_is_enforced_both_ways) ... ok
+test_selftest_passes_on_the_committed_file (test_allowlist.PlantedDefects.test_selftest_passes_on_the_committed_file) ... ok
+test_unknown_axis_and_kind_are_problems (test_allowlist.PlantedDefects.test_unknown_axis_and_kind_are_problems) ... ok
+test_version_drift_is_a_problem (test_allowlist.PlantedDefects.test_version_drift_is_a_problem) ... ok
+test_a_deleted_field_fails_without_a_major_bump (test_compat.CheckCompatScript.test_a_deleted_field_fails_without_a_major_bump) ... ok
+test_a_deleted_field_with_a_major_bump_is_accepted_as_declared (test_compat.CheckCompatScript.test_a_deleted_field_with_a_major_bump_is_accepted_as_declared) ... ok
+test_a_new_value_on_a_referenced_axis_needs_0_2_0_not_0_1_1 (test_compat.CheckCompatScript.test_a_new_value_on_a_referenced_axis_needs_0_2_0_not_0_1_1) ... ok
+test_a_new_value_on_a_referenced_axis_with_a_major_bump_skips_the_probe (test_compat.CheckCompatScript.test_a_new_value_on_a_referenced_axis_with_a_major_bump_skips_the_probe) ... ok
+test_a_new_value_on_a_referenced_axis_without_a_major_bump_fails (test_compat.CheckCompatScript.test_a_new_value_on_a_referenced_axis_without_a_major_bump_fails)
+Regression: the structural diff used to call this compatible while the probe silently ... ok
+test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe (test_compat.CheckCompatScript.test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe) ... ok
+test_a_probe_that_cannot_be_prepared_is_a_setup_error_not_a_verdict (test_compat.CheckCompatScript.test_a_probe_that_cannot_be_prepared_is_a_setup_error_not_a_verdict) ... ok
+test_a_removed_enum_value_fails_without_a_major_bump (test_compat.CheckCompatScript.test_a_removed_enum_value_fails_without_a_major_bump) ... ok
+test_a_value_on_a_brand_new_axis_is_compatible_and_runs_the_probe (test_compat.CheckCompatScript.test_a_value_on_a_brand_new_axis_is_compatible_and_runs_the_probe) ... ok
+test_all_client_mode_requires_the_language_toolchains (test_compat.CheckCompatScript.test_all_client_mode_requires_the_language_toolchains) ... ok
+test_all_clients_read_compatible_documents_from_a_tagged_baseline (test_compat.CheckCompatScript.test_all_clients_read_compatible_documents_from_a_tagged_baseline) ... ok
+test_all_clients_surface_tagged_typescript_and_dart_rejections (test_compat.CheckCompatScript.test_all_clients_surface_tagged_typescript_and_dart_rejections) ... ok
+test_an_added_optional_field_needs_a_version_bump (test_compat.CheckCompatScript.test_an_added_optional_field_needs_a_version_bump) ... ok
+test_first_release_requires_the_repository_lockfile (test_compat.CheckCompatScript.test_first_release_requires_the_repository_lockfile) ... ok
+test_latest_rejects_a_shallow_checkout_instead_of_running_the_selftest (test_compat.CheckCompatScript.test_latest_rejects_a_shallow_checkout_instead_of_running_the_selftest) ... ok
+test_latest_uses_highest_version_in_prior_history (test_compat.CheckCompatScript.test_latest_uses_highest_version_in_prior_history) ... ok
+test_latest_without_a_predecessor_reports_first_release_and_honors_strict_mode (test_compat.CheckCompatScript.test_latest_without_a_predecessor_reports_first_release_and_honors_strict_mode) ... ok
+test_missing_argument_is_a_usage_error (test_compat.CheckCompatScript.test_missing_argument_is_a_usage_error) ... ok
+test_missing_tagged_client_files_are_a_setup_error (test_compat.CheckCompatScript.test_missing_tagged_client_files_are_a_setup_error) ... ok
+test_stale_probe_lockfile_is_rejected_by_cargo_in_both_paths (test_compat.CheckCompatScript.test_stale_probe_lockfile_is_rejected_by_cargo_in_both_paths) ... ok
+test_tagged_rust_client_rejects_a_document_the_current_client_reads (test_compat.CheckCompatScript.test_tagged_rust_client_rejects_a_document_the_current_client_reads) ... ok
+test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe (test_compat.CheckCompatScript.test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe) ... ok
+test_unknown_tag_is_an_error_once_a_contracts_tag_exists (test_compat.CheckCompatScript.test_unknown_tag_is_an_error_once_a_contracts_tag_exists) ... ok
+test_without_any_tag_the_check_says_so_and_runs_the_self_test (test_compat.CheckCompatScript.test_without_any_tag_the_check_says_so_and_runs_the_self_test) ... ok
+test_deleting_an_optional_field_is_breaking_too (test_compat.Diff.test_deleting_an_optional_field_is_breaking_too) ... ok
+test_enum_axis_removal_is_breaking (test_compat.Diff.test_enum_axis_removal_is_breaking) ... ok
+test_enum_value_addition_to_a_referenced_axis_is_breaking (test_compat.Diff.test_enum_value_addition_to_a_referenced_axis_is_breaking)
+The previous client decodes this axis, and its generated enum rejects unknown values. ... ok
+test_enum_value_addition_to_an_unreferenced_axis_is_compatible (test_compat.Diff.test_enum_value_addition_to_an_unreferenced_axis_is_compatible)
+No field of the previous model decodes this axis, so no old client sees the new value. ... ok
+test_enum_value_removal_is_breaking (test_compat.Diff.test_enum_value_removal_is_breaking) ... ok
+test_field_deletion_is_breaking (test_compat.Diff.test_field_deletion_is_breaking) ... ok
+test_identical_schemas_have_no_changes (test_compat.Diff.test_identical_schemas_have_no_changes) ... ok
+test_making_a_field_required_or_optional_is_breaking (test_compat.Diff.test_making_a_field_required_or_optional_is_breaking) ... ok
+test_nested_definition_field_deletion_is_breaking (test_compat.Diff.test_nested_definition_field_deletion_is_breaking) ... ok
+test_optional_field_addition_is_compatible (test_compat.Diff.test_optional_field_addition_is_compatible) ... ok
+test_required_field_addition_is_breaking (test_compat.Diff.test_required_field_addition_is_breaking) ... ok
+test_type_pattern_and_nullability_changes_are_breaking (test_compat.Diff.test_type_pattern_and_nullability_changes_are_breaking) ... ok
+test_type_removal_and_addition (test_compat.Diff.test_type_removal_and_addition) ... ok
+test_values_on_a_new_axis_are_compatible (test_compat.Diff.test_values_on_a_new_axis_are_compatible)
+A new axis has no field in the previous client, so its values cannot be decoded there. ... ok
+test_a_previous_client_rejects_a_document_with_the_new_enum_value (test_compat.Probe.test_a_previous_client_rejects_a_document_with_the_new_enum_value)
+The compatibility claim is about generated clients, so prove the old client throws. ... ok
+test_each_probe_directory_gets_its_own_crate_name (test_compat.Probe.test_each_probe_directory_gets_its_own_crate_name) ... ok
+test_enum_sample_fallbacks (test_compat.Probe.test_enum_sample_fallbacks) ... ok
+test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility (test_compat.Probe.test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility)
+The shared code only keeps direct probe callers from feeding an old client a value it ... ok
+test_probe_fills_every_root_document_and_only_known_previous_types (test_compat.Probe.test_probe_fills_every_root_document_and_only_known_previous_types) ... ok
+test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins (test_compat.Probe.test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins) ... ok
+test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump (test_compat.Versions.test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump)
+The breaking classification for a referenced-axis value addition uses the 0.x rule. ... ok
+test_version_rule (test_compat.Versions.test_version_rule) ... ok
+test_capture_preserves_stdout_stderr_and_failure_status (test_evidence.EvidenceCapture.test_capture_preserves_stdout_stderr_and_failure_status) ... ok
+test_build_check_log_proves_all_three_languages (test_evidence.EvidenceFiles.test_build_check_log_proves_all_three_languages) ... ok
+test_cargo_test_logs_pass (test_evidence.EvidenceFiles.test_cargo_test_logs_pass) ... ok
+test_check_compat_log_runs_the_selftest_and_is_honest_about_the_baseline (test_evidence.EvidenceFiles.test_check_compat_log_runs_the_selftest_and_is_honest_about_the_baseline) ... ok
+test_ct03_logs_are_complete_and_indexed (test_evidence.EvidenceFiles.test_ct03_logs_are_complete_and_indexed) ... ok
+test_each_log_starts_with_its_command_and_records_exit_codes (test_evidence.EvidenceFiles.test_each_log_starts_with_its_command_and_records_exit_codes) ... ok
+test_every_log_and_the_index_exist (test_evidence.EvidenceFiles.test_every_log_and_the_index_exist) ... ok
+test_generic_checks_log_passes (test_evidence.EvidenceFiles.test_generic_checks_log_passes) ... ok
+test_generic_checks_ran_the_boto_backed_tests (test_evidence.EvidenceFiles.test_generic_checks_ran_the_boto_backed_tests) ... ok
+test_index_names_every_log_and_pins_the_tree (test_evidence.EvidenceFiles.test_index_names_every_log_and_pins_the_tree) ... ok
+test_log_bytes_match_the_index (test_evidence.EvidenceFiles.test_log_bytes_match_the_index) ... ok
+test_no_leaks (test_evidence.EvidenceFiles.test_no_leaks) ... ok
+test_rule02_log_records_the_unconditional_round_trip (test_evidence.EvidenceFiles.test_rule02_log_records_the_unconditional_round_trip) ... ok
+test_tree_hash_matches_current_schema_tree (test_evidence.EvidenceFiles.test_tree_hash_matches_current_schema_tree) ... ok
+test_vocab_check_log_passes (test_evidence.EvidenceFiles.test_vocab_check_log_passes) ... ok
+test_broken_documents_are_rejected (test_openapi.ApiFixtures.test_broken_documents_are_rejected) ... ok
+test_fixtures_are_test_only_and_use_no_real_looking_data (test_openapi.ApiFixtures.test_fixtures_are_test_only_and_use_no_real_looking_data) ... ok
+test_fixtures_exist_and_validate (test_openapi.ApiFixtures.test_fixtures_exist_and_validate) ... ok
+test_money_in_api_requests_is_integer_won_and_there_are_no_float_money_fields (test_openapi.ApiFixtures.test_money_in_api_requests_is_integer_won_and_there_are_no_float_money_fields) ... ok
+test_api_outputs_are_up_to_date_and_say_they_are_generated (test_openapi.Generated.test_api_outputs_are_up_to_date_and_say_they_are_generated) ... ok
+test_contract_types_are_not_redefined_by_the_api_crate (test_openapi.Generated.test_contract_types_are_not_redefined_by_the_api_crate) ... ok
+test_every_default_operation_and_api_type_is_in_all_three_languages (test_openapi.Generated.test_every_default_operation_and_api_type_is_in_all_three_languages) ... ok
+test_a_body_without_release_id_fails (test_openapi.Mutations.test_a_body_without_release_id_fails) ... ok
+test_a_cache_key_on_a_personal_operation_fails (test_openapi.Mutations.test_a_cache_key_on_a_personal_operation_fails) ... ok
+test_a_missing_echo_header_fails (test_openapi.Mutations.test_a_missing_echo_header_fails) ... ok
+test_a_personal_response_without_cache_control_fails (test_openapi.Mutations.test_a_personal_response_without_cache_control_fails) ... ok
+test_a_public_cache_header_on_a_personal_response_fails (test_openapi.Mutations.test_a_public_cache_header_on_a_personal_response_fails) ... ok
+test_a_public_get_that_is_not_cacheable_or_not_keyed_fails (test_openapi.Mutations.test_a_public_get_that_is_not_cacheable_or_not_keyed_fails) ... ok
+test_a_skeleton_operation_must_be_flagged_and_off (test_openapi.Mutations.test_a_skeleton_operation_must_be_flagged_and_off) ... ok
+test_a_skeleton_route_in_the_public_document_fails (test_openapi.Mutations.test_a_skeleton_route_in_the_public_document_fails) ... ok
+test_an_inline_enum_in_a_component_is_a_lint_error (test_openapi.Mutations.test_an_inline_enum_in_a_component_is_a_lint_error) ... ok
+test_an_optional_release_id_fails (test_openapi.Mutations.test_an_optional_release_id_fails) ... ok
+test_an_unknown_enum_reference_is_a_lint_error (test_openapi.Mutations.test_an_unknown_enum_reference_is_a_lint_error) ... ok
+test_an_unmarked_skeleton_route_fails (test_openapi.Mutations.test_an_unmarked_skeleton_route_fails) ... ok
+test_dropping_the_forbidden_directive_list_fails (test_openapi.Mutations.test_dropping_the_forbidden_directive_list_fails) ... ok
+test_duplicate_operation_ids_and_routes_fail (test_openapi.Mutations.test_duplicate_operation_ids_and_routes_fail) ... ok
+test_open_strings_do_not_cover_an_axis_the_vocabulary_now_has (test_openapi.Mutations.test_open_strings_do_not_cover_an_axis_the_vocabulary_now_has) ... ok
+test_the_promotion_check_catches_confirm_party_as_an_open_string (test_openapi.Mutations.test_the_promotion_check_catches_confirm_party_as_an_open_string) ... ok
+test_default_generated_surface_never_names_a_skeleton_thing (test_openapi.Skeleton.test_default_generated_surface_never_names_a_skeleton_thing) ... ok
+test_every_skeleton_item_is_gated_and_the_skeleton_files_are_not_exported (test_openapi.Skeleton.test_every_skeleton_item_is_gated_and_the_skeleton_files_are_not_exported) ... ok
+test_exactly_the_reserved_features_are_skeleton_and_all_flags_are_off (test_openapi.Skeleton.test_exactly_the_reserved_features_are_skeleton_and_all_flags_are_off) ... ok
+test_leak_static_check_skeleton_tokens_stay_inside_skeleton_operations (test_openapi.Skeleton.test_leak_static_check_skeleton_tokens_stay_inside_skeleton_operations)
+Delete the skeleton operations and their schemas from the personal document: no token may remain ... ok
+test_skeleton_only_types_are_exactly_the_ones_no_default_operation_reaches (test_openapi.Skeleton.test_skeleton_only_types_are_exactly_the_ones_no_default_operation_reaches) ... ok
+test_skeleton_types_do_not_collect_user_data_for_future_features (test_openapi.Skeleton.test_skeleton_types_do_not_collect_user_data_for_future_features) ... ok
+test_calculation_and_upload_requests_carry_an_idempotency_key (test_openapi.Spec.test_calculation_and_upload_requests_carry_an_idempotency_key) ... ok
+test_console_has_no_send_or_approve_route (test_openapi.Spec.test_console_has_no_send_or_approve_route) ... ok
+test_documents_hold_no_secret_path_or_model_identifier (test_openapi.Spec.test_documents_hold_no_secret_path_or_model_identifier) ... ok
+test_documents_pass_the_lint (test_openapi.Spec.test_documents_pass_the_lint) ... ok
+test_every_success_body_requires_release_id_independently_of_the_lint (test_openapi.Spec.test_every_success_body_requires_release_id_independently_of_the_lint) ... ok
+test_no_personal_or_health_field_names_in_public_or_console (test_openapi.Spec.test_no_personal_or_health_field_names_in_public_or_console) ... ok
+test_only_public_gets_are_publicly_cacheable_and_keyed_by_release (test_openapi.Spec.test_only_public_gets_are_publicly_cacheable_and_keyed_by_release) ... ok
+test_personal_and_console_responses_forbid_a_public_cache (test_openapi.Spec.test_personal_and_console_responses_forbid_a_public_cache) ... ok
+test_the_drafted_routes_are_exactly_the_contract_routes (test_openapi.Spec.test_the_drafted_routes_are_exactly_the_contract_routes) ... ok
+test_the_pdf_password_is_only_a_form_field_and_the_binary_part_is_not_a_type_field (test_openapi.Spec.test_the_pdf_password_is_only_a_form_field_and_the_binary_part_is_not_a_type_field) ... ok
+test_compatibility_setup_error_aborts_without_publishing (test_refresh_evidence.EvidenceRefresh.test_compatibility_setup_error_aborts_without_publishing) ... ok
+test_declared_major_break_reports_the_skipped_probes (test_refresh_evidence.EvidenceRefresh.test_declared_major_break_reports_the_skipped_probes) ... ok
+test_different_tag_results_abort_without_publishing (test_refresh_evidence.EvidenceRefresh.test_different_tag_results_abort_without_publishing) ... ok
+test_failed_stage_validation_preserves_prior_index_and_logs (test_refresh_evidence.EvidenceRefresh.test_failed_stage_validation_preserves_prior_index_and_logs) ... ok
+test_late_capture_failure_preserves_prior_index_and_logs (test_refresh_evidence.EvidenceRefresh.test_late_capture_failure_preserves_prior_index_and_logs) ... ok
+test_missing_boto_dependency_aborts_before_capture (test_refresh_evidence.EvidenceRefresh.test_missing_boto_dependency_aborts_before_capture) ... ok
+test_passing_tag_replaces_the_previous_no_baseline_summary (test_refresh_evidence.EvidenceRefresh.test_passing_tag_replaces_the_previous_no_baseline_summary) ... ok
+test_success_publishes_validated_logs_and_index (test_refresh_evidence.EvidenceRefresh.test_success_publishes_validated_logs_and_index) ... ok
+test_each_form_accepts_its_sample_and_only_its_sample (test_schemas.EvidenceRefs.test_each_form_accepts_its_sample_and_only_its_sample) ... ok
+test_evidence_ref_is_exactly_the_union_of_the_forms (test_schemas.EvidenceRefs.test_evidence_ref_is_exactly_the_union_of_the_forms) ... ok
+test_malformed_refs_are_rejected (test_schemas.EvidenceRefs.test_malformed_refs_are_rejected) ... ok
+test_the_grammar_doc_lists_every_form (test_schemas.EvidenceRefs.test_the_grammar_doc_lists_every_form) ... ok
+test_all_fixtures_validate (test_schemas.Fixtures.test_all_fixtures_validate) ... ok
+test_compare_cell_refs_are_nonempty_evidence_refs_when_present (test_schemas.Fixtures.test_compare_cell_refs_are_nonempty_evidence_refs_when_present) ... ok
+test_every_required_type_has_a_fixture (test_schemas.Fixtures.test_every_required_type_has_a_fixture) ... ok
+test_fixtures_are_marked_test_only (test_schemas.Fixtures.test_fixtures_are_marked_test_only) ... ok
+test_missing_required_unknown_field_bad_enum_bad_pattern_are_rejected (test_schemas.Fixtures.test_missing_required_unknown_field_bad_enum_bad_pattern_are_rejected) ... ok
+test_money_must_be_integer_krw (test_schemas.Fixtures.test_money_must_be_integer_krw) ... ok
+test_pending_axes_are_closed_by_pattern_not_open_text (test_schemas.Fixtures.test_pending_axes_are_closed_by_pattern_not_open_text) ... ok
+test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text (test_schemas.Fixtures.test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text) ... ok
+test_premium_derivation_is_structured_and_uses_the_vocabulary (test_schemas.Fixtures.test_premium_derivation_is_structured_and_uses_the_vocabulary) ... ok
+test_premium_subject_and_period_field_shapes (test_schemas.Fixtures.test_premium_subject_and_period_field_shapes) ... ok
+test_results_for_the_manifest_release_use_its_engine (test_schemas.Fixtures.test_results_for_the_manifest_release_use_its_engine) ... ok
+test_retired_and_estimated_prices_are_rejected (test_schemas.Fixtures.test_retired_and_estimated_prices_are_rejected) ... ok
+test_unknown_states_are_not_silently_accepted (test_schemas.Fixtures.test_unknown_states_are_not_silently_accepted) ... ok
+test_view_lines_require_nonempty_evidence_refs (test_schemas.Fixtures.test_view_lines_require_nonempty_evidence_refs) ... ok
+test_all_three_languages_carry_every_axis_and_type (test_schemas.Generated.test_all_three_languages_carry_every_axis_and_type) ... ok
+test_dart_reserved_words_and_unknown_values (test_schemas.Generated.test_dart_reserved_words_and_unknown_values) ... ok
+test_generated_files_are_up_to_date (test_schemas.Generated.test_generated_files_are_up_to_date) ... ok
+test_generated_files_say_they_are_generated (test_schemas.Generated.test_generated_files_say_they_are_generated) ... ok
+test_generation_is_deterministic (test_schemas.Generated.test_generation_is_deterministic) ... ok
+test_metadata_changes_update_every_client_without_changing_wire_schemas (test_schemas.Generated.test_metadata_changes_update_every_client_without_changing_wire_schemas) ... ok
+test_a_hand_edited_vocabulary_schema_is_a_lint_error (test_schemas.Lint.test_a_hand_edited_vocabulary_schema_is_a_lint_error) ... ok
+test_a_vocabulary_change_without_regeneration_is_a_lint_error (test_schemas.Lint.test_a_vocabulary_change_without_regeneration_is_a_lint_error) ... ok
+test_an_enum_in_a_schema_is_a_lint_error (test_schemas.Lint.test_an_enum_in_a_schema_is_a_lint_error) ... ok
+test_current_schemas_pass_the_lint (test_schemas.Lint.test_current_schemas_pass_the_lint) ... ok
+test_deprecated_names_are_not_used_as_field_names (test_schemas.Lint.test_deprecated_names_are_not_used_as_field_names) ... ok
+test_every_enum_comes_only_from_the_vocabulary (test_schemas.Lint.test_every_enum_comes_only_from_the_vocabulary) ... ok
+test_every_vocabulary_reference_points_at_a_live_axis (test_schemas.Lint.test_every_vocabulary_reference_points_at_a_live_axis) ... ok
+test_inline_objects_unknown_keywords_and_open_structs_are_rejected (test_schemas.Lint.test_inline_objects_unknown_keywords_and_open_structs_are_rejected) ... ok
+test_money_is_integer_krw (test_schemas.Lint.test_money_is_integer_krw) ... ok
+test_pending_axes_must_move_to_the_vocabulary_once_it_has_them (test_schemas.Lint.test_pending_axes_must_move_to_the_vocabulary_once_it_has_them) ... ok
+test_pending_axis_table_matches_the_schemas (test_schemas.Readme.test_pending_axis_table_matches_the_schemas) ... ok
+
+----------------------------------------------------------------------
+Ran 168 tests in 71.797s
+
+OK

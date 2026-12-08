@@ -6,9 +6,12 @@
 
 Breaking (needs a new major; 0.x counts the minor as major):
   type removed, field removed, field type/constraint changed, field becomes required,
-  required field becomes optional, enum value removed, enum axis removed.
+  required field becomes optional, enum value removed, enum axis removed, enum value
+  added to an axis the previous model's fields already decode (the generated Rust,
+  Dart and TypeScript clients reject unknown enum values).
 Compatible (needs a version bump, minor is enough):
-  new type, new optional field, new enum value, new enum axis.
+  new type, new optional field, enum value added to an axis the previous model does not
+  decode, new enum axis.
 
 `--probe` writes a Rust crate containing the baseline's generated types and minimal
 documents derived from the new schemas. `--all-clients` also prepares TypeScript
@@ -42,8 +45,40 @@ def model_of(schemas_dir: Path) -> sm.Model:
     return sm.build_model(schemas_dir / "json", schemas_dir / "vocabulary.json", strict=True)
 
 
+def referenced_axes(model: sm.Model) -> set[str]:
+    """Axis ids that some field of `model` reads into a generated enum.
+
+    Only these axes can break a previous client when a value is added: the client has no
+    field for any other axis, so it never decodes (and never rejects) the new value.
+    """
+    found: set[str] = set()
+    seen: set[str] = set()
+
+    def walk(t: sm.Type) -> None:
+        if t.kind == "enum":
+            if t.name:
+                found.add(t.name)
+        elif t.kind in ("array", "map"):
+            if t.item is not None:
+                walk(t.item)
+        elif t.kind == "ref":
+            if t.name in seen:
+                return
+            seen.add(t.name)
+            struct = model.structs.get(t.name)
+            if struct is not None:
+                for f in struct.fields:
+                    walk(f.type)
+
+    for struct in model.structs.values():
+        for f in struct.fields:
+            walk(f.type)
+    return found
+
+
 def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
     breaking, compatible = [], []
+    prev_referenced = referenced_axes(prev)
     for axis_id, pa in prev.axes.items():
         na = new.axes.get(axis_id)
         if na is None:
@@ -56,7 +91,10 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
                 breaking.append(f"enum value removed: {axis_id}.{code}")
         for code in new_codes:
             if code not in old_codes:
-                compatible.append(f"enum value added: {axis_id}.{code}")
+                if axis_id in prev_referenced:
+                    breaking.append(f"enum value added to a referenced axis: {axis_id}.{code}")
+                else:
+                    compatible.append(f"enum value added: {axis_id}.{code}")
     for axis_id in new.axes:
         if axis_id not in prev.axes:
             compatible.append(f"vocabulary axis added: {axis_id}")
@@ -114,8 +152,9 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
     """Smallest valid value for a type, all optional fields filled once so every field is read.
 
     `prev` is the model the probe documents will be READ with (the previous client). Enum values are
-    then chosen from the codes both versions share (see `enum_sample`); without `prev` the first code
-    of `model` is used."""
+    then chosen from the codes both versions share (see `enum_sample`) so a new value on a field the
+    previous client ignores cannot make the probe fail for the wrong reason; without `prev` the first
+    code of `model` is used."""
     if t.kind == "string":
         pattern = dict(t.constraints).get("pattern")
         return sample_string(pattern, dict(t.constraints).get("format"))
@@ -142,16 +181,20 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
 
 
 def enum_sample(new: sm.Model, prev: sm.Model | None, axis_id: str) -> str:
-    """A code of `axis_id` that the previous client can read.
+    """A code of `axis_id` the previous client's generated enum knows, for probe construction.
 
-    The probe documents are built from the NEW schemas but deserialized by the PREVIOUS generated
-    types, which reject unknown enum values. A value that is new in this version is a compatible
-    (minor) change and must not make the probe fail, so the first code in new-vocabulary order that
-    also exists in `prev` is used (a new value inserted at the front is skipped).
-    Fallbacks, both documented here: no `prev`, or an axis the previous version did not have (only
-    reachable through a field the previous client ignores), uses the first code of the new axis; an
-    axis whose every previous value was removed also falls back to the first new code, because that
-    removal is a breaking change the structural diff already reports before any probe runs."""
+    This is NOT evidence that a new enum value is compatible: the generated Rust, Dart and
+    TypeScript clients reject unknown values. `diff` reports a value added to an axis the previous
+    model decodes as breaking, and `check_compat.sh` skips the probe for that change. This helper
+    therefore only builds documents for changes where the previous client either ignores the field
+    (a new axis or new optional field) or the change is otherwise compatible; picking a shared code
+    keeps the probe from failing for a reason the structural diff already reports.
+
+    The first code in new-vocabulary order that also exists in `prev` is used (a new value inserted
+    at the front is skipped). Fallbacks: no `prev`, or an axis the previous version did not have
+    (only reachable through a field the previous client ignores), uses the first code of the new
+    axis; an axis whose every previous value was removed also falls back to the first new code,
+    because that removal is a breaking change the structural diff reports before any probe runs."""
     new_codes = [v["code"] for v in new.axes[axis_id].values]
     if prev is not None and axis_id in prev.axes:
         old_codes = {v["code"] for v in prev.axes[axis_id].values}

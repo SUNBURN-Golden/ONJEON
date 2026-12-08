@@ -54,6 +54,14 @@ def insert_first(axis_id, code):
     return go
 
 
+def append_value(axis_id, code):
+    """Vocabulary mutator: a new value at the END of an axis."""
+    def go(v):
+        axis = next(a for a in v["axes"] if a["id"] == axis_id)
+        axis["values"].append({"code": code, "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
+    return go
+
+
 def remove_value(axis_id, code):
     def go(v):
         axis = next(a for a in v["axes"] if a["id"] == axis_id)
@@ -136,19 +144,42 @@ class Diff(unittest.TestCase):
         breaking, compatible = compat.diff(*models(add))
         self.assertEqual((breaking, compatible), ([], ["type added: Banner"]))
 
-    def test_enum_value_removal_is_breaking_and_addition_is_compatible(self):
+    def test_enum_value_removal_is_breaking(self):
         def drop(v):
             axis = next(a for a in v["axes"] if a["id"] == "plan_action")
             axis["values"] = [x for x in axis["values"] if x["code"] != "modify"]
         breaking, compatible = compat.diff(*models(mutate_vocab=drop))
         self.assertEqual(breaking, ["enum value removed: plan_action.modify"])
+        self.assertEqual(compatible, [])
 
+    def test_enum_value_addition_to_a_referenced_axis_is_breaking(self):
+        """The previous client decodes this axis, and its generated enum rejects unknown values."""
         def add(v):
             axis = next(a for a in v["axes"] if a["id"] == "plan_action")
             axis["values"].append({"code": "swap", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
         breaking, compatible = compat.diff(*models(mutate_vocab=add))
+        self.assertEqual(breaking, ["enum value added to a referenced axis: plan_action.swap"])
+        self.assertEqual(compatible, [])
+
+    def test_enum_value_addition_to_an_unreferenced_axis_is_compatible(self):
+        """No field of the previous model decodes this axis, so no old client sees the new value."""
+        self.assertNotIn("sale_status", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+
+        def add(v):
+            axis = next(a for a in v["axes"] if a["id"] == "sale_status")
+            axis["values"].append({"code": "zz_new", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
+        breaking, compatible = compat.diff(*models(mutate_vocab=add))
         self.assertEqual(breaking, [])
-        self.assertEqual(compatible, ["enum value added: plan_action.swap"])
+        self.assertEqual(compatible, ["enum value added: sale_status.zz_new"])
+
+    def test_values_on_a_new_axis_are_compatible(self):
+        """A new axis has no field in the previous client, so its values cannot be decoded there."""
+        def add_axis(v):
+            v["axes"].append({"id": "zz_axis", "name_ko": "x", "applies_to": "x", "layer": "x", "concept_ko": "x",
+                              "values": [{"code": "only", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []}]})
+        breaking, compatible = compat.diff(*models(mutate_vocab=add_axis))
+        self.assertEqual(breaking, [])
+        self.assertEqual(compatible, ["vocabulary axis added: zz_axis"])
 
     def test_enum_axis_removal_is_breaking(self):
         def drop(v):
@@ -168,6 +199,11 @@ class Versions(unittest.TestCase):
         self.assertIn("breaking", ok("1.2.0", "1.3.0", True, True))
         self.assertIsNone(ok("1.2.0", "2.0.0", True, True))
         self.assertIn("backwards", ok("1.2.0", "1.1.0", False, False))
+
+    def test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump(self):
+        """The breaking classification for a referenced-axis value addition uses the 0.x rule."""
+        self.assertIn("breaking", compat.required_bump_ok("0.1.0", "0.1.1", True, True))
+        self.assertIsNone(compat.required_bump_ok("0.1.0", "0.2.0", True, True))
 
 
 class Probe(unittest.TestCase):
@@ -211,12 +247,14 @@ class Probe(unittest.TestCase):
             for path in (sm.SCHEMAS_DIR / "src" / "generated").glob("*.rs"):
                 self.assertEqual((Path(t) / "src" / "generated" / path.name).read_bytes(), path.read_bytes())
 
-    def test_probe_documents_use_enum_values_the_previous_client_knows(self):
-        """A new enum value inserted FIRST is a compatible change; the probe must not feed it to the old client."""
+    def test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility(self):
+        """The shared code only keeps direct probe callers from feeding an old client a value it
+        rejects; `diff` still reports the addition on a referenced axis as breaking."""
         with tempfile.TemporaryDirectory() as t:
             new_dir = mutated_copy(Path(t) / "new", insert_first("criticality", "zz_new_first"))
             prev, new = compat.model_of(sm.SCHEMAS_DIR), compat.model_of(new_dir)
-            self.assertEqual(compat.diff(prev, new), ([], ["enum value added: criticality.zz_new_first"]))
+            self.assertEqual(compat.diff(prev, new), (
+                ["enum value added to a referenced axis: criticality.zz_new_first"], []))
             self.assertEqual([v["code"] for v in new.axes["criticality"].values][0], "zz_new_first")
             self.assertEqual(compat.enum_sample(new, prev, "criticality"), "c0")
             out = Path(t) / "probe"
@@ -226,6 +264,25 @@ class Probe(unittest.TestCase):
             self.assertNotIn("zz_new_first", (out / "docs" / "Assertion.json").read_text(encoding="utf-8"))
             # the previous client's types do not know the new value at all
             self.assertNotIn("ZzNewFirst", (out / "src" / "generated" / "vocabulary.rs").read_text(encoding="utf-8"))
+
+    def test_a_previous_client_rejects_a_document_with_the_new_enum_value(self):
+        """The compatibility claim is about generated clients, so prove the old client throws.
+
+        `enum_sample` normally avoids the new value. This test writes it into the probe document
+        directly; with it present the previous Rust client must fail rather than fall back."""
+        with tempfile.TemporaryDirectory() as t:
+            new_dir = mutated_copy(Path(t) / "new", insert_first("criticality", "zz_new_first"))
+            out = Path(t) / "probe"
+            compat.write_probe(out, sm.SCHEMAS_DIR, new_dir, lock=REPO_LOCK)
+            path = out / "docs" / "Assertion.json"
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            doc["criticality"] = "zz_new_first"
+            path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+            p = subprocess.run(["cargo", "run", "--quiet", "--locked"], cwd=out, capture_output=True,
+                               text=True, env={**os.environ, "CARGO_NET_OFFLINE": "true"})
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("FAIL Assertion:", p.stdout + p.stderr)
+            self.assertIn("unknown variant `zz_new_first`", p.stdout + p.stderr)
 
     def test_enum_sample_fallbacks(self):
         model = compat.model_of(sm.SCHEMAS_DIR)
@@ -373,7 +430,9 @@ class CheckCompatScript(unittest.TestCase):
         root, dst = self.repo()
         self.git(root, "commit", "-q", "--allow-empty", "-m", "candidate")
         edit(dst / "json" / "assertion.schema.json", lambda d: d["properties"].update(note={"type": "string"}))
-        self.mutate_vocab(dst, insert_first("criticality", "zz_new_first"))
+        # An unreferenced axis is the compatible case: no previous client field decodes it, so the
+        # tagged clients must still read the documents.
+        self.mutate_vocab(dst, insert_first("sale_status", "zz_new_first"))
         self.bump(dst, "0.1.1")
         rc, out = self.run_check(root, dst, "--latest", ONJ_COMPAT_ALL_CLIENTS="1")
         self.assertEqual(rc, 0, out)
@@ -451,18 +510,56 @@ class CheckCompatScript(unittest.TestCase):
             json.dumps(sm.vocabulary_schema(sm.load_vocab(dst / "vocabulary.json")), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")
 
-    def test_a_new_enum_value_inserted_first_is_compatible_including_the_compile_probe(self):
-        """Regression: the probe used to take values[0] of the NEW axis, so a value added at the front
-        reached the previous client as an unknown enum value and the check reported a false INCOMPATIBLE."""
+    def test_a_new_value_on_a_referenced_axis_without_a_major_bump_fails(self):
+        """Regression: the structural diff used to call this compatible while the probe silently
+        avoided the new value, so neither check exercised the old client's rejection."""
         root, dst = self.repo()
-        self.mutate_vocab(dst, insert_first("criticality", "zz_new_first"))
+        self.mutate_vocab(dst, append_value("criticality", "zz_new"))
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("BREAKING   enum value added to a referenced axis: criticality.zz_new", out)
+        self.assertIn("breaking change needs a new minor (0.x", out)
+        self.assertNotIn("compile probe", out)
+
+    def test_a_new_value_on_a_referenced_axis_needs_0_2_0_not_0_1_1(self):
+        root, dst = self.repo()
+        self.mutate_vocab(dst, append_value("criticality", "zz_new"))
+        self.bump(dst, "0.1.1")
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("breaking change needs a new minor (0.x", out)
+
+    def test_a_new_value_on_a_referenced_axis_with_a_major_bump_skips_the_probe(self):
+        root, dst = self.repo()
+        self.mutate_vocab(dst, append_value("criticality", "zz_new"))
+        self.bump(dst, "0.2.0")
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("== structural diff against contracts-0.1.0", out)
+        self.assertIn("compatible with contracts-0.1.0 (breaking, major bumped)", out)
+        self.assertNotIn("== compile probe", out)
+
+    def test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe(self):
+        root, dst = self.repo()
+        self.mutate_vocab(dst, append_value("sale_status", "zz_new"))
         self.bump(dst, "0.1.1")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
-        self.assertIn("compatible enum value added: criticality.zz_new_first", out)
-        self.assertIn("compile probe", out)
-        self.assertIn("compatible with contracts-0.1.0", out)
+        self.assertIn("compatible enum value added: sale_status.zz_new", out)
+        self.assertIn("== compile probe", out)
         self.assertNotIn("INCOMPATIBLE", out)
+
+    def test_a_value_on_a_brand_new_axis_is_compatible_and_runs_the_probe(self):
+        def add_axis(v):
+            v["axes"].append({"id": "zz_axis", "name_ko": "x", "applies_to": "x", "layer": "x", "concept_ko": "x",
+                              "values": [{"code": "only", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []}]})
+        root, dst = self.repo()
+        self.mutate_vocab(dst, add_axis)
+        self.bump(dst, "0.1.1")
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("compatible vocabulary axis added: zz_axis", out)
+        self.assertIn("== compile probe", out)
 
     def test_a_removed_enum_value_fails_without_a_major_bump(self):
         root, dst = self.repo()

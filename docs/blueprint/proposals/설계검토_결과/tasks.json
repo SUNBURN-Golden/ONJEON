@@ -3066,7 +3066,7 @@
       "outputs": [
         "크레이트 API: load_tbox, check_constraints(view, profile) → violations(K1~K16), view(release)·candidate_view, freeze(members, input_stage_edition) → {members, rule_files, content_sha256, input_stage_edition}, service_allowed(release, coverage, notices) → {allowed, notices[]}, edition_status(view, edition) → {state ∈ {confirmed, identity_unconfirmed}, missing_parts[], mismatch[{part, kind ∈ {content_difference_candidate, not_comparable}}]}, membership(snapshot, cat, code, as_of) → Judgement, scope_relation(a,b,universe)",
         "schemas/ontology/tbox.json(onto-0.2 복사)",
-        "골든: 질문 11·변이 15·ONTO-I1~ONTO-I7·D1~D9·E1~E4·S01·S01b·T01·U01·P1(ontology_check.py 결과.txt 25/25, rel:case-r26)"
+        "골든: 질문 11·변이 15·릴리스·문서 모델 시험(참조 검증 ONTO-I1~ONTO-I7·D1~D9·E1~E4·S01·S01b·T01·U01·P1, ontology_check.py 결과.txt 25/25, rel:case-r26)"
       ],
       "tests": [
         "cargo test -p onjeon-ontology",
@@ -3079,13 +3079,13 @@
         "시험 edition-repack-same(골든 D1): 재압축본(다른 원본 해시)이 구성 전부를 같은 지문으로 담으면 같은 판이고 Q1 결과가 같다",
         "시험 edition-integrated-vs-separate-file(골든 D6): 통합약관 속 구획과 개별 특약 파일이 같은 특약 판을 담는다(원본 3개, 위반 0). 같은 역할·같은 기간이라는 이유로 Conflict를 만들지 않는다",
         "시험 edition-one-rider-revised-in-integrated(골든 D7): 통합 파일 안 특약 하나만 개정되면 그 특약은 새 판(같은 계열), 다른 특약 판은 그대로. 기존 판에 잇는 realizes는 K16 위반, r25 결과 불변",
-        "시험 release-future-supersedes-frozen(골든 ONTO-I1): 릴리스 뒤 들어온 supersedes(미래의 정정)가 과거 릴리스의 결과·설명 11개를 바꾸지 않는다",
+        "시험 release-future-supersedes-frozen(크레이트 골든 I1): 릴리스 뒤 들어온 supersedes(미래의 정정)가 과거 릴리스의 결과·설명 11개를 바꾸지 않는다",
         "시험 profile-check-flags-fixture: 같은 사례 A-box에 check_constraints를 (a) historical_fixture 프로필로 돌리면 r26 위반 0·질문 11/11(decision.by=fixture_assumption 허용), (b) service_conformance 프로필로 돌리면 origin=fixture·fixture_assumption인 accepted 전부가 위반으로 나열된다. 라이브러리 수준 검사만. 실제 서비스 적재기·릴리스 빌더의 거부는 그 구현 과제의 시험(profile-historical-vs-service)"
       ],
       "done_criteria": [
         "r24에서 K1 위반 정확히 1건, r25에서 0건",
-        "ONTO-I1: 릴리스 뒤 추가된 주장이 r25 view에 보이지 않는다",
-        "ONTO-I2~ONTO-I4: 제자리 수정·삭제·규칙 파일 교체가 K15로 잡힌다",
+        "골든 I1(크레이트 지역 라벨): 릴리스 뒤 추가된 주장이 r25 view에 보이지 않는다",
+        "골든 I2~I4(크레이트 지역 라벨): 제자리 수정·삭제·규칙 파일 교체가 K15로 잡힌다",
         "D1: 다른 원본의 구획이 같은 본문 판을 실현해도 Q1 결과가 같다",
         "D2: 원본 해시만 근거인 realizes가 K14로 잡힌다",
         "D3: 지문 일치만으로 accepted 되는 realizes는 K14 위반",
@@ -3094,7 +3094,7 @@
         "D8: 별표 미확보는 identity_unconfirmed(accepted면 K16, hold면 입력 단계 blocked·엔진 호출 0)",
         "D9: 정규화 규칙이 다른 지문(OCR)은 비교 불가. decision.covers=[규칙, 지문]을 적은 검수 결정이 있을 때만 같은 판",
         "지문은 검수의 근거이고 판 동일성(같은 판·다른 판)은 검수 결정이다. 코드는 자동 확정하지 않는다",
-        "ONTO-I5~ONTO-I7: 참조 노드·적용 관계 교체 뒤에도 과거 릴리스 재현 동일, ReleaseNotice는 재현을 막지 않고 영향 담보의 서비스 사용만 제한",
+        "골든 I5~I7(크레이트 지역 라벨): 참조 노드·적용 관계 교체 뒤에도 과거 릴리스 재현 동일, ReleaseNotice는 재현을 막지 않고 영향 담보의 서비스 사용만 제한",
         "공식 CodeSystem 없이 scope_relation이 not_comparable을 돌려준다",
         "DB·네트워크 의존이 없다"
       ],
@@ -6939,6 +6939,7 @@
       "prereq_tasks": [
         "T-AP-04",
         "T-CT-03",
+        "T-CT-06",
         "T-KN-07"
       ],
       "decision_gates": {
@@ -7731,7 +7732,8 @@
         "T-MB-02",
         "T-MB-04",
         "T-AP-07",
-        "T-AP-08"
+        "T-AP-08",
+        "T-CT-06"
       ],
       "decision_gates": {
         "start": [],

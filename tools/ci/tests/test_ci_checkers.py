@@ -101,6 +101,15 @@ class BootstrapTaskPaths(unittest.TestCase):
                 self.assertIn(f"bash {path} {mode}", task["tests"])
                 self.assertFalse(C.match(path, task["allowed_paths"]))
 
+    def test_release_copy_consumers_depend_on_its_owner(self):
+        path = "tools/ci/check_release_copy.py"
+        self.assertIn("path:tools/ci/**", self.tasks["T-CT-06"]["produces"])
+        for tid in ("T-WB-01", "T-MB-03"):
+            task = self.tasks[tid]
+            with self.subTest(tid=tid):
+                self.assertIn("path:" + path, task["consumes"])
+                self.assertIn("T-CT-06", task["prereq_tasks"])
+
     def test_operations_drills_have_individual_write_grants(self):
         task = self.tasks["T-OP-05"]
         for script in ("circuit_breaker.sh", "rollback.sh"):

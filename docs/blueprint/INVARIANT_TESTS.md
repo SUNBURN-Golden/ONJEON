@@ -25,6 +25,6 @@
 
 T-OP-08의 `invariant-tests-all-verified`는 누락·중복 행, 미등록 과제 및 해당 과제의 `required_test_ids`·`tests` 불일치를 입력 오류로 처리한다. 각 행에 소유 과제의 병합·검토 증거와 성공 실행 기록이 필요하다. [증거 등록 방법](../../tools/release_readiness/README.md#invariant-evidence).
 
-온톨로지의 릴리스 자체 시험은 `ONTO-I1`~`ONTO-I7`을 사용한다. 이 시험의 픽스처 기록은 설계 검증에서 인용하며, I16의 실제 서비스 릴리스와 롤백 실행 기록도 별도로 요구한다.
+온톨로지에는 이름 공간이 둘이다. 설계 검증 스크립트 `docs/blueprint/proposals/온톨로지/검증/ontology_check.py`의 자체 시험은 `ONTO-I1`~`ONTO-I7`을 사용한다. 정식 크레이트 `packages/ontology`의 골든 시험(`packages/ontology/tests/releases.rs`, `tests/golden/reference_results.txt`)은 크레이트 안에서 `I1`~`I7`로 적혀 있으나, 이는 크레이트 지역 라벨이며 BLUEPRINT §8의 I1~I18과 다른 이름 공간이다. 문서에서 크레이트 시험을 인용할 때는 `packages/ontology` 경로와 필수 시험 ID(`release-future-supersedes-frozen` 등)를 함께 적는다. 설계 검증의 픽스처 기록은 그 검증에서 인용하며, I16의 실제 서비스 릴리스와 롤백 실행 기록도 별도로 요구한다.
 
 [Audit 9 회귀 증거](audits/2026-12-08_plan_invariants_unowned.md).

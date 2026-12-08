@@ -26,7 +26,7 @@ python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py -v
 python3 -m unittest discover -s tools/tests -v
 python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
 python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py
-python3 -I tools/ci/check_bootstrap.py
+python3 -I tools/ci/check_bootstrap.py --strict-paths
 python3 -I tools/release_readiness/check.py --json
 python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py "$PWD/target/ontology-runner/debug/ontology-case-runner"
 ```
@@ -36,12 +36,12 @@ python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py "$PWD/
 | `check_leak.py` | 누출 패턴 0건, 종료 코드 0. 자체 시험은 위반 32건·정상 6건을 각각 의도한 규칙으로 판정 |
 | `check_release_copy.py` | 출시 문구 위반 0건, 종료 코드 0. 자체 시험은 위반 6건·정상 2건 |
 | `rollback.sh` | 합성 릴리스 두 개로 원자 포인터 교체, 변조 3종 거부, 열린 이전 포인터 유지, 사용 제한 보존을 확인하고 `fixture_only`를 출력 |
-| `tools/ci/tests` | 23개 통과 |
+| `tools/ci/tests` | 26개 통과(Audit 9 과제 경로 회귀 3개 포함) |
 | `test_release_readiness.py` | 55개 통과(불변식 표 누락·중복·미등록 시험·다른 과제 로그·미병합 과제 변이 포함) |
 | `tools/tests` | 1,922개 통과, 6개 건너뜀 |
 | `tools/daemon/runner_verify/tests` | 103개 통과 |
 | `spec_check.py` | 기계 47/47 · 존재 72/72 통과 |
-| `check_bootstrap.py` | G1·G2·G31 위반 0건. 롤백 경로 경고는 사라졌고 기존 서킷 브레이커 등 경고 5건만 남음(종료 코드 0) |
+| `check_bootstrap.py --strict-paths` | G1·G2·G31 위반 0건, 사용할 수 없는 시험 경로 0건. 서킷 브레이커·롤백 드릴의 쓰기 권한과 API 계약 실행기 공급 과제가 등록되어 경고 없이 통과(종료 코드 0) |
 | `release_readiness/check.py` | P행 open=20·closed=0·excluded=0, 기능 open=64·closed=0·excluded=0, 불변식 open=18·closed=0·excluded=0, 종료 코드 1(미완료) |
 | `ontology_check.py` | 질문 11/11 · 제약 자체 시험 15/15 · 릴리스·문서 모델 시험 25/25 · 금액 표시·비교 10/10, 전체 통과. `git diff`로 `결과.txt`와 출력이 일치 |
 

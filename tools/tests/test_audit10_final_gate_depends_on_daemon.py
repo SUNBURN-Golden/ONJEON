@@ -2,9 +2,14 @@
 
 Finding: 09 §5 calls the daemon (T-OP-00/T-OP-09) a development tool, but the
 final gate was described as requiring those tasks and a real-VM rerun. The live
-``tasks.json`` contract never made that dependency; the stale claim survived only
-in prose. These tests pin the contract, the 09 §5/§6 prose, the corrected decision
-record, and the daemon freeze that the pause answer relies on.
+``tasks.json`` contract never made that dependency; the stale claim survived in
+prose in several older decision records. These tests pin the contract, the
+09 §5/§6 prose, the corrected decision records, and the daemon freeze that the
+pause answer relies on.
+
+Scope note: T-OP-09 lists T-OP-00 (its own internal daemon prerequisite). The
+"no task depends on the daemon" rule in ``test_pr_policy`` is therefore really
+"no *non-daemon* task", and the assertions here state that scope explicitly.
 """
 import re
 import sys
@@ -22,6 +27,8 @@ DECISIONS = ROOT / "docs/decisions"
 RECORD = DECISIONS / "audit10-final-gate-depends-on-daemon.md"
 AUDIT1 = DECISIONS / "audit1-serial-daemon-prerequisite.md"
 AUDIT5 = DECISIONS / "audit5-product-freeze-vs-daemon-gate.md"
+AUDIT7 = DECISIONS / "audit7-daemon-investment-cap.md"
+AUDIT8 = DECISIONS / "audit8-daemon-freeze-vs-s1-slice.md"
 BLUEPRINT = ROOT / "docs/BLUEPRINT.md"
 
 DAEMON = {"T-OP-00", "T-OP-09"}
@@ -51,19 +58,28 @@ class FinalGatePrerequisites(unittest.TestCase):
                 self.assertFalse(DAEMON & set(values))
 
     def test_every_product_task_is_upstream_and_the_daemon_is_not(self):
-        ancestors = keep_set(self.tasks, FINAL_AUDIT)
-        self.assertEqual(set(self.tasks) - DAEMON, ancestors)
+        # keep_set includes the root; spec_check.py G4b computes the final
+        # gate's ancestors without it and then subtracts the gate again.
+        ancestors = keep_set(self.tasks, FINAL_AUDIT) - {FINAL_AUDIT}
+        self.assertEqual(set(self.tasks) - DAEMON - {FINAL_AUDIT}, ancestors)
         self.assertFalse(DAEMON & ancestors)
+        self.assertEqual(DAEMON, set(self.tasks) - ancestors - {FINAL_AUDIT})
 
     def test_daemon_reports_are_axis_five_sources_not_prerequisites(self):
         self.assertEqual(AXIS5, set(self.gate["axis5_record_sources"]))
         self.assertIn("axis5_record_sources", " ".join(self.gate["inputs"]))
         self.assertIn("기다리지 않는다", self.gate["notes"])
 
-    def test_no_task_gains_a_daemon_prerequisite(self):
+    def test_no_non_daemon_task_gains_a_daemon_prerequisite(self):
         dependants = {tid for tid, task in self.tasks.items()
                       if tid not in DAEMON and DAEMON & set(task["prereq_tasks"])}
         self.assertEqual(set(), dependants)
+        # The one edge into either daemon task is T-OP-09 -> T-OP-00. Pinning
+        # it keeps the "no task" shorthand from hiding a product dependency.
+        daemon_dependants = {tid for tid, task in self.tasks.items()
+                             if DAEMON & set(task["prereq_tasks"])}
+        self.assertEqual({"T-OP-09"}, daemon_dependants)
+        self.assertEqual(["T-OP-00"], self.tasks["T-OP-09"]["prereq_tasks"])
 
     def test_purpose_table_keeps_the_daemon_out_of_product_completion(self):
         five = self.purpose.split("## 5. ", 1)[1].split("## 6. ", 1)[0]
@@ -85,6 +101,8 @@ class DecisionProse(unittest.TestCase):
         self.record = read(RECORD)
         self.audit1 = read(AUDIT1)
         self.audit5 = read(AUDIT5)
+        self.audit7 = read(AUDIT7)
+        self.audit8 = read(AUDIT8)
 
     def test_stale_audit1_claim_is_corrected_not_reasserted(self):
         for stale in ("T-OP-08 keeps T-OP-00 and T-OP-09 in prereq_tasks",
@@ -101,15 +119,31 @@ class DecisionProse(unittest.TestCase):
     def test_stale_audit5_claim_is_corrected_not_reasserted(self):
         for stale in ("only for the final release audit T-OP-08",
                       "appears in exactly one prerequisite list",
-                      "other than T-OP-08 depends on T-OP-00/T-OP-09"):
+                      "other than T-OP-08 depends on T-OP-00/T-OP-09",
+                      "prerequisite of any task"):
             with self.subTest(stale=stale):
                 self.assertNotIn(stale, self.audit5)
         for phrase in ("2026-12-09 update",
+                       "prerequisite of any product (non-daemon) task",
+                       "T-OP-09's internal prerequisite on T-OP-00",
                        "lists only T-OP-07, T-KN-14, T-CT-07 and T-CT-09",
                        "axis5_record_sources",
                        "audit10-final-gate-depends-on-daemon.md"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.audit5)
+
+    def test_stale_audit7_and_audit8_claims_are_corrected_not_reasserted(self):
+        stale = ("제품 작업에서 이 기록을 선행으로 요구하는 곳은 T-OP-08 최종 감리뿐이다",
+                 "데몬 검증을 선행으로 요구하는 작업은 최종 감리 T-OP-08뿐이므로 기각했다")
+        for name, text in (("audit7", self.audit7), ("audit8", self.audit8)):
+            for sentence in stale:
+                with self.subTest(record=name, stale=sentence):
+                    self.assertNotIn(sentence, text)
+            for phrase in ("2026-12-09 정정",
+                           "Audit 9의 2026-12-01 갱신",
+                           "audit10-final-gate-depends-on-daemon.md"):
+                with self.subTest(record=name, phrase=phrase):
+                    self.assertIn(phrase, text)
 
     def test_record_states_the_release_gate_and_the_freeze(self):
         for phrase in (
@@ -121,6 +155,10 @@ class DecisionProse(unittest.TestCase):
             "V1 is still unpassed (8/14 reproduction)",
             "T-DT-01/02 -> T-KN-04-07 -> T-AP-01-03 -> T-MB-01/02",
             "4.8x ratio is not reproducible",
+            "no non-daemon task depends on either daemon task",
+            "T-OP-09's own internal prerequisite on T-OP-00",
+            "all tasks except T-OP-08 itself and the two daemon tasks",
+            "audit1, audit5, audit7, audit8",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.record)

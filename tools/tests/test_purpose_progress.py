@@ -17,10 +17,6 @@ TASKS_STATE = Path("docs/blueprint/progress/tasks_state.json")
 LISTING = Path("docs/blueprint/validation/source_checks/archive_listing_raw.json")
 RAW_ASSET = next(iter(json.loads((ROOT / LISTING).read_text(encoding="utf-8"))["objects"].values()))
 RELEASE = "rel:20261201-1"
-# Every tool invocation here finishes in well under a second. A loaded CI host
-# can still stall process startup, so allow the same 30s margin other test
-# modules use instead of failing on a transient scheduler spike.
-SUBPROCESS_TIMEOUT = 30
 
 
 class PurposeProgress(unittest.TestCase):
@@ -73,8 +69,7 @@ class PurposeProgress(unittest.TestCase):
 
     def run_report(self):
         return subprocess.run([sys.executable, "-I", str(self.tool / "progress.py")],
-                              cwd=self.root, capture_output=True, text=True,
-                              timeout=SUBPROCESS_TIMEOUT)
+                              cwd=self.root, capture_output=True, text=True, timeout=10)
 
     def output(self):
         result = self.run_report()
@@ -132,7 +127,7 @@ class PurposeProgress(unittest.TestCase):
             [sys.executable, "-I", str(ROOT / TOOL / "progress.py"),
              "--registry", str(self.registry), "--purpose", str(self.purpose),
              "--tasks-state", str(self.tasks_state), "--evidence", str(self.evidence)],
-            cwd=self.tool, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT,
+            cwd=self.tool, capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(self.output(), result.stdout)
@@ -176,8 +171,7 @@ class PurposeProgress(unittest.TestCase):
                 self.write_states(states)
                 self.assertIn(f"| P01 | 2/2 | — | 2/2 | 1/1 | {expected} |", self.output())
                 result = subprocess.run([sys.executable, "-I", str(self.tool / "check.py"), "--json"],
-                                        cwd=self.tool, capture_output=True, text=True,
-                                        timeout=SUBPROCESS_TIMEOUT)
+                                        cwd=self.tool, capture_output=True, text=True, timeout=10)
                 self.assertEqual(1, result.returncode, result.stderr)  # The other rows stay open.
                 self.assertEqual(expected.lower(), json.loads(result.stdout)["rows"]["P01"]["status"])
 
@@ -259,7 +253,7 @@ class PurposeProgress(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", command], cwd=root,
                     env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
-                    capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT,
+                    capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(code, result.returncode, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)

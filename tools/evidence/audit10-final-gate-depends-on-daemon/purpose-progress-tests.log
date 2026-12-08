@@ -11,7 +11,7 @@ test_verified_row_closes_with_all_merges_and_successful_release_logs (tools.test
 test_workflow_writes_summary_and_marks_report_as_advisory (tools.tests.test_purpose_progress.PurposeProgress.test_workflow_writes_summary_and_marks_report_as_advisory) ... ok
 
 ----------------------------------------------------------------------
-Ran 10 tests in 1.457s
+Ran 10 tests in 1.316s
 
 OK
 exit 0

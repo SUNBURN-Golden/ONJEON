@@ -4,10 +4,11 @@ test_record_links_and_revisit_conditions_resolve (test_audit10_final_gate_depend
 test_record_states_the_release_gate_and_the_freeze (test_audit10_final_gate_depends_on_daemon.DecisionProse.test_record_states_the_release_gate_and_the_freeze) ... ok
 test_stale_audit1_claim_is_corrected_not_reasserted (test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit1_claim_is_corrected_not_reasserted) ... ok
 test_stale_audit5_claim_is_corrected_not_reasserted (test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit5_claim_is_corrected_not_reasserted) ... ok
+test_stale_audit7_and_audit8_claims_are_corrected_not_reasserted (test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit7_and_audit8_claims_are_corrected_not_reasserted) ... ok
 test_daemon_reports_are_axis_five_sources_not_prerequisites (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_daemon_reports_are_axis_five_sources_not_prerequisites) ... ok
 test_every_product_task_is_upstream_and_the_daemon_is_not (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_every_product_task_is_upstream_and_the_daemon_is_not) ... ok
 test_final_gate_requires_only_product_work (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_final_gate_requires_only_product_work) ... ok
-test_no_task_gains_a_daemon_prerequisite (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_no_task_gains_a_daemon_prerequisite) ... ok
+test_no_non_daemon_task_gains_a_daemon_prerequisite (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_no_non_daemon_task_gains_a_daemon_prerequisite) ... ok
 test_purpose_table_keeps_the_daemon_out_of_product_completion (test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_purpose_table_keeps_the_daemon_out_of_product_completion) ... ok
 test_adr0006_reserves_policy_to_one_human_owner (test_audit5_confirm_agent_made_decisions.CanonWordingSeparatesDelegationFromConfirmation.test_adr0006_reserves_policy_to_one_human_owner) ... ok
 test_blueprint_s12_1_keeps_delegation_distinct_and_d16_unrun (test_audit5_confirm_agent_made_decisions.CanonWordingSeparatesDelegationFromConfirmation.test_blueprint_s12_1_keeps_delegation_distinct_and_d16_unrun) ... ok
@@ -2095,7 +2096,7 @@ test_lock_files_pin_and_hash_each_requirement (test_workflow_sources.WorkflowSou
 test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSources.test_only_artifact_uploads_run_unconditionally) ... ok
 
 ----------------------------------------------------------------------
-Ran 2037 tests in 787.876s
+Ran 2038 tests in 321.855s
 
 OK (skipped=6)
 check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass

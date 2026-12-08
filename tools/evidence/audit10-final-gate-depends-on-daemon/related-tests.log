@@ -49,7 +49,7 @@ test_only_final_auditor_can_aggregate_or_edit_another_tasks_evidence (tools.test
 test_work_spec_lists_every_evidence_permission_and_output (tools.tests.test_evidence_paths.EvidencePathTests.test_work_spec_lists_every_evidence_permission_and_output) ... ok
 
 ----------------------------------------------------------------------
-Ran 46 tests in 0.622s
+Ran 46 tests in 0.519s
 
 OK
 exit 0

@@ -99,3 +99,47 @@ $ python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposal
 release-readiness-rejects-incomplete: open=64, closed=0, excluded=0
 evidence coverage only; not T-OP-08 completion or release approval
 exit=1 (expected: release evidence remains open; not a failure of this node)
+
+# fix round 1 (review st_build_review)
+# - 03_작업명세.md §3: removed the blank line and split the Audit 9 row from the 09 linkage row.
+# - T-WB-01 spec path list now includes apps/web/next-env.d.ts, matching tasks.json.
+# - test_audit9_real_build_evidence.py: added SpecDocument tests for both regressions.
+
+$ python3 -m unittest discover -s tools/tests -p 'test_audit9_real_build_evidence.py' -v (summary)
+Ran 10 tests
+OK
+exit=0
+
+$ python3 -m unittest discover -s tools/tests (summary)
+Ran 1925 tests in 255.592s
+OK (skipped=6)
+exit=0
+
+$ python3 -I tools/ci/check_build_evidence.py --selftest
+check_build_evidence selftest ok: 7 violations each caught for its intended rule, 1 clean case(s) pass
+exit=0
+
+$ python3 -I tools/ci/check_build_evidence.py
+build-evidence: real builds and a rehearsal deploy are required
+exit=0
+
+$ python3 -I -m unittest discover -s tools/ci/tests (summary)
+Ran 25 tests in 5.360s
+OK
+exit=0
+
+$ python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py (summary)
+요약: 기계 검사 47/47 · 존재 검사 72/72 · 전체 통과
+exit=0
+
+$ python3 -I tools/ci/check_bootstrap.py --strict-paths
+bootstrap-clean-main: no G1/G2/G31 violations or unavailable test-command paths (static check)
+exit=0
+
+$ python3 -I tools/ci/check_product_purpose.py
+product-purpose: 09 P01..P20 task links, row evidence owners and product-purpose test IDs registered on assigned tasks (static only)
+exit=0
+
+$ python3 -I tools/decision_status.py
+Decision index and tables are synchronized
+exit=0

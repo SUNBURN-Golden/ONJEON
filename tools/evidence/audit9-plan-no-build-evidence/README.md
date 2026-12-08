@@ -37,13 +37,15 @@
 | `python3 -I tools/ci/check_bootstrap.py --strict-paths` | G1/G2/G31 위반·사용 불가 시험 경로 0, 종료 0 |
 | `python3 -I tools/ci/check_product_purpose.py` | P01~P20 연결·소유자·필수 시험 ID 통과, 종료 0 |
 | `python3 -I tools/decision_status.py` | 결정 색인·표 동기화, 종료 0 |
-| `python3 -m unittest discover -s tools/tests -v` | 1,923개 실행, 6개 건너뜀, 실패·오류 0 |
+| `python3 -m unittest discover -s tools/tests -v` | 1,925개 실행, 6개 건너뜀, 실패·오류 0 |
 | `python3 -m unittest discover -s tools/ci/tests -v` | 25개 통과 |
 | `python3 -m unittest tools.tests.test_daemon_dry_run -v` | 326개 통과 |
 | `cargo test --all --locked --offline` | 종료 0 |
 | 규칙 순서·시나리오 API·온톨로지 실행기 시험 | 각각 2·4·4개 통과 |
 
 추가 회귀는 [Audit 9 시험](../../tests/test_audit9_real_build_evidence.py)과 [CI 검사기 시험](../../ci/tests/test_ci_checkers.py)에 있다. 가역 결정 기록은 [audit9-plan-no-build-evidence](../../../docs/decisions/audit9-plan-no-build-evidence.md)다. 데몬 시험 파일을 고쳤으므로 `tools/daemon/reports/`의 소스 해시 머리말과 시험 로그를 다시 만들었다.
+
+수정 라운드 1(리뷰 `st_build_review`): `03_작업명세.md` §3 표에서 빈 줄과 한 줄에 붙어 있던 `Audit 9`·`제품 목적 대응표(09) 연결` 행을 분리했고, T-WB-01 명세 행의 경로 목록에 `apps/web/next-env.d.ts`를 추가해 `tasks.json`과 맞췄다. 두 회귀를 `SpecDocument` 시험 2개로 고정했고, 전체 `tools/tests` 1,925개를 다시 실행해 통과했다.
 
 ## 보증하지 않는 것
 

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/ci"))
 import check_build_evidence as B  # noqa: E402
 
 BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
+SPEC = BUNDLE / "03_작업명세.md"
 REGISTRY = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))
 TASKS = {task["id"]: task for task in REGISTRY["tasks"]}
 FEATURES = {feature["id"]: feature for feature in REGISTRY["feature_registry"]}
@@ -67,6 +68,43 @@ class RehearsalEnvironment(unittest.TestCase):
         criteria = " ".join(TASKS["T-OP-07"]["done_criteria"])
         for phrase in ("T-OP-11", "next build", "flutter build", "산출물 해시"):
             self.assertIn(phrase, criteria)
+
+
+class SpecDocument(unittest.TestCase):
+    """The generated spec tables must stay well formed and match the registry."""
+
+    @staticmethod
+    def _section(heading):
+        lines = SPEC.read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith(heading))
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        return lines[start:end]
+
+    def test_change_table_rows_are_two_cells_and_not_split(self):
+        lines = self._section("## 3.")
+        header = next(i for i, line in enumerate(lines) if line.startswith("| 지적"))
+        rows = []
+        index = header
+        while index < len(lines) and lines[index].startswith("|"):
+            rows.append(lines[index])
+            index += 1
+        self.assertEqual([], [line for line in lines[index:] if line.startswith("|")],
+                         "a blank line must not terminate the change table")
+        for row in rows:
+            with self.subTest(row=row[:40]):
+                self.assertEqual(2, len(row.strip().strip("|").split("|")))
+        labels = [row.strip().strip("|").split("|")[0].strip() for row in rows[2:]]
+        self.assertIn("Audit 9 실제 빌드·리허설 환경", labels)
+        self.assertIn("제품 목적 대응표(09) 연결", labels)
+
+    def test_web_task_paths_match_the_registry(self):
+        row = next(line for line in SPEC.read_text(encoding="utf-8").splitlines()
+                   if line.startswith("| T-WB-01 |") and "공개 웹 전 경로" in line)
+        cells = row.strip().strip("|").split("|")
+        self.assertEqual(12, len(cells))
+        for path in TASKS["T-WB-01"]["allowed_paths"]:
+            with self.subTest(path=path):
+                self.assertIn(path, cells[8])
 
 
 class StaticChecker(unittest.TestCase):

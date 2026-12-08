@@ -193,9 +193,7 @@ def main(argv=None):
     try:
         layout, core, ports = build_core(args)
         if args.op == "init-task":
-            core.register_task(args.task, "blocked", decisions=args.decision)
-            core.evaluate_prereqs(args.task)
-            res = {"state": core.snapshot()["tasks"][args.task]["task_state"]["state"]}
+            res = core.initialize_task(args.task, decisions=args.decision)
         elif args.op == "event":
             res = outcome(core.handle_event({"event": args.name, "task_id": args.task,
                                              "payload": json.loads(args.payload)}))

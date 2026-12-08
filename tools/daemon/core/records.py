@@ -9,6 +9,28 @@ from . import secret_scan
 from .ports import SpecGap
 
 
+def owner_stop_deadline(journal, task_id):
+    """Find the current attempt's owner stop in both old and new journals.
+
+    Older snapshots used the same timestamp for a switch and an owner stop. Each
+    request_stop effect follows the transition that caused it in the same transaction.
+    """
+    deadline = None
+    for record in reversed(journal):
+        if record.get("task_id") != task_id:
+            continue
+        if record["kind"] == "side_effect_record":
+            if record["id"] == "increment_attempt":
+                break
+            if record["id"] == "request_stop":
+                deadline = record["args"]["deadline"]
+        elif record["kind"] == "transition_record":
+            if record["event"] == "owner_stop":
+                return deadline
+            deadline = None
+    return None
+
+
 class Recorder:
     def __init__(self, rules, clock):
         self.rules = rules

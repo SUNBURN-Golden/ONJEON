@@ -98,6 +98,7 @@ class MissingGateContracts(unittest.TestCase):
         env = self.env(tid, "blocked")
         for prereq in TASKS[tid]["prereq_tasks"]:
             env.core.register_task(prereq, "done")
+        env.core.evaluate_prereqs(tid)
         approve_to_wait(env, tid, touched=["infra/db/public/001.sql"])
         self.assertEqual(env.state(tid), "audit_pending")
         env.observe(tid, "audit_result", verdict="pass", sha=pr_of(env, tid)["head_sha"])

@@ -42,6 +42,95 @@ def results():
 
 
 # ================================================================ fast tests
+class InitTask(unittest.TestCase):
+    def test_init_crash_exposes_only_unregistered_or_fully_evaluated_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        for point in ("store:before_rename", "store:after_rename"):
+            with self.subTest(point=point), world() as w:
+                crashed = w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL", die_at=(point,))
+                self.assertTrue(crashed.killed)
+                if point == "store:before_rename":
+                    self.assertNotIn(BASIC, w.snap()["tasks"])
+                    self.assertEqual(w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL").result["state"],
+                                     "queued")
+                else:
+                    self.assertEqual(w.state(BASIC), "queued")
+                before = w.layout.store.read_bytes()
+                duplicate = w.daemon("init-task", BASIC, "--decision", "D-DUPLICATE")
+                self.assertEqual(duplicate.rc, 3)
+                self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+                self.assertEqual(w.layout.store.read_bytes(), before)
+                self.assertEqual(w.task(BASIC)["task_state"]["decisions_recorded"], ["D-ORIGINAL"])
+                self.assertEqual([r["event"] for r in w.journal() if r["kind"] == "transition_record"],
+                                 ["prereqs_satisfied"])
+
+    def test_restart_rechecks_prereqs_for_existing_blocked_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        successor = "T-MOCK-SUCC"
+        with world() as w:
+            self.assertEqual(w.init_task(successor).result["state"], "blocked")
+            self.assertTrue(w.restart().ok)
+            self.assertEqual(w.state(successor), "blocked")
+            w.init_task(BASIC).result
+            # Recreate the saved blocked task from the old two-step init after its prerequisite was done.
+            w.tamper(lambda d: d["tasks"][BASIC]["task_state"].update(state="done"))
+            duplicate = w.init_task(successor)
+            self.assertEqual(duplicate.rc, 3)
+            self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+
+            self.assertTrue(w.restart().ok)
+            self.assertEqual(w.state(successor), "queued")
+            self.assertEqual(w.task(successor)["lease_generation"], 0)
+            self.assertTrue(w.restart().ok)
+            self.assertEqual([r["event"] for r in w.journal()
+                              if r["kind"] == "transition_record" and r["task_id"] == successor],
+                             ["prereqs_satisfied"])
+
+    def test_duplicate_init_rejects_without_rewriting_active_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w:
+            self.assertEqual(w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL").result["state"], "queued")
+            w.grant(BASIC).result
+            lease = w.lease(BASIC)
+            self.assertEqual(w.task(BASIC)["lease_generation"], 1)
+            heartbeat = {
+                "task_id": BASIC, "envelope_id": "FIRST-HEARTBEAT",
+                "lease_id": lease["lease_id"], "lease_generation": lease["lease_generation"],
+                "fencing_token": lease["fencing_token"], "at": w.clock.now(),
+            }
+            self.assertTrue(w.submit(BASIC, "first_heartbeat", heartbeat).result["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+            self.assertTrue(w.task(BASIC)["inbox_seen"])
+            before = w.layout.store.read_bytes()
+
+            duplicate = w.daemon("init-task", BASIC, "--decision", "D-DUPLICATE")
+            self.assertEqual(duplicate.rc, 3)
+            self.assertFalse(duplicate.ok)
+            self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+            self.assertIn(f"task already registered: {BASIC}", duplicate.payload["msg"])
+            self.assertEqual(w.layout.store.read_bytes(), before)
+            self.assertTrue(w.submit(BASIC, "heartbeat", dict(heartbeat, envelope_id="AFTER-DUPLICATE")).result["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+
+    def test_concurrent_init_registers_the_task_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w, ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(w.daemon, "init-task", BASIC, "--decision", decision)
+                        for decision in ("D-FIRST", "D-SECOND")]
+            results = [attempt.result() for attempt in attempts]
+            self.assertEqual(sorted(result.rc for result in results), [0, 3])
+            self.assertEqual(w.state(BASIC), "queued")
+            winner = ("D-FIRST", "D-SECOND")[[result.rc for result in results].index(0)]
+            self.assertEqual(w.task(BASIC)["task_state"]["decisions_recorded"], [winner])
+            self.assertEqual(w.task(BASIC)["lease_generation"], 0)
+
+
 class Adapters(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

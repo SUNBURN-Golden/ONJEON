@@ -2,7 +2,7 @@
 event transition. The checks, their fail keys and the on_fail table are all read from core_contract.operations."""
 import re
 
-from . import effects, envelope_validator as ev, observation, secret_scan, transition_engine, usage
+from . import effects, envelope_validator as ev, observation, recovery, secret_scan, transition_engine, usage
 from .ports import SpecGap
 
 _SCANNED = ("result", "signal", "heartbeat")  # secret_patterns.scan[result_envelope].target
@@ -66,6 +66,9 @@ def accept(core, d, task_id, msg_type, envelope):
     }
     ctx = core.ctx(d, task_id, envelope=view, funcs=funcs)
     spec = rules.get("core_contract.operations.accept_envelope")
+    name = event_for(core, msg_type, envelope, task_id)
+    receipt_only = name in core.receipt_only_events
+    rejection = None
     for check in spec["checks_in_order"]:
         ok, _rec = ctx.predicate(check["pred"])
         if ok:
@@ -75,13 +78,28 @@ def accept(core, d, task_id, msg_type, envelope):
                     return found
             continue
         fkey = check["fail_key"]
-        return _report(core, d, task_id, spec["on_fail"][fkey], envelope, check["id"], fkey)
-    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
+        on_fail = spec["on_fail"][fkey]
+        rejection = (on_fail, envelope, check["id"], fkey)
+        if not receipt_only or "transition_event" not in on_fail:
+            return _report(core, d, task_id, *rejection)
+        # A failed scope check may only transition the task while the receipt window is open.
+        break
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
+    res = None
+    if receipt_only:
+        if recovery.enforce_owner_stop(core, d, task_id):
+            return _report(core, d, task_id, spec["on_fail"]["expired"], envelope, "lease_active_unexpired", "expired")
+        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope,
+                                            record_receipt=rejection is None)
+        if res.get("noop") is None:
+            return dict(out, accepted=False, reason="receipt_not_allowed")
+        if rejection is not None:
+            return _report(core, d, task_id, *rejection)
+    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     if msg_type == "result":
         usage.record_result(core, d, task_id, envelope)  # record_after_result: never stops anything
-    name = event_for(core, msg_type, envelope, task_id)
-    res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
+    if res is None:
+        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
     if res["transition"] and res["transition"][1] == "pr_open":
         observation.on_pr_opened(core, d, task_id, envelope)
     out["transition"] = res["transition"]

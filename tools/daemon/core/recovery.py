@@ -1,5 +1,18 @@
 """restart_recovery, normal expiry and state corruption (state_integrity)."""
-from . import lease as lease_mod, transition_engine
+from . import lease as lease_mod, observation, transition_engine
+from .records import owner_stop_deadline
+
+
+def enforce_owner_stop(core, d, task_id):
+    """Apply the scheduled owner stop inside the transaction for the operation that reached its deadline."""
+    trigger = core.rules.get("core_contract.operations.hard_stop.trigger_events.owner_stop")
+    if d["tasks"][task_id]["task_state"]["state"] not in trigger["states"]:
+        return False
+    deadline = owner_stop_deadline(d["journal"], task_id)
+    if deadline is None or core.clock.now() < deadline:
+        return False
+    out = transition_engine.try_event(core, d, task_id, trigger["then"])
+    return out is not None and out["applied"]
 
 
 def _expiry_rows(core, state):
@@ -63,15 +76,20 @@ def restart_recovery(core):
     snap = core.snapshot()
     post = []
     for task_id in sorted(snap["tasks"]):
-        # 1 classify: corruption first, then normal expiry
+        # Resolve corruption or an elapsed deadline before resending or resuming anything.
         with core.ports.store.transaction() as d:
             found = detect_id(core, d, task_id)
             if found:
                 corrupt(core, d, task_id, found)
                 continue
+            if enforce_owner_stop(core, d, task_id):
+                continue
             if normal_expiry_due(core, d, task_id):
                 expire(core, d, task_id)
                 continue
+            if d["tasks"][task_id]["task_state"]["state"] == "blocked":
+                observation.evaluate_prereqs(core, d, task_id)
+                transition_engine.settle_secrets(core, d)
         # 2 normal: resend pending, sent waits for a heartbeat
         lease_mod.resend_outbox(core, task_id, "daemon_restart")
         # 3 handoff in progress: resume from handoff_record.phase

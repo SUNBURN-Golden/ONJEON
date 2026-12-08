@@ -1,9 +1,11 @@
 """Event dispatch over transitions[]: pick the row by from/event, evaluate cond and guard, apply side_effects.
 
 Everything a row does comes from its own fields: cond, guard, side_effects (in order; order=before_cond
-effects run before any cond of the event is looked at, once), return_code, on_cond_fail. noop_rules decide
-which events are noops. Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
-runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48). A failure that only waits is marked
+effects run before any cond of the event is looked at, once), return_code, on_cond_fail. A row with noop_event
+records receipt without applying a transition. noop_rules are checked before row selection.
+Receipt-only events need a matching row. Other events without a row become unmapped_condition (returned, R-03).
+A lease guard that fails runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48).
+A failure that only waits is marked
 `guard_wait` in the outcome when the row has no explicit on_cond_fail fallback; the caller's transaction is then
 discarded (operations.issue_lease.on_guard_wait, engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
 
@@ -105,9 +107,10 @@ def settle_secrets(core, d):
             core.rec.diagnostic(d, task_id, "secret_redacted_outside_scan_states", match_count=n)
 
 
-def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True):
+def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True, *, record_receipt=True):
     """recount=False: the event is fed back by an effect of the row that already counted it (before_cond
-    increment_counter), so the counter is not incremented a second time."""
+    increment_counter), so the counter is not incremented a second time.
+    record_receipt=False checks a receipt row without recording acceptance of an invalid envelope."""
     rules = core.rules
     t = d["tasks"][task_id]
     ts = t["task_state"]
@@ -131,6 +134,9 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     cands.sort(key=lambda tr: tr["from"] == "*")
     if name in rules.noop_events or not cands:
         core.rec.diagnostic(d, task_id, "no_row_for_state", event=name, state=ts["state"])
+        if name in core.receipt_only_events:
+            out["rejected"] = ("state", ts["state"])
+            return out
         if name == "unmapped_condition":
             raise SpecGap("unmapped_condition has no row")
         return apply_event(core, d, task_id, "unmapped_condition", {"original_event": name}, envelope)
@@ -164,7 +170,12 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
             if first_fail is None:
                 first_fail = (tr, recs)
             continue
-        _apply(core, d, task_id, tr, recs, payload, envelope, out)
+        if "noop_event" in tr:
+            out["noop"] = tr["noop_event"]
+            if record_receipt:
+                core.rec.noop(d, task_id, tr["noop_event"], envelope_id=(envelope or payload).get("envelope_id"))
+        else:
+            _apply(core, d, task_id, tr, recs, payload, envelope, out)
         return out
     tr, recs = first_fail if first_fail else (None, [])
     core.rec.diagnostic(d, task_id, "cond_not_met", event=name, state=ts["state"], cond=recs)

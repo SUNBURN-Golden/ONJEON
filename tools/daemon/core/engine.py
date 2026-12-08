@@ -3,7 +3,7 @@ from . import effects, fencing, handoff, lease as lease_mod, observation, recove
 from .envelope_validator import build_instruction
 from .gate_evaluator import Clockview, Ctx, Lazy, paths_within_scope
 from .ports import PreconditionFailed, SimulatedCrash, SpecGap
-from .records import Recorder
+from .records import Recorder, owner_stop_deadline
 
 # core_contract.operations.handle_event.routes: the operations an event may be routed to
 _ROUTES = ("restart_recovery", "accept_envelope", "fenced_write")
@@ -38,6 +38,10 @@ class DaemonCore:
         if rules.unmatched_reads:
             raise SpecGap(f"core_contract.reads lists fields the file does not have: {rules.unmatched_reads}")
         self.known_events = rules.known_events
+        # A receipt-only event must match a row before its envelope can be claimed.
+        receipt_events = {tr["event"] for tr in rules.transitions if "noop_event" in tr}
+        self.receipt_only_events = receipt_events.difference(
+            tr["event"] for tr in rules.transitions if "noop_event" not in tr)
         payload_names = set(rules.get("core_contract.events_in.payloads").keys())
         if payload_names - self.known_events:
             raise SpecGap(f"events_in.payloads names events outside event_catalog: {sorted(payload_names - self.known_events)}")
@@ -60,13 +64,28 @@ class DaemonCore:
         return self.ports.store.snapshot()
 
     def register_task(self, task_id, state="blocked", decisions=()):
+        """Create a task once in the supplied state."""
         with self.ports.store.transaction() as d:
-            d["tasks"][task_id] = {
-                "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
-                               "stop_requested_at": None, "cancelled": False, "return_code": None,
-                               "decisions_recorded": list(decisions)},
-                "lease_generation": 0, "lease_record": None, "outbox": [], "inbox_seen": {}, "handoff_record": None,
-            }
+            self._register_task(d, task_id, state, decisions)
+
+    def initialize_task(self, task_id, decisions=()):
+        """Register and evaluate the start gates in one transaction."""
+        def initialize(d):
+            self._register_task(d, task_id, "blocked", decisions)
+            observation.evaluate_prereqs(self, d, task_id)
+            return {"state": d["tasks"][task_id]["task_state"]["state"]}
+
+        return self._txn(task_id, initialize)
+
+    def _register_task(self, d, task_id, state, decisions):
+        if task_id in d["tasks"]:
+            raise PreconditionFailed([f"task already registered: {task_id}"])
+        d["tasks"][task_id] = {
+            "task_state": {"task_id": task_id, "state": state, "attempt": 1, "consecutive_failed_tests": 0,
+                           "stop_requested_at": None, "cancelled": False, "return_code": None,
+                           "decisions_recorded": list(decisions)},
+            "lease_generation": 0, "lease_record": None, "outbox": [], "inbox_seen": {}, "handoff_record": None,
+        }
 
     def current_lease(self, task_id):
         """daemon.current_lease(task_id): what a builder adapter checks an instruction against."""
@@ -125,6 +144,11 @@ class DaemonCore:
                 flat = dict(rec)
                 flat.update(rec.get("args") or {})
                 journal.append(flat)
+        roots["owner_stop"] = Lazy(lambda: {"deadline": owner_stop_deadline(d["journal"], task_id)})
+        # Handoff records its own stop deadline in the same transaction as the switch.
+        roots["last_stop_request"] = Lazy(lambda: next(
+            (rec for rec in reversed(journal) if rec["kind"] == "side_effect_record" and rec.get("id") == "request_stop"),
+            {}))
         own = [dict(lease)] if lease else []
         variables = {"task_id": task_id, "next_generation": t["lease_generation"] + 1}
         variables.update(extra_vars or {})
@@ -213,10 +237,17 @@ class DaemonCore:
         return out
 
     def submit_envelope(self, task_id, msg_type, envelope):
-        def run():
-            return self._txn(task_id, lambda d: fencing.accept(self, d, task_id, msg_type, envelope))
+        result_event = fencing.event_for(self, msg_type, envelope, task_id) if msg_type == "result" else None
 
-        lease_event = msg_type == "result" and self._issues_lease(task_id, fencing.event_for(self, msg_type, envelope, task_id))
+        def accept(d):
+            if result_event is not None:
+                recovery.enforce_owner_stop(self, d, task_id)
+            return fencing.accept(self, d, task_id, msg_type, envelope)
+
+        def run():
+            return self._txn(task_id, accept)
+
+        lease_event = result_event is not None and self._issues_lease(task_id, result_event)
         out = self._locked(task_id, run) if lease_event else run()
         self._after_commit(out)
         return out
@@ -241,7 +272,7 @@ class DaemonCore:
         return observation.observe(self, task_id, kind, payload)
 
     def evaluate_prereqs(self, task_id):
-        return observation.evaluate_prereqs(self, task_id)
+        return self._txn(task_id, lambda d: observation.evaluate_prereqs(self, d, task_id))
 
     def tick(self):
         """Clock-driven events. Normal expiry (state_integrity.normal_expiry), then the hard stop events
@@ -262,7 +293,7 @@ class DaemonCore:
                         if name and name not in names:
                             names.append(name)
                 for name in names:
-                    rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] == state]
+                    rows = [tr for tr in self.rules.transitions if tr["event"] == name and tr["from"] in (state, "*")]
                     if rows and all(_reads_clock(tr.get("cond")) for tr in rows):
                         if transition_engine.try_event(self, d, task_id, name, {}):
                             break

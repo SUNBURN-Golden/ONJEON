@@ -75,7 +75,7 @@ class DaemonDoesNotGateProductTasks(unittest.TestCase):
             with self.subTest(prerequisite=tid):
                 env = self.scheduler_with_unmerged_tasks(DAEMON | {tid})
                 self.assertEqual(env.state(FINAL_AUDIT), "blocked")
-                env.core.register_task(tid, "merged")
+                env.store.tamper(lambda d: d["tasks"][tid]["task_state"].update(state="merged"))
                 env.core.evaluate_prereqs(FINAL_AUDIT)
                 self.assertEqual(env.state(FINAL_AUDIT), "queued")
 

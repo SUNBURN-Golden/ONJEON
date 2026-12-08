@@ -124,6 +124,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Task test path availability from clean main
+        run: |
+          python3 -I tools/ci/check_bootstrap.py --selftest
+          python3 -I tools/ci/check_bootstrap.py --strict-paths
+          python3 -I -m unittest discover -s tools/ci/tests -k BootstrapTaskPaths
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Ontology case runner (rules engine only; computes nothing itself)

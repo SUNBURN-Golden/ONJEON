@@ -2365,7 +2365,9 @@
         "python3 -I tools/ci/check_deps.py",
         "python3 -I tools/ci/check_leak.py",
         "python3 -I tools/ci/check_leak.py --selftest",
-        "시험 bootstrap-clean-main: tools/ci/check_bootstrap.py — tasks.json만 입력으로, 과제마다 tests 명령이 참조하는 crate·path와 done_criteria가 언급하는 과제 ID·크레이트가 자신 또는 선행 과제의 produces에 있는지 정적으로 검사한다(spec_check G2·G31과 같은 규칙). 빌드·실행은 하지 않는다. 실제 표본 빌드는 후속 통합 시험 과제(bootstrap-sample-build)로 분리"
+        "python3 -I tools/ci/check_bootstrap.py --selftest",
+        "python3 -I tools/ci/check_bootstrap.py --strict-paths",
+        "시험 bootstrap-clean-main: tasks.json의 입력과 시험 명령이 쓰는 crate·path가 저장소에 있거나 자신 또는 선행 과제의 산출물로 준비되는지 정적으로 검사한다. 미존재 시험 경로는 자신의 수정 허용 경로에서 만들 수 있거나 선행 과제가 공급해야 한다. done_criteria의 과제 ID·크레이트도 검사한다. 실제 표본 빌드는 후속 통합 시험 bootstrap-sample-build에서 실행한다"
       ],
       "done_criteria": [
         "금지 패턴을 넣은 자체 시험이 각각 의도한 이유로 실패한다",
@@ -4305,6 +4307,7 @@
       ],
       "produces": [
         "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
         "path:docs/release-readiness/evidence/T-AP-01/**"
       ],
       "consumes": [
@@ -4317,7 +4320,7 @@
       "outputs": [
         "api 바이너리(public·personal·console 모듈, personal 기본 비활성)",
         "capability resolver",
-        "display_status 매핑과 계약 시험"
+        "display_status 매핑과 공용 계약 시험 실행기(services/api/contract_test.sh)"
       ],
       "tests": [
         "cargo test -p onjeon-api",
@@ -4335,6 +4338,7 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
+        "services/api/contract_test.sh",
         "services/api/src/main.rs",
         "services/api/src/capability/**",
         "Cargo.toml",
@@ -4507,6 +4511,7 @@
       ],
       "consumes": [
         "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
         "crate:onjeon-twin-runtime"
       ],
       "test_outputs_within_allowed": true,
@@ -6707,6 +6712,7 @@
       ],
       "consumes": [
         "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
         "crate:onjeon-personal",
         "path:packages/twin-runtime/src/dependency/**"
       ],
@@ -7870,6 +7876,8 @@
         "infra/observability/**",
         "docs/runbooks/**",
         "services/api/src/ops/**",
+        "tools/drills/circuit_breaker.sh",
+        "tools/drills/rollback.sh",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "forbidden_paths": [
@@ -7893,6 +7901,8 @@
       "produces": [
         "path:infra/observability/**",
         "path:docs/runbooks/**",
+        "path:tools/drills/circuit_breaker.sh",
+        "path:tools/drills/rollback.sh",
         "path:docs/release-readiness/evidence/T-OP-05/**"
       ],
       "consumes": [
@@ -7902,7 +7912,7 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록"
+        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 스크립트와 기록"
       ],
       "tests": [
         "bash tools/drills/circuit_breaker.sh",
@@ -7921,6 +7931,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "docs/runbooks/**",
+        "tools/drills/circuit_breaker.sh",
+        "tools/drills/rollback.sh",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,

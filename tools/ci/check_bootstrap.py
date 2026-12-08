@@ -8,9 +8,9 @@ spec_check G1, G2 and G31 of the design bundle:
   BOOT-GRAPH     a prerequisite does not exist, or the prerequisite graph has a cycle (G1)
   BOOT-CONSUMES  a task's consumes entry, or a crate named by `cargo test -p`, is neither in the repo
                  nor produced by the task itself or one of its prerequisites (G2)
-  BOOT-PATH      a repo path named in a test command is not in the repo, not inside the task's own
-                 allowed_paths, and not produced by a prerequisite. Stricter than spec_check G2/G31
-                 (which look at crates and consumes only), so it is advisory unless --strict-paths
+  BOOT-PATH      a repo path named in a test command is unavailable from the repo or prerequisites
+                 and the task cannot create it in its own allowed_paths. Descriptive `시험 …`
+                 entries are excluded. The CLI reports this as advisory unless --strict-paths.
   BOOT-MENTION   done_criteria or tests name a task ID or an onjeon-* crate that only a task outside
                  the task's own prerequisites provides (G31)
 
@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_common as C  # noqa: E402
 
 DEFAULT_TASKS = "docs/blueprint/proposals/설계검토_결과/tasks.json"
-PATH_TOKEN = re.compile(r"(?<![A-Za-z0-9_./-])((?:tools|packages|services|apps|infra|data)/[A-Za-z0-9_./*-]+)")
+PATH_TOKEN = re.compile(r"(?<![\w./-])((?:tools|packages|services|apps|infra|data|docs)/[\w./*-]+)")
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
 
 
@@ -116,8 +116,9 @@ def check(root, tasks_path, strict_paths=True, advisory=None):
     for tid, t in tasks.items():
         anc = ancestors(tasks, tid, memo)
         provided = anc | {tid}
+        commands = [cmd for cmd in t.get("tests", []) if not cmd.lstrip().startswith("시험 ")]
         refs = set(t.get("consumes", []))
-        for cmd in t.get("tests", []):
+        for cmd in commands:
             for c in re.findall(r"cargo test[^&;|]*?-p\s+([A-Za-z0-9_-]+)", cmd):
                 refs.add("crate:" + c)
         for ref in sorted(refs):
@@ -132,16 +133,26 @@ def check(root, tasks_path, strict_paths=True, advisory=None):
             elif not (owners & provided):
                 out.append(C.Finding("BOOT-CONSUMES", rel, 0, f"{tid}: {ref} is produced by {sorted(owners)}, which are not prerequisites"))
 
-        for cmd in t.get("tests", []):
+        allowed = t.get("allowed_paths", [])
+        forbidden = t.get("forbidden_paths", [])
+        for cmd in commands:
             for tok in PATH_TOKEN.findall(cmd):
                 tok = tok.rstrip(".,;)")
                 if glob.glob(os.path.join(str(root), tok), recursive=True):
                     continue
-                owners = produced_by(tasks, "path:" + tok)
-                # a task may write the script its own test runs, anywhere inside its allowed paths
-                in_scope = any(overlap(a, tok) or overlap(a, tok.rstrip("/") + "/**") for a in t.get("allowed_paths", []))
-                if not (owners & provided) and not in_scope:
-                    (out if strict_paths or advisory is None else advisory).append(C.Finding("BOOT-PATH", rel, 0, f"{tid}: test command names {tok}, which is not in the repo, not under the task's allowed_paths, and no prerequisite produces it"))
+                # A directory used by a test can be created by writing under a narrower grant.
+                prefix = tok.rstrip("/") + "/"
+                in_scope = C.match(tok, allowed) or any(path.startswith(prefix) for path in allowed)
+                if in_scope and not C.match(tok, forbidden):
+                    continue
+                if produced_by(tasks, "path:" + tok) & anc:
+                    continue
+                findings = out if strict_paths or advisory is None else advisory
+                findings.append(C.Finding(
+                    "BOOT-PATH", rel, 0,
+                    f"{tid}: test command names {tok}. The path is absent from the repo and prerequisite outputs "
+                    "and cannot be created within the task's path permissions.",
+                ))
 
         text = text_of(t)
         for ref in sorted(set(TASK_ID.findall(text))):
@@ -177,6 +188,26 @@ def selftest():
         ("test command path nobody produces", tree(task("T-AA-01", tests=["python3 tools/missing/run.py"])), "BOOT-PATH"),
         ("test command path inside the task's own allowed paths", tree(task("T-AA-01", tests=["bash tools/mine/run.sh"], allowed=["tools/mine/**"])), None),
         ("test command path inside only another task's allowed paths", tree(task("T-AA-01", tests=["bash tools/other/run.sh"]), task("T-AA-02", allowed=["tools/other/**"])), "BOOT-PATH"),
+        ("test description mentions paths as example data", tree(task(
+            "T-AA-01", tests=["시험 conflict: services/knowledge/**와 services/knowledge/release/**는 겹친다"])), None),
+        ("a missing test path can include Korean path components", tree(task(
+            "T-AA-01", tests=["cat docs/검증/보고서.md"])), "BOOT-PATH"),
+        ("test command names a sibling of an allowed directory", tree(task(
+            "T-AA-01", tests=["bash tools/drills-extra/run.sh"], allowed=["tools/drills/**"])), "BOOT-PATH"),
+        ("a self-declared output cannot grant permission to create the test script", tree(task(
+            "T-AA-01", tests=["bash tools/drills/run.sh"], produces=["path:tools/drills/run.sh"])), "BOOT-PATH"),
+        ("forbidden paths take precedence when creating the test script", tree(dict(
+            task("T-AA-01", tests=["bash tools/drills/run.sh"], allowed=["tools/drills/**"]),
+            forbidden_paths=["tools/drills/run.sh"])), "BOOT-PATH"),
+        ("a future harness from a non-prerequisite is unavailable", tree(
+            task("T-AA-01", tests=["bash services/api/contract_test.sh scenarios"]),
+            task("T-AA-02", allowed=["services/api/**"], produces=["path:services/api/contract_test.sh"])), "BOOT-PATH"),
+        ("a transitive prerequisite supplies a read-only harness", tree(
+            task("T-AA-01", allowed=["services/api/**"], produces=["path:services/api/contract_test.sh"]),
+            task("T-AA-02", prereq=["T-AA-01"]),
+            task("T-AA-03", prereq=["T-AA-02"], tests=["bash services/api/contract_test.sh personal"])), None),
+        ("a declared working directory may contain the task's own future files", tree(task(
+            "T-AA-01", tests=["cd apps/web && npm test"], allowed=["apps/web/app/console/**"])), None),
         ("done criteria mention a non-prerequisite task", tree(task("T-AA-01", done=["builds on T-AA-02"]), task("T-AA-02")), "BOOT-MENTION"),
         ("done criteria rely on a crate a non-prerequisite makes", tree(task("T-AA-01", done=["onjeon-b round trip"]), task("T-AA-02", produces=["crate:onjeon-b"])), "BOOT-MENTION"),
     ]
@@ -205,10 +236,12 @@ def main(argv):
     except (OSError, ValueError, KeyError) as e:
         return C.usage_error(f"cannot read tasks {tasks}: {e}")
     if advisory:
-        print(f"advisory: {len(advisory)} test-command path(s) are neither in the repo nor under the task's allowed_paths (run with --strict-paths to fail on them):")
+        print(f"advisory: {len(advisory)} unavailable test-command path(s) (run with --strict-paths to fail on them):")
         for f in advisory:
             print("  " + f.render())
-    ok = "no G1/G2/G31 violations (static only; nothing was built)" + (f"; {len(advisory)} advisory path note(s) above" if advisory else "")
+    ok = "no G1/G2/G31 violations"
+    ok += f"; {len(advisory)} advisory path note(s) above" if advisory else " or unavailable test-command paths"
+    ok += " (static check)"
     return C.report(findings, ok, "bootstrap-clean-main")
 
 

@@ -39,7 +39,7 @@
 |---|---|---|
 | 0 | [09_제품목적_대응표.md](../09_제품목적_대응표.md) | 인계 기준. 제품 목적에서 완료 증거까지의 대응 |
 | 1 | [daemon_rules.json](../daemon_rules.json) | 데몬이 읽는 규칙: 상태·전이(구조화 조건 `cond`), 임대·세대·펜싱, 인계 순서, 봉투, 반송 코드, `core_contract`. 자연어 `when`은 사람용 설명이고 데몬은 읽지 않는다 |
-| 2 | [tasks.json](../tasks.json) | 과제 67개(T-CT-08·T-CT-09·T-CT-10 추가 및 S1 모의 경로 T-OP-10 분리 반영): 선행, 결정 관문(start·real_data·merge·release), 허용·금지 경로, 시험, 완료 기준 |
+| 2 | [tasks.json](../tasks.json) | 과제 68개(T-CT-08·T-CT-09·T-CT-10 추가 및 S1 모의 경로 T-OP-10 분리, Audit 9의 리허설 환경 T-OP-11 추가 반영): 선행, 결정 관문(start·real_data·merge·release), 허용·금지 경로, 시험, 완료 기준 |
 | 3 | `tools/daemon/`(공용 코어)·`tools/daemon/runner_verify/`(실행기 검증 도구) | 같은 전이·검증 코어. 모의 어댑터와 로컬 시험 원격·프로세스용 실제 어댑터가 구현됐다. 실제 호스트·벤더 CLI 확인의 남은 범위는 §3 상태 기록을 따른다 |
 | 4 | [04_자동개발명세.md](../04_자동개발명세.md) | 위 규칙의 사람용 설명 |
 | 5 | [05_VM실행준비.md](../05_VM실행준비.md) | CLI·인증 확인 절차(§1~§2), 한도(§3), 비밀값(§4), 모의·실제 검증(§5~§6), 가동 전 점검표(§7) |
@@ -206,7 +206,7 @@ T-OP-00(`1ee58d7`)에서 M32를 포함해 미구현이던 17개를 구현했다.
 | 디지털 트윈(P07~P14) | T-TW-02·04·05·06, T-AP-02·03·05·07·08, T-PS-01·02, T-MB-02·03·04 | [DEC-D-17](../../../../decisions/DEC-D-17.md): T-PS-01~03 실데이터. [DEC-D-06](../../../../decisions/DEC-D-06.md)·[DEC-D-07](../../../../decisions/DEC-D-07.md): T-AP-08 병합. [DEC-O12](../../../../decisions/DEC-O12.md): 의미론 결정 해결(위임·사용자 확정 아님), T-TW-04·05 release 등록·연산별 S6 별도 |
 | UX/UI(P15~P19) | T-MB-01~04, T-AP-07·09, T-KN-12·14, T-UX-01 | [DEC-D-16](../../../../decisions/DEC-D-16.md): T-UX-01 착수·실제 시험 별도. [DEC-D-08](../../../../decisions/DEC-D-08.md): T-KN-14 release(비편집 기준 조건부 적용·기본 필요 금액 비활성) |
 | 개인정보 보호·복구(P20) | T-CT-05·06, T-PS-03·04, T-AP-06·09, T-MB-04, T-OP-05 | [DEC-D-17](../../../../decisions/DEC-D-17.md): 실제 개인자료 처리 전 백업 삭제 정책 확인, 외부 AI 사용 시 제공자 조건 확인과 별도 동의. O18 결정 전 수집 단서 자동 전달 없음. DNA 구현 동결 |
-| 출시 | T-OP-02(S1 관문), T-OP-05~07, T-OP-08 | [DEC-D-03](../../../../decisions/DEC-D-03.md): T-OP-07 착수. [DEC-D-12](../../../../decisions/DEC-D-12.md)·[DEC-D-17](../../../../decisions/DEC-D-17.md)·[DEC-D-18](../../../../decisions/DEC-D-18.md): 출시 조건은 원문 참조 |
+| 출시 | T-OP-02(S1 관문), T-OP-05~07, T-OP-11, T-OP-08 | [DEC-D-03](../../../../decisions/DEC-D-03.md): T-OP-07·T-OP-11 착수. [DEC-D-12](../../../../decisions/DEC-D-12.md)·[DEC-D-17](../../../../decisions/DEC-D-17.md)·[DEC-D-18](../../../../decisions/DEC-D-18.md): 출시 조건은 원문 참조 |
 
 결정 내용과 실행 조건: [DEC 전체 색인](../../../../decisions/README.md) · [결정 원장 §3](../../../DECISIONS.md) · [BLUEPRINT §12](../../../../BLUEPRINT.md#12-열린-결정). O01은 ADR-0018로, O04·O12의 규칙·의미론은 각 DEC로 해결됐다. 결정 기록은 `decisions_recorded` 등록이나 실제 접근·발송·출시 승인을 대신하지 않는다. D-02 구성과 소유자는 결정됐으며 비-claude 접근 확인·월 한도 확인이 남는다. O12는 release 등록 후에도 연산별 S6 미충족이면 capability-blocked다. 다른 위임 결정의 범위·조건은 위 색인과 원문을 따른다.
 

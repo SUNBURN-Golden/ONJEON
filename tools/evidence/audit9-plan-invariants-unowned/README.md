@@ -37,10 +37,10 @@ python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py "$PWD/
 | `check_leak.py` | 누출 패턴 0건, 종료 코드 0. 자체 시험은 위반 32건·정상 6건을 각각 의도한 규칙으로 판정 |
 | `check_release_copy.py` | 출시 문구 위반 0건, 종료 코드 0. 자체 시험은 위반 6건·정상 2건 |
 | `rollback.sh` | 합성 릴리스 두 개로 원자 포인터 교체, 변조 3종 거부, 열린 이전 포인터 유지, 사용 제한 보존을 확인하고 `fixture_only`를 출력 |
-| `tools/ci/tests` | 27개 통과(Audit 9 과제 경로·그래프 회귀 4개 포함; `check_release_copy.py` 소비 과제가 T-CT-06을 선행으로 둔다) |
+| `tools/ci/tests` | 28개 통과(Audit 9 과제 경로·그래프 회귀 4개와 `check_build_evidence.py` 자체 시험 포함; `check_release_copy.py` 소비 과제가 T-CT-06을 선행으로 둔다) |
 | `test_release_readiness.py` | 55개 통과(불변식 표 누락·중복·미등록 시험·다른 과제 로그·미병합 과제 변이 포함) |
 | `test_invariant_id_namespaces.py` | 5개 통과(설계 검증 `결과.txt`의 `ONTO-I1`~`ONTO-I7`, 크레이트 골든 `reference_results.txt`·`releases.rs`의 지역 라벨 I1~I7, T-KN-01 명세·`01_코드설계` 행이 크레이트 시험을 ONTO 이름으로 부르지 않음) |
-| `tools/tests` | 1,927개 통과, 6개 건너뜀 |
+| `tools/tests` | 1,937개 통과, 6개 건너뜀 |
 | `tools/daemon/runner_verify/tests` | 103개 통과 |
 | `spec_check.py` | 기계 47/47 · 존재 72/72 통과 |
 | `check_bootstrap.py --strict-paths` | G1·G2·G31 위반 0건, 사용할 수 없는 시험 경로 0건. 서킷 브레이커·롤백 드릴의 쓰기 권한과 API 계약 실행기 공급 과제가 등록되어 경고 없이 통과(종료 코드 0) |
@@ -53,6 +53,12 @@ python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py "$PWD/
 - 조치: [INVARIANT_TESTS.md](../../../docs/blueprint/INVARIANT_TESTS.md)에 두 이름 공간을 명시하고, `01_코드설계.md`·`03_작업명세.md`·`tasks.json`의 T-KN-01 항목을 크레이트 지역 라벨·시험 ID로 고쳤다. `인계_설계책임/README.md`는 설계 검증 스크립트를 인용하므로 `ONTO-I1`~`ONTO-I7`로 맞췄다.
 - 시험: `test_invariant_id_namespaces.py`가 설계 검증 `결과.txt`, 크레이트 골든 `reference_results.txt`·`releases.rs`, T-KN-01 명세의 이름 공간을 검사한다.
 - 추가: T-WB-01·T-MB-03이 `tools/ci/check_release_copy.py`를 소비하면서 T-CT-06을 선행으로 두지 않던 그래프 누락을 고치고, `test_ci_checkers.py`에 회귀 시험을 추가했다.
+
+## 수정 라운드 4 (main 병합)
+
+- 지적: `origin/main`(`audit9-plan-no-build-evidence`, PR #803)과 병합하면서 `03_작업명세.md`·`tasks.json`·`tools/ci/tests/test_ci_checkers.py`가 충돌했다. main은 T-WB-01의 `npx next build`·`npm test -- coverage`, T-MB-03의 `flutter build apk --debug`, T-OP-07의 리허설 환경·배포 해시, 그리고 `check_build_evidence.py`를 추가했다. 이 브랜치는 불변식 대응표, `check_release_copy.py`, 롤백 드릴 소유, `released-surfaces-no-review-claims`·`plan-diff-displays-losses`·`private-data-does-not-leak`·`rollback-manifest-swap`·`invariant-tests-all-verified`를 추가했다.
+- 조치: 두 의도를 모두 보존하도록 병합했다. T-WB-01·T-MB-03은 실제 빌드 수락 시험과 릴리스 문구 린트·T-CT-06 선행을 함께 가지며, T-OP-07은 실제 리허설 환경·산출물 해시와 `released-surfaces-no-review-claims`를 함께 가진다. `test_ci_checkers.py`의 자체 시험·CLI 루프는 `check_release_copy`와 `check_build_evidence`를 모두 실행한다. 기계 검사·제품 목적·결정 색인·bootstrap 정적 검사는 병합 뒤 다시 통과했다.
+- 시험: `tools/ci/tests` 28개, `tools/tests` 1,937개(6개 건너뜀), `spec_check.py` 기계 47/47·존재 72/72, `check_build_evidence.py`·`check_release_copy.py`·`check_bootstrap.py --strict-paths` 각 종료 코드 0.
 
 ## 한계
 

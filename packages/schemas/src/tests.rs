@@ -605,9 +605,10 @@ fn premium_derivation_is_structured_and_reproducible() {
         "chk_premium_derivation_requirements"
     );
 
-    // annual_over_12 is a monthly average, never a monthly-comparable price.
+    // annual_over_12 is a monthly average of an annual amount, never a monthly-comparable price.
     let mut annual = p.clone();
     annual.raw_amount = Some(51_290);
+    annual.payment_cycle = Some("annual".into());
     annual.derivation_kind = Some(DerivationKind::AnnualOver12);
     annual.derivation = Some(PremiumDerivation {
         kind: DerivationKind::AnnualOver12,
@@ -622,6 +623,18 @@ fn premium_derivation_is_structured_and_reproducible() {
         reproduction_record_ref: None,
     });
     assert!(check_premium_observation(&annual).is_empty());
+    // The source observation must be annual: a 월납 (or unknown) cycle cannot be shown as 연납÷12.
+    annual.payment_cycle = Some("monthly".into());
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    annual.payment_cycle = None;
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    annual.payment_cycle = Some("annual".into());
     annual.comparison_eligible = true;
     assert_eq!(
         check_premium_observation(&annual)[0].rule,

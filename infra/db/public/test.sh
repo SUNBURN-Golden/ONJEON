@@ -18,7 +18,7 @@ repo_root="$(cd "$db_dir/../.." && pwd)"
 pass=0; fail=0
 tmp_cluster=""
 suffix="$$"
-PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"
+PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"
 admin_base=""
 
 say() { printf '%s\n' "$*"; }
@@ -27,7 +27,7 @@ bad() { fail=$((fail + 1)); say "FAIL  $1"; [ $# -ge 2 ] && printf '%s\n' "$2" |
 
 cleanup() {
   if [ -n "${admin_base:-}" ] || [ -n "${tmp_cluster:-}" ]; then
-    for d in "$PUB" "$PRV" "$MUT"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for d in "$PUB" "$PRV" "$MUT" "$GUARD"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
   fi
   if [ -n "$tmp_cluster" ]; then
     "$PG_CTL" -D "$tmp_cluster/data" -m immediate stop >/dev/null 2>&1
@@ -96,6 +96,11 @@ EV_OBS_SEG="[{\"ref\":\"$SEG\",\"role\":\"observation\"}]"
 EV_OBS_RAW="[{\"ref\":\"$RAW\",\"role\":\"observation\"}]"
 EV_BASIS="[{\"ref\":\"$CL\",\"role\":\"basis\"}]"
 EV_BASIS_SUM="[{\"ref\":\"$CL_SUM\",\"role\":\"basis\"}]"
+# derived_sql ID PAY_CYCLE_SQL KIND DERIVATION_SQL — 완결된(조건·특약·기준일) 파생 가격 행.
+# 파생 행도 I7의 필수 차원을 채워야 하므로 P와 같은 방식으로 조건·특약 구성·기준일을 넣는다.
+derived_sql="INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:%s','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01',%s,'{\"age\":\"40\"}'::jsonb,'none','{}',false,'derived','pending','pipeline','%s',%s);"
+# D ID PAY_CYCLE_SQL KIND DERIVATION_JSON_SQL
+D() { printf "$derived_sql" "$(uid "$1")" "$2" "$3" "$4"; }
 
 # A ID SUBJECT PREDICATE OBJECT_SQL STATUS CRIT ORIGIN DECISION_SQL EVIDENCE_JSON [SUPERSEDES_SQL CORRECTION_SQL HOLD_SQL]
 A() {
@@ -143,9 +148,26 @@ must_ok "upgraded schema stores the same snapshot-qualified manifest" "$MUT" kno
   && ok "upgrade preserves the frozen manifest's engine version" || bad "historical engine version changed during upgrade"
 must_fail "upgraded schema rejects an empty build suffix" "$MUT" knowledge_writer \
   "chk_release_engine_version" "$(R 3 test "$(members '[]')" '0.2.0+')"
+# 기존 스키마가 만든 구조 없는 파생 행은 업그레이드를 조용히 깨뜨리지 않고 명확한 이유로 거부해야 한다.
+# premium_observation은 append_only라 시험 행을 지울 수 없으므로 이 시험은 별도 DB에서 한다.
+psql_admin postgres -c "CREATE DATABASE \"$GUARD\"" || exit 1
+psql_admin "$GUARD" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
+  -f "$db_dir/criteria/01_criteria.sql" -f "$here/02_grants.sql" -f "$db_dir/criteria/02_grants.sql" \
+  -f "$here/03_engine_version.sql" || exit 1
+must_ok "previous schema stores a derived row without a structured derivation" "$GUARD" data_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 30)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'derived','pending','pipeline');"
+if psql_admin "$GUARD" --single-transaction -f "$here/04_premium_derivation.sql" >/tmp/onjeon-dbtest-04.$$ 2>&1; then
+  bad "04 upgrade refuses unstructured derived rows (expected rejection, but it succeeded)"
+elif grep -qF "have no structured derivation_kind/derivation" /tmp/onjeon-dbtest-04.$$; then
+  ok "04 upgrade refuses unstructured derived rows with a clear message"
+else
+  bad "04 upgrade refuses unstructured derived rows (wrong reason)" "$(cat /tmp/onjeon-dbtest-04.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-04.$$
+psql_admin postgres -c "DROP DATABASE \"$GUARD\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/04_premium_derivation.sql" || exit 1
 must_ok "upgraded schema stores a derived price with structured derivation" "$MUT" data_writer \
-  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:$(uid 31)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{}',false,'derived','pending','pipeline','period_total_over_count','{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb);"
+  "$(D 31 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb")"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -219,15 +241,18 @@ must_ok "price row with conditions but blank package/as-of is preserved with hon
   "$(P 8 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "NULL" "'{package_binding,as_of}'")"
 must_ok "complete accepted price row is eligible" "$PUB" knowledge_writer \
   "$(P 9 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
-derived_sql="INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:%s','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{}',false,'derived','pending','pipeline','%s','%s'::jsonb);"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
-  "$(printf "$derived_sql" "$(uid 32)" 'none' 'null')"
+  "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
-  "$(printf "$derived_sql" "$(uid 33)" 'period_total_over_count' '"trust me"')"
+  "$(D 33 "'monthly'" period_total_over_count "'\"trust me\"'::jsonb")"
 must_fail "derived result that differs from the stored amount is rejected" "$PUB" data_writer "chk_premium_derivation" \
-  "$(printf "$derived_sql" "$(uid 34)" 'period_total_over_count' '{\"kind\":\"period_total_over_count\",\"result_krw\":13000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}')"
+  "$(D 34 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":13000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb")"
 must_fail "rate_table_reproduction without artifact evidence is rejected" "$PUB" data_writer "chk_premium_rate_table_artifacts" \
-  "$(printf "$derived_sql" "$(uid 35)" 'rate_table_reproduction' '{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}]}')"
+  "$(D 35 "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
+must_fail "annual_over_12 with a monthly payment cycle is rejected" "$PUB" data_writer "chk_premium_annual_requires_annual_cycle" \
+  "$(D 36 "'monthly'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
+must_ok "annual_over_12 with an annual payment cycle is stored" "$PUB" data_writer \
+  "$(D 37 "'annual'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
 
 say "== K8: 공개 스키마에 개인 식별자 접두어 =="
 for pfx in contract person upload del consent assume; do

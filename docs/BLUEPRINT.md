@@ -68,7 +68,7 @@
 | "전문가 검수" 표기 | 사람 검수가 없다(ADR-0006) |
 | 특정 보험사에 대한 평가어 | 사실만 보여준다 |
 
-가격 금지의 범위: 위 "가격의 연령 보간, 가입금액 비례 환산, 다른 비교 기준 가격 합산"은 근거 없는 변환을 금지한다. 공개 요율표·산식 전체와 적용 범위·반올림·할인·구성 규칙을 확보해 원문 계산을 정확히 재현하는 `price_basis=table_derived`만 좁은 예외이며, 재현에 필요한 규칙이 하나라도 비면 가격은 미확인 또는 hold다. 파생 여부는 `price_basis`와 별개인 `derivation_kind` 축(`none`, `rate_table_reproduction`, `period_total_over_count`, `annual_over_12`)으로 기록하고, 입력 금액·결과·횟수·반올림을 재현할 수 없으면 표시하지 않는다. 연납÷12는 `derivation_kind=annual_over_12`·`value_state=derived`·`comparison_eligible=false`로만 "월평균(연납÷12)"이라 표시하며 월납으로 저장·정렬·합산하지 않는다. [Audit 9 결정](decisions/audit9-premium-derived-prices.md)
+가격 금지의 범위: 위 "가격의 연령 보간, 가입금액 비례 환산, 다른 비교 기준 가격 합산"은 근거 없는 변환을 금지한다. 공개 요율표·산식 전체와 적용 범위·반올림·할인·구성 규칙을 확보해 원문 계산을 정확히 재현하는 `price_basis=table_derived`만 좁은 예외이며, 재현에 필요한 규칙이 하나라도 비면 가격은 미확인 또는 hold다. 파생 여부는 `price_basis`와 별개인 `derivation_kind` 축(`none`, `rate_table_reproduction`, `period_total_over_count`, `annual_over_12`)으로 기록하고, 입력 금액·결과·횟수·반올림을 재현할 수 없으면 표시하지 않는다. 연납÷12는 `payment_cycle=annual`인 연납 관측에서만 `derivation_kind=annual_over_12`·`value_state=derived`·`comparison_eligible=false`로 "월평균(연납÷12)"이라 표시하며, 월납으로 저장·표시·정렬·합산하지 않는다. [Audit 9 결정](decisions/audit9-premium-derived-prices.md)
 
 ## 3. 소비자 질문, 화면, 데이터
 
@@ -477,7 +477,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | Rust 단위·통합 시험 | 282 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
-| 검증 자료 변조 시험 | 51 | `tools/validation_check.py`의 `mutations()` |
+| 검증 자료 변조 시험 | 52 | `tools/validation_check.py`의 `mutations()` |
 | 공유 어휘 축 | 51 | `packages/schemas/vocabulary.json`의 `axes` |
 <!-- blueprint-counts:end -->
 

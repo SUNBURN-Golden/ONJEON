@@ -212,6 +212,8 @@ def check_derivation(where, pid, p, clause_anchors, errors):
     if dkind == "rate_table_reproduction":
         if p.get("price_basis") != "table_derived":
             errors.append(f"{where}: {pid} rate_table_reproduction requires price_basis=table_derived")
+        # Residual: until the T-KN-09 reproduction workflow lands, these refs are only required to be
+        # present and non-empty; resolving them to verified artifacts is that task's job.
         for key in ("rate_artifact_ref", "reproduction_record_ref"):
             if not isinstance(derivation.get(key), str) or not derivation[key].strip():
                 errors.append(f"{where}: {pid} rate_table_reproduction needs derivation.{key}")
@@ -638,6 +640,14 @@ def check_screen(name, d, index, gaps, errors):
                     p = premium(ps[0])
                     if "basis" in o and o["basis"] != p.get("price_basis"):
                         errors.append(f"{where}: {path} basis {o['basis']!r} != {ps[0]} price_basis {p.get('price_basis')!r}")
+                    # 표시된 납입 주기는 관측의 납입 주기와 같아야 한다. 특히 연납÷12를 월납으로
+                    # 표시하면 실제 월납과 구별되지 않으므로(결정 문서) 주기 불일치는 거부한다.
+                    shown_cycle = o.get("pay_cycle")
+                    if (shown_cycle is not None and p.get("pay_cycle") is not None
+                            and shown_cycle != p.get("pay_cycle")):
+                        errors.append(
+                            f"{where}: {path} pay_cycle {shown_cycle!r} != {ps[0]} pay_cycle {p.get('pay_cycle')!r}"
+                        )
                     kind = p.get("derivation_kind")
                     shown_kind = o.get("derivation_kind")
                     if p.get("value_state") == "derived":
@@ -652,8 +662,14 @@ def check_screen(name, d, index, gaps, errors):
                                 errors.append(f"{where}: {path} derived price must show `{label}` (derivation_kind={kind})")
                             if "직접 공시" in text:
                                 errors.append(f"{where}: {path} derived price must not be displayed as a direct disclosure")
-                            if kind == "annual_over_12" and "월납" in text:
-                                errors.append(f"{where}: {path} annual_over_12 must not be labelled 월납")
+                            if kind == "annual_over_12":
+                                if shown_cycle not in (None, "annual"):
+                                    errors.append(
+                                        f"{where}: {path} annual_over_12 must not be displayed with "
+                                        f"pay_cycle {shown_cycle!r}; it is 월평균(연납÷12), not 월납"
+                                    )
+                                if "월납" in text:
+                                    errors.append(f"{where}: {path} annual_over_12 must not be labelled 월납")
                     elif shown_kind not in (None, "none"):
                         errors.append(f"{where}: {path} non-derived price must not claim derivation_kind `{shown_kind}`")
             if "condition_match" in o:
@@ -788,6 +804,16 @@ def mutations():
                 kind="annual_over_12", result_krw=51290, count=12,
                 inputs=[{"amount_krw": 615480, "evidence_ref": "c_sum_surrender_1y"}])),
             "annual_over_12 must set comparison_eligible=false"),
+        "annual_over_12 keeps a monthly pay cycle": (lambda d: (
+            prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
+                derivation_kind="annual_over_12", pay_cycle="annual", comparison_eligible=False,
+                evidence_refs=["c_sum_price_bundle_3m", "c_sum_surrender_1y"]),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(
+                kind="annual_over_12", result_krw=51290, count=12,
+                inputs=[{"amount_krw": 615480, "evidence_ref": "c_sum_surrender_1y"}]),
+            detail(d)["sections"]["why_this_price"]["price_line"].update(
+                derivation_kind="annual_over_12", chip="월평균(연납÷12) · 40세 남 · 기준일 06-29")),
+            "pay_cycle"),
         # pinned derived manifest
         "derived manifest pin removed": (lambda d: d["samples"][0].update(derived_manifest_sha256=""), "needs a pinned derived_manifest_sha256"),
         "sample hash contains traversal": (lambda d: d["samples"][0].update(sha256="../../outside"), "sha256 must be 64 lowercase hex characters"),

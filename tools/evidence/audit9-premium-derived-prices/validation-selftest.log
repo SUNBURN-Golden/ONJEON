@@ -42,6 +42,7 @@ $ python3 -I tools/validation_check.py --selftest
   caught: derived screen omits its derivation kind -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line must state derivation_kind
   caught: annual_over_12 keeps a direct-disclosure label -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line derived price must show `월평
   caught: annual_over_12 is saved as comparison eligible -> encoded/kyobo_cancer.json: p_sum_m_bundle annual_over_12 must set comparison_eligible=false
+  caught: annual_over_12 keeps a monthly pay cycle -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line pay_cycle 'monthly' != kyob
   caught: derived manifest pin removed -> samples.csv: kyobo_cancer_summary needs a pinned derived_manifest_sha256 (reproduction verifies agai
   caught: sample hash contains traversal -> samples.csv: kyobo_cancer_summary sha256 must be 64 lowercase hex characters
   caught: sample URL uses HTTP -> samples.csv: kyobo_cancer_summary url must be an HTTPS URL without credentials
@@ -50,5 +51,5 @@ $ python3 -I tools/validation_check.py --selftest
   caught: condition match claims pay_term -> screen/coverage_detail.cancer.json: $.sections.why_this_price claims `pay_term` matches but profile=
   caught: profile sex differs but still matched -> screen/coverage_detail.cancer.json: $.sections.why_this_price claims `sex` matches but profile='fema
   caught: condition line hides 미확인 -> screen/coverage_detail.cancer.json: $.sections.why_this_price line must say the remaining conditions
-selftest ok: 51 mutations, each caught for its intended reason
+selftest ok: 52 mutations, each caught for its intended reason
 exit code: 0

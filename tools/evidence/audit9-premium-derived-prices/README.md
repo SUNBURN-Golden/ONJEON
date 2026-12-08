@@ -1,6 +1,6 @@
 # audit9-premium-derived-prices evidence
 
-기록일: 2026-12-08. 노드: `audit9-premium-derived-prices` (fix round 1).
+기록일: 2026-12-08. 노드: `audit9-premium-derived-prices` (fix round 2).
 
 ## 감리 지적
 
@@ -21,7 +21,9 @@
   `none`, `rate_table_reproduction`, `period_total_over_count`, `annual_over_12`.
 - 연납÷12는 `value_state=derived`·`derivation_kind=annual_over_12`·`comparison_eligible=false`로만
   "월평균(연납÷12)"이라 표시한다. `pay_cycle`/`payment_cycle=annual`을 유지하고 월납과
-  정렬·합산하지 않는다.
+  정렬·합산하지 않는다. 운영 스키마(Rust `check_premium_observation`)와 DB
+  `chk_premium_annual_requires_annual_cycle`이 `payment_cycle=annual`을 강제하며, 화면 검사기
+  `check_screen`은 관측과 다른 `pay_cycle`(특히 연납÷12를 월납으로 표시)을 거부한다.
 - 표본 `p_sum_m_bundle`은 원문의 3개월 납입보험료 153,870원을 3으로 나눈 월 51,290원이다
   (153,870 = 3 × 51,290, 주계약 50,790 + 특약 500과 교차 확인). 자유 문장 대신
   `derivation.inputs[0].amount_krw=153870`, `count=3`, `result_krw=51290`을 저장한다.
@@ -35,8 +37,8 @@
 | `packages/schemas/json/premium_observation.schema.json` | `derivation_kind`, `PremiumDerivation`, `PremiumDerivationInput`, `PremiumDerivationRounding` |
 | `packages/schemas/src/checks.rs` | Rust 교차 필드 검사(`chk_premium_derivation_*`) |
 | Rust·TypeScript·Dart 생성물 | 재생성(생성물 33개 일치) |
-| `infra/db/public/04_premium_derivation.sql` | `vocab_derivation_kind` 도메인, `premium_observation.derivation_kind`·`derivation`, 제약 4개 |
-| `tools/validation_check.py` | 자유 문장 예외 제거, 구조화 검증·정수 재계산·화면 라벨 검사 |
+| `infra/db/public/04_premium_derivation.sql` | `vocab_derivation_kind` 도메인, `premium_observation.derivation_kind`·`derivation`, 제약 5개(연납÷12의 `payment_cycle=annual` 포함), 구조 없는 기존 파생 행 업그레이드 거부 |
+| `tools/validation_check.py` | 자유 문장 예외 제거, 구조화 검증·정수 재계산·화면 라벨·납입 주기 검사 |
 | `docs/BLUEPRINT.md` §2 | 좁은 `table_derived` 예외와 연납÷12 표시 규칙, 결정 링크 |
 | `docs/blueprint/validation/encoded/kyobo_cancer.json` | `p_sum_m_bundle`을 구조화 파생값으로 정정 |
 | `GAP_REPORT.md`·`SCREEN_BINDING.md`·화면 2개 | "원문이 직접 공시" → "공시 예시에서 계산" |
@@ -53,21 +55,22 @@
 | 파일 | 명령 | 결과 |
 |---|---|---|
 | [validation.log](validation.log) | `python3 -I tools/validation_check.py` | 내부 일관성 통과 |
-| [validation-selftest.log](validation-selftest.log) | `python3 -I tools/validation_check.py --selftest` | 51개 변조를 의도한 사유로 검출 |
-| [focused-tests.log](focused-tests.log) | `target/test-venv/bin/python -m unittest tools.tests.test_audit9_premium_derived_prices -v` | 신규 회귀 시험 20건 통과 |
-| [full-tools-tests.log](full-tools-tests.log) | `target/test-venv/bin/python -m unittest discover -s tools/tests -v` | 2,020건 통과, 건너뜀 6(선택 의존성 없음) |
+| [validation-selftest.log](validation-selftest.log) | `python3 -I tools/validation_check.py --selftest` | 52개 변조를 의도한 사유로 검출 |
+| [focused-tests.log](focused-tests.log) | `target/test-venv/bin/python -m unittest tools.tests.test_audit9_premium_derived_prices -v` | 신규 회귀 시험 21건 통과 |
+| [full-tools-tests.log](full-tools-tests.log) | `target/test-venv/bin/python -m unittest discover -s tools/tests -v` | 2,021건 통과, 건너뜀 6(선택 의존성 없음) |
 | [contracts-tests.log](contracts-tests.log) | `cargo test --locked --offline -p onjeon-contracts` | 81건 통과, doctest 0 |
 | [codegen-check.log](codegen-check.log) | `python3 -I packages/schemas/codegen/gen.py --check` | 생성물 33개 최신 |
 | [vocab-check.log](vocab-check.log) | `python3 tools/vocab_check.py` | 51축·275값, 1.9.0 기준판 대비 +1축 +4값 |
 | [db-vocab-sync.log](db-vocab-sync.log) | `python3 -I infra/db/public/tests/test_vocab_sync.py` | 21개 도메인 일치, 문제 0 |
-| [blueprint-counts.log](blueprint-counts.log) | `python3 -I tools/blueprint_counts.py` | 변조 시험 51, 어휘 축 51 |
+| [blueprint-counts.log](blueprint-counts.log) | `python3 -I tools/blueprint_counts.py` | 변조 시험 52, 어휘 축 51 |
 | [git-checks.log](git-checks.log) | `git diff --check`·`git status --short` | 공백 오류 없음 |
-| [db-constraint-tests-NOT-RUN.log](db-constraint-tests-NOT-RUN.log) | `ONJEON_PG_BIN=/usr/lib/postgresql/17/bin bash infra/db/public/test.sh` | 서버 바이너리(`initdb`·`pg_ctl`)가 없어 NOT RUN. 통과로 계산하지 않음 |
+| [db-constraint-tests.log](db-constraint-tests.log) | `ONJEON_PG_BIN=/tmp/pgdl/root/usr/lib/postgresql/17/bin bash infra/db/public/test.sh` | PostgreSQL 17.12 임시 클러스터에서 180건 통과. 04 업그레이드 거부·연납÷12 월납 거부 포함 |
 
 `infra/db/public/test.sh`에는 파생 금액의 구조·결과 일치·자유 문장 거부·요율표 산출물
-요건과 02→03→04 업그레이드 시험이 추가되어 있다. 이 환경에는 PostgreSQL 서버 바이너리가
-없어(클라이언트 `psql`만 있음) 실제 제약 시험은 실행하지 못했다. 정적 어휘 대조
-`db-vocab-sync.log`는 통과했다.
+요건, 연납÷12의 `payment_cycle=annual` 요건, 02→03→04 업그레이드 시험이 추가되어 있다.
+fix round 2에서는 Debian `postgresql-17` 패키지를 `/tmp`에 풀어 임시 클러스터를 띄우고
+`db-constraint-tests.log`로 실제 실행 결과를 남겼다(통과 180, 실패 0). 이전 라운드의
+NOT RUN 기록은 통과로 계산하지 않으며 삭제했다.
 
 ## 범위
 

@@ -139,6 +139,8 @@ test_production_schema_has_the_structured_fields (test_audit9_premium_derived_pr
 test_vocabulary_axis_has_the_four_codes_and_labels (test_audit9_premium_derived_prices.CanonicalDefinition.test_vocabulary_axis_has_the_four_codes_and_labels) ... ok
 test_a_fabricated_amount_fails_even_when_no_screen_displays_it (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_a_fabricated_amount_fails_even_when_no_screen_displays_it)
 The exact hole the audit reported: no screen display is involved. ... ok
+test_annual_over_12_displayed_as_a_monthly_cycle_is_rejected (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_displayed_as_a_monthly_cycle_is_rejected)
+The screen must not keep pay_cycle=monthly while showing a 월평균(연납÷12) line. ... ok
 test_annual_over_12_must_not_be_comparison_eligible (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_must_not_be_comparison_eligible) ... ok
 test_annual_over_12_needs_its_monthly_average_label (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_needs_its_monthly_average_label) ... ok
 test_annual_over_12_with_the_label_passes (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_with_the_label_passes) ... ok
@@ -2075,7 +2077,7 @@ test_lock_files_pin_and_hash_each_requirement (test_workflow_sources.WorkflowSou
 test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSources.test_only_artifact_uploads_run_unconditionally) ... ok
 
 ----------------------------------------------------------------------
-Ran 2020 tests in 280.057s
+Ran 2021 tests in 286.862s
 
 OK (skipped=6)
 check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass

@@ -169,6 +169,9 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
                 .then_some("period_total_over_count needs count>=2 and a reproducible total/count")
         }
         DerivationKind::AnnualOver12 => {
+            // 연납 금액에서만 ÷12 월평균을 만들 수 있다. 월납 관측을 annual_over_12로
+            // 표시하면 실제 월납과 구별되지 않으므로 payment_cycle=annual을 요구한다.
+            let annual_cycle = p.payment_cycle.as_deref() == Some("annual");
             let reproduced = derivation.count == Some(12)
                 && derivation
                     .inputs
@@ -176,8 +179,9 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
                     .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
                     .and_then(|total| round_div(total, 12, derivation.rounding.as_ref()))
                     == Some(derivation.result_krw);
-            (!(reproduced && !p.comparison_eligible))
-                .then_some("annual_over_12 needs count=12, a reproducible amount and comparison_eligible=false")
+            (!(annual_cycle && reproduced && !p.comparison_eligible)).then_some(
+                "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount and comparison_eligible=false",
+            )
         }
     };
     if let Some(message) = requirements {

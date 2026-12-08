@@ -8,6 +8,8 @@ test_production_schema_has_the_structured_fields (tools.tests.test_audit9_premiu
 test_vocabulary_axis_has_the_four_codes_and_labels (tools.tests.test_audit9_premium_derived_prices.CanonicalDefinition.test_vocabulary_axis_has_the_four_codes_and_labels) ... ok
 test_a_fabricated_amount_fails_even_when_no_screen_displays_it (tools.tests.test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_a_fabricated_amount_fails_even_when_no_screen_displays_it)
 The exact hole the audit reported: no screen display is involved. ... ok
+test_annual_over_12_displayed_as_a_monthly_cycle_is_rejected (tools.tests.test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_displayed_as_a_monthly_cycle_is_rejected)
+The screen must not keep pay_cycle=monthly while showing a 월평균(연납÷12) line. ... ok
 test_annual_over_12_must_not_be_comparison_eligible (tools.tests.test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_must_not_be_comparison_eligible) ... ok
 test_annual_over_12_needs_its_monthly_average_label (tools.tests.test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_needs_its_monthly_average_label) ... ok
 test_annual_over_12_with_the_label_passes (tools.tests.test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_annual_over_12_with_the_label_passes) ... ok
@@ -22,7 +24,7 @@ test_bundle_is_a_recomputed_period_average_not_a_direct_disclosure (tools.tests.
 test_every_screen_showing_the_derived_price_states_the_kind_and_label (tools.tests.test_audit9_premium_derived_prices.Sample.test_every_screen_showing_the_derived_price_states_the_kind_and_label) ... ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 0.142s
+Ran 21 tests in 0.150s
 
 OK
 exit code: 0

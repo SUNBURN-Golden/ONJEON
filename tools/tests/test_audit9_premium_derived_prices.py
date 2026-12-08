@@ -176,10 +176,29 @@ class CheckerRejectsFabrication(unittest.TestCase):
                         line["chip"] = "월평균(연납÷12) · 40세 남 · 기준일 06-29"
                     if "label" in line:
                         line["label"] = "월평균(연납÷12)"
+                    if "pay_cycle" in line:
+                        line["pay_cycle"] = "annual"
         data = copy.deepcopy(self.base)
         mutate(data)
         errors, _ = vc.check(data)
         self.assertEqual(errors, [])
+
+    def test_annual_over_12_displayed_as_a_monthly_cycle_is_rejected(self):
+        """The screen must not keep pay_cycle=monthly while showing a 월평균(연납÷12) line."""
+        def mutate(data):
+            self.annual(data, False)
+            for screen in data["screens"].values():
+                for line in _walk(screen):
+                    if not any("p_sum_m_bundle" in r for r in (line.get("refs") or [])):
+                        continue
+                    if "chip" in line:
+                        line["chip"] = "월평균(연납÷12) · 40세 남 · 기준일 06-29"
+                    if "label" in line:
+                        line["label"] = "월평균(연납÷12)"
+                    if "pay_cycle" in line:
+                        line["pay_cycle"] = "monthly"
+        errors = self.check(mutate)
+        self.assertTrue(any("pay_cycle" in e for e in errors), errors)
 
     def test_derived_screen_cannot_claim_a_direct_disclosure(self):
         def mutate(data):
@@ -245,9 +264,14 @@ class CanonicalDefinition(unittest.TestCase):
             self.assertIn(f"'{value['code']}'", migration)
         for name in (
             "chk_premium_derivation_kind", "chk_premium_derivation",
-            "chk_premium_annual_not_monthly_comparable", "chk_premium_rate_table_artifacts",
+            "chk_premium_annual_not_monthly_comparable", "chk_premium_annual_requires_annual_cycle",
+            "chk_premium_rate_table_artifacts",
         ):
             self.assertIn(name, migration)
+        # 월납/미상 주기를 연납÷12로 저장하지 못하게 한다.
+        self.assertIn("payment_cycle = 'annual'", migration)
+        # 기존의 구조 없는 파생 행은 업그레이드가 명확히 거부한다.
+        self.assertIn("have no structured derivation_kind/derivation", migration)
         apply_sh = (ROOT / "infra/db/public/apply.sh").read_text(encoding="utf-8")
         self.assertIn("04_premium_derivation.sql", apply_sh)
 

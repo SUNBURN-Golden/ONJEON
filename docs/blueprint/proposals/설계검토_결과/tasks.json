@@ -8155,7 +8155,8 @@
         "시험 (점검 작업)"
       ],
       "done_criteria": [
-        "항목별 결과가 있고 미해결은 미해결로 적혀 있다"
+        "항목별 결과가 있고 미해결은 미해결로 적혀 있다",
+        "미해결로 기록한 점검 항목은 다른 목적 행의 완료 근거가 아니다. 미해결 상태를 '완료'로 바꾸지 않는다."
       ],
       "required_test_ids": [],
       "features": [
@@ -8236,19 +8237,35 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "시험 계획(사전 고정), 실행 기록, 결과"
+        "시험 계획(사전 고정), 실행 기록, 결과",
+        "첫 세션 전 커밋한 PREREG와 확인 회차 결과(과제별 k/n·동일 오해 수), DEC-D-16 수치 판정 기록",
+        "확인 회차 결과 레코드(docs/release-readiness/evidence/T-UX-01/confirmation-round.json)의 PREREG 해시·새 참가자 수·과제별 통과 수치·U7 결과"
       ],
       "tests": [
-        "시험 (사용자 시험)"
+        "시험 (사용자 시험)",
+        "python3 -I tools/ci/check_ux_test_result.py --contract",
+        "python3 -I tools/ci/check_ux_test_result.py --result docs/release-readiness/evidence/T-UX-01/confirmation-round.json",
+        "시험 ux-prereg-frozen: 첫 세션 전 커밋한 PREREG 사본이 DEC-D-16 U1~U7 과제·수치·표본 기준과 소유자 확인을 기록하고, 시험 시작 전 고정 해시가 일치해야 한다. 시작 뒤 기준 변경은 그 회차를 무효로 한다",
+        "시험 ux-confirmation-round-passed: 새 비전문가 참가자 12명 이상 확인 회차에서 U1~U7을 과제별로 판정해 U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제 동일 오해 3명 이상 없음. 1회차(8~12명) 결과만으로는 통과가 아니다",
+        "시험 ux-u7-explanation-vs-source: 확인 회차의 U7 '설명과 원문 대조' 결과를 k/n과 동일 오해 수로 기록하고 DEC-D-16 90% 기준으로 판정한다(09 P18)"
       ],
       "done_criteria": [
         "수락 수치가 시험 전에 고정되어 있다",
         "실패 원인이 기록된다",
         "구현자 읽기 점검을 사용자 검증으로 쓰지 않는다",
         "사전 고정 과제에 DEC-D-16 U7 '설명과 원문 대조'(09 P18)가 있고, 확인 회차의 U7 결과가 DEC-D-16 수락 수치로 판정된다",
-        "PREREG에 고령 참가자 모집·과제 계획을 고정하고 U7 설명·원문 대조 결과를 기록한다(09 P18)"
+        "PREREG에 고령 참가자 모집·과제 계획을 고정하고 U7 설명·원문 대조 결과를 기록한다(09 P18)",
+        "첫 세션 전 커밋된 PREREG에 소유자 확인 또는 변경이 기록되어 있고, U1~U7 과제 문구·가상 계약·채점표·DEC-D-16 수치·참가자 기준이 고정되어 있다(DEC-D-16 §2·§4).",
+        "확인 회차는 1회차와 별도로 새 비전문가 참가자 12명 이상에게 가상 계약만 사용해 수행하고, 개인 계약·건강·가족 데이터를 쓰지 않는다(DEC-D-16 §2).",
+        "확인 회차 결과가 DEC-D-16 §3 수락 수치를 과제별로 충족한다: U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제에서 동일 오해 3명 이상 없음. 평균으로 판정하지 않는다.",
+        "실패한 과제는 원인을 기록하고 새 참가자로 재시험한다. 결과는 k/n으로 기록하고 작은 표본·가상 계약 한계를 명시한다(DEC-D-16 §3·§5).",
+        "수치를 기록만 했거나 PREREG만 있거나 1회차 결과만 있는 상태는 T-UX-01 완료가 아니며 09 P18·P19를 닫지 않는다. 확인 회차 통과 기록이 판정기 ux_confirmation 레코드로 검증되어야 한다."
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "ux-prereg-frozen",
+        "ux-confirmation-round-passed",
+        "ux-u7-explanation-vs-source"
+      ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
@@ -8257,7 +8274,7 @@
       ],
       "immediate_audit": false,
       "blocked_by": "시작: D-16(과제·표본·수락 수치가 고정되어야 실행)",
-      "notes": ""
+      "notes": "확인 회차 통과 결과가 없으면 완료가 아니다. 09 P18·P19는 판정기의 ux_confirmation 레코드가 DEC-D-16 수치를 충족할 때만 닫힌다."
     },
     {
       "id": "T-OP-11",
@@ -8546,7 +8563,8 @@
         "시험 release-readiness-rejects-incomplete: 등록부 항목 하나의 evidence 또는 acceptance_tests 로그를 지우거나 과제 하나를 미완료로 바꾸면 판정기가 종료 코드 1을 내고 그 항목을 지목한다. 제외 항목은 scope_decision(승인된 범위 결정 ID)이 있을 때만 제외로 인정한다",
         "python3 -I tools/release_readiness/check.py --purpose docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
         "시험 evidence-provenance-recorded: 행·기능이 참조하는 모든 증거와 수락 로그에 kind·비시험 release_id·고정 R2 목록 원본 해시·producing_task 레코드가 있어야 하며, environment=test·origin=fixture·행 밖 증거 ID는 그 항목을 연다. 09의 증거 ID 열과 레코드 ID 접두가 일치해야 한다",
-        "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다"
+        "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다",
+        "시험 ux-confirmation-round-passed(09 P18·P19): P18·P19 행은 ux_confirmation 레코드의 PREREG 해시·새 참가자 12명 이상·과제별 DEC-D-16 수치·U7 결과가 통과할 때만 닫힌다. 기록만 있고 결과가 없거나 미달이면 두 행은 열린다"
       ],
       "done_criteria": [
         "확인하지 못한 구간을 '완료'로 포장하지 않는다",
@@ -8555,7 +8573,8 @@
         "release-readiness-rejects-incomplete 통과. 판정기가 등록부의 명시적 집합을 검사하며 사람의 발견에 기대지 않는다",
         "행·기능의 모든 증거와 수락 로그가 출처 레코드를 갖는다. 판정기는 09 증거 ID 열의 행 네임스페이스, 비시험 release_id, 고정 R2 원본 해시, 행에 연결된 producing_task를 확인하고 environment=test·origin=fixture 기록을 열린 항목으로 남긴다",
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
-        "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다"
+        "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다",
+        "P18·P19는 T-UX-01 확인 회차 결과의 ux_confirmation 레코드가 DEC-D-16 수락 수치를 충족할 때만 닫는다. PREREG·수치 기록만으로는 두 행을 닫지 않는다."
       ],
       "required_test_ids": [
         "release-readiness-rejects-incomplete",

@@ -42,6 +42,9 @@ REQUIRED_TEST_IDS = frozenset({
     "denominator-agreement-not-completeness",
     "coverage-denominator-basis-independent",
     "daily-check-achievement-rate",
+    "ux-prereg-frozen",
+    "ux-confirmation-round-passed",
+    "ux-u7-explanation-vs-source",
 })
 EXPECTED_ROWS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
@@ -70,6 +73,9 @@ REQUIRED_TEST_OWNERS = {
     "purpose-rows-all-closed": {"T-OP-08"},
     "mobile-screen-accessibility": {"T-MB-03"},
     "public-web-accessibility": {"T-WB-01"},
+    "ux-prereg-frozen": {"T-UX-01"},
+    "ux-confirmation-round-passed": {"T-UX-01"},
+    "ux-u7-explanation-vs-source": {"T-UX-01"},
 }
 REQUIRED_ROW_OWNERS = {
     "P01": {"T-DT-04", "T-DT-07", "T-AP-04"},

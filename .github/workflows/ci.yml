@@ -137,6 +137,10 @@ jobs:
         run: |
           python3 -I tools/ci/check_history_denominator.py --selftest
           python3 -I tools/ci/check_history_denominator.py
+      - name: Consumer comprehension confirmation-round acceptance
+        run: |
+          python3 -I tools/ci/check_ux_test_result.py --selftest
+          python3 -I tools/ci/check_ux_test_result.py --contract
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Ontology case runner (rules engine only; computes nothing itself)

@@ -91,6 +91,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             "evidence_records": {},
         }
         self.write_example_traces()
+        self.add_ux_confirmation()
         self.ledger = {"version": 1, "tasks": {}}
         for task in self.data["tasks"]:
             tid = task["id"]
@@ -121,6 +122,65 @@ class ReleaseReadinessTests(unittest.TestCase):
         path = f"{name}.capture"
         (self.evidence / path).write_bytes(f"stand-in for reviewed capture of {name}".encode())
         return {"path": path, "sha256": self.digest(path)}
+
+    def ux_result(self):
+        return {
+            "schema": "onjeon.ux-confirmation.v1",
+            "prereg": {
+                "path": "PREREG.md",
+                "sha256": self.digest("T-UX-01/PREREG.md"),
+                "owner_confirmed": True,
+                "committed_before_first_session": True,
+                "frozen_at": "2026-11-30T09:00:00+09:00",
+                "thresholds": {"U1": 0.8, "U2": 0.8, "U3": 0.8, "U4": 0.9,
+                               "U5": 0.8, "U6": 0.9, "U7": 0.9},
+                "confirmation_participants_min": 12,
+                "same_misunderstanding_fail_at": 3,
+            },
+            "round": {
+                "kind": "confirmation",
+                "fresh_participants": 12,
+                "round_1_included": False,
+                "participants_non_experts": True,
+                "virtual_contract_only": True,
+                "personal_data_used": False,
+                "health_or_family_data_used": False,
+                "started_at": "2026-12-01T10:00:00+09:00",
+            },
+            "tasks": {
+                "U1": {"k": 10, "n": 12, "same_misunderstanding_max": 0},
+                "U2": {"k": 10, "n": 12, "same_misunderstanding_max": 0},
+                "U3": {"k": 10, "n": 12, "same_misunderstanding_max": 0},
+                "U4": {"k": 11, "n": 12, "same_misunderstanding_max": 0},
+                "U5": {"k": 10, "n": 12, "same_misunderstanding_max": 0},
+                "U6": {"k": 11, "n": 12, "same_misunderstanding_max": 0},
+                "U7": {"k": 11, "n": 12, "same_misunderstanding_max": 0,
+                       "kind": "explanation_vs_source"},
+            },
+            "reporting": {"k_of_n": True, "small_sample_limits_stated": True,
+                          "claims_before_confirmation": False},
+            "failed_tasks_retested": True,
+        }
+
+    def add_ux_confirmation(self):
+        directory = self.evidence / "T-UX-01"
+        directory.mkdir()
+        (directory / "PREREG.md").write_text(
+            "DEC-D-16 confirmation PREREG. 소유자 확인. "
+            "U1-U7 thresholds 80% and 90%, 12 fresh participants, U7.\n",
+            encoding="utf-8")
+        path = "T-UX-01/confirmation-round.json"
+        self.put(path, self.ux_result())
+        entry = {"path": path, "sha256": self.digest(path)}
+        for row in ("P18", "P19"):
+            self.manifest["rows"][row]["ux_confirmation"] = copy.deepcopy(entry)
+
+    def set_ux_result(self, data):
+        path = "T-UX-01/confirmation-round.json"
+        self.put(path, data)
+        entry = {"path": path, "sha256": self.digest(path)}
+        for row in ("P18", "P19"):
+            self.manifest["rows"][row]["ux_confirmation"] = copy.deepcopy(entry)
 
     def producer_for(self, owners):
         group, key = owners[0]
@@ -325,6 +385,55 @@ class ReleaseReadinessTests(unittest.TestCase):
                 report = self.report(0)
                 self.assertEqual({"open": 0, "closed": 20, "excluded": 0}, report["rows_counts"])
                 self.assertEqual(1, report["features_counts"]["closed"])
+
+    def test_p18_p19_require_a_passing_d16_confirmation_round(self):
+        # Both rows stay open when the result is missing, tampered with, or
+        # below the DEC-D-16 per-task numbers. Recording PREREG/thresholds alone
+        # cannot close them.
+        for row in ("P18", "P19"):
+            with self.subTest(row=row):
+                saved = self.manifest["rows"][row].pop("ux_confirmation")
+                self.assert_open(self.report(1), row,
+                                 "missing D-16 confirmation-round result record")
+                self.manifest["rows"][row]["ux_confirmation"] = saved
+
+        saved = copy.deepcopy(self.manifest["rows"]["P18"]["ux_confirmation"])
+        self.manifest["rows"]["P18"]["ux_confirmation"]["sha256"] = "0" * 64
+        self.assert_open(self.report(1), "P18", "confirmation result hash mismatch")
+        self.manifest["rows"]["P18"]["ux_confirmation"] = saved
+
+        result = self.ux_result()
+        result["tasks"]["U7"]["k"] = 10
+        self.set_ux_result(result)
+        self.assert_open(self.report(1), "P18", "below the DEC-D-16 9/10 threshold")
+        self.assert_open(self.report(1), "P19", "below the DEC-D-16 9/10 threshold")
+
+        result = self.ux_result()
+        result["tasks"]["U7"]["same_misunderstanding_max"] = 3
+        self.set_ux_result(result)
+        self.assert_open(self.report(1), "P18", "repeated the same misunderstanding")
+
+        result = self.ux_result()
+        result["round"]["fresh_participants"] = 11
+        for item in result["tasks"].values():
+            item["n"] = 11
+            item["k"] = 10
+        self.set_ux_result(result)
+        self.assert_open(self.report(1), "P18", "at least 12 fresh participants")
+
+        result = self.ux_result()
+        result["round"]["round_1_included"] = True
+        self.set_ux_result(result)
+        self.assert_open(self.report(1), "P19", "fresh participants, not round 1")
+
+        result = self.ux_result()
+        result["prereg"]["owner_confirmed"] = False
+        self.set_ux_result(result)
+        self.assert_open(self.report(1), "P18", "owner's confirmation or override")
+
+        self.set_ux_result(self.ux_result())
+        self.assertEqual("closed", self.report(0)["rows"]["P18"]["status"])
+        self.assertEqual("closed", self.report(0)["rows"]["P19"]["status"])
 
     def test_empty_evidence_or_missing_directory_reports_20_open(self):
         empty = self.root / "empty"

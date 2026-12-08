@@ -47,6 +47,14 @@
     "price_basis": {
       "$ref": "vocabulary.schema.json#/$defs/price_basis"
     },
+    "derivation_kind": {
+      "$ref": "vocabulary.schema.json#/$defs/derivation_kind",
+      "description": "가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다"
+    },
+    "derivation": {
+      "$ref": "#/$defs/PremiumDerivation",
+      "description": "파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지"
+    },
     "observed_at": {
       "$ref": "common.schema.json#/$defs/Timestamp"
     },
@@ -157,11 +165,92 @@
         "cov_ref"
       ],
       "additionalProperties": false
+    },
+    "PremiumDerivationInput": {
+      "type": "object",
+      "description": "파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다",
+      "properties": {
+        "amount_krw": {
+          "$ref": "common.schema.json#/$defs/Krw"
+        },
+        "evidence_ref": {
+          "$ref": "common.schema.json#/$defs/EvidenceRef"
+        }
+      },
+      "required": [
+        "amount_krw",
+        "evidence_ref"
+      ],
+      "additionalProperties": false
+    },
+    "PremiumDerivationRounding": {
+      "type": "object",
+      "description": "파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다",
+      "properties": {
+        "mode": {
+          "$ref": "vocabulary.schema.json#/$defs/rounding"
+        },
+        "unit_krw": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "mode",
+        "unit_krw"
+      ],
+      "additionalProperties": false
+    },
+    "PremiumDerivation": {
+      "type": "object",
+      "description": "파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다",
+      "properties": {
+        "kind": {
+          "$ref": "vocabulary.schema.json#/$defs/derivation_kind"
+        },
+        "result_krw": {
+          "$ref": "common.schema.json#/$defs/Krw"
+        },
+        "inputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/PremiumDerivationInput"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수"
+        },
+        "rounding": {
+          "$ref": "#/$defs/PremiumDerivationRounding"
+        },
+        "rate_artifact_ref": {
+          "$ref": "common.schema.json#/$defs/EvidenceRef",
+          "description": "rate_table_reproduction의 요율표·산식 산출물 근거"
+        },
+        "reproduction_record_ref": {
+          "$ref": "common.schema.json#/$defs/EvidenceRef",
+          "description": "rate_table_reproduction의 재현 기록 근거"
+        }
+      },
+      "required": [
+        "kind",
+        "result_krw",
+        "inputs"
+      ],
+      "additionalProperties": false
     }
   },
   "x-onjeon-invariants": [
     "value_state=observed 또는 derived => raw_amount 필수, unknown_reason 금지 (chk_premium_amount_matches_value_state)",
     "그 외 value_state => raw_amount 금지, 공백이 아닌 unknown_reason 필수 (chk_premium_unknown_reason_matches_value_state)",
+    "value_state=derived => derivation_kind가 none이 아니고 derivation이 있으며 derivation.kind와 같다. derivation.result_krw=raw_amount (chk_premium_derivation_matches_value_state)",
+    "value_state<>derived => derivation_kind는 생략 또는 none이고 derivation은 금지 (chk_premium_derivation_matches_value_state)",
+    "period_total_over_count => count>=2, 입력 금액의 합을 count로 나눈 값이 result_krw와 같다. 반올림이 없으면 정확히 나누어떨어진다 (chk_premium_derivation_requirements)",
+    "annual_over_12 => count=12, comparison_eligible=false, 화면에서는 월평균(연납÷12)로만 표시한다 (chk_premium_derivation_requirements)",
+    "rate_table_reproduction => price_basis=table_derived이고 rate_artifact_ref·reproduction_record_ref가 있다 (chk_premium_derivation_requirements)",
     "effective_from과 effective_to는 실제 날짜이며 시작일 <= 종료일. effective_open_ended=true이면 effective_to 금지 (chk_premium_effective_period)",
     "구성 내 cov_ref는 중복되지 않는다 (chk_premium_priced_subject)",
     "comparison_eligible=true => 금액, 근거, 조건, 납입주기, 비교 기준 ID, 묶음 종류, 상품·판매 구성, 담보별 가입금액, 원문 판 필요. source_as_of는 확인된 적용 기간 안에 있어야 한다. coverage_ref가 있으면 구성에 포함되고 source_bundle은 담보 2개 이상이어야 한다. missing_dimensions 비어 있음, review_status=accepted (chk_premium_raw_vs_eligible)",

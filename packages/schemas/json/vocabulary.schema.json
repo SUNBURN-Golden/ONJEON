@@ -3,7 +3,7 @@
   "$id": "vocabulary.schema.json",
   "title": "Vocabulary",
   "description": "GENERATED from packages/schemas/vocabulary.json by codegen/gen.py. Do not edit.",
-  "x-onjeon-vocabulary-version": "1.9.1",
+  "x-onjeon-vocabulary-version": "1.10.0",
   "$defs": {
     "acquisition_status": {
       "type": "string",
@@ -258,6 +258,16 @@
         "table_derived",
         "contract_observed",
         "quoted"
+      ]
+    },
+    "derivation_kind": {
+      "type": "string",
+      "description": "가격 파생 방식: 가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다",
+      "enum": [
+        "none",
+        "rate_table_reproduction",
+        "period_total_over_count",
+        "annual_over_12"
       ]
     },
     "price_unavailable_reason": {

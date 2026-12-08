@@ -450,6 +450,21 @@ fn premium_amount_and_reason_follow_value_state() {
         let mut observation = known.clone();
         observation.value_state = value_state;
         observation.raw_amount = Some(0);
+        if value_state == ValueState::Derived {
+            observation.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+            observation.derivation = Some(PremiumDerivation {
+                kind: DerivationKind::PeriodTotalOverCount,
+                result_krw: 0,
+                inputs: vec![PremiumDerivationInput {
+                    amount_krw: 0,
+                    evidence_ref: "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+                }],
+                count: Some(2),
+                rounding: None,
+                rate_artifact_ref: None,
+                reproduction_record_ref: None,
+            });
+        }
         assert!(
             check_premium_observation(&observation).is_empty(),
             "{value_state:?}"
@@ -510,6 +525,144 @@ fn premium_amount_and_reason_follow_value_state() {
 }
 
 #[test]
+fn premium_derivation_is_structured_and_reproducible() {
+    let raw = "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut p: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    p.value_state = ValueState::Derived;
+    p.raw_amount = Some(51_290);
+    p.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    p.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert!(check_premium_observation(&p).is_empty());
+
+    // The stored amount and the derivation result are one fact.
+    p.raw_amount = Some(51_291);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+    p.raw_amount = Some(51_290);
+
+    // Free text cannot be expressed by the typed contract; a missing structure is rejected.
+    p.derivation = None;
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+    p.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+
+    // Count and rounding are recomputed exactly, without floats.
+    p.derivation.as_mut().unwrap().count = None;
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    p.derivation.as_mut().unwrap().count = Some(4);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    p.derivation.as_mut().unwrap().inputs[0].amount_krw = 100;
+    p.derivation.as_mut().unwrap().count = Some(3);
+    p.derivation.as_mut().unwrap().result_krw = 33;
+    p.raw_amount = Some(33);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements",
+        "an inexact division needs a declared rounding"
+    );
+    p.derivation.as_mut().unwrap().rounding = Some(PremiumDerivationRounding {
+        mode: Rounding::Floor,
+        unit_krw: 1,
+    });
+    assert!(check_premium_observation(&p).is_empty());
+    p.derivation.as_mut().unwrap().result_krw = 34;
+    p.raw_amount = Some(34);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
+    // annual_over_12 is a monthly average, never a monthly-comparable price.
+    let mut annual = p.clone();
+    annual.raw_amount = Some(51_290);
+    annual.derivation_kind = Some(DerivationKind::AnnualOver12);
+    annual.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::AnnualOver12,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 615_480,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(12),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert!(check_premium_observation(&annual).is_empty());
+    annual.comparison_eligible = true;
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
+    // table_derived reproductions need the rate artifact and the reproduction record.
+    let mut table = annual.clone();
+    table.comparison_eligible = false;
+    table.price_basis = PriceBasis::TableDerived;
+    table.derivation_kind = Some(DerivationKind::RateTableReproduction);
+    table.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::RateTableReproduction,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 51_290,
+            evidence_ref: raw.into(),
+        }],
+        count: None,
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert_eq!(
+        check_premium_observation(&table)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    table.derivation.as_mut().unwrap().rate_artifact_ref = Some(raw.into());
+    table.derivation.as_mut().unwrap().reproduction_record_ref = Some(raw.into());
+    assert!(check_premium_observation(&table).is_empty());
+
+    // A directly observed amount cannot claim a derivation.
+    let mut observed = table.clone();
+    observed.value_state = ValueState::Observed;
+    assert_eq!(
+        check_premium_observation(&observed)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+}
+
+#[test]
 fn premium_comparison_eligibility_needs_the_full_condition_set() {
     let raw: PremiumObservation = serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
     assert!(
@@ -530,6 +683,20 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
     let mut derived = eligible.clone();
     derived.value_state = ValueState::Derived;
     derived.raw_amount = Some(0);
+    derived.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    derived.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 0,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 0,
+            evidence_ref:
+                "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        }],
+        count: Some(2),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
     assert!(check_premium_observation(&derived).is_empty());
     derived.raw_amount = None;
     assert!(check_premium_observation(&derived)

@@ -1,0 +1,4 @@
+$ ONJEON_PG_BIN=/usr/lib/postgresql/17/bin bash infra/db/public/test.sh
+no PostgreSQL available: set ONJEON_DB_ADMIN_URL (compose DB) or put initdb/pg_ctl/psql on PATH (ONJEON_PG_BIN).
+RESULT: NOT RUN (this is not a pass)
+exit code: 1

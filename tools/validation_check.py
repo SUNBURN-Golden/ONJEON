@@ -4,8 +4,11 @@
 What this checks (extracts and metadata only):
 - a clause anchor is a verbatim quote on the clause's own document and page
   (whitespace-insensitive, inside one quoted passage of the extract; HTML documents have no page)
-- a field raw_value, and a price observation's amount, sit inside the quoted passage of one of
-  the clauses it cites as evidence (not merely somewhere in the product family)
+- a field raw_value, and a directly observed price amount, sit inside the quoted passage of one
+  of the clauses it cites as evidence (not merely somewhere in the product family)
+- a derived price is a structured derivation: its result equals the stored amount, every input
+  amount is a whole token in its cited passage, and the arithmetic is recomputed with declared
+  rounding; a screen label must say how it was derived and cannot claim a direct disclosure
 - every state value is a vocabulary code; every reference, gap id and rule file resolves
 - every money amount written on a screen line is declared with a source, and the source agrees:
   price observations, candidate insured amounts and clause text are checked here; engine
@@ -45,7 +48,8 @@ VOCAB_KEYS = {
     "value_state": "value_state", "review_status": "review_status", "hold_reason": "hold_reason",
     "criticality": "criticality", "amount_form": "amount_form", "clause_path_basis": "clause_path_basis",
     "relation_type": "relation_type", "doc_role": "doc_role", "sale_status": "sale_status",
-    "price_basis": "price_basis", "price_unavailable_reason": "price_unavailable_reason",
+    "price_basis": "price_basis", "derivation_kind": "derivation_kind",
+    "price_unavailable_reason": "price_unavailable_reason",
     "display_status": "display_status", "plan_action": "plan_action", "row_label": "row_label",
     "diff_type": "diff_type", "diff_group": "diff_group", "capability": "capability",
     "capability_state": "capability_state", "publication_state": "publication_state",
@@ -65,6 +69,7 @@ UNIT_RE = re.compile(r"(\d[\d,.]*)\s*(%|개월|시간|일|년|세|회|종)")
 # "1,500만원", "51,290원", "0원". Display shorthand "5.1만" (no 원) is only allowed in man_display.
 MONEY_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(만\s*원|원)")
 SEX_KO = {"male": "남", "female": "여"}
+SCREEN_KO = {a["id"]: {x["code"]: x["screen_ko"] for x in a["values"]} for a in VOCAB["axes"]}
 
 
 def norm(s):
@@ -108,6 +113,134 @@ def money_tokens(text):
         n = Decimal(num.replace(",", ""))
         vals.append(int(n * 10000) if "만" in unit else int(n))
     return sorted(vals)
+
+
+def whole_amount_token(won):
+    """A money amount must match as a whole number, not as digits inside a longer number."""
+    return re.compile(rf"(?<![\d,.]){re.escape(f'{won:,}')}(?![\d,.])")
+
+
+def rounding_spec(pid, rounding, errors):
+    """Validate an explicit rounding object. No rounding object means exact division."""
+    if rounding is None:
+        return None
+    if not isinstance(rounding, dict):
+        errors.append(f"{pid} derivation.rounding must be an object with mode and unit_krw")
+        return None
+    mode, unit = rounding.get("mode"), rounding.get("unit_krw")
+    if mode not in CODES["rounding"] or mode == "unspecified":
+        errors.append(f"{pid} derivation.rounding.mode {mode!r} must be a definite rounding code")
+        return None
+    if not isinstance(unit, int) or isinstance(unit, bool) or unit <= 0:
+        errors.append(f"{pid} derivation.rounding.unit_krw must be a positive integer")
+        return None
+    return mode, unit
+
+
+def rounded_division(total, count, spec):
+    """Exact integer division, or the declared rounding. Returns None if not reproducible."""
+    if spec is None:
+        return total // count if total % count == 0 else None
+    mode, unit = spec
+    denominator = count * unit
+    quotient, remainder = divmod(total, denominator)
+    if mode == "floor":
+        units = quotient
+    elif mode == "ceil":
+        units = quotient + (1 if remainder else 0)
+    elif mode == "half_up":
+        units = quotient + (1 if remainder * 2 >= denominator else 0)
+    elif mode == "half_even":
+        doubled = remainder * 2
+        units = quotient + (1 if doubled > denominator or (doubled == denominator and quotient % 2 != 0) else 0)
+    else:  # validated above; unreachable for a live vocabulary code
+        return None
+    return units * unit
+
+
+def check_derivation(where, pid, p, clause_anchors, errors):
+    """A derived amount is accepted only for a structured, recomputed, honestly labelled derivation.
+
+    This replaces the old blanket exemption for any non-empty free-text `derivation`.
+    """
+    kind = p.get("derivation_kind")
+    derivation = p.get("derivation")
+    if p.get("value_state") != "derived":
+        if kind not in (None, "none") or derivation is not None:
+            errors.append(f"{where}: {pid} non-derived amount must not carry derivation_kind={kind!r} or derivation")
+        if p.get("price_basis") == "table_derived":
+            errors.append(f"{where}: {pid} price_basis=table_derived needs value_state=derived and derivation_kind=rate_table_reproduction")
+        return
+    if not isinstance(derivation, dict):
+        errors.append(f"{where}: {pid} derived amount needs a structured derivation object (free text is not accepted)")
+        return
+    dkind = derivation.get("kind")
+    if kind is None:
+        errors.append(f"{where}: {pid} derived amount needs derivation_kind")
+    elif dkind != kind:
+        errors.append(f"{where}: {pid} derivation.kind {dkind!r} != derivation_kind {kind!r}")
+    if dkind not in CODES["derivation_kind"] or dkind == "none":
+        errors.append(f"{where}: {pid} derivation.kind {dkind!r} is not a non-none derivation_kind code")
+        return
+    amount = p.get("amount_krw")
+    if derivation.get("result_krw") != amount:
+        errors.append(f"{where}: {pid} derivation.result_krw {derivation.get('result_krw')!r} != amount_krw {amount!r}")
+    inputs = derivation.get("inputs")
+    if not isinstance(inputs, list) or not inputs:
+        errors.append(f"{where}: {pid} derivation needs at least one input amount")
+        inputs = []
+    total = 0
+    for index, item in enumerate(inputs):
+        if not isinstance(item, dict):
+            errors.append(f"{where}: {pid} derivation.inputs[{index}] must be an object")
+            continue
+        value, ref = item.get("amount_krw"), item.get("evidence_ref")
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            errors.append(f"{where}: {pid} derivation.inputs[{index}].amount_krw must be a positive integer")
+            continue
+        total += value
+        if ref not in p.get("evidence_refs", []):
+            errors.append(f"{where}: {pid} derivation input evidence_ref {ref!r} is not one of its cited clauses")
+            continue
+        token = whole_amount_token(value)
+        # Use the quoted anchor, not the whitespace-collapsed passage: adjacent table cells
+        # ("153,870 0 0.0%") become "153,87000.0%" when collapsed.
+        anchor = clause_anchors.get(ref)
+        if anchor is None or not token.search(anchor):
+            errors.append(f"{where}: {pid} derivation input {value:,} is not a whole token in the cited passage of {ref}")
+
+    if dkind == "rate_table_reproduction":
+        if p.get("price_basis") != "table_derived":
+            errors.append(f"{where}: {pid} rate_table_reproduction requires price_basis=table_derived")
+        for key in ("rate_artifact_ref", "reproduction_record_ref"):
+            if not isinstance(derivation.get(key), str) or not derivation[key].strip():
+                errors.append(f"{where}: {pid} rate_table_reproduction needs derivation.{key}")
+    elif p.get("price_basis") == "table_derived":
+        errors.append(f"{where}: {pid} price_basis=table_derived requires derivation_kind=rate_table_reproduction")
+
+    if dkind in ("period_total_over_count", "annual_over_12"):
+        count = derivation.get("count")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 2:
+            errors.append(f"{where}: {pid} {dkind} needs an integer count >= 2")
+            return
+        if dkind == "annual_over_12":
+            if count != 12:
+                errors.append(f"{where}: {pid} annual_over_12 needs count=12")
+            if p.get("comparison_eligible") is not False:
+                errors.append(f"{where}: {pid} annual_over_12 must set comparison_eligible=false")
+            if p.get("pay_cycle") != "annual":
+                errors.append(f"{where}: {pid} annual_over_12 must keep the source pay_cycle=annual")
+        spec = rounding_spec(pid, derivation.get("rounding"), errors)
+        if not inputs:
+            return
+        expected = rounded_division(total, count, spec)
+        if expected is None:
+            errors.append(f"{where}: {pid} {dkind} total {total:,} / {count} is not exact; declare a definite rounding")
+        elif expected != derivation.get("result_krw"):
+            errors.append(
+                f"{where}: {pid} {dkind} recomputed {expected:,} from inputs {total:,} / {count} "
+                f"!= result_krw {derivation.get('result_krw')!r}"
+            )
 
 
 def fmt_krw(won):
@@ -207,6 +340,7 @@ def check_family(fam, d, data, samples, errors, index):
         doc_passages[doc["doc_id"]] = passages(md)
     ids = {}
     clause_passages = {}
+    clause_anchors = {}
     for c in d["clauses"]:
         cid = c["clause_id"]
         if cid in ids:
@@ -223,6 +357,7 @@ def check_family(fam, d, data, samples, errors, index):
             msg = f" (found on page {elsewhere})" if elsewhere else ""
             errors.append(f"{where}: {cid} anchor is not on {c['doc_id']} page {c['page']}{msg}: {c['anchor'][:40]}")
         clause_passages[cid] = hits
+        clause_anchors[cid] = c["anchor"]
 
     def refs_ok(owner, refs):
         if not refs:
@@ -297,6 +432,7 @@ def check_family(fam, d, data, samples, errors, index):
         refs_ok(pid, p["evidence_refs"])
         gaps_ok(pid, p.get("gaps"))
         hold_ok(pid, p)
+        check_derivation(where, pid, p, clause_anchors, errors)
         amt = p.get("amount_krw")
         if amt is None:
             if not p.get("price_unavailable_reason"):
@@ -304,11 +440,10 @@ def check_family(fam, d, data, samples, errors, index):
         elif not isinstance(amt, int) or isinstance(amt, bool) or amt <= 0:
             errors.append(f"{where}: {pid} amount_krw must be a positive integer (0 is never a missing price)")
         elif p.get("value_state") == "derived":
-            if not p.get("derivation"):
-                errors.append(f"{where}: {pid} derived amount needs a derivation")
+            pass  # the structured derivation above is the evidence; the monthly value is not in the source
         else:
             # the amount must appear as a whole number (not as digits inside a longer number)
-            tok = re.compile(rf"(?<![\d,.]){re.escape(f'{amt:,}')}(?![\d,.])")
+            tok = whole_amount_token(amt)
             if not any(tok.search(t) for r in p["evidence_refs"] for t in clause_passages.get(r, [])):
                 errors.append(f"{where}: {pid} amount {amt:,} is not inside the quoted passage of any cited clause {p['evidence_refs']}")
         if not p.get("comparison_basis_id"):
@@ -499,6 +634,28 @@ def check_screen(name, d, index, gaps, errors):
                     for w in want:
                         if w not in o["chip"]:
                             errors.append(f"{where}: {path} chip {o['chip']!r} must state `{w}` from {ps[0]}")
+                if len(ps) == 1:
+                    p = premium(ps[0])
+                    if "basis" in o and o["basis"] != p.get("price_basis"):
+                        errors.append(f"{where}: {path} basis {o['basis']!r} != {ps[0]} price_basis {p.get('price_basis')!r}")
+                    kind = p.get("derivation_kind")
+                    shown_kind = o.get("derivation_kind")
+                    if p.get("value_state") == "derived":
+                        if kind in (None, "none"):
+                            errors.append(f"{where}: {path} derived price {ps[0]} has no non-none derivation_kind")
+                        else:
+                            if shown_kind != kind:
+                                errors.append(f"{where}: {path} must state derivation_kind `{kind}` for {ps[0]}")
+                            label = SCREEN_KO["derivation_kind"].get(kind)
+                            text = " ".join(str(o[k]) for k in ("chip", "label", "line", "note") if isinstance(o.get(k), str))
+                            if label and label not in text:
+                                errors.append(f"{where}: {path} derived price must show `{label}` (derivation_kind={kind})")
+                            if "직접 공시" in text:
+                                errors.append(f"{where}: {path} derived price must not be displayed as a direct disclosure")
+                            if kind == "annual_over_12" and "월납" in text:
+                                errors.append(f"{where}: {path} annual_over_12 must not be labelled 월납")
+                    elif shown_kind not in (None, "none"):
+                        errors.append(f"{where}: {path} non-derived price must not claim derivation_kind `{shown_kind}`")
             if "condition_match" in o:
                 check_condition_match(path, o["condition_match"])
             for k, v in o.items():
@@ -606,6 +763,31 @@ def mutations():
         "clause moved to another document": (lambda d: clause(d, "kyobo_cancer", "c_main_art7").update(doc_id="d_sum"), "c_main_art7 anchor is not on d_sum page 47"),
         "price observation 50,790 → 1": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_main").update(amount_krw=1), "p_sum_m_main amount 1 is not inside the quoted passage"),
         "price evidence → unrelated clause": (lambda d: prem(d, "kyobo_cancer", "p_sum_f_main").update(evidence_refs=["c_main_art7"]), "p_sum_f_main amount 33,240 is not inside the quoted passage"),
+        # derived prices: the free-text exemption is gone; only a recomputed structure passes
+        "derived amount changed without recomputing": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(amount_krw=51291), "derivation.result_krw"),
+        "derived amount keeps a free-text derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(derivation="trust me"), "structured derivation object"),
+        "derived input points at a passage without its amount": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"]["inputs"][0].update(evidence_ref="c_sum_price_male"), "derivation input 153,870 is not a whole token"),
+        "derived count changed without recomputing": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(count=4), "period_total_over_count total 153,870 / 4 is not exact"),
+        "derived kind is not canonical": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(kind="trust_me"), "not a non-none derivation_kind code"),
+        "derived observation loses its derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").pop("derivation"), "structured derivation object"),
+        "table_derived keeps a period-total derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(price_basis="table_derived"), "price_basis=table_derived requires derivation_kind=rate_table_reproduction"),
+        "derived screen chip claims a direct disclosure": (lambda d: detail(d)["sections"]["why_this_price"]["price_line"].update(chip="원문이 직접 공시 · 40세 남 · 기준일 06-29"), "must not be displayed as a direct disclosure"),
+        "derived screen omits its derivation kind": (lambda d: detail(d)["sections"]["why_this_price"]["price_line"].pop("derivation_kind"), "must state derivation_kind `period_total_over_count`"),
+        "annual_over_12 keeps a direct-disclosure label": (lambda d: (prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
+            derivation_kind="annual_over_12", pay_cycle="annual", comparison_eligible=False,
+            evidence_refs=["c_sum_price_bundle_3m", "c_sum_surrender_1y"]),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(
+                kind="annual_over_12", result_krw=51290, count=12,
+                inputs=[{"amount_krw": 615480, "evidence_ref": "c_sum_surrender_1y"}]),
+            detail(d)["sections"]["why_this_price"]["price_line"].update(derivation_kind="annual_over_12")),
+            "must show `월평균(연납÷12)`"),
+        "annual_over_12 is saved as comparison eligible": (lambda d: (prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
+            derivation_kind="annual_over_12", pay_cycle="annual", comparison_eligible=True,
+            evidence_refs=["c_sum_price_bundle_3m", "c_sum_surrender_1y"]),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(
+                kind="annual_over_12", result_krw=51290, count=12,
+                inputs=[{"amount_krw": 615480, "evidence_ref": "c_sum_surrender_1y"}])),
+            "annual_over_12 must set comparison_eligible=false"),
         # pinned derived manifest
         "derived manifest pin removed": (lambda d: d["samples"][0].update(derived_manifest_sha256=""), "needs a pinned derived_manifest_sha256"),
         "sample hash contains traversal": (lambda d: d["samples"][0].update(sha256="../../outside"), "sha256 must be 64 lowercase hex characters"),
@@ -633,7 +815,8 @@ def selftest():
         errs, _ = check(data)
         hit = [e for e in errs if expected in e]
         state = "caught" if hit else ("WRONG REASON" if errs else "MISSED")
-        print(f"  {state}: {name}" + (f" -> {(hit or errs)[0][:100]}" if errs else ""))
+        detail = (hit or errs)[0][:100].rstrip() if errs else ""
+        print(f"  {state}: {name}" + (f" -> {detail}" if errs else ""))
         if not hit:
             bad.append(name)
     if bad:

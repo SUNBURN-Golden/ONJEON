@@ -4,7 +4,7 @@
 
 | 디렉터리 | 대상 DB | 내용 |
 |---|---|---|
-| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
+| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), 파생 가격 계산 기록(`04_premium_derivation.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
 | `criteria/` | 공개 영역 DB의 `criteria` 스키마 | `criterion`·`criterion_version`·`criterion_source`(`01_criteria.sql`), 권한(`02_grants.sql`). `public/apply.sh`가 함께 적용한다 |
 | `personal/` | 개인 영역 DB (다른 서버) | `personal` 스키마 9개 테이블(`01_schema.sql`), 권한, `apply.sh` |
 
@@ -18,10 +18,11 @@ bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<d
 
 마이그레이션은 한 번 적용하는 판이다(단일 트랜잭션, 다시 적용하면 거부된다). 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
-공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03만 적용한다. 새 DB에서는 `public/apply.sh`가 03까지 실행한다.
+공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03과 04를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 04까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/03_engine_version.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/04_premium_derivation.sql
 ```
 
 ## 시험

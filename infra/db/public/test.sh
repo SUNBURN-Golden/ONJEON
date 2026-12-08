@@ -127,7 +127,7 @@ if apply "$PRV" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-prv.$$ 2>&1; the
 rm -f /tmp/onjeon-dbtest-pub.$$ /tmp/onjeon-dbtest-prv.$$
 if apply "$PUB" "$db_dir/public/apply.sh" >/dev/null 2>&1; then bad "re-applying must fail loudly (migrations are not idempotent)"; else ok "re-applying the schema is refused (no silent drift)"; fi
 
-say "== 공개 DB 02 → 03 업그레이드 =="
+say "== 공개 DB 02 → 03 → 04 업그레이드 =="
 # 뒤의 변이 시험이 재사용할 임시 DB에 기존 마이그레이션을 02까지 적용한다.
 psql_admin postgres -c "CREATE DATABASE \"$MUT\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
@@ -143,6 +143,9 @@ must_ok "upgraded schema stores the same snapshot-qualified manifest" "$MUT" kno
   && ok "upgrade preserves the frozen manifest's engine version" || bad "historical engine version changed during upgrade"
 must_fail "upgraded schema rejects an empty build suffix" "$MUT" knowledge_writer \
   "chk_release_engine_version" "$(R 3 test "$(members '[]')" '0.2.0+')"
+psql_admin "$MUT" --single-transaction -f "$here/04_premium_derivation.sql" || exit 1
+must_ok "upgraded schema stores a derived price with structured derivation" "$MUT" data_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:$(uid 31)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{}',false,'derived','pending','pipeline','period_total_over_count','{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb);"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -216,6 +219,15 @@ must_ok "price row with conditions but blank package/as-of is preserved with hon
   "$(P 8 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "NULL" "'{package_binding,as_of}'")"
 must_ok "complete accepted price row is eligible" "$PUB" knowledge_writer \
   "$(P 9 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
+derived_sql="INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:%s','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{}',false,'derived','pending','pipeline','%s','%s'::jsonb);"
+must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
+  "$(printf "$derived_sql" "$(uid 32)" 'none' 'null')"
+must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
+  "$(printf "$derived_sql" "$(uid 33)" 'period_total_over_count' '"trust me"')"
+must_fail "derived result that differs from the stored amount is rejected" "$PUB" data_writer "chk_premium_derivation" \
+  "$(printf "$derived_sql" "$(uid 34)" 'period_total_over_count' '{\"kind\":\"period_total_over_count\",\"result_krw\":13000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}')"
+must_fail "rate_table_reproduction without artifact evidence is rejected" "$PUB" data_writer "chk_premium_rate_table_artifacts" \
+  "$(printf "$derived_sql" "$(uid 35)" 'rate_table_reproduction' '{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}]}')"
 
 say "== K8: 공개 스키마에 개인 식별자 접두어 =="
 for pfx in contract person upload del consent assume; do

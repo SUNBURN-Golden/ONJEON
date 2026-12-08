@@ -401,6 +401,35 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=51290.5)))
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=-1)))
 
+    def test_premium_derivation_is_structured_and_uses_the_vocabulary(self):
+        n = "PremiumObservation.full.fixture.json"
+        raw = "raw:sha256:" + "a" * 64
+        derivation = {
+            "kind": "period_total_over_count", "result_krw": 51290,
+            "inputs": [{"amount_krw": 153870, "evidence_ref": raw}], "count": 3,
+        }
+        self.assertFalse(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="trust_me", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation="trust me"),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "result_krw": "51290"},
+            ),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "inputs": []},
+            ),
+        ))
+
     def test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text(self):
         n = "PremiumObservation.unavailable.fixture.json"
         self.assertNotIn("raw_amount", self.docs[n])

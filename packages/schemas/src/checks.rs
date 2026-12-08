@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    PublicationState, ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DerivationKind, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
+    PremiumDerivationRounding, PremiumObservation, PriceBasis, PublicationState, ReleaseManifest,
+    ReviewStatus, Rounding, ScenarioResult, Sensitivity, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -64,6 +65,126 @@ pub fn check_assertion(a: &Assertion) -> Vec<Violation> {
     out
 }
 
+/// Integer division with an explicit rounding mode. None means the division must be exact;
+/// `Rounding::Unspecified` is not reproducible and is rejected for a derived price.
+fn round_div(total: i64, count: i64, rounding: Option<&PremiumDerivationRounding>) -> Option<i64> {
+    if count <= 0 {
+        return None;
+    }
+    let Some(rounding) = rounding else {
+        return (total % count == 0).then_some(total / count);
+    };
+    if rounding.unit_krw <= 0 {
+        return None;
+    }
+    let denominator = count.checked_mul(rounding.unit_krw)?;
+    let quotient = total / denominator;
+    let remainder = total % denominator;
+    let units = match rounding.mode {
+        Rounding::Floor => quotient,
+        Rounding::Ceil => quotient + i64::from(remainder != 0),
+        Rounding::HalfUp => quotient + i64::from(remainder * 2 >= denominator),
+        Rounding::HalfEven => {
+            let doubled = remainder * 2;
+            quotient
+                + i64::from(doubled > denominator || (doubled == denominator && quotient % 2 != 0))
+        }
+        Rounding::Unspecified => return None,
+    };
+    units.checked_mul(rounding.unit_krw)
+}
+
+/// A derived amount must carry a structured, reproducible derivation, and a directly observed
+/// amount must not. The rule mirrors the checker (`tools/validation_check.py`) and the DB
+/// constraint `chk_premium_derivation`.
+fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
+    let derived = p.value_state == ValueState::Derived;
+    let kind = p.derivation_kind;
+    if !derived {
+        if kind.is_some_and(|k| k != DerivationKind::None) || p.derivation.is_some() {
+            out.push(v(
+                "chk_premium_derivation_matches_value_state",
+                "only value_state=derived may carry a derivation or a non-none derivation_kind",
+            ));
+        }
+        return;
+    }
+    let Some(kind) = kind.filter(|k| *k != DerivationKind::None) else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs derivation_kind other than none",
+        ));
+        return;
+    };
+    let Some(derivation) = p.derivation.as_ref() else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs a structured derivation",
+        ));
+        return;
+    };
+    if derivation.kind != kind
+        || p.raw_amount != Some(derivation.result_krw)
+        || derivation.inputs.is_empty()
+    {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "derivation.kind, derivation.result_krw=raw_amount and at least one input are required",
+        ));
+        return;
+    }
+    if p.price_basis == PriceBasis::TableDerived && kind != DerivationKind::RateTableReproduction {
+        out.push(v(
+            "chk_premium_derivation_requirements",
+            "price_basis=table_derived requires derivation_kind=rate_table_reproduction",
+        ));
+    }
+    let requirements = match kind {
+        DerivationKind::None => Some("derivation_kind=none cannot produce a derived amount"),
+        DerivationKind::RateTableReproduction => {
+            let artifacts = derivation
+                .rate_artifact_ref
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+                && derivation
+                    .reproduction_record_ref
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty());
+            (!(p.price_basis == PriceBasis::TableDerived && artifacts)).then_some(
+                "rate_table_reproduction needs price_basis=table_derived and both artifact refs",
+            )
+        }
+        DerivationKind::PeriodTotalOverCount => {
+            let count = derivation.count;
+            let reproduced = count.is_some_and(|count| count >= 2)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| {
+                        round_div(total, count.unwrap_or(0), derivation.rounding.as_ref())
+                    })
+                    == Some(derivation.result_krw);
+            (!reproduced)
+                .then_some("period_total_over_count needs count>=2 and a reproducible total/count")
+        }
+        DerivationKind::AnnualOver12 => {
+            let reproduced = derivation.count == Some(12)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| round_div(total, 12, derivation.rounding.as_ref()))
+                    == Some(derivation.result_krw);
+            (!(reproduced && !p.comparison_eligible))
+                .then_some("annual_over_12 needs count=12, a reproducible amount and comparison_eligible=false")
+        }
+    };
+    if let Some(message) = requirements {
+        out.push(v("chk_premium_derivation_requirements", message));
+    }
+}
+
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     let mut out = Vec::new();
     let amount_known = match p.value_state {
@@ -90,6 +211,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "a non-blank unknown_reason is required for unavailable amounts and forbidden for observed or derived",
         ));
     }
+    check_premium_derivation(p, &mut out);
     if p.review_status == ReviewStatus::Accepted && p.review_decision_id.is_none() {
         out.push(v(
             "chk_accepted_needs_decision",

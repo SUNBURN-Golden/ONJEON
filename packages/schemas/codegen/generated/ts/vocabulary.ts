@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /** Version of packages/schemas/vocabulary.json these unions were generated from. */
-export const VOCABULARY_VERSION = "1.9.1";
+export const VOCABULARY_VERSION = "1.10.0";
 
 export interface VocabularyValueMetadata {
   /** Canonical Korean screen text. Null means no direct display. */
@@ -518,6 +518,27 @@ export function parsePriceBasis(value: unknown): PriceBasis {
     return value as PriceBasis;
   }
   throw new Error(`unknown price_basis: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 가격 파생 방식: 가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다
+ *
+ * Axis `derivation_kind`.
+ */
+export const DerivationKind = ["none", "rate_table_reproduction", "period_total_over_count", "annual_over_12"] as const;
+export type DerivationKind = (typeof DerivationKind)[number];
+export const DerivationKindMetadata = {
+  "none": { screenKo: null, deprecatedAliases: [] },
+  "rate_table_reproduction": { screenKo: "요율표 재현", deprecatedAliases: [] },
+  "period_total_over_count": { screenKo: "공시 예시에서 계산", deprecatedAliases: [] },
+  "annual_over_12": { screenKo: "월평균(연납÷12)", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<DerivationKind, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseDerivationKind(value: unknown): DerivationKind {
+  if (typeof value === "string" && (DerivationKind as readonly string[]).includes(value)) {
+    return value as DerivationKind;
+  }
+  throw new Error(`unknown derivation_kind: ${JSON.stringify(value)}`);
 }
 
 /**

@@ -1,6 +1,8 @@
 //! `evidence_ref` grammar: parser, validator and fixture-id converter (T-CT-04).
 //!
-//! The grammar is 02_구현계약 §6.1; `evidence_ref.md` is its table and
+//! The grammar's design source is 02_구현계약 §6.1 (a review proposal, not
+//! adopted canon; ADR-0019 adopted only 09 and `tasks.json` as rank-4
+//! BLUEPRINT contracts). `evidence_ref.md` is its table and
 //! `json/common.schema.json` carries the same grammar as regular expressions.
 //! [`parse`] accepts exactly what the grammar allows, with these narrowings that
 //! make every accepted string round-trip byte for byte through [`ParsedRef`]'s

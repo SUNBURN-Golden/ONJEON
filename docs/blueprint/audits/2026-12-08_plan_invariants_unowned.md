@@ -23,4 +23,4 @@ python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py
 python3 -I tools/release_readiness/check.py --json
 ```
 
-정적 묶음 검사에서 기계 47/47·존재 72/72가 통과했다. 부트스트랩 검사에서 롤백 스크립트 경로 경고가 사라졌으며, 별도 서킷 브레이커 스크립트 등 기존 경고 5건이 남아 있다. 출시 판정은 09 행 20개·기능 64개·불변식 18개 모두 open으로 종료 코드 1을 반환했다. 이 감리의 결과는 과제·시험 계약과 로컬 회귀 증거다. 서비스 실행 증거 등록과 제품 완료는 09 및 T-OP-08에서 판정한다. 재현 명령과 전체 시험 결과는 [Audit 9 계획 불변식 증거](../../../tools/evidence/audit9-plan-invariants-unowned/README.md)에 있다.
+정적 묶음 검사에서 기계 47/47·존재 72/72가 통과했다. 부트스트랩 엄격 경로 검사(`check_bootstrap.py --strict-paths`)는 `BOOT-PATH` 발견 0건으로 통과했다(#800에서 롤백·서킷 브레이커 스크립트와 API 계약 실행기 경로 결함을 수정한 뒤의 상태다). 출시 판정은 09 행 20개·기능 64개·불변식 18개 모두 open으로 종료 코드 1을 반환했다. 이 감리의 결과는 과제·시험 계약과 로컬 회귀 증거다. 서비스 실행 증거 등록과 제품 완료는 09 및 T-OP-08에서 판정한다. 재현 명령과 전체 시험 결과는 [Audit 9 계획 불변식 증거](../../../tools/evidence/audit9-plan-invariants-unowned/README.md)에 있다.

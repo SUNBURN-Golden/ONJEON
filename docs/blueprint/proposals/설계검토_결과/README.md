@@ -40,12 +40,12 @@ Audit 4(2026-11-04)의 추적 요구는 PR 본문의 `tasks.json` 과제 ID·노
 
 | 검증 | 결과 | 종류 |
 |---|---|---|
-| `python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py` | 보존 로그 요약 **기계 검사 45/45 · 존재 검사 72/72 · 전체 통과**. 커밋 `1238295`에 기록했다. [보존 로그](검증/실행로그_spec_check.txt) | JSON 구조·그래프 정합성 및 필드·문구 존재 검사 |
-| `python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py <runner>` (onto-0.2, 기준 릴리스 rel:case-r26, D4·D5·D8·D9·E1~E4·P1·S01·S01b·T01 회귀 포함) | 구현자 실행 기록(`검증/결과.txt`, 이 세션 재실행 아님). **"r24 K1 위반 재현 True · r25·r26 위반 0 True · 범위 관계 narrower True · 질문 11/11 · 제약 자체 시험 15/15 · 릴리스·문서 모델 시험 24/24 · 전체 통과"**(T01 뒤 구현자 재실행; 3차 21/21, 4차 23/23). 출력이 `검증/결과.txt`와 동일 | 동작 검증(토의 자료·시험 전용 검증기, historical_fixture 프로필). 약관 해석 정확도·서비스 코드는 검증하지 않음 |
+| `python3 -I docs/blueprint/proposals/설계검토_결과/검증/spec_check.py` | 현행 검사기 실행 결과를 보존한 로그 **기계 검사 48/48 · 존재 검사 91/91 · 전체 통과**. G12·G12c(09 §6 시험 ID), G17(비-Cargo manifest·lockfile), G20(증거 내용) 강화 뒤의 실행이다. [보존 로그](검증/실행로그_spec_check.txt) | JSON 구조·그래프 정합성 및 필드·문구 존재 검사 |
+| `python3 -I docs/blueprint/proposals/온톨로지/검증/ontology_check.py <runner>` (onto-0.2, 기준 릴리스 rel:case-r26, D4·D5·D8·D9·E1~E4·P1·S01·S01b·T01 회귀 포함) | 구현자 실행 기록(`검증/결과.txt`, 이 세션 재실행 아님). **"r24 K1 위반 재현 True · r25·r26 위반 0 True · 범위 관계 narrower True · 질문 11/11 · 제약 자체 시험 15/15 · 릴리스·문서 모델 시험 25/25 · 전체 통과"**(T01 뒤 구현자 재실행; 3차 21/21, 4차 23/23). 출력이 `검증/결과.txt`와 동일 | 동작 검증(토의 자료·시험 전용 검증기, historical_fixture 프로필). 약관 해석 정확도·서비스 코드는 검증하지 않음 |
 | `cargo test --all`, `vocab_check.py`, `validation_check.py` (ffbcaf6 시점) | 전부 통과 | 기존 엔진·어휘·검증 자료 검사. 이 묶음의 설계와 무관 |
 | tasks.json, daemon_rules.json | JSON 적재 성공(생성기 검증), 문서 인용 과제 ID 전부 존재 | 구조 |
 
-현행 명세 검사기와 데몬 모의 실행의 재실행 결과는 [Audit 8 검증 기록](../../../../tools/evidence/audit8-design-readme-counters/README.md)에 있다.
+현행 명세 검사기와 데몬 모의 실행의 재실행 결과는 [Audit 8 검증 기록](../../../../tools/evidence/audit8-design-readme-counters/README.md)과 [Audit 9 검사기 사각지대 기록](../../../../tools/evidence/audit9-spec-check-blind-spots/README.md)에 있다. Audit 9에서 G12·G12c(09 §6 ID), G17(비-Cargo manifest·lockfile), G20(증거 내용)을 강화했고, 이 §2의 수치를 그 실행 로그로 다시 썼다.
 
 **CI design-specs 작업(구현자 추가)이 검사하지 않는 것:** 제품 의미의 적절성, 약관 해석 정확도, 설계 문서의 정본 적합성, 이 묶음이 설명하는 서비스 코드(아직 없음), 실제 데몬·CLI의 동작.
 

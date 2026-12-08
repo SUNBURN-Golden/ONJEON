@@ -454,7 +454,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 
 CI의 최소 읽기 권한·checkout 자격 증명 비보존·액션 SHA 고정은 [Audit 5 재검증](blueprint/audits/2026-11-10_ci_permissions_and_credentials.md)에 기록한다. 실제 CI 검사 명령에 대한 checkout별 변이 시험을 포함하며, 09 §5의 개발 도구 검증 근거다.
 
-코드 CI는 모든 PR과 `main`·`claude/**` 푸시에서 Compose 정적·실기동 스모크, 기관 원장 검사, 생성 계약의 Rust·TypeScript·Dart 빌드와 태그 호환 검사, rule-0.2 효과 왕복 및 T-OP-09 전체 실행기 회귀를 실행한다. Rust 도구 체인과 작업 공간 의존성은 버전 및 잠금 파일로 고정한다. [Audit 8 CI 검증 기록](blueprint/audits/2026-11-30_ci_missing_jobs.md).
+코드 CI는 모든 PR과 `main`·`claude/**` 푸시에서 Compose 정적·실기동 스모크, 기관 원장 검사, 생성 계약의 Rust·TypeScript·Dart 빌드와 태그 호환 검사, rule-0.2 효과 왕복 및 T-OP-09 전체 실행기 회귀를 실행한다. Rust 도구 체인과 작업 공간 의존성은 버전 및 잠금 파일로 고정한다. `tools/ci/check_ci_contract.py`는 이 단계들의 PR 트리거, PR 기준 어휘 추가 전용 비교, Node·Dart를 포함한 세 언어 계약 빌드, Compose 시험과 실행기 시험 배선을 검사하고 단계 제거·조건부 실행을 거부한다. [Audit 8 CI 검증 기록](blueprint/audits/2026-11-30_ci_missing_jobs.md) · [Audit 9 CI 계약·도구 관문 검증](blueprint/audits/2026-12-08_ci_contract_and_tool_gates.md).
 
 ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/README.md)은 모바일 골격의 확대·대비·시맨틱 회귀 시험과 문서·작업 계약 검사 결과를 담는다. 실제 앱·공개 웹·보조 기술 시험과 참가자 시험은 09 P18·P19 완료 증거로 남아 있다.
 

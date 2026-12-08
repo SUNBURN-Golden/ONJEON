@@ -159,10 +159,12 @@ class CurrentState(unittest.TestCase):
         report = checker.check(checker.BUNDLE / "tasks.json", checker.PURPOSE,
                                ROOT / "docs/release-readiness/evidence")
         row = table_rows(self.inventory)["출시 증거"][0]
-        counts = re.search(r"P행 open=(\d+)·closed=(\d+)·excluded=(\d+), 기능 open=(\d+)·closed=(\d+)·excluded=(\d+)", row)
+        counts = re.search(
+            r"P행 open=(\d+)·closed=(\d+)·excluded=(\d+), 기능 open=(\d+)·closed=(\d+)·excluded=(\d+), "
+            r"불변식 open=(\d+)·closed=(\d+)·excluded=(\d+)", row)
         self.assertIsNotNone(counts, "§11 must report the observed readiness inventory")
         actual = tuple(report[group + "_counts"][state]
-                       for group in ("rows", "features")
+                       for group in ("rows", "features", "invariants")
                        for state in ("open", "closed", "excluded"))
         self.assertEqual(tuple(map(int, counts.groups())), actual)
         for term in ("tools/release_readiness/check.py", "readiness.json", "완료 증거", "출시 승인"):

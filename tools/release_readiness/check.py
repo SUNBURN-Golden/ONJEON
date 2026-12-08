@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report release evidence coverage; this scaffold does not authorize release.
 
-Exit 0: all declared rows/features covered; 1: incomplete; 2: invalid input.
+Exit 0: all purpose rows, features and invariants covered; 1: incomplete; 2: invalid input.
 See README.md beside this script for the task ledger and evidence manifest contracts.
 """
 import argparse
@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
 PURPOSE = BUNDLE / "09_제품목적_대응표.md"
 TASKS_STATE = ROOT / "docs/blueprint/progress/tasks_state.json"
+INVARIANT_TABLE = ROOT / "docs/blueprint/INVARIANT_TESTS.md"
 POST_MERGE = frozenset({"merged", "audit_queued", "done"})
 ROW_IDS = {f"P{i:02}" for i in range(1, 21)}
+INVARIANT_IDS = {f"I{i}" for i in range(1, 19)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
+INVARIANT_TEST = re.compile(rf"`({TASK_ID.pattern})/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)`")
 # Artifacts named by a reviewed execution trace, per 09's completion column.
 ROW_CHECKS = {
     "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
@@ -60,18 +63,55 @@ def strings(value):
             and len(set(value)) == len(value))
 
 
-def read_contract(registry, purpose):
+def read_tasks(registry):
     data = read_json(registry)
     require(isinstance(data, dict) and isinstance(data.get("tasks"), list),
             "registry.tasks must be a list")
-    tasks = set()
+    tasks = {}
     for task in data["tasks"]:
         require(isinstance(task, dict), "task must be an object")
         tid = task.get("id")
         require(isinstance(tid, str) and TASK_ID.fullmatch(tid) and tid not in tasks,
                 f"invalid or duplicate task: {tid}")
-        tasks.add(tid)
+        tasks[tid] = task
     require(tasks, "empty task registry")
+    return data, tasks
+
+
+def read_invariants(path, tasks):
+    rows = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.lstrip().startswith("|") or not re.fullmatch(r"I\d+", cells[0]):
+            continue
+        iid = cells[0]
+        require(iid in INVARIANT_IDS and iid not in rows and len(cells) == 2,
+                f"unexpected, duplicate or malformed invariant row: {iid}")
+        owners = {}
+        for entry in cells[1].split(","):
+            mapping = INVARIANT_TEST.fullmatch(entry.strip())
+            require(mapping, f"{iid}: invalid invariant task/test reference: {entry}")
+            owner, name = mapping.groups()
+            require(name not in owners and owner in tasks,
+                    f"{iid}: unknown owner or duplicate test: {owner}/{name}")
+            task = tasks[owner]
+            required = task.get("required_test_ids")
+            require(strings(required) and name in required,
+                    f"{iid}: {owner}/{name} missing from required_test_ids")
+            tests = task.get("tests")
+            declaration = re.compile(rf"^시험 {re.escape(name)}(?=[:( ])")
+            require(strings(tests) and sum(bool(declaration.match(test)) for test in tests) == 1,
+                    f"{iid}: {owner}/{name} needs one named test in tests")
+            owners[name] = owner
+        rows[iid] = {"tasks": sorted(set(owners.values())), "acceptance_tests": list(owners),
+                     "test_owners": owners}
+    require(set(rows) == INVARIANT_IDS, f"missing invariant rows: {sorted(INVARIANT_IDS - rows.keys())}")
+    return rows
+
+
+def read_contract(registry, purpose):
+    data, task_records = read_tasks(registry)
+    tasks = task_records.keys()
 
     rows, columns = {}, None
     for line in purpose.read_text(encoding="utf-8").splitlines():
@@ -106,38 +146,39 @@ def read_contract(registry, purpose):
         require(strings(feature.get("acceptance_tests")), f"{fid}: missing acceptance tests")
         require(type(feature.get("excluded")) is bool, f"{fid}: excluded must be boolean")
         features[fid] = feature
-    return tasks, rows, features
+    return task_records, rows, features
 
 
 def read_manifest(directory, tasks, rows, features):
     path = directory / "readiness.json"
     # Missing evidence is incomplete, never an empty passing denominator.
     if not directory.exists():
-        return {"rows": {}, "features": {}}
+        return {"rows": {}, "features": {}, "invariants": {}}
     require(directory.is_dir(), "evidence must be a directory")
     if not path.exists():
-        return {"rows": {}, "features": {}}
+        return {"rows": {}, "features": {}, "invariants": {}}
     data = read_json(path)
     require(isinstance(data, dict), "readiness.json must be an object")
     require(type(data.get("version")) is int and data["version"] == 1,
             "readiness.json version must be 1")
-    require({"version", "rows", "features"} <= set(data) <= {"version", "task_states", "rows", "features"},
-            "readiness.json requires version, rows, features, with optional legacy task_states")
+    require({"version", "rows", "features"} <= set(data)
+            <= {"version", "task_states", "rows", "features", "invariants"},
+            "readiness.json requires version, rows, features, with optional invariants and legacy task_states")
     legacy_states = data.pop("task_states", {})
     require(isinstance(legacy_states, dict) and set(legacy_states) <= tasks
             and all(isinstance(state, str) for state in legacy_states.values()),
             "legacy task_states must map registered task IDs to state strings")
-    for key, known in (("rows", rows), ("features", features)):
+    data.setdefault("invariants", {})
+    for key, known in (("rows", rows), ("features", features), ("invariants", INVARIANT_IDS)):
         require(isinstance(data[key], dict), f"{key} must be an object")
         require(set(data[key]) <= set(known), f"{key}: unknown IDs {sorted(set(data[key]) - set(known))}")
-    for group in ("rows", "features"):
-        for key, record in data[group].items():
-            require(isinstance(record, dict), f"{key}: evidence record must be an object")
+        for item_id, record in data[key].items():
+            require(isinstance(record, dict), f"{item_id}: evidence record must be an object")
             fields = {"environment", "evidence", "acceptance_tests", "excluded", "scope_decision"}
-            if group == "rows" and key in ROW_CHECKS:
+            if key == "rows" and item_id in ROW_CHECKS:
                 fields.add("origin")
             require(set(record) <= fields,
-                    f"{key}: unknown evidence fields")
+                    f"{item_id}: unknown evidence fields")
     return data
 
 
@@ -647,6 +688,22 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
         check_boundary_run(trace, reports, artifact, definitions, output)
 
 
+def invariant_log_problem(directory, owner, name, reference):
+    path = (directory / reference).resolve()
+    owner_dir = directory.resolve() / owner
+    if Path(reference).parts[0] != owner or not path.is_relative_to(owner_dir):
+        return f"{owner}/{name}: execution log must be in the owning task's evidence directory"
+    prefix = f"ONJEON_INVARIANT {name}"
+    try:
+        verdicts = [line for line in path.read_text(encoding="utf-8").splitlines()
+                    if line == prefix or line.startswith(prefix + " ")]
+    except (OSError, UnicodeError):
+        return f"{owner}/{name}: unreadable execution log"
+    if verdicts != [prefix + " PASS"]:
+        return f"{owner}/{name}: expected one passing named verdict in the execution log"
+    return None
+
+
 def inspect_item(item, record, task_problems, directory):
     reasons = []
     # No current P row or feature has approved whole-item exclusion. In
@@ -693,6 +750,11 @@ def inspect_item(item, record, task_problems, directory):
     for name in item.get("acceptance_tests", []):
         if name not in names:
             reasons.append(f"missing acceptance test: {name}")
+    for name, owner in item.get("test_owners", {}).items():
+        if name in valid_logs:
+            problem = invariant_log_problem(directory, owner, name, valid_logs[name])
+            if problem:
+                reasons.append(problem)
     row = item.get("row")
     if row in ROW_CHECKS:
         try:
@@ -702,13 +764,15 @@ def inspect_item(item, record, task_problems, directory):
     return {"status": "open" if reasons else "closed", "reasons": reasons}
 
 
-def check(registry, purpose, directory, tasks_state=TASKS_STATE):
-    tasks, rows, features = read_contract(registry, purpose)
+def check(registry, purpose, directory, tasks_state=TASKS_STATE, invariant_table=INVARIANT_TABLE):
+    task_records, rows, features = read_contract(registry, purpose)
+    tasks = task_records.keys()
+    invariants = read_invariants(invariant_table, task_records)
     states = read_task_states(tasks_state, tasks)
     manifest = read_manifest(directory, tasks, rows, features)
-    problems = task_state_problems([*rows.values(), *features.values()], states, directory)
+    problems = task_state_problems([*rows.values(), *features.values(), *invariants.values()], states, directory)
     report = {"scope": "evidence coverage only; not T-OP-08 completion or release approval"}
-    for group, items in (("rows", rows), ("features", features)):
+    for group, items in (("rows", rows), ("features", features), ("invariants", invariants)):
         report[group] = {
             key: inspect_item(item, manifest[group].get(key, {}), problems, directory)
             for key, item in sorted(items.items())
@@ -724,12 +788,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry", type=Path, default=BUNDLE / "tasks.json")
     parser.add_argument("--purpose", type=Path, default=PURPOSE)
+    parser.add_argument("--invariant-table", type=Path, default=INVARIANT_TABLE)
     parser.add_argument("--tasks-state", type=Path, default=TASKS_STATE)
     parser.add_argument("--evidence", type=Path, default=ROOT / "docs/release-readiness/evidence")
     parser.add_argument("--json", action="store_true", help="emit structured diagnostics")
     args = parser.parse_args(argv)
     try:
-        report = check(args.registry, args.purpose, args.evidence, args.tasks_state)
+        report = check(args.registry, args.purpose, args.evidence, args.tasks_state, args.invariant_table)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print(f"cannot read release-readiness inputs: {exc}", file=sys.stderr)
         return 2
@@ -737,12 +802,13 @@ def main(argv=None):
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         for group, test_id in (("rows", "purpose-rows-all-closed"),
-                               ("features", "release-readiness-rejects-incomplete")):
+                               ("features", "release-readiness-rejects-incomplete"),
+                               ("invariants", "invariant-tests-all-verified")):
             for key, item in report[group].items():
                 print(f"{key}: {item['status']}" + (": " + "; ".join(item["reasons"]) if item["reasons"] else ""))
             print(f"{test_id}: " + ", ".join(f"{k}={v}" for k, v in report[group + "_counts"].items()))
         print(report["scope"])
-    return int(bool(report["rows_counts"]["open"] or report["features_counts"]["open"]))
+    return int(any(report[group + "_counts"]["open"] for group in ("rows", "features", "invariants")))
 
 
 if __name__ == "__main__":

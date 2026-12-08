@@ -1,10 +1,10 @@
 # Release readiness evidence scaffold
 
 `check.py` implements the evidence-coverage portion of T-OP-08. It reads the
-implementation task column for all P01–P20 in 09 and every item in
-`tasks.json.feature_registry`. The manifest cannot reduce either denominator.
-Both existing task commands check both sets; omitting `--purpose` selects the
-canonical 09 document relative to the script, independent of the working directory.
+implementation task column for all P01–P20 in 09, every item in
+`tasks.json.feature_registry`, and all I1–I18 in the BLUEPRINT invariant test
+table. The manifest cannot reduce these sets. Both task commands check all
+three. The checker resolves its default 09 and invariant table relative to the script.
 
 ```sh
 python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/
@@ -13,15 +13,35 @@ python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py -v
 ```
 
 Text output identifies each item and its incomplete reasons and prints
-`purpose-rows-all-closed` and `release-readiness-rejects-incomplete` counts.
-`--json` reports the same results in `rows`, `features`, `rows_counts` and
-`features_counts`. Exit codes: **0** all evidence coverage checks pass,
+`purpose-rows-all-closed`, `release-readiness-rejects-incomplete` and
+`invariant-tests-all-verified` counts. `--json` reports `rows`, `features`,
+`invariants` and a counts object for each. Exit codes: **0** all coverage checks pass,
 **1** incomplete, **2** invalid/unreadable contract or manifest. A missing
 evidence directory or missing manifest reports every item open (exit 1).
 Missing or malformed `tasks_state.json` produces an input error (exit 2).
 Use `--tasks-state PATH` to read a different ledger. Tests run in the existing CI
 `tools/tests` discovery step; CI does not require the unfinished product to pass
 the live readiness gate.
+
+## Invariant evidence
+
+The [invariant table](../../docs/blueprint/INVARIANT_TESTS.md) gives each
+invariant one row with all required `task/test-id` pairs. Each mapped owner must
+declare the ID in `required_test_ids` and define it in `tests` as `시험 <test-id>:`.
+`--invariant-table PATH` selects a table for a local check. T-OP-08 uses the
+canonical default.
+
+Add reviewed records under the optional `invariants` object in
+`readiness.json`. The checker reports missing records as open. Each record
+uses the same `environment`, `evidence` and `acceptance_tests` fields as a
+feature, and needs a log for every mapped test. Keep the execution output under
+its owning task directory. In each log record the matching verdict on a line
+of its own, for example `ONJEON_INVARIANT evidence-chain-contract PASS`.
+The checker requires one matching passing verdict and a zero exit code, and the
+owner still needs a post-merge state with reviewed evidence in the task ledger.
+T-OP-08 reviews the captured output against the case and its stated scope.
+The offline rollback drill and ontology fixtures are local regression evidence.
+The T-OP-05 acceptance case requires the candidate service's release path.
 
 ## Product purpose progress
 

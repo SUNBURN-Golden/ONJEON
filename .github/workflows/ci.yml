@@ -47,6 +47,14 @@ jobs:
           python3 -m unittest discover -s tools/tests -p test_workflow_pins.py -v
       - name: Tracked credentials and virtual environments
         run: python3 -I tools/check_tracked_secrets.py
+      - name: Paid ranking inputs, release copy, and rollback contract
+        run: |
+          python3 -I tools/ci/check_leak.py
+          python3 -I tools/ci/check_leak.py --selftest
+          python3 -I tools/ci/check_release_copy.py
+          python3 -I tools/ci/check_release_copy.py --selftest
+          bash tools/drills/rollback.sh
+          python3 -I -m unittest discover -s tools/ci/tests -v
       - name: Local Compose policy and probe regressions
         run: python3 -I -m unittest discover -s infra/compose/tests -v
       - name: Product purpose progress

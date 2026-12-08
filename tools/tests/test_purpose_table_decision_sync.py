@@ -145,7 +145,7 @@ class PurposeTableDecisionSync(unittest.TestCase):
             "P10": ("D-17 충족 후", "사용 승인", "실제 가입내역 PDF", "비식별 사본", "사용자 확인 스냅샷",
                     "개인 계약 트윈 계산 결과", "네 가지별 API 응답", "0원·무보험"),
             "P11": ("진술 입력 → 조건부 계산 → 확인 주체 표시 기록",),
-            "P14": ("화면 숫자 → 원문 좌표 기록", "I6 계약 시험"),
+            "P14": ("화면 숫자 → 원문 좌표 기록", "evidence-chain-contract", "screen-evidence-chain"),
             "P17": ("no-composite-score", "네 결과", "실제 흐름"),
             "P19": ("상태 카탈로그 캡처 1:1", "실제 참가자 이해 시험 결과"),
         }.items():

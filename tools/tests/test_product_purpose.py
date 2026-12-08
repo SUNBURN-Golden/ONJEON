@@ -57,7 +57,7 @@ class ProductPurposeTests(unittest.TestCase):
         text = (P.C.ROOT / P.DEFAULT_PURPOSE).read_text(encoding="utf-8")
         section = text.split("## 6.", 1)[1].split("## 7.", 1)[0]
         ids = set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section))
-        self.assertEqual(ids, P.REQUIRED_TEST_IDS)
+        self.assertEqual(ids, P.REQUIRED_TEST_IDS | {"invariant-tests-all-verified"})
 
     def test_registered_ids_and_shared_row_tasks_pass(self):
         self.assertEqual([], self.check())

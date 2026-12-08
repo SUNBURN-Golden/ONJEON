@@ -627,7 +627,7 @@ def outcome(res, ev):
 
 
 def amount_tests(runner):
-    """실제 fixture 규칙으로 I1 금액 표시·비교 시험(지급 여부 × 금액 상태)을 실행한다."""
+    """실제 fixture 규칙으로 BLUEPRINT I1 금액 표시·비교 시험(지급 여부 × 금액 상태)을 실행한다."""
     v = view(ABOX, CURRENT)
     cases = [
         ("exact", 10000000, {"kind": "exact", "krw": 5000000}, "5,000,000원"),
@@ -767,7 +767,7 @@ def release_tests(runner):
     n25 = len(frozen_cur["members"]["assertions"])
     base = run_all(view(ABOX, CURRENT), runner)
 
-    # I1 나중에 추가된 주장은 과거 릴리스에 들어가지 않는다
+    # ONTO-I1 나중에 추가된 주장은 과거 릴리스에 들어가지 않는다
     a = copy.deepcopy(ABOX)
     old = next(x for x in a["assertions"] if x["id"] == "a:hana_doc_link")
     a["assertions"].append(dict(old, id="a:hana_doc_link_v2", supersedes="a:hana_doc_link", review_status="hold", hold_reason="reference_unresolved",
@@ -775,22 +775,22 @@ def release_tests(runner):
     v25 = view(a, CURRENT)
     after, cand = run_all(v25, runner), run_all(candidate_view(a), runner)
     ok = len(v25["assertions"]) == n25 and not check_constraints(v25) and after == base and cand["Q1"][0] == {"kind": "blocked"}
-    out.append(("I1 새 주장 추가 후 r26(결과·설명 11개 비교)", "동작", ok, f"r26 주장 {len(v25['assertions'])}개(고정 {n25}) · 결과·설명 동일 {after == base} · 후보 Q1 {cand['Q1'][0]}"))
+    out.append(("ONTO-I1 새 주장 추가 후 r26(결과·설명 11개 비교)", "동작", ok, f"r26 주장 {len(v25['assertions'])}개(고정 {n25}) · 결과·설명 동일 {after == base} · 후보 Q1 {cand['Q1'][0]}"))
 
-    # I2~I4 제자리 수정·삭제·규칙 파일 교체
+    # ONTO-I2~ONTO-I4 제자리 수정·삭제·규칙 파일 교체
     a = copy.deepcopy(ABOX)
     next(x for x in a["assertions"] if x["id"] == "a:hana_cov_def")["note"] = "제자리 수정"
     vs = check_constraints(view(a, CURRENT))
-    out.append(("I2 주장 제자리 수정", "동작", [x[0] for x in vs] == ["K15"], "; ".join(x[2] for x in vs) or "못 잡음"))
+    out.append(("ONTO-I2 주장 제자리 수정", "동작", [x[0] for x in vs] == ["K15"], "; ".join(x[2] for x in vs) or "못 잡음"))
     a = copy.deepcopy(ABOX)
     a["assertions"] = [x for x in a["assertions"] if x["id"] != "a:hi_doc_link"]
     vs = check_constraints(view(a, CURRENT))
-    out.append(("I3 구성원 삭제", "동작", bool(vs) and all(x[0] == "K15" for x in vs), "; ".join(sorted({x[2] for x in vs})) or "못 잡음"))
+    out.append(("ONTO-I3 구성원 삭제", "동작", bool(vs) and all(x[0] == "K15" for x in vs), "; ".join(sorted({x[2] for x in vs})) or "못 잡음"))
     a = copy.deepcopy(ABOX)
     vs = with_bad_rule(a, lambda: check_constraints(view(a, CURRENT)))
-    out.append(("I4 규칙 파일 교체", "동작", any(x[0] == "K15" for x in vs), "; ".join(sorted({x[2] for x in vs if x[0] == "K15"})) or "못 잡음"))
+    out.append(("ONTO-I4 규칙 파일 교체", "동작", any(x[0] == "K15" for x in vs), "; ".join(sorted({x[2] for x in vs if x[0] == "K15"})) or "못 잡음"))
 
-    # I5 참조 대상(코드 집합·조건 노드·적용 관계)을 새 판으로 바꿔도 r26의 결과와 근거는 그대로다
+    # ONTO-I5 참조 대상(코드 집합·조건 노드·적용 관계)을 새 판으로 바꿔도 r26의 결과와 근거는 그대로다
     a = copy.deepcopy(ABOX)
     c44 = next(x for x in a["nodes"] if x["id"] == "codes:c44")
     a["nodes"].append(dict(c44, id="codes:c44@v2", ranges=["C44", "C16"], label="C44(자체 시험용 가상 개정)"))
@@ -806,15 +806,15 @@ def release_tests(runner):
     after, cand = run_all(v25, runner), run_all(candidate_view(a), runner)
     changed = [k for k in cand if cand[k] != base[k]]
     ok = not check_constraints(v25) and after == base and cand["Q1"][0] == {"kind": "not_payable"} and cand["Q6"][0] == {"kind": "blocked"}
-    out.append(("I5 코드 집합·조건 노드·적용 관계를 새 판으로 교체", "동작", ok, f"r26 결과·설명 동일 {after == base} · 후보에서 달라진 질문 {changed}"))
+    out.append(("ONTO-I5 코드 집합·조건 노드·적용 관계를 새 판으로 교체", "동작", ok, f"r26 결과·설명 동일 {after == base} · 후보에서 달라진 질문 {changed}"))
 
-    # I6 참조 노드를 제자리에서 바꾸면 잡는다
+    # ONTO-I6 참조 노드를 제자리에서 바꾸면 잡는다
     a = copy.deepcopy(ABOX)
     next(x for x in a["nodes"] if x["id"] == "codes:c44")["ranges"] = ["C44", "C16"]
     vs = check_constraints(view(a, CURRENT))
-    out.append(("I6 참조 노드(코드 집합) 제자리 수정", "동작", [x[0] for x in vs] == ["K15"], "; ".join(x[2] for x in vs) or "못 잡음"))
+    out.append(("ONTO-I6 참조 노드(코드 집합) 제자리 수정", "동작", [x[0] for x in vs] == ["K15"], "; ".join(x[2] for x in vs) or "못 잡음"))
 
-    # I7 재현과 사용 제한은 따로 작동한다
+    # ONTO-I7 재현과 사용 제한은 따로 작동한다
     a = copy.deepcopy(ABOX)
     a["release_notices"] = [{"id": "notice:t1", "release": CURRENT, "affects": ["cov:hana_2_1"], "state": "restricted", "reason": "자체 시험: r26의 하나 2-1 해석 오류 확인"}]
     v25 = view(a, CURRENT)
@@ -822,7 +822,7 @@ def release_tests(runner):
     q1 = next(q for q in QUESTIONS if q["id"] == "Q1")
     q6 = next(q for q in QUESTIONS if q["id"] == "Q6")
     ok = repro == base and serve_block(a, CURRENT, q1) and not serve_block(a, CURRENT, q6) and not v25["_integrity"]
-    out.append(("I7 사용 제한 공지: 재현은 유지, 영향 담보만 서비스 차단", "동작", bool(ok), f"재현 결과 동일 {repro == base} · Q1 서비스 {serve_block(a, 'rel:case-r26', q1) or '허용'} · Q6 서비스 {serve_block(a, 'rel:case-r26', q6) or '허용'}"))
+    out.append(("ONTO-I7 사용 제한 공지: 재현은 유지, 영향 담보만 서비스 차단", "동작", bool(ok), f"재현 결과 동일 {repro == base} · Q1 서비스 {serve_block(a, 'rel:case-r26', q1) or '허용'} · Q6 서비스 {serve_block(a, 'rel:case-r26', q6) or '허용'}"))
 
     # D1 같은 판의 구성 전부를 담은 다른 원본
     a = copy.deepcopy(ABOX)
@@ -1127,7 +1127,7 @@ def main():
     rt_ok = sum(1 for _, _, g, _ in rt if g)
 
     p("")
-    p("## 자체 시험 3: 미확정·범위·확정 금액의 표시와 비교(I1)")
+    p("## 자체 시험 3: 미확정·범위·확정 금액의 표시와 비교(BLUEPRINT I1)")
     at = amount_tests(runner)
     for name, kind, good, msg in at:
         p(f"- {name} [{kind} 검증]: {'통과' if good else '실패'} · {msg}")

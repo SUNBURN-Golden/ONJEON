@@ -24,7 +24,8 @@ def has_task_evidence(directory):
 
 
 def report(registry, purpose, tasks_state, directory):
-    tasks, rows, features = read_contract(registry, purpose)
+    task_records, rows, features = read_contract(registry, purpose)
+    tasks = task_records.keys()
     states = read_task_states(tasks_state, tasks)
     merged = {task for task, record in states.items() if record["merge_sha"] is not None}
     manifest = read_manifest(directory, tasks, rows, features)

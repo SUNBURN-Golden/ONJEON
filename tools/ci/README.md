@@ -8,6 +8,9 @@ Static checkers and their rule file. Rules: `infra/ci/deps.json`. Skeleton flags
 python3 -I tools/ci/check_deps.py              # zone dependencies, provider-SDK rule (manifests and imports)
 python3 -I tools/ci/check_leak.py              # I10, I11, 52.3
 python3 -I tools/ci/check_leak.py --selftest   # one planted violation per rule, each must fail for its own rule id
+python3 -I tools/ci/check_release_copy.py    # I15 across web, mobile and display API sources and resources
+python3 -I tools/ci/check_release_copy.py --selftest
+bash tools/drills/rollback.sh               # offline I16 regression with synthetic releases
 python3 -I tools/ci/check_skeleton.py          # flags off, no exposure in app code or config (static)
 python3 -I tools/ci/check_skeleton.py --base-url http://HOST:PORT   # also probe inactive routes on a running server
 python3 -I tools/ci/check_bootstrap.py         # bootstrap-clean-main (tasks.json only; builds nothing)
@@ -31,7 +34,7 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 | `check_deps` | Cargo, package.json, pubspec, pyproject and requirements manifests, and Rust/TS/Dart imports, stay inside the zone table; provider SDKs appear only under `services/ai-gateway`. Default deny: a `Cargo.toml`, `package.json` or `pubspec.yaml` in no zone fails (pyproject and requirements files are checked for provider SDKs only). The provider-SDK list is an explicit list, not exhaustive; extend `infra/ci/deps.json` when a new SDK appears | DB role grants, credential separation (personal has no R2 token), the `krw` arithmetic lint, "knowledge reads data stores only, not code". Python imports are checked for provider SDKs only. A dev-dependency exception (`dependency_exceptions`) lets that package import the target anywhere in the package, not only in test code |
 | `check_leak` | Textual hits: ad/commission fields in sort/rank/recommend context; sensitivity labels in public serializers, analytics/crash code, agent modules, the AI gateway; log/print calls naming a label or private field; analytics event calls with literal fields outside the allowed list | Data flow. camelCase and PascalCase identifiers are matched through a snake_case form, but other renamings (aliases, abbreviations) are not. A sensitive value passed through an untyped variable is invisible. Multi-line log calls are matched on the first line only. The runtime leak tests of T-PS-04 are the other half |
 | `check_skeleton` | Every skeleton flag defaults to false and names a gate; no config switches one on; app code does not reference a skeleton flag or route; with `--base-url`, inactive routes answer 404/501 | Without `--base-url` it says nothing about any server. No server or screen exists yet, so today this guards the file and the tree only |
-| `check_bootstrap` | The task graph is self-consistent (spec_check G1, G2, G31): tests and criteria name only crates, task IDs and paths that the repo or a prerequisite provides | That anything builds. The real sample build is T-CT-07. Test-command paths outside a task's allowed_paths (6 today in tasks.json: T-OP-00, T-AP-03, T-AP-05, T-OP-05) are printed as advisory; `--strict-paths` fails on them |
+| `check_bootstrap` | The task graph is self-consistent (spec_check G1, G2, G31): tests and criteria name only crates, task IDs and paths that the repo or a prerequisite provides | That anything builds. The real sample build is T-CT-07. Test-command paths outside a task's allowed_paths (5 today in tasks.json: T-OP-00, T-AP-03, T-AP-05, T-OP-05) are printed as advisory; `--strict-paths` fails on them |
 | `check_product_purpose` | All eleven product-purpose test IDs from 09 §6 and P06's profile rejection ID are in `required_test_ids` on every assigned task (§6 and P06/P16/P17), with `PURPOSE-OWNER` reporting the task and missing ID; P02/P03/P06/P08/P16–P20 include their required evidence owners (`PURPOSE-ROW-OWNER`); every P01..P20 implementation task exists in tasks.json. Missing, duplicate or malformed rows fail closed | That registered tests execute or any product-purpose row has completion evidence |
 | `check_pr_body_traceability` | The PR body names a `tasks.json` task ID that exists, an out-of-list node ID (labelled, or a bare `auditN-...` slug as the orchestrator emits it), or an 09 P row (P01..P20). Reading the body rather than the template means a missing or edited template cannot leave a PR untraceable | That the task or P row is complete, that evidence exists, or that the PR implements what it names. It does not modify the PR template |
 
@@ -119,4 +122,11 @@ their trees. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
 
 Local verification and environment limits: [Audit 1 product-purpose evidence](evidence/audit1-product-purpose.md).
 
-The other checker commands and `tools/ci/tests` are not wired here. `.github/workflows/**` is the implementer's; add those commands to `ci.yml`.
+`ci.yml` runs the I10 paid-input and I15 release-copy source checks and their
+planted violations, the offline I16 rollback drill, and `tools/ci/tests`. The
+phrase lint scans web routes and resources, mobile application resources and
+display API source. T-OP-07 captures assembled text, rendered surfaces and
+release distribution copy. T-OP-08 checks the
+[invariant test table](../../docs/blueprint/INVARIANT_TESTS.md) against task
+registrations and the evidence manifest. The remaining standalone checkers
+retain their separate local commands above.

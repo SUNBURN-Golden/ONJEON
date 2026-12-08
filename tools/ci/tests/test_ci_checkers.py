@@ -13,6 +13,7 @@ sys.path.insert(0, str(CI))
 import check_bootstrap  # noqa: E402
 import check_deps  # noqa: E402
 import check_leak  # noqa: E402
+import check_release_copy  # noqa: E402
 import check_skeleton  # noqa: E402
 import ci_common as C  # noqa: E402
 
@@ -26,7 +27,7 @@ def write(root, files):
 
 class SelfTests(unittest.TestCase):
     def test_each_selftest_passes(self):
-        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap):
+        for mod in (check_deps, check_leak, check_release_copy, check_skeleton, check_bootstrap):
             with self.subTest(mod.__name__):
                 self.assertEqual(0, mod.selftest())
 
@@ -36,6 +37,7 @@ class RepoIsClean(unittest.TestCase):
         rules, flags = C.load_rules(), C.load_json(C.FLAGS_PATH)
         self.assertEqual([], check_deps.check(C.ROOT, rules))
         self.assertEqual([], check_leak.check(C.ROOT, rules))
+        self.assertEqual([], check_release_copy.check(C.ROOT))
         self.assertEqual([], check_skeleton.check(C.ROOT, rules, flags))
 
     def test_bootstrap_clean_main(self):
@@ -43,10 +45,41 @@ class RepoIsClean(unittest.TestCase):
         self.assertEqual([], check_bootstrap.check(C.ROOT, tasks, strict_paths=False, advisory=[]))
 
     def test_cli_exit_codes_under_isolated_mode(self):
-        for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py"):
+        for script in ("check_deps.py", "check_leak.py", "check_release_copy.py", "check_skeleton.py", "check_bootstrap.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+
+class ReleaseCopy(unittest.TestCase):
+    def test_cli_rejects_copy_in_mobile_and_web_resources(self):
+        paths = {"apps/mobile/l10n/ko.arb": '{"tag":"전문가검수"}',
+                 "apps/web/app/help/labels.ts": 'const label = "검수 완료";'}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, paths)
+            result = subprocess.run([sys.executable, "-I", str(CI / "check_release_copy.py"), "--root", tmp],
+                                    capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for path in paths:
+            self.assertIn(f"[COPY-I15] {path}", result.stdout)
+
+
+class RollbackDrill(unittest.TestCase):
+    script = C.ROOT / "tools/drills/rollback.sh"
+
+    def test_drill_rejects_direct_write_and_requires_local_fixture_mode(self):
+        valid = subprocess.run(["bash", str(self.script)], capture_output=True, text=True)
+        self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+        self.assertIn("fixture_only", valid.stdout)
+        invalid = subprocess.run(["bash", str(self.script), "--apply"], capture_output=True, text=True)
+        self.assertEqual(2, invalid.returncode)
+        original = self.script.read_text()
+        mutated = original.replace('staged.replace(root / "active")',
+                                   '(root / "active").write_bytes(staged.read_bytes())\n    staged.unlink()')
+        self.assertNotEqual(original, mutated)
+        result = subprocess.run(["bash"], input=mutated, capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("active manifest was updated in place", result.stderr)
 
 
 class ProviderSdkRule(unittest.TestCase):

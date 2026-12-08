@@ -176,17 +176,24 @@ class EvidencePathTests(unittest.TestCase):
                         }
             (evidence / "readiness.json").write_text(json.dumps(manifest))
             result = readiness.check(self.registry, readiness.PURPOSE, evidence, tasks_state)
-            # Paths, merges and successful executions alone do not establish input provenance.
+            # Paths, merges and successful executions alone do not establish input
+            # provenance. P18/P19 also need a passing DEC-D-16 confirmation round.
             needs_origin = {"P04", "P06", "P07", "P08", "P10"}
-            self.assertEqual(needs_origin, {key for key, row in result["rows"].items() if row["status"] == "open"})
+            needs_ux = {"P18", "P19"}
+            self.assertEqual(needs_origin | needs_ux,
+                             {key for key, row in result["rows"].items() if row["status"] == "open"})
             for row in needs_origin:
                 self.assertEqual([f"{row} origin: missing/unregistered origin evidence"], result["rows"][row]["reasons"])
+            for row in needs_ux:
+                self.assertIn("missing D-16 confirmation-round result record",
+                              " ".join(result["rows"][row]["reasons"]))
             self.assertEqual(len(features), result["features_counts"]["closed"])
             removed = evidence / manifest["rows"]["P01"]["evidence"][0]
             removed.unlink()
             result = readiness.check(self.registry, readiness.PURPOSE, evidence, tasks_state)
             self.assertEqual("open", result["rows"]["P01"]["status"])
-            self.assertEqual(len(needs_origin) + 1, result["rows_counts"]["open"])
+            self.assertEqual(len(needs_origin) + len(needs_ux) + 1,
+                             result["rows_counts"]["open"])
 
 
 if __name__ == "__main__":

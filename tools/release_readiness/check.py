@@ -18,6 +18,13 @@ TASKS_STATE = ROOT / "docs/blueprint/progress/tasks_state.json"
 POST_MERGE = frozenset({"merged", "audit_queued", "done"})
 ROW_IDS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
+# DEC-D-16's confirmation round is a precondition for the two consumer
+# comprehension rows. Recording the thresholds or committing PREREG is not a
+# passing study; a row closes only with a validated ux_confirmation record.
+UX_ROWS = frozenset({"P18", "P19"})
+sys.path.insert(0, str(ROOT / "tools" / "ci"))
+import ux_result  # noqa: E402
+
 # Completion evidence is a reviewed record, not merely a nonempty file. Each
 # record names the artifact kind, the release it was observed against, the
 # preserved raw asset it derives from and the task that produced it.
@@ -183,6 +190,8 @@ def read_manifest(directory, tasks, rows, features):
             fields = {"environment", "evidence", "acceptance_tests", "excluded", "scope_decision"}
             if group == "rows" and key in ROW_CHECKS:
                 fields.add("origin")
+            if group == "rows" and key in UX_ROWS:
+                fields.add("ux_confirmation")
             require(set(record) <= fields,
                     f"{key}: unknown evidence fields")
     return data
@@ -773,6 +782,31 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
         check_boundary_run(trace, reports, artifact, definitions, output)
 
 
+def ux_confirmation_problem(row, record, directory):
+    """Return why the DEC-D-16 confirmation round is not proven, or None."""
+    confirmation = record.get("ux_confirmation")
+    if (not isinstance(confirmation, dict)
+            or set(confirmation) != {"path", "sha256"}):
+        return "missing D-16 confirmation-round result record (ux_confirmation)"
+    reference, digest = confirmation.get("path"), confirmation.get("sha256")
+    if not nonempty(reference) or not isinstance(digest, str):
+        return "invalid D-16 confirmation-round result record"
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return "D-16 confirmation result sha256 must be 64 lowercase hex characters"
+    problem = artifact_problem(directory, reference)
+    if problem:
+        return f"D-16 confirmation result {problem}"
+    result_path = directory / reference
+    try:
+        if hashlib.sha256(result_path.read_bytes()).hexdigest() != digest:
+            return f"D-16 confirmation result hash mismatch: {reference}"
+        data = ux_result.load(result_path)
+        ux_result.validate(data, result_path.parent)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        return f"D-16 confirmation result invalid: {exc}"
+    return None
+
+
 def inspect_item(item, record, task_problems, directory, evidence_records=None,
                  evidence_problem_map=None):
     reasons = []
@@ -841,6 +875,10 @@ def inspect_item(item, record, task_problems, directory, evidence_records=None,
     if id_problem:
         reasons.append(id_problem)
     row = item.get("row")
+    if row in UX_ROWS:
+        problem = ux_confirmation_problem(row, record, directory)
+        if problem:
+            reasons.append(problem)
     if row in ROW_CHECKS:
         try:
             check_row_origin(row, record, directory, valid_logs, valid_evidence)

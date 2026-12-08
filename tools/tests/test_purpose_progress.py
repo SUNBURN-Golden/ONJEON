@@ -28,6 +28,10 @@ class PurposeProgress(unittest.TestCase):
         self.tool.mkdir(parents=True)
         for name in ("progress.py", "check.py"):
             shutil.copyfile(ROOT / TOOL / name, self.tool / name)
+        # check.py imports the shared confirmation-round validator from tools/ci.
+        ci = self.root / "tools/ci"
+        ci.mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/ci/ux_result.py", ci / "ux_result.py")
         bundle = self.root / BUNDLE
         bundle.mkdir(parents=True)
         self.evidence = self.root / EVIDENCE

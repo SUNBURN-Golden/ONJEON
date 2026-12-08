@@ -136,7 +136,8 @@ and every `acceptance_tests[].log` must also resolve to exactly one
 `evidence_records` entry described below. For features, every name in the
 contract's `acceptance_tests` must have a matching execution entry. Each purpose
 row requires a named acceptance execution. Five rows require specific
-executions and input provenance. Duplicate test names, fixture/test
+executions and input provenance, and P18/P19 require a passing DEC-D-16
+`ux_confirmation` result (see below). Duplicate test names, fixture/test
 environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
 paths are relative to that directory. JSON keys must be unique; unknown IDs and
@@ -242,6 +243,36 @@ ID between start and completion.
 | P06 | `profile: "service_conformance"`, `review_decision_ids` and `disclosure_ids` from the constraints report, plus `review_decision_id` and `disclosure_id` from the hold path |
 | P07 and P10 | `sample_id` and `snapshot_id` from the approved enrollment run |
 | P08 | `release_id` and `publication_state: "released"` of the production twin used in the boundary calculation and display |
+
+#### UX confirmation round (P18 and P19)
+
+P18 and P19 additionally require a passing DEC-D-16 confirmation round. Their
+manifest records add `ux_confirmation: {"path": ..., "sha256": ...}` where the
+path is relative to the evidence directory and the digest is the exact bytes of
+the result file. Recording PREREG, freezing the thresholds, or running only the
+8-12 person discovery round does not satisfy this field; a missing or failing
+record leaves both rows open.
+
+The result file is validated by `tools/ci/ux_result.py` (also exposed as
+`python3 -I tools/ci/check_ux_test_result.py --result PATH`). It must contain:
+
+- `schema: "onjeon.ux-confirmation.v1"` and a `prereg` object whose relative
+  `path`/`sha256` match a frozen PREREG committed before the first session.
+  PREREG must record the owner's confirmation or override, the DEC-D-16
+  per-task thresholds (U1/U2/U3/U5 80%, U4/U6/U7 90%), a 12-person minimum and
+  the three-person repeated-misunderstanding failure.
+- `round` with `kind: "confirmation"`, `round_1_included: false`, at least 12
+  fresh participants, `participants_non_experts: true`, `virtual_contract_only:
+  true` and no personal, health or family data.
+- `tasks` for exactly U1–U7 with per-task `k`, `n` (equal to the confirmation
+  sample) and `same_misunderstanding_max`. Every task must meet its own
+  threshold; no task may have three or more participants repeat the same
+  misunderstanding. U7 records `kind: "explanation_vs_source"` for 09 P18.
+- `reporting` with k/n reporting and small-sample limits stated, and
+  `claims_before_confirmation: false`; `failed_tasks_retested: true`.
+
+This is a record-format and threshold gate, not proof that a study ran or that
+the product is understood. It does not replace the human review of the study.
 
 #### Public disclosure and review
 

@@ -120,24 +120,35 @@ def render_purpose(text, index, tasks):
         task["id"]: set().union(*(task["decision_gates"][phase] for phase in PHASES))
         for task in tasks
     }
+    header = None
+    status_column = scope_column = None
     lines = []
     for line in text.splitlines(keepends=True):
-        if line.startswith("| # |") and table_cells(line.rstrip())[-2] != PURPOSE_COLUMN:
-            raise ValueError(f"missing purpose column: {PURPOSE_COLUMN}")
+        if line.startswith("| # |"):
+            header = table_cells(line.rstrip())
+            if PURPOSE_COLUMN not in header:
+                raise ValueError(f"missing purpose column: {PURPOSE_COLUMN}")
+            status_column = header.index(PURPOSE_COLUMN)
+            scope_column = next((i for i, cell in enumerate(header)
+                                 if cell.startswith("축소·후속")), len(header) - 1)
+            lines.append(line)
+            continue
         if re.match(r"^\| P\d{2} \|", line):
+            if header is None:
+                raise ValueError("purpose row appears before its column header")
             cells = line.split("|")
             purpose_id, task_refs = cells[1].strip(), cells[7]
-            if len(cells) != 13:
-                raise ValueError(f"{purpose_id}: expected 11 purpose columns")
+            if len(cells) != len(header) + 2:
+                raise ValueError(f"{purpose_id}: expected {len(header)} purpose columns")
             refs = [ref.strip().strip("`") for ref in task_refs.split(",")]
             if set(refs) - task_gates.keys():
                 raise ValueError(f"{purpose_id}: unknown implementation task")
             gates = set().union(*(task_gates[ref] for ref in refs))
-            scope_gates = re.findall(rf"(?<!BP-)\b{GATE_ID}\b", cells[-2], re.ASCII)
+            scope_gates = re.findall(rf"(?<!BP-)\b{GATE_ID}\b", cells[scope_column + 1], re.ASCII)
             gates.update(set(scope_gates) & index.keys())
             entries = [f"{record_link(gate, index[gate])} ‒ {STATUS_LABELS[index[gate]['status']]}"
                        for gate in sorted(gates)]
-            cells[-3] = f" {'<br>'.join(entries) or '—'} "
+            cells[status_column + 1] = f" {'<br>'.join(entries) or '—'} "
             line = "|".join(cells)
         lines.append(line)
     return "".join(lines)

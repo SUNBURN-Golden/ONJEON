@@ -138,7 +138,9 @@ class EvidencePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             evidence = Path(temporary) / "evidence"
             tasks_state = Path(temporary) / "tasks_state.json"
-            manifest = {"version": 1, "rows": {}, "features": {}}
+            with (readiness.PINNED_R2_LISTING).open(encoding="utf-8") as f:
+                raw_asset = next(iter(json.load(f)["objects"].values()))
+            manifest = {"version": 1, "evidence_records": {}, "rows": {}, "features": {}}
             linked = {tid for item in (*rows.values(), *features.values()) for tid in item["tasks"]}
             records = {}
             for tid in linked:
@@ -164,6 +166,14 @@ class EvidencePathTests(unittest.TestCase):
                         "acceptance_tests": [{"name": name, "log": log, "exit_code": 0}
                                              for name in item.get("acceptance_tests", ["row acceptance"])],
                     }
+                    base = f"E-{key}" if group == "rows" else f"E-F-{key}"
+                    for suffix, path, kind in (("01", report, "coverage_report"),
+                                               ("02", log, "acceptance_log")):
+                        manifest["evidence_records"][f"{base}-{suffix}"] = {
+                            "path": path, "kind": kind, "release_id": "rel:20261201-1",
+                            "raw_asset_sha256": raw_asset, "producing_task": owner,
+                            "environment": "release", "origin": "pipeline",
+                        }
             (evidence / "readiness.json").write_text(json.dumps(manifest))
             result = readiness.check(self.registry, readiness.PURPOSE, evidence, tasks_state)
             # Paths, merges and successful executions alone do not establish input provenance.

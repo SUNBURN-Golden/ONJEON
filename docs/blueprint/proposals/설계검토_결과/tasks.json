@@ -8538,12 +8538,14 @@
       "outputs": [
         "evidence/T-OP-08/에 감리·다섯 축 보고서와 수락 실행 로그",
         "출시 준비 판정기 tools/release_readiness/check.py는 docs/blueprint/progress/tasks_state.json의 과제별 post_merge 상태·병합 SHA·증거 파일과 feature_registry의 비제외 항목 전부의 tasks(post_merge 상태)·evidence(실제 데이터 증거 기록 참조)·acceptance_tests(실행 로그)를 대조한다",
-        "선행 제품 과제의 evidence/<과제 ID>/ 증거를 검토하고 readiness.json에 행·기능별 상대 경로와 수락 실행 결과를 집계한다. 과제 상태·병합 SHA는 통합 담당자가 tasks_state.json에 기록하며 판정기는 원장만 상태 근거로 읽는다. 개발 도구 회귀 로그만으로 제품 행을 닫지 않는다"
+        "선행 제품 과제의 evidence/<과제 ID>/ 증거를 검토하고 readiness.json에 행·기능별 상대 경로와 수락 실행 결과를 집계한다. 과제 상태·병합 SHA는 통합 담당자가 tasks_state.json에 기록하며 판정기는 원장만 상태 근거로 읽는다. 개발 도구 회귀 로그만으로 제품 행을 닫지 않는다",
+        "readiness.json의 evidence_records는 증거 경로마다 kind·비시험 release_id·고정 R2 원본 해시(archive_listing_raw.json)·producing_task·environment·origin을 기록하고, 판정기는 environment=test·origin=fixture·목록 밖 원본 해시·행에 연결되지 않은 producing_task를 거부한다. 09의 증거 ID 열이 행과 레코드 ID 접두를 고정한다"
       ],
       "tests": [
         "python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
         "시험 release-readiness-rejects-incomplete: 등록부 항목 하나의 evidence 또는 acceptance_tests 로그를 지우거나 과제 하나를 미완료로 바꾸면 판정기가 종료 코드 1을 내고 그 항목을 지목한다. 제외 항목은 scope_decision(승인된 범위 결정 ID)이 있을 때만 제외로 인정한다",
         "python3 -I tools/release_readiness/check.py --purpose docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
+        "시험 evidence-provenance-recorded: 행·기능이 참조하는 모든 증거와 수락 로그에 kind·비시험 release_id·고정 R2 목록 원본 해시·producing_task 레코드가 있어야 하며, environment=test·origin=fixture·행 밖 증거 ID는 그 항목을 연다. 09의 증거 ID 열과 레코드 ID 접두가 일치해야 한다",
         "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다"
       ],
       "done_criteria": [
@@ -8551,6 +8553,7 @@
         "출시 판정은 사용자 결정으로 넘긴다",
         "축 5 자동 개발 운영 기록에 모의·실제 실행기의 기존 검증 보고서를 인용하고, 보고서 누락과 미검증 항목을 명시한다",
         "release-readiness-rejects-incomplete 통과. 판정기가 등록부의 명시적 집합을 검사하며 사람의 발견에 기대지 않는다",
+        "행·기능의 모든 증거와 수락 로그가 출처 레코드를 갖는다. 판정기는 09 증거 ID 열의 행 네임스페이스, 비시험 release_id, 고정 R2 원본 해시, 행에 연결된 producing_task를 확인하고 environment=test·origin=fixture 기록을 열린 항목으로 남긴다",
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
         "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다"
       ],

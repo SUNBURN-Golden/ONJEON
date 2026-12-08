@@ -13,6 +13,7 @@ sys.path.insert(0, str(CI))
 import check_bootstrap  # noqa: E402
 import check_build_evidence  # noqa: E402
 import check_deps  # noqa: E402
+import check_history_denominator  # noqa: E402
 import check_leak  # noqa: E402
 import check_skeleton  # noqa: E402
 import ci_common as C  # noqa: E402
@@ -27,7 +28,8 @@ def write(root, files):
 
 class SelfTests(unittest.TestCase):
     def test_each_selftest_passes(self):
-        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap, check_build_evidence):
+        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap, check_build_evidence,
+                    check_history_denominator):
             with self.subTest(mod.__name__):
                 self.assertEqual(0, mod.selftest())
 
@@ -47,9 +49,18 @@ class RepoIsClean(unittest.TestCase):
         registry = C.load_json(C.ROOT / check_build_evidence.DEFAULT_TASKS)
         self.assertEqual([], check_build_evidence.check(registry))
 
+    def test_history_and_denominator_checks_are_required_by_the_task_contract(self):
+        registry = C.load_json(C.ROOT / check_history_denominator.DEFAULT_TASKS)
+        docs = {
+            "purpose": (C.ROOT / check_history_denominator.DEFAULT_PURPOSE).read_text(encoding="utf-8"),
+            "contract": (C.ROOT / check_history_denominator.DEFAULT_CONTRACT).read_text(encoding="utf-8"),
+            "system": (C.ROOT / check_history_denominator.DEFAULT_SYSTEM).read_text(encoding="utf-8"),
+        }
+        self.assertEqual([], check_history_denominator.check(registry, docs))
+
     def test_cli_exit_codes_under_isolated_mode(self):
         for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py",
-                       "check_build_evidence.py"):
+                       "check_build_evidence.py", "check_history_denominator.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)

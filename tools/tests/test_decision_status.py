@@ -38,7 +38,7 @@ class DecisionStatusSync(unittest.TestCase):
                     ])
         o19 = self.index["O19"]
         self.assertEqual((o19["status"], o19["decided_by"], o19["record_ref"]), ("open", None, None))
-        self.assertEqual(o19["real_data"], ["T-DT-04"])
+        self.assertEqual(o19["real_data"], ["T-DT-04", "T-DT-07"])
 
     def test_no_status_promotes_pending_or_provisional_records_to_owner_decisions(self):
         for gate in ("D-09", "D-10", "D-15", "O03"):
@@ -109,7 +109,8 @@ class DecisionStatusSync(unittest.TestCase):
         source["decision_gates"]["real_data"].remove("O19")
         source["decision_gates"]["merge"].append("O19")
         changed = sync.build_index(self.metadata, tasks)
-        self.assertEqual(changed["O19"]["real_data"], [])
+        # T-DT-07 still needs the domestic-IP environment; only T-DT-04 moved.
+        self.assertEqual(changed["O19"]["real_data"], ["T-DT-07"])
         self.assertEqual(changed["O19"]["merge"], ["T-DT-04"])
         source["decision_gates"]["release"].append("D-99")
         with self.assertRaisesRegex(ValueError, "T-DT-04 release: D-99"):

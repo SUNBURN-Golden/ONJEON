@@ -37,6 +37,11 @@ REQUIRED_TEST_IDS = frozenset({
     "no-composite-score",
     "mobile-screen-accessibility",
     "public-web-accessibility",
+    "history-editions-enumerated",
+    "denominator-two-path-survey",
+    "denominator-agreement-not-completeness",
+    "coverage-denominator-basis-independent",
+    "daily-check-achievement-rate",
 })
 EXPECTED_ROWS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
@@ -47,7 +52,12 @@ TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
 # These are minimum owners: other tasks may also register the same test ID.
 REQUIRED_TEST_OWNERS = {
     "acquisition-reason-not-counted": {"T-DT-04"},
+    "history-editions-enumerated": {"T-DT-04"},
+    "denominator-two-path-survey": {"T-DT-07"},
+    "denominator-agreement-not-completeness": {"T-DT-07"},
     "coverage-status-counts-acquired-only": {"T-AP-04"},
+    "coverage-denominator-basis-independent": {"T-AP-04"},
+    "daily-check-achievement-rate": {"T-DT-05"},
     "label-kinds-complete": {"T-KN-08"},
     "switch-diff-evidence-trace": {"T-TW-05"},
     "multi-contract-relation-trace": {"T-TW-05"},
@@ -62,6 +72,7 @@ REQUIRED_TEST_OWNERS = {
     "public-web-accessibility": {"T-WB-01"},
 }
 REQUIRED_ROW_OWNERS = {
+    "P01": {"T-DT-04", "T-DT-07", "T-AP-04"},
     "P02": {"T-DT-04", "T-AP-04"},
     "P03": {"T-WB-01"},
     "P06": {"T-KN-04"},

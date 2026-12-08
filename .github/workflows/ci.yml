@@ -137,6 +137,10 @@ jobs:
         run: |
           python3 -I tools/ci/check_history_denominator.py --selftest
           python3 -I tools/ci/check_history_denominator.py
+      - name: Purpose row evidence links and vocabulary counts
+        run: |
+          python3 -I tools/ci/check_row_task_links.py --selftest
+          python3 -I tools/ci/check_row_task_links.py
       - name: Consumer comprehension confirmation-round acceptance
         run: |
           python3 -I tools/ci/check_ux_test_result.py --selftest

@@ -28,10 +28,14 @@ class PurposeProgress(unittest.TestCase):
         self.tool.mkdir(parents=True)
         for name in ("progress.py", "check.py"):
             shutil.copyfile(ROOT / TOOL / name, self.tool / name)
-        # check.py imports the shared confirmation-round validator from tools/ci.
+        # check.py imports the shared confirmation-round validator from tools/ci
+        # and derives the P10 holdings states from the canonical vocabulary.
         ci = self.root / "tools/ci"
         ci.mkdir(parents=True)
         shutil.copyfile(ROOT / "tools/ci/ux_result.py", ci / "ux_result.py")
+        vocabulary = self.root / "packages/schemas/vocabulary.json"
+        vocabulary.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "packages/schemas/vocabulary.json", vocabulary)
         bundle = self.root / BUNDLE
         bundle.mkdir(parents=True)
         self.evidence = self.root / EVIDENCE

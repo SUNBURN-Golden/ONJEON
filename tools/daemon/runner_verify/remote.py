@@ -15,10 +15,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .common import PKG_DIR, ROOT, append_jsonl, now_ns, read_jsonl
+from .common import PKG_DIR, ROOT, append_jsonl, now_ns, read_jsonl, token_fence
 
 MARKER_PURPOSE = "runner_verify_test_remote"
 HOOK = PKG_DIR / "hook_pre_receive.py"
+PROC_RECEIVE_CONFIG = "receive.procReceiveRefs"
+PROC_RECEIVE_REFS = "refs/heads/task/"
+HOOKS = (("pre-receive", "pre"), ("proc-receive", "commit"), ("post-receive", "post"))
 SEED_FILES = {
     "tools/mock/basic/README.md": "T-MOCK fixture file. Not product content.\n",
     "tools/mock/handoff/README.md": "T-MOCK fixture file. Not product content.\n",
@@ -46,17 +49,26 @@ def run_git(args, cwd=None, env=None, check=True, input=None, timeout=60):
     return res
 
 
+def require_proc_receive(env=None):
+    # Older Git accepts unknown config keys and would apply refs itself after pre-receive.
+    config = run_git(["help", "--config"], env=env, check=False)
+    if config.returncode or PROC_RECEIVE_CONFIG not in config.stdout.splitlines():
+        raise RemoteRefused("Git with proc-receive support is required")
+
+
 def provision(path, home):
     """Create the bare repository, its hooks, the marker and a seeded `main`. Returns the path."""
     path = Path(path).resolve()
     env = git_env(home)
+    require_proc_receive(env)
     run_git(["init", "--bare", "-b", "main", str(path)], env=env)
-    for key, value in (("receive.denyNonFastForwards", "true"), ("receive.denyDeletes", "true"), ("gc.auto", "0")):
+    for key, value in (("receive.denyNonFastForwards", "true"), ("receive.denyDeletes", "true"),
+                       (PROC_RECEIVE_CONFIG, PROC_RECEIVE_REFS), ("gc.auto", "0")):
         run_git(["config", key, value], cwd=path, env=env)
     (path / "rv").mkdir(exist_ok=True)
     (path / "rv" / "MARKER").write_text(json.dumps({"purpose": MARKER_PURPOSE, "origin": "fixture",
                                                     "fixture_only": True, "created_ns": now_ns()}), encoding="utf-8")
-    for name, mode in (("pre-receive", "pre"), ("post-receive", "post")):
+    for name, mode in HOOKS:
         hook = path / "hooks" / name
         hook.write_text(f"#!/bin/sh\nexec '{sys.executable}' -I '{HOOK}' {mode}\n", encoding="utf-8")
         hook.chmod(0o755)
@@ -105,9 +117,13 @@ def check_accepts(path):
         data = {}
     if data.get("purpose") != MARKER_PURPOSE:
         raise RemoteRefused(f"{p} has no verification-remote marker")
-    for name in ("pre-receive", "post-receive"):
+    for name, _ in HOOKS:
         if not os.access(p / "hooks" / name, os.X_OK):
             raise RemoteRefused(f"{p} lacks the {name} hook")
+    require_proc_receive()
+    routing = run_git(["config", "--local", "--get-all", PROC_RECEIVE_CONFIG], cwd=p, check=False)
+    if routing.stdout.splitlines() != [PROC_RECEIVE_REFS]:
+        raise RemoteRefused(f"{p} lacks the verification ref update configuration")
     product = _product_locations()
     if str(p) in product or str(p) + ".git" in product:
         raise RemoteRefused(f"{p} is the product repository")
@@ -134,7 +150,9 @@ def register_token(remote, token_sha, name, task_id, lease_id, ttl_s, *, lease_l
 
 
 def revoke_token(remote, token_sha):
-    append_jsonl(Path(remote) / "rv" / "tokens.jsonl", {"op": "revoke", "token_sha": token_sha, "ts_ns": now_ns()})
+    rv = Path(remote) / "rv"
+    with token_fence(rv, token_sha):
+        append_jsonl(rv / "tokens.jsonl", {"op": "revoke", "token_sha": token_sha, "ts_ns": now_ns()})
 
 
 def destroy(path):

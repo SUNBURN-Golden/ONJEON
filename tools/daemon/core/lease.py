@@ -20,7 +20,7 @@ def _candidate_lease(core, d, task_id, reason, lease_id="(new)"):
         "fencing_token": t["lease_generation"] + 1,
         "builder": builder["name"] if builder else None, "runner": builder["runner"] if builder else None,
         "branch": branch_name(core, task_id, ts["attempt"]),
-        "base_sha": core.ports.git.base_sha(task_id), "issued_at": now,
+        "base_sha": core.lease_base_sha(task_id), "issued_at": now,
         "expires_at": now + core.rules.number("concurrency.lease.ttl_s"),
         "last_heartbeat_at": None, "status": "active",
     }
@@ -35,7 +35,7 @@ def acquire_lock(core, task_id):
     """acquire: before the first lease guard is evaluated, in its own committed write. A row held by another
     instance is left alone (lock_acquired then fails and the evaluator waits)."""
     spec = _lock_spec(core)["acquire"]["writes"]
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id) or {"task_id": task_id, "holder": None, "acquired_at": None}
         if row["holder"] is None:
             ctx = core.ctx(d, task_id) if task_id in d["tasks"] else None
@@ -47,7 +47,7 @@ def acquire_lock(core, task_id):
 
 def release_lock(core, task_id):
     """release: after the issue_lease transaction, on a failed guard or precondition, on error. Only our own row."""
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id)
         if row and row["holder"] == core.instance_id:
             d["lease_lock"][task_id] = {"task_id": task_id, "holder": None, "acquired_at": None}
@@ -257,7 +257,7 @@ def resend_outbox(core, task_id, trigger):
     for env_id in pending:
         action = None
         follow = []
-        with core.ports.store.transaction() as d:
+        with core._transaction(task_id) as d:
             t = d["tasks"][task_id]
             row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
             if row["status"] != "pending":
@@ -283,13 +283,13 @@ def resend_outbox(core, task_id, trigger):
         if action[0] == "send":
             core.ports.sender.send(task_id, action[1])
             core.ports.faults.check("resend:after_send")
-            with core.ports.store.transaction() as d:
+            with core.ports.store.transaction(task_id) as d:
                 t = d["tasks"][task_id]
                 row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
                 if not _mark_sent(core, d, task_id, row, spec, trigger):
                     action = ("not_marked", None)
         elif follow:
-            with core.ports.store.transaction() as d:
+            with core._transaction(task_id) as d:
                 recovery.follow_up(core, d, task_id, follow, {"detect_id": recovery.detect_id(core, d, task_id)})
         results.append((env_id, action[0]))
     return results

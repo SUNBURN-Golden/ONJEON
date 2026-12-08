@@ -158,6 +158,15 @@ def rounded_division(total, count, spec):
     return units * unit
 
 
+# A period total is stated over N charged periods ("3 개월", "2회", "1년"). The count alone is not
+# enough: the cited passage must say the period, otherwise any exact divisor can be invented.
+PERIOD_UNIT_RE = r"개월|회|년|일|주"
+
+
+def states_period_count(anchor, count):
+    return bool(re.search(rf"(?<![\d.,]){count}\s*(?:{PERIOD_UNIT_RE})", anchor))
+
+
 def check_derivation(where, pid, p, clause_anchors, errors):
     """A derived amount is accepted only for a structured, recomputed, honestly labelled derivation.
 
@@ -169,7 +178,7 @@ def check_derivation(where, pid, p, clause_anchors, errors):
         if kind not in (None, "none") or derivation is not None:
             errors.append(f"{where}: {pid} non-derived amount must not carry derivation_kind={kind!r} or derivation")
         if p.get("price_basis") == "table_derived":
-            errors.append(f"{where}: {pid} price_basis=table_derived needs value_state=derived and derivation_kind=rate_table_reproduction")
+            errors.append(f"{where}: {pid} price_basis=table_derived needs value_state=derived")
         return
     if not isinstance(derivation, dict):
         errors.append(f"{where}: {pid} derived amount needs a structured derivation object (free text is not accepted)")
@@ -190,6 +199,7 @@ def check_derivation(where, pid, p, clause_anchors, errors):
         errors.append(f"{where}: {pid} derivation needs at least one input amount")
         inputs = []
     total = 0
+    input_anchors = []
     for index, item in enumerate(inputs):
         if not isinstance(item, dict):
             errors.append(f"{where}: {pid} derivation.inputs[{index}] must be an object")
@@ -206,19 +216,27 @@ def check_derivation(where, pid, p, clause_anchors, errors):
         # Use the quoted anchor, not the whitespace-collapsed passage: adjacent table cells
         # ("153,870 0 0.0%") become "153,87000.0%" when collapsed.
         anchor = clause_anchors.get(ref)
+        input_anchors.append(anchor)
         if anchor is None or not token.search(anchor):
             errors.append(f"{where}: {pid} derivation input {value:,} is not a whole token in the cited passage of {ref}")
 
-    if dkind == "rate_table_reproduction":
-        if p.get("price_basis") != "table_derived":
-            errors.append(f"{where}: {pid} rate_table_reproduction requires price_basis=table_derived")
-        # Residual: until the T-KN-09 reproduction workflow lands, these refs are only required to be
-        # present and non-empty; resolving them to verified artifacts is that task's job.
-        for key in ("rate_artifact_ref", "reproduction_record_ref"):
-            if not isinstance(derivation.get(key), str) or not derivation[key].strip():
-                errors.append(f"{where}: {pid} rate_table_reproduction needs derivation.{key}")
-    elif p.get("price_basis") == "table_derived":
-        errors.append(f"{where}: {pid} price_basis=table_derived requires derivation_kind=rate_table_reproduction")
+    # table_derived is the evidence type of a reproduced amount, never of an observed one.
+    # It is allowed for a rate-table reproduction or for an annual amount that is itself a
+    # reproduction, divided by 12 (the display keeps the evidence type of the annual source).
+    if p.get("price_basis") == "table_derived":
+        if dkind not in ("rate_table_reproduction", "annual_over_12"):
+            errors.append(
+                f"{where}: {pid} price_basis=table_derived requires derivation_kind="
+                f"rate_table_reproduction or annual_over_12"
+            )
+        else:
+            # Residual: the refs are structurally required until the T-KN-09 reproduction
+            # workflow resolves them; the decision and README record that limit.
+            for key in ("rate_artifact_ref", "reproduction_record_ref"):
+                if not isinstance(derivation.get(key), str) or not derivation[key].strip():
+                    errors.append(f"{where}: {pid} table_derived needs derivation.{key}")
+    elif dkind == "rate_table_reproduction":
+        errors.append(f"{where}: {pid} rate_table_reproduction requires price_basis=table_derived")
 
     if dkind in ("period_total_over_count", "annual_over_12"):
         count = derivation.get("count")
@@ -232,6 +250,13 @@ def check_derivation(where, pid, p, clause_anchors, errors):
                 errors.append(f"{where}: {pid} annual_over_12 must set comparison_eligible=false")
             if p.get("pay_cycle") != "annual":
                 errors.append(f"{where}: {pid} annual_over_12 must keep the source pay_cycle=annual")
+        if dkind == "period_total_over_count" and input_anchors:
+            # The divisor must be the source's own N-period count, not any exact divisor.
+            if not any(a is not None and states_period_count(a, count) for a in input_anchors):
+                errors.append(
+                    f"{where}: {pid} period_total_over_count count {count} with its period unit "
+                    f"is not stated in the cited passage"
+                )
         spec = rounding_spec(pid, derivation.get("rounding"), errors)
         if not inputs:
             return
@@ -662,6 +687,8 @@ def check_screen(name, d, index, gaps, errors):
                                 errors.append(f"{where}: {path} derived price must show `{label}` (derivation_kind={kind})")
                             if "직접 공시" in text:
                                 errors.append(f"{where}: {path} derived price must not be displayed as a direct disclosure")
+                            if p.get("price_basis") == "table_derived" and "공시 예시" in text:
+                                errors.append(f"{where}: {path} table_derived price must not be displayed as 공시 예시")
                             if kind == "annual_over_12":
                                 if shown_cycle not in (None, "annual"):
                                     errors.append(
@@ -786,8 +813,34 @@ def mutations():
         "derived count changed without recomputing": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(count=4), "period_total_over_count total 153,870 / 4 is not exact"),
         "derived kind is not canonical": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(kind="trust_me"), "not a non-none derivation_kind code"),
         "derived observation loses its derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").pop("derivation"), "structured derivation object"),
-        "table_derived keeps a period-total derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(price_basis="table_derived"), "price_basis=table_derived requires derivation_kind=rate_table_reproduction"),
+        "table_derived keeps a period-total derivation": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(price_basis="table_derived"), "price_basis=table_derived requires derivation_kind=rate_table_reproduction or annual_over_12"),
+        "observed amount claims table_derived": (lambda d: prem(d, "kyobo_cancer", "p_sum_m_bundle").update(price_basis="table_derived", value_state="observed", derivation_kind=None, derivation=None), "price_basis=table_derived needs value_state=derived"),
+        "derived count is exact but not stated in the source": (lambda d: (
+            prem(d, "kyobo_cancer", "p_sum_m_bundle").update(amount_krw=76935),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(result_krw=76935, count=2)),
+            "count 2 with its period unit is not stated in the cited passage"),
+        "table_derived annual_over_12 loses its artifacts": (lambda d: (
+            prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
+                value_state="derived", price_basis="table_derived", derivation_kind="annual_over_12",
+                pay_cycle="annual", comparison_eligible=False,
+                evidence_refs=["c_sum_price_bundle_3m", "c_sum_surrender_1y"]),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(
+                kind="annual_over_12", result_krw=51290, count=12,
+                inputs=[{"amount_krw": 615480, "evidence_ref": "c_sum_surrender_1y"}]),
+            d["screens"].clear()),
+            "table_derived needs derivation.rate_artifact_ref"),
         "derived screen chip claims a direct disclosure": (lambda d: detail(d)["sections"]["why_this_price"]["price_line"].update(chip="원문이 직접 공시 · 40세 남 · 기준일 06-29"), "must not be displayed as a direct disclosure"),
+        "table_derived screen chip claims 공시 예시": (lambda d: (
+            prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
+                price_basis="table_derived", derivation_kind="rate_table_reproduction"),
+            prem(d, "kyobo_cancer", "p_sum_m_bundle")["derivation"].update(
+                kind="rate_table_reproduction", count=None,
+                rate_artifact_ref="raw:sha256:" + "a" * 64,
+                reproduction_record_ref="raw:sha256:" + "b" * 64),
+            detail(d)["sections"]["why_this_price"]["price_line"].update(
+                derivation_kind="rate_table_reproduction",
+                chip="요율표 재현 · 공시 예시 · 40세 남 · 기준일 06-29")),
+            "table_derived price must not be displayed as 공시 예시"),
         "derived screen omits its derivation kind": (lambda d: detail(d)["sections"]["why_this_price"]["price_line"].pop("derivation_kind"), "must state derivation_kind `period_total_over_count`"),
         "annual_over_12 keeps a direct-disclosure label": (lambda d: (prem(d, "kyobo_cancer", "p_sum_m_bundle").update(
             derivation_kind="annual_over_12", pay_cycle="annual", comparison_eligible=False,

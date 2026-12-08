@@ -133,6 +133,8 @@ test_the_survey_task_uses_two_paths_and_a_comparison_agent (test_audit9_history_
 test_blueprint_records_the_narrow_exception (test_audit9_premium_derived_prices.CanonicalDefinition.test_blueprint_records_the_narrow_exception) ... ok
 test_db_domain_and_constraints_match_the_schema (test_audit9_premium_derived_prices.CanonicalDefinition.test_db_domain_and_constraints_match_the_schema) ... ok
 test_decision_pins_the_canonical_names (test_audit9_premium_derived_prices.CanonicalDefinition.test_decision_pins_the_canonical_names) ... ok
+test_decision_records_the_unverified_reproduction_residual (test_audit9_premium_derived_prices.CanonicalDefinition.test_decision_records_the_unverified_reproduction_residual)
+The decision must not claim the rate-table reproduction is verified yet. ... ok
 test_docs_describe_the_derived_bundle_honestly (test_audit9_premium_derived_prices.CanonicalDefinition.test_docs_describe_the_derived_bundle_honestly) ... ok
 test_generated_clients_carry_the_axis (test_audit9_premium_derived_prices.CanonicalDefinition.test_generated_clients_carry_the_axis) ... ok
 test_production_schema_has_the_structured_fields (test_audit9_premium_derived_prices.CanonicalDefinition.test_production_schema_has_the_structured_fields) ... ok
@@ -147,10 +149,16 @@ test_annual_over_12_with_the_label_passes (test_audit9_premium_derived_prices.Ch
 test_derived_screen_cannot_claim_a_direct_disclosure (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_derived_screen_cannot_claim_a_direct_disclosure) ... ok
 test_free_text_cannot_replace_the_structure (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_free_text_cannot_replace_the_structure) ... ok
 test_input_amount_must_be_a_whole_token_in_its_cited_passage (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_input_amount_must_be_a_whole_token_in_its_cited_passage) ... ok
+test_observed_amount_cannot_be_table_derived (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_observed_amount_cannot_be_table_derived) ... ok
+test_period_count_must_be_stated_in_the_source (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_period_count_must_be_stated_in_the_source)
+An exact divisor that the source never states is still a fabrication. ... ok
 test_recomputing_from_the_inputs_rejects_a_plausible_amount (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_recomputing_from_the_inputs_rejects_a_plausible_amount) ... ok
 test_result_must_equal_the_stored_amount (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_result_must_equal_the_stored_amount) ... ok
 test_selftest_contains_the_derived_mutations (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_selftest_contains_the_derived_mutations) ... ok
+test_table_derived_annual_over_12_keeps_the_annual_reproduction_evidence (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_table_derived_annual_over_12_keeps_the_annual_reproduction_evidence) ... ok
+test_table_derived_annual_over_12_still_needs_its_artifacts (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_table_derived_annual_over_12_still_needs_its_artifacts) ... ok
 test_table_derived_needs_a_rate_artifact_and_reproduction_record (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_table_derived_needs_a_rate_artifact_and_reproduction_record) ... ok
+test_table_derived_screen_cannot_be_labelled_공시_예시 (test_audit9_premium_derived_prices.CheckerRejectsFabrication.test_table_derived_screen_cannot_be_labelled_공시_예시) ... ok
 test_bundle_is_a_recomputed_period_average_not_a_direct_disclosure (test_audit9_premium_derived_prices.Sample.test_bundle_is_a_recomputed_period_average_not_a_direct_disclosure) ... ok
 test_every_screen_showing_the_derived_price_states_the_kind_and_label (test_audit9_premium_derived_prices.Sample.test_every_screen_showing_the_derived_price_states_the_kind_and_label) ... ok
 test_mobile_acceptance_requires_a_real_flutter_build (test_audit9_real_build_evidence.RealBuildAcceptance.test_mobile_acceptance_requires_a_real_flutter_build) ... ok
@@ -2077,7 +2085,7 @@ test_lock_files_pin_and_hash_each_requirement (test_workflow_sources.WorkflowSou
 test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSources.test_only_artifact_uploads_run_unconditionally) ... ok
 
 ----------------------------------------------------------------------
-Ran 2021 tests in 286.862s
+Ran 2027 tests in 306.050s
 
 OK (skipped=6)
 check_history_denominator selftest ok: 13 violations each caught for its intended rule, 1 clean case(s) pass

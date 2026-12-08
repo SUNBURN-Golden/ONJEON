@@ -49,12 +49,30 @@ ALTER TABLE public.premium_observation
     ADD CONSTRAINT chk_premium_annual_not_monthly_comparable CHECK (
         derivation_kind <> 'annual_over_12' OR NOT comparison_eligible
     ),
-    -- 연납÷12는 연납 관측에서만 만든다. 월납/미상 주기를 연납÷12로 표시하면 실제 월납과 구별되지 않는다.
-    ADD CONSTRAINT chk_premium_annual_requires_annual_cycle CHECK (
-        derivation_kind <> 'annual_over_12' OR payment_cycle = 'annual'
+    -- table_derived는 재현된 금액의 근거 유형이다. 관측 금액에 붙일 수 없고, 요율표 재현
+    -- 또는 요율표로 재현한 연납 금액을 12로 나눈 경우에만 쓴다(결정 문서).
+    ADD CONSTRAINT chk_premium_table_derived_requires_derivation CHECK (
+        price_basis <> 'table_derived'
+        OR (value_state = 'derived' AND derivation_kind IN ('rate_table_reproduction', 'annual_over_12'))
     ),
-    -- 요율표 재현은 요율·산식 산출물과 재현 기록이 모두 있어야 한다.
+    -- 연납÷12는 연납 관측에서만 만든다. 월납/미상 주기를 연납÷12로 표시하면 실제 월납과 구별되지 않는다.
+    -- payment_cycle은 NULL일 수 있으므로 `= 'annual'`은 NULL에서 통과(NULL)해 버린다. IS NOT DISTINCT FROM으로 닫는다.
+    ADD CONSTRAINT chk_premium_annual_requires_annual_cycle CHECK (
+        derivation_kind <> 'annual_over_12' OR payment_cycle IS NOT DISTINCT FROM 'annual'
+    ),
+    -- 요율표 재현(table_derived)은 요율·산식 산출물과 재현 기록이 모두 있어야 한다.
+    -- `?`는 JSON null에도 참이고 빈 문자열도 통과하므로 타입과 비어 있지 않음을 검사한다.
+    -- 파생 행에만 적용해, 관측 금액의 table_derived 오용은 위 제약 하나로 거부되게 한다.
     ADD CONSTRAINT chk_premium_rate_table_artifacts CHECK (
-        derivation_kind <> 'rate_table_reproduction'
-        OR (derivation ? 'rate_artifact_ref' AND derivation ? 'reproduction_record_ref')
+        NOT (
+            value_state = 'derived'
+            AND (derivation_kind = 'rate_table_reproduction' OR price_basis = 'table_derived')
+        )
+        OR (
+            derivation IS NOT NULL
+            AND coalesce(jsonb_typeof(derivation -> 'rate_artifact_ref'), '') = 'string'
+            AND coalesce(btrim(derivation ->> 'rate_artifact_ref'), '') <> ''
+            AND coalesce(jsonb_typeof(derivation -> 'reproduction_record_ref'), '') = 'string'
+            AND coalesce(btrim(derivation ->> 'reproduction_record_ref'), '') <> ''
+        )
     );

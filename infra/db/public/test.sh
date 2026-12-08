@@ -101,6 +101,9 @@ EV_BASIS_SUM="[{\"ref\":\"$CL_SUM\",\"role\":\"basis\"}]"
 derived_sql="INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:%s','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01',%s,'{\"age\":\"40\"}'::jsonb,'none','{}',false,'derived','pending','pipeline','%s',%s);"
 # D ID PAY_CYCLE_SQL KIND DERIVATION_JSON_SQL
 D() { printf "$derived_sql" "$(uid "$1")" "$2" "$3" "$4"; }
+# DT ID PRICE_BASIS_SQL PAY_CYCLE_SQL KIND DERIVATION_JSON_SQL — a derived row with a chosen evidence type.
+table_derived_sql="INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin,derivation_kind,derivation) VALUES ('premium:%s','$EV_OBS_RAW'::jsonb,12000,%s,now(),'2026-01-01',%s,'{\"age\":\"40\"}'::jsonb,'none','{}',false,'derived','pending','pipeline','%s',%s);"
+DT() { printf "$table_derived_sql" "$(uid "$1")" "$2" "$3" "$4" "$5"; }
 
 # A ID SUBJECT PREDICATE OBJECT_SQL STATUS CRIT ORIGIN DECISION_SQL EVIDENCE_JSON [SUPERSEDES_SQL CORRECTION_SQL HOLD_SQL]
 A() {
@@ -109,8 +112,10 @@ A() {
     "$id" "$2" "$3" "$4" "$9" "$6" "$5" "$hold" "$8" "$sup" "$cr" "$7"
 }
 # P ID ELIGIBLE STATUS ORIGIN DECISION_SQL CONDITIONS_SQL BINDING_SQL ASOF_SQL MISSING_SQL
+# Observed rows use price_basis=illustrative: table_derived is the evidence type of a reproduced
+# amount and is rejected on an observed row (chk_premium_table_derived_requires_derivation).
 P() {
-  printf "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:%s','%s'::jsonb,12000,'table_derived',now(),%s,%s,%s,%s,%s,'observed','%s',%s,'%s');\n" \
+  printf "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:%s','%s'::jsonb,12000,'illustrative',now(),%s,%s,%s,%s,%s,'observed','%s',%s,'%s');\n" \
     "$(uid "$1")" "$EV_OBS_RAW" "$8" "$6" "$7" "$9" "$2" "$3" "$5" "$4"
 }
 members() { printf '{"raw_assets":[],"segments":[],"terms_editions":[],"terms_lineages":[],"clauses":[],"nodes":[],"assertions":%s,"conflicts":[],"gaps":[],"premium_observations":%s}' "$1" "${2:-[]}"; }
@@ -253,6 +258,26 @@ must_fail "annual_over_12 with a monthly payment cycle is rejected" "$PUB" data_
   "$(D 36 "'monthly'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
 must_ok "annual_over_12 with an annual payment cycle is stored" "$PUB" data_writer \
   "$(D 37 "'annual'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
+# table_derived는 재현된 금액의 근거 유형이다. 관측 금액이나 다른 계산 종류에 붙이지 못한다.
+must_fail "observed amount cannot use price_basis=table_derived" "$PUB" data_writer "chk_premium_table_derived_requires_derivation" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 38)','$EV_OBS_RAW'::jsonb,12000,'table_derived',now(),'2026-01-01','monthly','{\"age\":\"40\"}'::jsonb,'none','{}',false,'observed','pending','pipeline');"
+must_fail "table_derived with a period-total derivation is rejected" "$PUB" data_writer "chk_premium_table_derived_requires_derivation" \
+  "$(DT 39 "'table_derived'" "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3,\"rate_artifact_ref\":\"$CL\",\"reproduction_record_ref\":\"$CL\"}'::jsonb")"
+# payment_cycle은 NULL일 수 있다. NULL에서 CHECK가 NULL(통과)이 되지 않아야 한다.
+must_fail "annual_over_12 with a NULL payment cycle is rejected" "$PUB" data_writer "chk_premium_annual_requires_annual_cycle" \
+  "$(D 40 "NULL" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
+# 산출물 근거는 JSON null/빈 문자열로 우회할 수 없어야 한다(`?`는 둘 다 통과시킨다).
+must_fail "rate_table_reproduction with JSON-null artifact refs is rejected" "$PUB" data_writer "chk_premium_rate_table_artifacts" \
+  "$(DT 41 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":null,\"reproduction_record_ref\":null}'::jsonb")"
+must_fail "rate_table_reproduction with empty artifact refs is rejected" "$PUB" data_writer "chk_premium_rate_table_artifacts" \
+  "$(DT 42 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":\"  \",\"reproduction_record_ref\":\"\"}'::jsonb")"
+# 연납 금액 자체를 요율표로 재현한 경우에도 산출물 근거가 필요하다.
+must_fail "table_derived annual_over_12 without rate artifacts is rejected" "$PUB" data_writer "chk_premium_rate_table_artifacts" \
+  "$(DT 43 "'table_derived'" "'annual'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12}'::jsonb")"
+must_ok "table_derived annual_over_12 with its annual amount's artifacts is stored" "$PUB" data_writer \
+  "$(DT 44 "'table_derived'" "'annual'" annual_over_12 "'{\"kind\":\"annual_over_12\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":144000,\"evidence_ref\":\"$CL\"}],\"count\":12,\"rate_artifact_ref\":\"$CL\",\"reproduction_record_ref\":\"$CL\"}'::jsonb")"
+must_ok "rate_table_reproduction with both artifact refs is stored" "$PUB" data_writer \
+  "$(DT 45 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":\"$CL\",\"reproduction_record_ref\":\"$CL\"}'::jsonb")"
 
 say "== K8: 공개 스키마에 개인 식별자 접두어 =="
 for pfx in contract person upload del consent assume; do
@@ -510,6 +535,8 @@ mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE  — 변이마다 새 복제본�
 mutate "chk_fixture_never_accepted" x "ALTER TABLE assertion DROP CONSTRAINT chk_fixture_never_accepted;" "$(A 200 "n:x" has_condition "'n:y'" accepted c1 fixture "'$RD_OK'" "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_accepted_needs_decision" x "ALTER TABLE assertion DROP CONSTRAINT chk_accepted_needs_decision; DROP TRIGGER assertion_guard ON assertion;" "$(A 201 "n:x" has_condition "'n:y'" accepted c1 pipeline NULL "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_premium_raw_vs_eligible" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_raw_vs_eligible;" "$(P 202 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{package_binding}'")" knowledge_writer
+mutate "chk_premium_table_derived_requires_derivation" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_table_derived_requires_derivation;" "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 206)','$EV_OBS_RAW'::jsonb,12000,'table_derived',now(),'2026-01-01','monthly','{\"age\":\"40\"}'::jsonb,'none','{}',false,'observed','pending','pipeline');" data_writer
+mutate "chk_premium_rate_table_artifacts" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_rate_table_artifacts;" "$(DT 207 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":null,\"reproduction_record_ref\":null}'::jsonb")" data_writer
 mutate "chk_no_private_ids" x "DROP TRIGGER chk_no_private_ids ON node;" "INSERT INTO node (id,kind,label,onto_version,origin) VALUES ('n:mut','Condition','contract:$(uid 1)','onto-0.2','pipeline');" knowledge_writer
 mutate "I12 grants" x "GRANT INSERT ON node TO personal;" "INSERT INTO node (id,kind,onto_version,origin) VALUES ('n:mut2','Condition','onto-0.2','pipeline');" personal
 mutate "fk_realizes_edition" x "ALTER TABLE assertion DROP CONSTRAINT fk_realizes_edition;" "$(A 203 "$SEG" realizes "'ted:$(uid 99)'" pending c1 pipeline NULL "$EV_OBS_SEG")" knowledge_writer

@@ -112,6 +112,76 @@ class CheckerRejectsFabrication(unittest.TestCase):
         errors = self.check(mutate)
         self.assertTrue(any("recomputed 51,290" in e for e in errors), errors)
 
+    def test_period_count_must_be_stated_in_the_source(self):
+        """An exact divisor that the source never states is still a fabrication."""
+        def mutate(data):
+            data["screens"] = {}
+            p = prem(data)
+            p["amount_krw"] = 76_935
+            p["derivation"]["result_krw"] = 76_935
+            p["derivation"]["count"] = 2
+        errors = self.check(mutate)
+        self.assertTrue(any("count 2 with its period unit is not stated" in e for e in errors), errors)
+
+    def test_observed_amount_cannot_be_table_derived(self):
+        def mutate(data):
+            p = prem(data)
+            p["price_basis"] = "table_derived"
+            p["value_state"] = "observed"
+            p.pop("derivation_kind")
+            p.pop("derivation")
+        errors = self.check(mutate)
+        self.assertTrue(any("price_basis=table_derived needs value_state=derived" in e for e in errors), errors)
+
+    def table_annual(self, data, artifacts=True):
+        """An annual amount that is itself a table reproduction, displayed as its ÷12 average."""
+        p = prem(data)
+        p.update(
+            value_state="derived",
+            price_basis="table_derived",
+            derivation_kind="annual_over_12",
+            pay_cycle="annual",
+            comparison_eligible=False,
+            evidence_refs=["c_sum_price_bundle_3m", "c_sum_surrender_1y"],
+        )
+        p["derivation"].update(
+            kind="annual_over_12", result_krw=51_290, count=12,
+            inputs=[{"amount_krw": 615_480, "evidence_ref": "c_sum_surrender_1y"}],
+        )
+        if artifacts:
+            p["derivation"]["rate_artifact_ref"] = "raw:sha256:" + "a" * 64
+            p["derivation"]["reproduction_record_ref"] = "raw:sha256:" + "b" * 64
+        data["screens"] = {}
+        return p
+
+    def test_table_derived_annual_over_12_keeps_the_annual_reproduction_evidence(self):
+        data = copy.deepcopy(self.base)
+        self.table_annual(data)
+        errors, _ = vc.check(data)
+        self.assertEqual(errors, [])
+
+    def test_table_derived_annual_over_12_still_needs_its_artifacts(self):
+        def mutate(data):
+            self.table_annual(data, artifacts=False)
+        errors = self.check(mutate)
+        self.assertTrue(any("table_derived needs derivation.rate_artifact_ref" in e for e in errors), errors)
+
+    def test_table_derived_screen_cannot_be_labelled_공시_예시(self):
+        def mutate(data):
+            p = prem(data)
+            p.update(price_basis="table_derived", derivation_kind="rate_table_reproduction")
+            p["derivation"].update(
+                kind="rate_table_reproduction", count=None,
+                rate_artifact_ref="raw:sha256:" + "a" * 64,
+                reproduction_record_ref="raw:sha256:" + "b" * 64,
+            )
+            price_line(data).update(
+                derivation_kind="rate_table_reproduction",
+                chip="요율표 재현 · 공시 예시 · 40세 남 · 기준일 06-29",
+            )
+        errors = self.check(mutate)
+        self.assertTrue(any("must not be displayed as 공시 예시" in e for e in errors), errors)
+
     def test_free_text_cannot_replace_the_structure(self):
         def mutate(data):
             prem(data)["derivation"] = "원문이 직접 공시"
@@ -211,6 +281,10 @@ class CheckerRejectsFabrication(unittest.TestCase):
         for name in (
             "derived amount changed without recomputing",
             "derived input points at a passage without its amount",
+            "derived count is exact but not stated in the source",
+            "observed amount claims table_derived",
+            "table_derived annual_over_12 loses its artifacts",
+            "table_derived screen chip claims 공시 예시",
             "annual_over_12 keeps a direct-disclosure label",
             "annual_over_12 is saved as comparison eligible",
         ):
@@ -264,12 +338,17 @@ class CanonicalDefinition(unittest.TestCase):
             self.assertIn(f"'{value['code']}'", migration)
         for name in (
             "chk_premium_derivation_kind", "chk_premium_derivation",
+            "chk_premium_table_derived_requires_derivation",
             "chk_premium_annual_not_monthly_comparable", "chk_premium_annual_requires_annual_cycle",
             "chk_premium_rate_table_artifacts",
         ):
             self.assertIn(name, migration)
-        # 월납/미상 주기를 연납÷12로 저장하지 못하게 한다.
-        self.assertIn("payment_cycle = 'annual'", migration)
+        # 월납/미상 주기를 연납÷12로 저장하지 못하게 한다. payment_cycle은 NULL일 수 있으므로
+        # `= 'annual'`(NULL에서 통과)이 아니라 IS NOT DISTINCT FROM이어야 한다.
+        self.assertIn("payment_cycle IS NOT DISTINCT FROM 'annual'", migration)
+        # 산출물 근거는 JSON null·빈 문자열로 우회할 수 없어야 한다(`?`는 둘 다 통과시킨다).
+        self.assertIn("coalesce(jsonb_typeof(derivation -> 'rate_artifact_ref'), '')", migration)
+        self.assertIn("coalesce(btrim(derivation ->> 'rate_artifact_ref'), '') <> ''", migration)
         # 기존의 구조 없는 파생 행은 업그레이드가 명확히 거부한다.
         self.assertIn("have no structured derivation_kind/derivation", migration)
         apply_sh = (ROOT / "infra/db/public/apply.sh").read_text(encoding="utf-8")
@@ -298,6 +377,13 @@ class CanonicalDefinition(unittest.TestCase):
             "reproduction_record_ref",
         ):
             self.assertIn(name, text)
+
+    def test_decision_records_the_unverified_reproduction_residual(self):
+        """The decision must not claim the rate-table reproduction is verified yet."""
+        text = (ROOT / "docs/decisions/audit9-premium-derived-prices.md").read_text(encoding="utf-8")
+        self.assertIn("chk_premium_table_derived_requires_derivation", text)
+        self.assertIn("구조적으로", text)
+        self.assertIn("T-KN-09", text)
 
 
 if __name__ == "__main__":

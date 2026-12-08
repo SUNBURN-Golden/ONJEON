@@ -107,6 +107,13 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
                 "only value_state=derived may carry a derivation or a non-none derivation_kind",
             ));
         }
+        // table_derived is the evidence type of a reproduced amount, never of an observed one.
+        if p.price_basis == PriceBasis::TableDerived {
+            out.push(v(
+                "chk_premium_table_derived_requires_derivation",
+                "price_basis=table_derived needs value_state=derived",
+            ));
+        }
         return;
     }
     let Some(kind) = kind.filter(|k| *k != DerivationKind::None) else {
@@ -133,23 +140,30 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
         ));
         return;
     }
-    if p.price_basis == PriceBasis::TableDerived && kind != DerivationKind::RateTableReproduction {
+    let artifacts = derivation
+        .rate_artifact_ref
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+        && derivation
+            .reproduction_record_ref
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+    // table_derived is the evidence type of the reproduced source amount: a rate-table
+    // reproduction, or an annual amount that is itself a reproduction divided by 12.
+    if p.price_basis == PriceBasis::TableDerived
+        && !matches!(
+            kind,
+            DerivationKind::RateTableReproduction | DerivationKind::AnnualOver12
+        )
+    {
         out.push(v(
             "chk_premium_derivation_requirements",
-            "price_basis=table_derived requires derivation_kind=rate_table_reproduction",
+            "price_basis=table_derived requires derivation_kind=rate_table_reproduction or annual_over_12",
         ));
     }
     let requirements = match kind {
         DerivationKind::None => Some("derivation_kind=none cannot produce a derived amount"),
         DerivationKind::RateTableReproduction => {
-            let artifacts = derivation
-                .rate_artifact_ref
-                .as_deref()
-                .is_some_and(|id| !id.trim().is_empty())
-                && derivation
-                    .reproduction_record_ref
-                    .as_deref()
-                    .is_some_and(|id| !id.trim().is_empty());
             (!(p.price_basis == PriceBasis::TableDerived && artifacts)).then_some(
                 "rate_table_reproduction needs price_basis=table_derived and both artifact refs",
             )
@@ -179,8 +193,11 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
                     .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
                     .and_then(|total| round_div(total, 12, derivation.rounding.as_ref()))
                     == Some(derivation.result_krw);
-            (!(annual_cycle && reproduced && !p.comparison_eligible)).then_some(
-                "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount and comparison_eligible=false",
+            // 연납 금액 자체가 요율표 재현이면 price_basis=table_derived를 유지하되
+            // 그 재현 산출물 근거가 있어야 한다.
+            let evidence_type_ok = p.price_basis != PriceBasis::TableDerived || artifacts;
+            (!(annual_cycle && reproduced && !p.comparison_eligible && evidence_type_ok)).then_some(
+                "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount, comparison_eligible=false, and rate artifacts when price_basis=table_derived",
             )
         }
     };

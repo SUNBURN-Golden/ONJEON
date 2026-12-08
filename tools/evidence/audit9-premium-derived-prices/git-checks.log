@@ -11,16 +11,16 @@ exit code: 0
  M packages/schemas/codegen/evidence/cargo_test.log
  M packages/schemas/codegen/evidence/generic_checks.log
  M packages/schemas/codegen/evidence/rule02.log
+ M packages/schemas/json/premium_observation.schema.json
  M packages/schemas/src/checks.rs
  M packages/schemas/src/tests.rs
  M tools/evidence/audit9-premium-derived-prices/README.md
  M tools/evidence/audit9-premium-derived-prices/blueprint-counts.log
  M tools/evidence/audit9-premium-derived-prices/contracts-tests.log
- D tools/evidence/audit9-premium-derived-prices/db-constraint-tests-NOT-RUN.log
+ M tools/evidence/audit9-premium-derived-prices/db-constraint-tests.log
  M tools/evidence/audit9-premium-derived-prices/focused-tests.log
  M tools/evidence/audit9-premium-derived-prices/full-tools-tests.log
  M tools/evidence/audit9-premium-derived-prices/git-checks.log
  M tools/evidence/audit9-premium-derived-prices/validation-selftest.log
  M tools/tests/test_audit9_premium_derived_prices.py
  M tools/validation_check.py
-?? tools/evidence/audit9-premium-derived-prices/db-constraint-tests.log

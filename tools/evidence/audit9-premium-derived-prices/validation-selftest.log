@@ -38,7 +38,11 @@ $ python3 -I tools/validation_check.py --selftest
   caught: derived kind is not canonical -> encoded/kyobo_cancer.json: p_sum_m_bundle derivation.kind 'trust_me' is not a non-none derivation_ki
   caught: derived observation loses its derivation -> encoded/kyobo_cancer.json: p_sum_m_bundle derived amount needs a structured derivation object (free
   caught: table_derived keeps a period-total derivation -> encoded/kyobo_cancer.json: p_sum_m_bundle price_basis=table_derived requires derivation_kind=rate_ta
+  caught: observed amount claims table_derived -> encoded/kyobo_cancer.json: p_sum_m_bundle price_basis=table_derived needs value_state=derived
+  caught: derived count is exact but not stated in the source -> encoded/kyobo_cancer.json: p_sum_m_bundle period_total_over_count count 2 with its period unit is no
+  caught: table_derived annual_over_12 loses its artifacts -> encoded/kyobo_cancer.json: p_sum_m_bundle table_derived needs derivation.rate_artifact_ref
   caught: derived screen chip claims a direct disclosure -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line derived price must not be d
+  caught: table_derived screen chip claims 공시 예시 -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line table_derived price must no
   caught: derived screen omits its derivation kind -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line must state derivation_kind
   caught: annual_over_12 keeps a direct-disclosure label -> screen/coverage_detail.cancer.json: $.sections.why_this_price.price_line derived price must show `월평
   caught: annual_over_12 is saved as comparison eligible -> encoded/kyobo_cancer.json: p_sum_m_bundle annual_over_12 must set comparison_eligible=false
@@ -51,5 +55,5 @@ $ python3 -I tools/validation_check.py --selftest
   caught: condition match claims pay_term -> screen/coverage_detail.cancer.json: $.sections.why_this_price claims `pay_term` matches but profile=
   caught: profile sex differs but still matched -> screen/coverage_detail.cancer.json: $.sections.why_this_price claims `sex` matches but profile='fema
   caught: condition line hides 미확인 -> screen/coverage_detail.cancer.json: $.sections.why_this_price line must say the remaining conditions
-selftest ok: 52 mutations, each caught for its intended reason
+selftest ok: 56 mutations, each caught for its intended reason
 exit code: 0

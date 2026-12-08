@@ -666,12 +666,70 @@ fn premium_derivation_is_structured_and_reproducible() {
     table.derivation.as_mut().unwrap().reproduction_record_ref = Some(raw.into());
     assert!(check_premium_observation(&table).is_empty());
 
+    // An annual amount that is itself a full rate-table reproduction may keep
+    // price_basis=table_derived while its monthly display divides by 12, as long as the
+    // reproduction artifacts are present.
+    let mut table_annual = table.clone();
+    table_annual.payment_cycle = Some("annual".into());
+    table_annual.derivation_kind = Some(DerivationKind::AnnualOver12);
+    table_annual.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::AnnualOver12,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 615_480,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(12),
+        rounding: None,
+        rate_artifact_ref: Some(raw.into()),
+        reproduction_record_ref: Some(raw.into()),
+    });
+    assert!(check_premium_observation(&table_annual).is_empty());
+    table_annual.derivation.as_mut().unwrap().rate_artifact_ref = None;
+    assert_eq!(
+        check_premium_observation(&table_annual)[0].rule,
+        "chk_premium_derivation_requirements",
+        "table_derived annual_over_12 still needs the annual amount's reproduction artifacts"
+    );
+    table_annual.derivation.as_mut().unwrap().rate_artifact_ref = Some(raw.into());
+
+    // A period total is not a rate-table reproduction, so table_derived cannot label one.
+    let mut table_period = table.clone();
+    table_period.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    table_period.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: Some(raw.into()),
+        reproduction_record_ref: Some(raw.into()),
+    });
+    assert_eq!(
+        check_premium_observation(&table_period)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
     // A directly observed amount cannot claim a derivation.
     let mut observed = table.clone();
     observed.value_state = ValueState::Observed;
     assert_eq!(
         check_premium_observation(&observed)[0].rule,
         "chk_premium_derivation_matches_value_state"
+    );
+
+    // ...and an observed amount can never carry the table_derived evidence type, even
+    // without a derivation (the DB constraint has the same name).
+    let mut observed_table: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    assert_ne!(observed_table.price_basis, PriceBasis::TableDerived);
+    observed_table.price_basis = PriceBasis::TableDerived;
+    assert_eq!(
+        check_premium_observation(&observed_table)[0].rule,
+        "chk_premium_table_derived_requires_derivation"
     );
 }
 

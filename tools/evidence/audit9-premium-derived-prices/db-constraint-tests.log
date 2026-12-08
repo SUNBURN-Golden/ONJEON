@@ -53,6 +53,14 @@ PASS  derived result that differs from the stored amount is rejected
 PASS  rate_table_reproduction without artifact evidence is rejected
 PASS  annual_over_12 with a monthly payment cycle is rejected
 PASS  annual_over_12 with an annual payment cycle is stored
+PASS  observed amount cannot use price_basis=table_derived
+PASS  table_derived with a period-total derivation is rejected
+PASS  annual_over_12 with a NULL payment cycle is rejected
+PASS  rate_table_reproduction with JSON-null artifact refs is rejected
+PASS  rate_table_reproduction with empty artifact refs is rejected
+PASS  table_derived annual_over_12 without rate artifacts is rejected
+PASS  table_derived annual_over_12 with its annual amount's artifacts is stored
+PASS  rate_table_reproduction with both artifact refs is stored
 == K8: 공개 스키마에 개인 식별자 접두어 ==
 PASS  K8 node.label with 'contract:' is rejected
 PASS  K8 node.label with 'person:' is rejected
@@ -189,6 +197,8 @@ PASS  personal DB has no public knowledge tables
 PASS  mutation 'chk_fixture_never_accepted': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_accepted_needs_decision': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_premium_raw_vs_eligible': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_table_derived_requires_derivation': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_rate_table_artifacts': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_no_private_ids': input now passes, so the real constraint was what rejected it
 PASS  mutation 'I12 grants': input now passes, so the real constraint was what rejected it
 PASS  mutation 'fk_realizes_edition': input now passes, so the real constraint was what rejected it
@@ -200,6 +210,6 @@ PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=180 failed=0
+RESULT: passed=190 failed=0
 DB CONSTRAINTS: PASSED
 exit code: 0

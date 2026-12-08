@@ -123,6 +123,10 @@ class ProductPurposeTests(unittest.TestCase):
             "T-AP-09": {"no-composite-score"},
             "T-KN-04": {"profile-historical-vs-service"},
             "T-WB-01": {"public-web-accessibility"},
+            "T-DT-04": {"acquisition-reason-not-counted", "history-editions-enumerated"},
+            "T-DT-07": {"denominator-two-path-survey", "denominator-agreement-not-completeness"},
+            "T-AP-04": {"coverage-status-counts-acquired-only", "coverage-denominator-basis-independent"},
+            "T-DT-05": {"daily-check-achievement-rate"},
         }
         self.assertLessEqual(P.REQUIRED_TEST_IDS, P.REQUIRED_TEST_OWNERS.keys())
         for owner, required in expected.items():
@@ -144,6 +148,10 @@ class ProductPurposeTests(unittest.TestCase):
         tasks = {t["id"]: t for t in json.loads((bundle / "tasks.json").read_text(encoding="utf-8"))["tasks"]}
         text = (bundle / "09_제품목적_대응표.md").read_text(encoding="utf-8")
         for row, owner, test_id in (
+            ("P01", "T-DT-04", "history-editions-enumerated"),
+            ("P01", "T-DT-07", "denominator-two-path-survey"),
+            ("P01", "T-DT-07", "denominator-agreement-not-completeness"),
+            ("P01", "T-AP-04", "coverage-denominator-basis-independent"),
             ("P02", "T-DT-04", "acquisition-reason-not-counted"),
             ("P02", "T-AP-04", "coverage-status-counts-acquired-only"),
             ("P06", "T-KN-04", "profile-historical-vs-service"),

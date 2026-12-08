@@ -240,6 +240,8 @@ Rust·TypeScript·Dart 공유 계약에서 축과 정본 코드별 `screen_ko`�
 
 "전 상품"은 포함한 기관·상품군 안의 전 상품·전 특약·과거 판매본이다(ADR-0018). 구현자가 임의로 일부 회사나 최신 상품만 수집하지 않는다. 완료는 추적 체계 완성·실제 데이터 확보 수준·검증된 기능 범위·최신성을 따로 평가하며, 미확보 사유 기록은 확보가 아니다.
 
+과거 판매본은 판매 중 목록과 판매 중지·과거 판본·개정 이력 목록을 각각 열거해 추적한다(T-DT-04). 분모 조사는 서로 다른 두 경로의 AI 조사 에이전트와 대조 에이전트로 수행하며(T-DT-07), 경로별 DiscoveryManifest를 보존한다. 두 경로의 일치·신규 발견 0건·포획 추정으로 "전수"나 완전성을 선언하지 않는다. I17 린트는 독립 경로의 분모 근거(자기 참조 분모 아님)를 요구한다(T-AP-04).
+
 V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_and_others.csv`에서 `in_denominator=true`인 행을 합쳐 구성한다. `scope_adr=ADR-0018`에 따라 보험사 53곳과 우체국보험 1곳이 포함된다. 기관 분모의 조회 명령과 상품·특약·판매본 열거 현황은 [기관 원장](../data/registry/README.md#범위-adr-0018-2026-10-10)에 기록한다. 수집 계약 §1의 범위 결정 전 우체국보험 표기는 ADR-0018의 포함 결정으로 대체됐다.
 
 전 상품을 대상으로 하는 것과 모든 담보를 계산 가능하다고 보증하는 것은 별개다. 계산은 AI 검수를 통과한 담보부터 켜지고 나머지는 원문과 확인된 정보를 보여준다.
@@ -302,7 +304,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I14 | 에이전트 불일치는 다수결이 아니라 보류다 | 검수 정책 테스트 | 미구현 |
 | I15 | 출시 문구에 "전문가 검수"가 없다 | 문구 린트 | 미구현 |
 | I16 | 공개 릴리스는 불변이고 롤백은 manifest 교체다 | 릴리스 테스트 | 미구현 |
-| I17 | 분모 근거 없이 "전수"라고 표시하지 않는다 | `/coverage` 생성 로직 | 미구현 |
+| I17 | 분모 근거 없이 "전수"라고 표시하지 않는다 | `/coverage` 생성 로직 | 미구현. 계획: T-DT-07의 두 경로 조사·대조와 T-AP-04의 독립 경로 분모 근거·I17 린트 |
 | I18 | 같은 입력·릴리스·엔진이면 같은 결과다 | 엔진 재현성(실제 조항 7개·파일 재로딩·중첩 키 순서 변경, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·`snapshot_hash` 테스트([정규 JSON 해시 검증](blueprint/audits/2026-10-26_engine_snapshot_hash_encoding.md), [Audit 4 문자열 해시·trace 골든](blueprint/audits/2026-12-04_engine_input_hash_canonical.md), [Audit 9 날짜·문자열·목록 골든과 Rust 버전 고정](blueprint/audits/2026-12-06_engine_snapshot_hash_fragility.md))·평가 결과의 엔진 빌드 식별자 골든([Audit 8 증거](../tools/evidence/audit8-engine-version-bump/README.md)) | 구현(엔진) |
 
 보험료 공유 계약은 관측 원문에 있는 가격 대상과 적용 기간을 보존하고, 기준일에 적용되는 구성과 원문 판을 확인한 관측에만 비교 자격을 허용한다. [Audit 8 회귀 증거](blueprint/audits/2026-11-25_premium_subject_and_period.md).
@@ -328,7 +330,7 @@ ADR-0020의 한정 예외: 이미 존재하는 T-TW-02 rule-0.2 구현은 로컬
 | V1 | 설계 확정: (a) 상태 어휘 정본 (b) 실제 조항·별표·가격표로 표현력 검증 (c) 소비자 화면 연결 검증 | A1, A2, A4 | (a) `vocabulary.json`과 검사기 (b) 표본별 매핑과 부족분 목록, 부족분의 설계 반영 (c) 같은 자료로 "무엇을 보장하나·언제 못 받나·왜 이 가격인가"가 선택 화면에 나타남. **설계 탐색 완료(2026-10-09), 관문 미통과**: [validation/](blueprint/validation/README.md), 부족분 G01~G26. 보관소는 [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)에 따라 Cloudflare R2로 확정(ADR-0015의 S3 결정을 대체), 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치(2026-10-09, 원본 해시·인용 14/14, 파생 결과까지 완전 재현 8/14, 나머지 6건은 재생성 도구 없음으로 미검증). 남은 조건: 파생 6건의 재생성 도구와 재현 검증, 다른 계열 AI 검수, 화면 열린 항목(S1·S6). 담당·순서·필수 증거는 [V1 종료 결정](decisions/audit2-v1-gate-closure.md)을 따른다 | 설계 탐색 완료·관문 미통과. 2026-10-09 보존·대조는 역사 기록이며 전체 14/14 재현·실제 이종 계열 검수·S1·S6 해결 증거가 남아 있다 |
 | M1 | 데이터 척추: `packages/schemas`의 §6 어휘와 §5.1 T-CT-10 공유 스키마로 Rust·Dart·TS 타입 생성, 공개/개인 분리 DB 스키마 초안 | 기반 | 어휘와 공유 스키마의 타입 생성, T-CT-10의 스키마·왕복·호환 검증, I7·I12 스키마 제약 | 부분 구현·관문 미통과. `packages/schemas/src/generated/`와 `packages/schemas/codegen/generated/`에 Rust·Dart·TS 생성 타입, `infra/db/`에 공개·개인 분리 스키마·제약 시험 기록, `infra/compose/`에 로컬 영역 격리가 있다. 공유 스키마 5종은 T-CT-10 구현 대기다. DB는 검토본이며 I7의 원시 가격 보존·저장 조건과 I12의 서비스 권한 연결은 미완료다. §8 I7·I12의 전체 구현 판정은 미승격 |
 | M2 | 걸어가는 뼈대: V1 표본 문서들을 L1~L9까지 관통 | A1, A2, A4 | 화면 숫자 하나에서 원문 좌표까지 따라감(I6), 보류 경로가 실제로 작동, 그림자 비교 1회 | 부분 구현·관문 미통과. `services/collect/`·`services/docproc/`·`packages/ontology/`·`packages/twin-runtime/`·`services/scenario-api/`와 앱 프레임이 있다. 실제 표본 L1~L9 연결·I6 근거 사슬 화면·hold 경로·그림자 비교는 미완료다. 컴포넌트 픽스처 시험을 관문 통과로 세지 않는다 |
-| M3 | 분모와 수집 확장: AI 분모 조사, 어댑터 표준, 일일 스케줄, `/coverage` | A1~A3의 범위 | 분모 공개, 일일 확인 달성률 측정, I17 | 부분 구현·관문 미통과. `tools/crawler/`·`tools/registry_normalize.py`가 있으나 상품·특약·판매본은 미열거이며 국내 IP 실행 환경 O19가 남아 있다. 전 대상 일일 확인·실제 `/coverage` 공개 응답·I17 증거는 미완료다 |
+| M3 | 분모와 수집 확장: AI 분모 조사, 어댑터 표준, 일일 스케줄, `/coverage` | A1~A3의 범위 | 분모 공개, 일일 확인 달성률 측정, I17 | 부분 구현·관문 미통과. `tools/crawler/`·`tools/registry_normalize.py`가 있으나 상품·특약·판매본은 미열거이며 국내 IP 실행 환경 O19가 남아 있다. 일일 확인 달성률 측정은 T-DT-05·T-AP-04 계획이며, 전 대상 일일 확인·실제 `/coverage` 공개 응답·I17 증거는 미완료다 |
 | M4 | 같은 담보 비교와 공개 가격 | A3, A4 | I7, I8, 비교 기준 동작 | 관문 미통과. 가격·비교 계약과 DB 초안은 있으나 실제 비교 뷰모델·화면 연결 및 I7·I8 통합 증거는 미완료다. 가격 열 대외 표시는 D-18(O10) 뒤이며 수집·저장·내부 개발은 범위 안이다 |
 | M5 | 계약 트윈과 내 설계: PDF 가져오기, 두 안 비교, 만약에 | A5, A6 | I9, I11 | 부분 구현·관문 미통과. `packages/twin-runtime/`의 판매 구성 선택·입력 연결과 `apps/mobile/` 프레임은 픽스처·골격 범위다. 개인 가입내역 PDF→계약 트윈→내 설계·두 안 비교·만약에 실제 흐름과 I9·I11 증거는 미완료다 |
 | M6 | 상품군 확장(W1~W6), 실손 상환형 연산, 출시 게이트 | 전체 | 출시 게이트 전 항목, I10·I13~I16 | 관문 미통과. 엔진·온톨로지의 픽스처 검증과 출시 증거 판정기는 있으나 실제 상품군 확장·릴리스·운영·화면·이해도 시험은 미완료다. `docs/release-readiness/evidence/` 등록부의 P01~P20·기능은 모두 열려 있으며 T-OP-08 완료·출시 승인 증거가 아니다 |

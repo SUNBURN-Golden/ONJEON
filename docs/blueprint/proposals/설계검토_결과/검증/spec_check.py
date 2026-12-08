@@ -643,7 +643,7 @@ def run(repo, T=None, D=None):
            "usage-recorded-not-capped": "latewrite", "hard-stop-heartbeating-job": "latewrite",
            "switch-negative-test-output": "switch", "switch-negative-third-party-http": "switch",
            "d02-mock-start-allowed": "gates", "r2-local-work-allowed": "gates",
-           "need-flow-keep-addnone-hold-unknown": "needcrit",
+           "need-flow-keep-addnone-hold-reviewadd": "needcrit",
            "profile-historical-vs-service": "consistency",
            "edition-bundle-split-files": "edition", "edition-annex-missing-unconfirmed": "edition",
            "edition-ocr-normalization": "edition", "edition-annex-content-changed": "edition",

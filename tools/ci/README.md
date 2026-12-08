@@ -16,6 +16,8 @@ python3 -I tools/ci/check_build_evidence.py --selftest
 python3 -I tools/ci/check_product_purpose.py   # 09 P01..P20 evidence owners and product-purpose test IDs
 python3 -I tools/ci/check_history_denominator.py # past editions, two-path AI denominator survey, independent I17 basis, daily check rate
 python3 -I tools/ci/check_history_denominator.py --selftest
+python3 -I tools/ci/check_row_task_links.py   # 09 row evidence cites row tasks/tests; Q10, need verdicts, holdings states match the vocabulary
+python3 -I tools/ci/check_row_task_links.py --selftest
 python3 -I tools/ci/check_ux_test_result.py --contract  # T-UX-01 carries DEC-D-16 PREREG, confirmation round and thresholds into completion
 python3 -I tools/ci/check_ux_test_result.py --result PATH # validate one confirmation-round result record
 python3 -I tools/ci/check_ux_test_result.py --selftest
@@ -41,6 +43,7 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 | `check_bootstrap` | Checks task prerequisites, input availability and references in completion criteria (spec_check G1, G2, G31). A path found in a test command can come from the repo or a prerequisite, or the task can create it within its path permissions. The `시험 …` descriptions are skipped for command path checks. CI uses `--strict-paths` to fail on unavailable paths | Test execution and runtime writes. The real sample build is T-CT-07 |
 | `check_build_evidence` | The task contract requires real `next build` and `flutter build` acceptance on the web/mobile features, and a rehearsal-environment task (T-OP-11) deploys those artifacts to a rehearsal environment before T-OP-07 runs. It also requires T-OP-07 to consume the deploy scripts and completion criteria to name the deployed environment | That any build or deploy ran. The execution logs belong to T-WB-01, T-MB-03 and T-OP-11; production deployment is still blocked by D-03/D-20 |
 | `check_history_denominator` | T-DT-04 enumerates on-sale, discontinued and revised editions; T-DT-07 requires two different-path investigation agents plus a comparison agent, per-path DiscoveryManifest, and rejects completeness/전수 from agreement or capture estimates; T-AP-04 requires an independent denominator basis (not a self-referential one) and the I17 lint; T-DT-05 and the `daily-ops` feature measure `일일 확인 달성률` with failures/not-attempted separated; 09 P01 links the tasks and evidence. Every finding is planner-only | That any survey ran, any data was collected, any rate was measured, or that P01/M3 is complete |
+| `check_row_task_links` | Every task and registered test named in a 09 row's evidence is implemented in that row; P01's Q10 evidence carries T-TW-01; T-AP-09's need-flow test covers the canonical `need_verdict` codes and does not treat `unknown` as a verdict; "가입내역 상태 N 가지", `home_states_N`, the P10 evidence and the readiness judge all match the canonical `policy_holdings_status` states. Mutations cover each rule | That any cited test runs, screen exists or P row closes. It reads the plan, registry and vocabulary only |
 | `check_product_purpose` | All nineteen product-purpose test IDs from 09 §6 and P06's profile rejection ID are in `required_test_ids` on every assigned task (§6 and P06/P16/P17), with `PURPOSE-OWNER` reporting the task and missing ID; P02/P03/P06/P08/P16–P20 include their required evidence owners (`PURPOSE-ROW-OWNER`); every P01..P20 implementation task exists in tasks.json. Missing, duplicate or malformed rows fail closed | That registered tests execute or any product-purpose row has completion evidence |
 | `check_ux_test_result` | T-UX-01's completion criteria carry DEC-D-16 §2–§5 (frozen PREREG with owner confirmation, discovery round only, 12+ fresh non-expert participants on virtual contracts, per-task 80%/90%, the three-person repeated-misunderstanding failure, k/n reporting, and "recording numbers is not completion"); T-OP-08 and 09 P18/P19 require a passing `ux_confirmation` result; T-OP-06 cannot turn an unresolved note into completion evidence. With `--result`, the result record itself is checked against DEC-D-16. `--selftest` plants one violation per rule | That any study ran, that participants existed, or that P18/P19 are complete. The result file belongs to T-UX-01; this checker is a contract and record validator, not release evidence |
 | `check_pr_body_traceability` | The PR body names a `tasks.json` task ID that exists, an out-of-list node ID (labelled, or a bare `auditN-...` slug as the orchestrator emits it), or an 09 P row (P01..P20). Reading the body rather than the template means a missing or edited template cannot leave a PR untraceable | That the task or P row is complete, that evidence exists, or that the PR implements what it names. It does not modify the PR template |
@@ -61,13 +64,15 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 ## CI wiring
 
 `design-specs` runs the bootstrap checker's self-tests, the task registry with
-`--strict-paths`, the task path regressions, the history/denominator plan checker
-and the consumer-comprehension contract checker. An unavailable test command path
-or a plan that drops past editions, the two-path survey, the independent I17
-basis, the daily check rate, or the DEC-D-16 confirmation-round requirements
-fails the job.
+`--strict-paths`, the task path regressions, the history/denominator plan checker,
+the row/task link checker and the consumer-comprehension contract checker. An
+unavailable test command path or a plan that drops past editions, the two-path
+survey, the independent I17 basis, the daily check rate, a row evidence link, a
+need verdict, a canonical holdings state, or the DEC-D-16 confirmation-round
+requirements fails the job.
 [Audit 9 path evidence](../evidence/audit9-plan-task-path-defects/README.md) ·
 [Audit 9 history/denominator evidence](../evidence/audit9-plan-history-and-denominator-gaps/README.md) ·
+[Audit 9 row/task evidence](../evidence/audit9-09-row-task-mismatch/README.md) ·
 [Audit 9 UX closure evidence](../evidence/audit9-t-ux-01-closure-without-pass/README.md).
 
 `ci.yml` runs `python3 -I tools/registry_check.py` before dependency installation

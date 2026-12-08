@@ -78,11 +78,12 @@ REQUIRED_TEST_OWNERS = {
     "ux-u7-explanation-vs-source": {"T-UX-01"},
 }
 REQUIRED_ROW_OWNERS = {
-    "P01": {"T-DT-04", "T-DT-07", "T-AP-04"},
+    "P01": {"T-DT-04", "T-DT-07", "T-AP-04", "T-TW-01"},
     "P02": {"T-DT-04", "T-AP-04"},
-    "P03": {"T-WB-01"},
+    "P03": {"T-WB-01", "T-MB-02"},
     "P06": {"T-KN-04"},
     "P08": {"T-MB-04"},
+    "P14": {"T-OP-02"},
     "P16": {"T-MB-04"},
     "P17": {"T-AP-09"},
     "P18": {"T-AP-01", "T-AP-02", "T-MB-01", "T-MB-03"},

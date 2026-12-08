@@ -214,7 +214,7 @@ SHA-256 values are lowercase hex digests of the referenced file's exact bytes.
 | P06 | `profile-historical-vs-service` | `public_disclosure` | `disclosure`, `d02`, `service_constraints`, `fixture_rejection`, `hold_trace` |
 | P07 | `partial-hold-independent-contract-kept` | `real_enrollment_pdf` or `redacted_enrollment_pdf` | `sample_approval`, `confirmed_snapshot`, `contract_detail`, `partial_hold` |
 | P08 | `integration_test what_if_boundary_days` | `released_product_twin` | `disclosure`, `d02`, `release`, `boundary_calculation`, `mobile_boundary` |
-| P10 | `integration_test home_states_4` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `four_state_api`, `four_state_screens` |
+| P10 | `integration_test home_states_5` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `holdings_states_api`, `holdings_states_screens` |
 
 For these five rows, `acceptance_log` points to the runner output from the
 registered execution. The checker reads the same bytes whose digest it verifies.
@@ -362,11 +362,14 @@ private environment. Use opaque references for sensitive field values.
   capture. The partial-hold export records `dependent_status` as `partial`
   or `held` and `independent_kept: true`.
 - **P10** binds the confirmed state's result to the calculation's `result_ref`.
-  Report the four home observations as `states` in the API export and
-  `displayed_states` in the screen export. In this normalized projection,
-  `confirmed` carries `{"result_ref": "<observed result>"}`, `none_declared`
-  carries `{"basis": "user_declaration"}`, and `unknown` and `skipped` each
-  carry `{"holdings_amount": null}`. Register a capture for each state.
+  Report every canonical `policy_holdings_status` observation
+  (`confirmed`, `pending_confirmation`, `none_declared`, `unknown`, `skipped`)
+  as `states` in the API export and `displayed_states` in the screen export.
+  In this normalized projection, `confirmed` carries
+  `{"result_ref": "<observed result>"}`, `none_declared` carries
+  `{"basis": "user_declaration"}`, and `pending_confirmation`, `unknown` and
+  `skipped` each carry `{"holdings_amount": null}`; none of the three may be
+  used as a calculation result. Register a capture for each state.
 
 A screen export's `captures` maps each required observation key to
 `{"path": "<registered capture>", "sha256": "<digest>"}`. T-OP-08 verifies

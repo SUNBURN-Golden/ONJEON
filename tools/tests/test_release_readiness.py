@@ -26,8 +26,8 @@ ROW_RUNS = {
             ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold")),
     "P08": ("integration_test what_if_boundary_days",
             ("disclosure", "d02", "release", "boundary_calculation", "mobile_boundary")),
-    "P10": ("integration_test home_states_4",
-            ("sample_approval", "confirmed_snapshot", "calculation", "four_state_api", "four_state_screens")),
+    "P10": ("integration_test home_states_5",
+            ("sample_approval", "confirmed_snapshot", "calculation", "holdings_states_api", "holdings_states_screens")),
 }
 REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RELEASE = "rel:20261201-1"
@@ -289,10 +289,11 @@ class ReleaseReadinessTests(unittest.TestCase):
         home = dict(contract, run_id="run-P10")
         self.put("calculation", dict(home, result_ref="result-1"))
         states = {"confirmed": {"result_ref": "result-1"}, "none_declared": {"basis": "user_declaration"},
+                  "pending_confirmation": {"holdings_amount": None},
                   "unknown": {"holdings_amount": None}, "skipped": {"holdings_amount": None}}
         home_captures = {state: self.capture(state) for state in states}
-        self.put("four_state_api", dict(home, states=states))
-        self.put("four_state_screens", dict(home, displayed_states=states, captures=home_captures))
+        self.put("holdings_states_api", dict(home, states=states))
+        self.put("holdings_states_screens", dict(home, displayed_states=states, captures=home_captures))
 
         self.put("release", {"id": RELEASE, "release_kind": "production", "publication_state": "released",
                              "review_decision_ids": [REVIEW]})
@@ -682,7 +683,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             for row in ("P07", "P10"):
                 self.assert_open(report, row, reason)
         for role in ("sample_approval", "confirmed_snapshot", "contract_detail", "partial_hold",
-                     "calculation", "four_state_api", "four_state_screens"):
+                     "calculation", "holdings_states_api", "holdings_states_screens"):
             self.put(role, dict(self.get(role), kind="real_enrollment_pdf"))
         for row in ("P07", "P10"):
             self.put(f"{row}.json", dict(self.get(f"{row}.json"), kind="real_enrollment_pdf"))
@@ -771,8 +772,8 @@ class ReleaseReadinessTests(unittest.TestCase):
 
         flutter_marker = run_marker(self.bindings["P10"])
         suite, start, message, end, done = self.bound_log("P10", self.bindings["P10"]).splitlines()
-        for log in (flutter_log("home_states_4"), flutter_log("home_states_4", messages=[(6, flutter_marker)]),
-                    flutter_log("home_states_4", messages=[(7, flutter_marker), (7, flutter_marker)]),
+        for log in (flutter_log("home_states_5"), flutter_log("home_states_5", messages=[(6, flutter_marker)]),
+                    flutter_log("home_states_5", messages=[(7, flutter_marker), (7, flutter_marker)]),
                     "\n".join([suite, message, start, end, done]), "\n".join([suite, start, end, message, done])):
             self.replace_log("P10", log)
             self.assert_open(self.report(1), "P10", "must emit one run binding")
@@ -850,16 +851,16 @@ class ReleaseReadinessTests(unittest.TestCase):
         for change in ({"done_id": 8}, {"skipped": True}, {"result": "error"}, {"success": False},
                        {"directory": "test"}):
             with self.subTest(change=change):
-                self.replace_log("P10", flutter_log("home_states_4", **change))
-                self.assert_open(self.report(1), "P10", "integration_test home_states_4")
-        suite, start, end, done = flutter_log("home_states_4").splitlines()
-        conflicting = start.replace("home_states_4", "other")
+                self.replace_log("P10", flutter_log("home_states_5", **change))
+                self.assert_open(self.report(1), "P10", "integration_test home_states_5")
+        suite, start, end, done = flutter_log("home_states_5").splitlines()
+        conflicting = start.replace("home_states_5", "other")
         for events in ([suite, end, start, done], [suite, start, conflicting, end, done],
                        [suite, start, done], [suite, start, end], [suite, start, end, done, done],
                        [suite, start, end.replace('"hidden": false', '"hidden": true'), done]):
             with self.subTest(events=events):
                 self.replace_log("P10", "\n".join(events))
-                self.assert_open(self.report(1), "P10", "integration_test home_states_4")
+                self.assert_open(self.report(1), "P10", "integration_test home_states_5")
 
     def test_p08_requires_released_publication_and_canonical_id_independently(self):
         for release_id, state in (("rel:case-r26", "fixture_only"), ("rel:case-r26", "released"),
@@ -978,7 +979,7 @@ class ReleaseReadinessTests(unittest.TestCase):
              [{"kind": "synthetic_pdf"}, {"snapshot_id": "other-snapshot"}, {"sample_id": "other-sample"}]),
             ("P08", ("boundary_calculation", "mobile_boundary"),
              [{"kind": "golden"}, {"release_id": "other-release"}, {"run_id": "some-other-boundary-run"}]),
-            ("P10", ("calculation", "four_state_api", "four_state_screens"),
+            ("P10", ("calculation", "holdings_states_api", "holdings_states_screens"),
              [{"kind": "synthetic_pdf"}, {"snapshot_id": "other-snapshot"}, {"run_id": "unrelated-run"}]),
         ):
             for role in roles:
@@ -993,8 +994,17 @@ class ReleaseReadinessTests(unittest.TestCase):
                 self.assert_open(self.report(1), row, f"{row} origin")
                 self.put(role, original)
 
+    def test_holdings_states_come_from_the_vocabulary(self):
+        vocabulary = json.loads((ROOT / "packages/schemas/vocabulary.json").read_text(encoding="utf-8"))
+        axis = next(entry for entry in vocabulary["axes"] if entry["id"] == "policy_holdings_status")
+        codes = tuple(value["code"] for value in axis["values"])
+        self.assertEqual(codes, C.POLICY_HOLDINGS_STATES)
+        self.assertEqual(set(codes), set(C.holdings_state_expected("result-1")))
+        self.assertEqual(f"integration_test home_states_{len(codes)}", C.ROW_CHECKS["P10"][0])
+        self.assertEqual(5, len(codes))
+
     def test_observed_results_must_satisfy_each_role(self):
-        states = self.get("four_state_api")["states"]
+        states = self.get("holdings_states_api")["states"]
         for row, role, change in (
             ("P06", "service_constraints", {"violations": 1}),
             ("P06", "service_constraints", {"review_decision_ids": ["other"]}),
@@ -1006,8 +1016,8 @@ class ReleaseReadinessTests(unittest.TestCase):
             ("P07", "partial_hold", {"dependent_status": "calculated"}),
             ("P07", "partial_hold", {"independent_kept": False}),
             ("P08", "mobile_boundary", {"displayed_results": {"exemption": "other-result"}}),
-            ("P10", "four_state_api", {"states": states | {"confirmed": {"result_ref": "other-calculation"}}}),
-            ("P10", "four_state_screens", {"displayed_states": states | {"skipped": states["none_declared"]}}),
+            ("P10", "holdings_states_api", {"states": states | {"confirmed": {"result_ref": "other-calculation"}}}),
+            ("P10", "holdings_states_screens", {"displayed_states": states | {"skipped": states["none_declared"]}}),
         ):
             with self.subTest(row=row, role=role, change=change):
                 original = self.get(role)
@@ -1015,16 +1025,19 @@ class ReleaseReadinessTests(unittest.TestCase):
                 self.assert_open(self.report(1), row, f"{row} origin")
                 self.put(role, original)
         # Even matching output must meet the row's acceptance conditions.
-        for api in (states | {"skipped": {"holdings_amount": 0}}, {k: v for k, v in states.items() if k != "unknown"}):
-            self.put("four_state_api", self.get("four_state_api") | {"states": api})
-            self.put("four_state_screens", self.get("four_state_screens") | {"displayed_states": api})
+        for api in (states | {"skipped": {"holdings_amount": 0}},
+                    states | {"pending_confirmation": {"result_ref": "other-calculation"}},
+                    {k: v for k, v in states.items() if k != "pending_confirmation"},
+                    {k: v for k, v in states.items() if k != "unknown"}):
+            self.put("holdings_states_api", self.get("holdings_states_api") | {"states": api})
+            self.put("holdings_states_screens", self.get("holdings_states_screens") | {"displayed_states": api})
             self.assert_open(self.report(1), "P10", "API and screens")
         self.put("boundary_calculation", self.get("boundary_calculation") | {"boundary_results": {"exemption": "x"}})
         self.put("mobile_boundary", self.get("mobile_boundary") | {"displayed_results": {"exemption": "x"}})
         self.assert_open(self.report(1), "P08", "boundary days")
 
     def test_screen_exports_bind_the_registered_captures(self):
-        for row, role in (("P07", "contract_detail"), ("P08", "mobile_boundary"), ("P10", "four_state_screens")):
+        for row, role in (("P07", "contract_detail"), ("P08", "mobile_boundary"), ("P10", "holdings_states_screens")):
             original = self.get(role)
             captures = original["captures"]
             key = next(iter(captures))

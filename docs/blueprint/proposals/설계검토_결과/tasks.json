@@ -2109,7 +2109,8 @@
         "packages/schemas/codegen/**",
         "Cargo.toml",
         "Cargo.lock",
-        "docs/release-readiness/evidence/T-CT-03/**"
+        "docs/release-readiness/evidence/T-CT-03/**",
+        "packages/api-types/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "D-11은 비회원 ephemeral 모드 한 항목만 보류 표시; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
@@ -3526,7 +3527,10 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
-        "docs/release-readiness/evidence/T-TW-02/**"
+        "docs/release-readiness/evidence/T-TW-02/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -4653,7 +4657,8 @@
       "conflict_paths": [
         "apps/mobile/lib/app/**",
         "apps/mobile/pubspec.yaml",
-        "docs/release-readiness/evidence/T-MB-01/**"
+        "docs/release-readiness/evidence/T-MB-01/**",
+        "apps/mobile/pubspec.lock"
       ],
       "immediate_audit": false,
       "blocked_by": "D-05는 설계 담당 선택이며 06의 선택안을 입력으로 쓴다. 감리 전 라우팅 PR 병합 대기; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
@@ -5228,7 +5233,11 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
-        "docs/release-readiness/evidence/T-TW-04/**"
+        "docs/release-readiness/evidence/T-TW-04/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml",
+        "packages/twin-runtime/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -5789,7 +5798,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/adapters/**",
-        "docs/release-readiness/evidence/T-DT-04/**"
+        "docs/release-readiness/evidence/T-DT-04/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",
@@ -5891,7 +5901,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/schedule/**",
-        "docs/release-readiness/evidence/T-DT-05/**"
+        "docs/release-readiness/evidence/T-DT-05/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "O17은 예약 실행 on 전환만 막는다",
@@ -6681,7 +6692,10 @@
       "conflict_paths": [
         "packages/rules-engine/src/**",
         "packages/twin-runtime/**",
-        "docs/release-readiness/evidence/T-TW-05/**"
+        "docs/release-readiness/evidence/T-TW-05/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -7095,7 +7109,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/web/app/(public)/**",
-        "docs/release-readiness/evidence/T-WB-01/**"
+        "docs/release-readiness/evidence/T-WB-01/**",
+        "apps/web/package-lock.json",
+        "apps/web/package.json"
       ],
       "immediate_audit": false,
       "blocked_by": "D-20은 배포만 막는다",
@@ -7885,7 +7901,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/mobile/lib/features/**",
-        "docs/release-readiness/evidence/T-MB-03/**"
+        "docs/release-readiness/evidence/T-MB-03/**",
+        "apps/mobile/pubspec.lock",
+        "apps/mobile/pubspec.yaml"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",

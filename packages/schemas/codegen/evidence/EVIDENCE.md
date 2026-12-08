@@ -8,15 +8,15 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `0d45a936b10b914f5f661078c54cb666ea0f2b9d` |
+| 수집 시작 시 HEAD | `ce49de50310136c145052b9f66245ffdbebb4396` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `6d35bf303fe781386c5d9297185d5653834baa7836f36b813ad24a7a60bab054` |
-| 로그 묶음 sha256 | `1a7f677673231f057b978a0e6b997dcebc098e45abeb258204d9524be7b71eae` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `a0faa0bfba95b24dd906e35c5370cd917157ee27307a401a3163f985c0f1fd84` |
+| 로그 묶음 sha256 | `2c7431ee2de0ea85898bd923b74e155dfa4d22612b5976fe51956d13b503bc79` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-06 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-08 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
-| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.13.5 |
+| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.14.3 |
 | 명령 도구 | Bash 5.2.37, Git 2.47.3 |
 
 ## 로그와 결과

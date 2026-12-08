@@ -12,6 +12,7 @@ import type {
   ContractVersionMatch,
   CorrectionReason,
   Criticality,
+  DerivationKind,
   DiffGroup,
   DiffType,
   DisplayStatus,
@@ -28,6 +29,7 @@ import type {
   PriceUnavailableReason,
   PublicationState,
   ReviewStatus,
+  Rounding,
   RowLabel,
   ScopeRelation,
   Sensitivity,
@@ -874,6 +876,44 @@ export interface PremiumComponent {
 }
 
 /**
+ * 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+ */
+export interface PremiumDerivationInput {
+  amount_krw: number;
+  evidence_ref: string;
+}
+
+/**
+ * 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+ */
+export interface PremiumDerivationRounding {
+  mode: Rounding;
+  unit_krw: number;
+}
+
+/**
+ * 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+ */
+export interface PremiumDerivation {
+  kind: DerivationKind;
+  result_krw: number;
+  inputs: PremiumDerivationInput[];
+  /**
+   * 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+   */
+  count?: number;
+  rounding?: PremiumDerivationRounding;
+  /**
+   * rate_table_reproduction의 요율표·산식 산출물 근거
+   */
+  rate_artifact_ref?: string;
+  /**
+   * rate_table_reproduction의 재현 기록 근거
+   */
+  reproduction_record_ref?: string;
+}
+
+/**
  * 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
 export interface PremiumObservation {
@@ -907,6 +947,14 @@ export interface PremiumObservation {
    */
   raw_amount?: number;
   price_basis: PriceBasis;
+  /**
+   * 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+   */
+  derivation_kind?: DerivationKind;
+  /**
+   * 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+   */
+  derivation?: PremiumDerivation;
   observed_at: string;
   source_published_at?: string;
   /**

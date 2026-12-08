@@ -1,6 +1,6 @@
 {
-  "version": "1.9.1",
-  "updated": "2026-12-04",
+  "version": "1.10.0",
+  "updated": "2026-12-08",
   "rules": [
     "축(axis)이 다른 상태를 한 값에 섞지 않는다. 값 상태·검수 상태·기능 자격·화면 상태·초안 상태는 서로 다른 축이다.",
     "저장값은 소문자 snake_case ASCII다. 화면 문구는 이 파일의 screen_ko만 쓴다.",
@@ -1012,6 +1012,39 @@
       "forbidden_codes": [
         "estimated",
         "estimated_range"
+      ]
+    },
+    {
+      "id": "derivation_kind",
+      "name_ko": "가격 파생 방식",
+      "applies_to": "PremiumObservation, 가격 표시",
+      "layer": "L3-L9",
+      "concept_ko": "가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다",
+      "values": [
+        {
+          "code": "none",
+          "concept_ko": "계산 변환 없이 원문이 직접 공시한 값",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "rate_table_reproduction",
+          "concept_ko": "공개 요율표·산식 전체를 확보해 원문의 계산을 그대로 재현. 요율표 재현 산출물과 재현 기록이 필요하다",
+          "screen_ko": "요율표 재현",
+          "deprecated_aliases": []
+        },
+        {
+          "code": "period_total_over_count",
+          "concept_ko": "원문이 공시한 기간 합계를 같은 주기의 납입 횟수로 나눈 값. 나누어떨어지지 않으면 선언한 반올림이 필요하며, 주기·횟수·반올림이 모두 확인될 때만 같은 주기 비교에 쓴다",
+          "screen_ko": "공시 예시에서 계산",
+          "deprecated_aliases": []
+        },
+        {
+          "code": "annual_over_12",
+          "concept_ko": "연납 보험료를 12로 나눈 월평균. 월납이 아니므로 월납과 정렬·합산하지 않고 비교 자격을 두지 않는다",
+          "screen_ko": "월평균(연납÷12)",
+          "deprecated_aliases": []
+        }
       ]
     },
     {

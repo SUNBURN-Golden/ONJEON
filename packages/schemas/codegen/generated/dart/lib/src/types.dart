@@ -1877,6 +1877,92 @@ class PremiumComponent {
       };
 }
 
+/// 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+class PremiumDerivationInput {
+  final int amountKrw;
+  final String evidenceRef;
+
+  const PremiumDerivationInput({
+    required this.amountKrw,
+    required this.evidenceRef,
+  });
+
+  factory PremiumDerivationInput.fromJson(Map<String, dynamic> json) => PremiumDerivationInput(
+        amountKrw: json['amount_krw'] as int,
+        evidenceRef: json['evidence_ref'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'amount_krw': amountKrw,
+        'evidence_ref': evidenceRef,
+      };
+}
+
+/// 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+class PremiumDerivationRounding {
+  final Rounding mode;
+  final int unitKrw;
+
+  const PremiumDerivationRounding({
+    required this.mode,
+    required this.unitKrw,
+  });
+
+  factory PremiumDerivationRounding.fromJson(Map<String, dynamic> json) => PremiumDerivationRounding(
+        mode: Rounding.fromJson(json['mode'] as String),
+        unitKrw: json['unit_krw'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.toJson(),
+        'unit_krw': unitKrw,
+      };
+}
+
+/// 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+class PremiumDerivation {
+  final DerivationKind kind;
+  final int resultKrw;
+  final List<PremiumDerivationInput> inputs;
+  /// 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+  final int? count;
+  final PremiumDerivationRounding? rounding;
+  /// rate_table_reproduction의 요율표·산식 산출물 근거
+  final String? rateArtifactRef;
+  /// rate_table_reproduction의 재현 기록 근거
+  final String? reproductionRecordRef;
+
+  const PremiumDerivation({
+    required this.kind,
+    required this.resultKrw,
+    required this.inputs,
+    this.count,
+    this.rounding,
+    this.rateArtifactRef,
+    this.reproductionRecordRef,
+  });
+
+  factory PremiumDerivation.fromJson(Map<String, dynamic> json) => PremiumDerivation(
+        kind: DerivationKind.fromJson(json['kind'] as String),
+        resultKrw: json['result_krw'] as int,
+        inputs: (json['inputs'] as List<dynamic>).map((e) => PremiumDerivationInput.fromJson(e as Map<String, dynamic>)).toList(),
+        count: json['count'] == null ? null : json['count'] as int,
+        rounding: json['rounding'] == null ? null : PremiumDerivationRounding.fromJson(json['rounding'] as Map<String, dynamic>),
+        rateArtifactRef: json['rate_artifact_ref'] == null ? null : json['rate_artifact_ref'] as String,
+        reproductionRecordRef: json['reproduction_record_ref'] == null ? null : json['reproduction_record_ref'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind.toJson(),
+        'result_krw': resultKrw,
+        'inputs': inputs.map((e) => e.toJson()).toList(),
+        if (count != null) 'count': count!,
+        if (rounding != null) 'rounding': rounding!.toJson(),
+        if (rateArtifactRef != null) 'rate_artifact_ref': rateArtifactRef!,
+        if (reproductionRecordRef != null) 'reproduction_record_ref': reproductionRecordRef!,
+      };
+}
+
 /// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 class PremiumObservation {
   final String id;
@@ -1895,6 +1981,10 @@ class PremiumObservation {
   /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
   final int? rawAmount;
   final PriceBasis priceBasis;
+  /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+  final DerivationKind? derivationKind;
+  /// 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+  final PremiumDerivation? derivation;
   final String observedAt;
   final String? sourcePublishedAt;
   /// 소스가 밝힌 기준일
@@ -1936,6 +2026,8 @@ class PremiumObservation {
     this.sourceRevision,
     this.rawAmount,
     required this.priceBasis,
+    this.derivationKind,
+    this.derivation,
     required this.observedAt,
     this.sourcePublishedAt,
     this.sourceAsOf,
@@ -1966,6 +2058,8 @@ class PremiumObservation {
         sourceRevision: json['source_revision'] == null ? null : json['source_revision'] as String,
         rawAmount: json['raw_amount'] == null ? null : json['raw_amount'] as int,
         priceBasis: PriceBasis.fromJson(json['price_basis'] as String),
+        derivationKind: json['derivation_kind'] == null ? null : DerivationKind.fromJson(json['derivation_kind'] as String),
+        derivation: json['derivation'] == null ? null : PremiumDerivation.fromJson(json['derivation'] as Map<String, dynamic>),
         observedAt: json['observed_at'] as String,
         sourcePublishedAt: json['source_published_at'] == null ? null : json['source_published_at'] as String,
         sourceAsOf: json['source_as_of'] == null ? null : json['source_as_of'] as String,
@@ -1996,6 +2090,8 @@ class PremiumObservation {
         if (sourceRevision != null) 'source_revision': sourceRevision!,
         if (rawAmount != null) 'raw_amount': rawAmount!,
         'price_basis': priceBasis.toJson(),
+        if (derivationKind != null) 'derivation_kind': derivationKind!.toJson(),
+        if (derivation != null) 'derivation': derivation!.toJson(),
         'observed_at': observedAt,
         if (sourcePublishedAt != null) 'source_published_at': sourcePublishedAt!,
         if (sourceAsOf != null) 'source_as_of': sourceAsOf!,

@@ -701,6 +701,39 @@ pub struct PremiumComponent {
     pub insured_amount_krw: Option<i64>,
 }
 
+/// 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivationInput {
+    pub amount_krw: i64,
+    pub evidence_ref: String,
+}
+
+/// 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivationRounding {
+    pub mode: Rounding,
+    pub unit_krw: i64,
+}
+
+/// 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivation {
+    pub kind: DerivationKind,
+    pub result_krw: i64,
+    pub inputs: Vec<PremiumDerivationInput>,
+    /// 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<PremiumDerivationRounding>,
+    /// rate_table_reproduction의 요율표·산식 산출물 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_artifact_ref: Option<String>,
+    /// rate_table_reproduction의 재현 기록 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reproduction_record_ref: Option<String>,
+}
+
 /// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PremiumObservation {
@@ -726,6 +759,12 @@ pub struct PremiumObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_amount: Option<i64>,
     pub price_basis: PriceBasis,
+    /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivation_kind: Option<DerivationKind>,
+    /// 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivation: Option<PremiumDerivation>,
     pub observed_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_published_at: Option<String>,

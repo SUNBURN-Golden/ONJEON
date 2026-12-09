@@ -6,7 +6,9 @@
 #   bash packages/schemas/codegen/check_compat.sh --selftest         # prove the check fails on a deleted field
 #
 # 1. structural diff (compat.py): field/type/enum removal, newly required, and a value added
-#    to an axis the previous model decodes -> needs a new major (0.x: the minor is the major)
+#    to an axis the previous model decodes -> needs a new major (0.x: the minor is the major).
+#    The previous model includes the OpenAPI component/query types when the tag has openapi/,
+#    because those types are generated into the same clients and reject unknown enum values.
 # 2. compile probe: use the generated files committed at the tag to read or type-check
 #    documents from the new schemas. Rust runs by default. ONJ_COMPAT_ALL_CLIENTS=1
 #    also requires TypeScript and Dart. Declared major breaks skip the probes.
@@ -128,6 +130,10 @@ fi
 prev="$tmp/prev"
 mkdir -p "$prev"
 paths=(packages/schemas/{json,vocabulary.json,Cargo.toml,src/generated})
+# Older tags predate the OpenAPI draft; only require it when the tag contains it.
+if git -C "$repo" cat-file -e "$baseline:packages/schemas/openapi" 2>/dev/null; then
+  paths+=(packages/schemas/openapi)
+fi
 clients=()
 if [ "${ONJ_COMPAT_ALL_CLIENTS:-0}" = "1" ]; then
   paths+=(packages/schemas/codegen/generated/{ts,dart})

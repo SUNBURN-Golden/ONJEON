@@ -46,6 +46,12 @@ def mutated_copy(root, mutate_vocab):
     return d
 
 
+def z_new_axis(axis_id):
+    """A vocabulary record for a brand-new axis with one value `only`."""
+    return {"id": axis_id, "name_ko": "x", "applies_to": "x", "layer": "x", "concept_ko": "x",
+            "values": [{"code": "only", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []}]}
+
+
 def insert_first(axis_id, code):
     """Vocabulary mutator: a new value at the FRONT of an axis (the position minimal_value used to pick blindly)."""
     def go(v):
@@ -161,16 +167,46 @@ class Diff(unittest.TestCase):
         self.assertEqual(breaking, ["enum value added to a referenced axis: plan_action.swap"])
         self.assertEqual(compatible, [])
 
-    def test_enum_value_addition_to_an_unreferenced_axis_is_compatible(self):
-        """No field of the previous model decodes this axis, so no old client sees the new value."""
-        self.assertNotIn("sale_status", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+    def test_the_previous_model_includes_openapi_only_axes(self):
+        """API types are generated into the same clients, so their axes count as decoded."""
+        referenced = compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR))
+        # Neither axis appears in packages/schemas/json; both are required fields of ProductListItem.
+        self.assertIn("sale_status", referenced)
+        self.assertIn("acquisition_status", referenced)
+
+    def test_a_directory_without_openapi_falls_back_to_the_json_types(self):
+        """Older tags predate openapi/; the check must still read them, without the API axes."""
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            shutil.copytree(sm.JSON_DIR, d / "json")
+            shutil.copy(sm.VOCAB_PATH, d / "vocabulary.json")
+            shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", d / "Cargo.toml")
+            self.assertNotIn("sale_status", compat.referenced_axes(compat.model_of(d)))
+
+    def test_enum_value_addition_to_an_openapi_only_axis_is_breaking(self):
+        """`sale_status` is read by ProductListItem in public.v1.yaml, not by a JSON contract type.
+
+        The tagged ts-api/dart-api clients parse that required field, so a new value breaks them
+        even though no `json/*.schema.json` field decodes the axis."""
+        self.assertIn("sale_status", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
 
         def add(v):
             axis = next(a for a in v["axes"] if a["id"] == "sale_status")
+            axis["values"].append({"code": "zz_openapi", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
+        breaking, compatible = compat.diff(*models(mutate_vocab=add))
+        self.assertEqual(breaking, ["enum value added to a referenced axis: sale_status.zz_openapi"])
+        self.assertEqual(compatible, [])
+
+    def test_enum_value_addition_to_an_unreferenced_axis_is_compatible(self):
+        """No JSON or OpenAPI field of the previous model decodes this axis."""
+        self.assertNotIn("doc_role", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+
+        def add(v):
+            axis = next(a for a in v["axes"] if a["id"] == "doc_role")
             axis["values"].append({"code": "zz_new", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
         breaking, compatible = compat.diff(*models(mutate_vocab=add))
         self.assertEqual(breaking, [])
-        self.assertEqual(compatible, ["enum value added: sale_status.zz_new"])
+        self.assertEqual(compatible, ["enum value added: doc_role.zz_new"])
 
     def test_values_on_a_new_axis_are_compatible(self):
         """A new axis has no field in the previous client, so its values cannot be decoded there."""
@@ -182,10 +218,12 @@ class Diff(unittest.TestCase):
         self.assertEqual(compatible, ["vocabulary axis added: zz_axis"])
 
     def test_enum_axis_removal_is_breaking(self):
+        # An axis no schema references: removing a referenced one would also leave dangling
+        # $refs, which the OpenAPI/JSON lint reports as an invalid schema rather than a diff.
         def drop(v):
-            v["axes"] = [a for a in v["axes"] if a["id"] != "sale_status"]
+            v["axes"] = [a for a in v["axes"] if a["id"] != "doc_role"]
         breaking, _ = compat.diff(*models(mutate_vocab=drop))
-        self.assertEqual(breaking, ["vocabulary axis removed: sale_status"])
+        self.assertEqual(breaking, ["vocabulary axis removed: doc_role"])
 
 
 class Versions(unittest.TestCase):
@@ -265,6 +303,21 @@ class Probe(unittest.TestCase):
             # the previous client's types do not know the new value at all
             self.assertNotIn("ZzNewFirst", (out / "src" / "generated" / "vocabulary.rs").read_text(encoding="utf-8"))
 
+    def test_probe_document_carries_a_new_value_in_a_new_optional_field(self):
+        """A compatible enum addition is exercised by the probe, not just classified.
+
+        The new axis is used only by a new optional field, so the previous clients ignore it; the
+        probe document still contains the new value (proving the all-clients run is not vacuous)."""
+        with tempfile.TemporaryDirectory() as t:
+            new_dir = mutated_copy(Path(t) / "new", lambda v: v["axes"].append(z_new_axis("zz_axis")))
+            edit(new_dir / "json" / "assertion.schema.json",
+                 lambda d: d["properties"].update(zz_axis_value={"$ref": "vocabulary.schema.json#/$defs/zz_axis"}))
+            out = Path(t) / "probe"
+            compat.write_probe(out, sm.SCHEMAS_DIR, new_dir)
+            doc = json.loads((out / "docs" / "Assertion.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["zz_axis_value"], "only")
+            self.assertNotIn("zz_axis", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+
     def test_a_previous_client_rejects_a_document_with_the_new_enum_value(self):
         """The compatibility claim is about generated clients, so prove the old client throws.
 
@@ -333,6 +386,7 @@ class CheckCompatScript(unittest.TestCase):
         dst = root / "packages" / "schemas"
         (dst).mkdir(parents=True)
         shutil.copytree(sm.JSON_DIR, dst / "json")
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
         shutil.copytree(sm.SCHEMAS_DIR / "codegen", dst / "codegen", ignore=shutil.ignore_patterns("tests", "generated", "evidence", "__pycache__"))
         shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
         shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
@@ -430,9 +484,12 @@ class CheckCompatScript(unittest.TestCase):
         root, dst = self.repo()
         self.git(root, "commit", "-q", "--allow-empty", "-m", "candidate")
         edit(dst / "json" / "assertion.schema.json", lambda d: d["properties"].update(note={"type": "string"}))
-        # An unreferenced axis is the compatible case: no previous client field decodes it, so the
-        # tagged clients must still read the documents.
-        self.mutate_vocab(dst, insert_first("sale_status", "zz_new_first"))
+        # A new axis used only by a new optional field is the compatible case: no tagged client
+        # decodes that field or axis, and the probe documents carry the new value there, so this
+        # exercises a document that actually contains an unknown vocabulary value.
+        self.mutate_vocab(dst, lambda v: v["axes"].append(z_new_axis("zz_axis")))
+        edit(dst / "json" / "assertion.schema.json",
+             lambda d: d["properties"].update(zz_axis_value={"$ref": "vocabulary.schema.json#/$defs/zz_axis"}))
         self.bump(dst, "0.1.1")
         rc, out = self.run_check(root, dst, "--latest", ONJ_COMPAT_ALL_CLIENTS="1")
         self.assertEqual(rc, 0, out)
@@ -539,13 +596,36 @@ class CheckCompatScript(unittest.TestCase):
         self.assertIn("compatible with contracts-0.1.0 (breaking, major bumped)", out)
         self.assertNotIn("== compile probe", out)
 
-    def test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe(self):
+    def test_a_new_value_on_an_openapi_only_axis_fails_without_a_major_bump(self):
+        """Regression: `sale_status` appears in no json schema, but ProductListItem reads it.
+
+        The tag contains openapi/, so the structural diff must see the API type and report the
+        addition as breaking instead of classifying it as a compatible save."""
         root, dst = self.repo()
         self.mutate_vocab(dst, append_value("sale_status", "zz_new"))
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("BREAKING   enum value added to a referenced axis: sale_status.zz_new", out)
+        self.assertIn("breaking change needs a new minor (0.x", out)
+        self.assertNotIn("compile probe", out)
+
+    def test_a_new_value_on_an_openapi_only_axis_with_a_major_bump_skips_the_probe(self):
+        root, dst = self.repo()
+        self.mutate_vocab(dst, append_value("sale_status", "zz_new"))
+        self.bump(dst, "0.2.0")
+        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("BREAKING   enum value added to a referenced axis: sale_status.zz_new", out)
+        self.assertIn("compatible with contracts-0.1.0 (breaking, major bumped)", out)
+        self.assertNotIn("== compile probe", out)
+
+    def test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe(self):
+        root, dst = self.repo()
+        self.mutate_vocab(dst, append_value("doc_role", "zz_new"))
         self.bump(dst, "0.1.1")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
-        self.assertIn("compatible enum value added: sale_status.zz_new", out)
+        self.assertIn("compatible enum value added: doc_role.zz_new", out)
         self.assertIn("== compile probe", out)
         self.assertNotIn("INCOMPATIBLE", out)
 

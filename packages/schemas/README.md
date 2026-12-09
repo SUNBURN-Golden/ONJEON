@@ -86,7 +86,7 @@ const assertion = parseAssertion(document);
 
 패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제·**구버전 필드가 이미 읽는 축의 enum 값 추가**(major, `0.x`에서는 minor를 올려야 한다). 새 축·새 타입·선택 필드 추가와, 구버전 필드가 읽지 않는 축의 enum 값 추가는 버전을 올리면 된다(minor). 스키마가 바뀌었는데 버전이 그대로면 실패한다.
 
-`check_compat.sh <prev_tag>`는 태그의 JSON Schema와 구조를 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 구버전 필드가 읽는 축에 값이 추가되면 구조 비교가 `BREAKING enum value added to a referenced axis`로 보고하므로, 버전을 올리지 않으면 탐침 전에 실패하고 올리면 탐침을 건너뛴다. 탐침을 실행하는 호환 변경에서는 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 쓰고, 이전 판에 없던 축은 새 어휘의 첫 값을 쓴다. 이 선택은 구버전 클라이언트가 무시하는 필드에 새 값을 넣지 않기 위한 것이지 새 값의 호환성 증거가 아니다. 생성 클라이언트는 알 수 없는 값을 거부한다.
+`check_compat.sh <prev_tag>`는 태그의 JSON Schema와 OpenAPI 타입(태그에 `openapi/`가 있을 때)을 새 스키마와 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. 비교 모델은 계약 구조체와 API 컴포넌트·쿼리 구조체를 함께 담으므로, `json/` 스키마에는 없고 v1 응답 필드만 읽는 축(예: `ProductListItem.sale_status`)도 "구버전 필드가 읽는 축"에 포함된다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 구버전 필드가 읽는 축에 값이 추가되면 구조 비교가 `BREAKING enum value added to a referenced axis`로 보고하므로, 버전을 올리지 않으면 탐침 전에 실패하고 올리면 탐침을 건너뛴다. 탐침을 실행하는 호환 변경에서는 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 쓰고, 이전 판에 없던 축은 새 어휘의 첫 값을 쓴다. 이 선택은 구버전 클라이언트가 무시하는 필드에 새 값을 넣지 않기 위한 것이지 새 값의 호환성 증거가 아니다. 생성 클라이언트는 알 수 없는 값을 거부한다.
 
 CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD보다 앞선 조상에서 버전이 가장 높은 `contracts-*` 태그를 고른다. 이전 태그가 없는 첫 릴리스 이력에서는 비교 대상 부재를 출력하고 필드 삭제 자체 시험을 실행한다. CI의 합성 태그 시험은 이 경우에도 세 언어의 태그 탐침을 실행한다. `ONJ_REQUIRE_BASELINE=1`로 비교 대상 부재를 오류로 만들 수 있다.
 
@@ -94,7 +94,7 @@ CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash 
 
 ## 한계와 열린 항목
 
-- 태그 호환 검사의 범위는 T-CT-01의 JSON Schema와 생성 클라이언트다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
+- 태그 호환 검사의 구조 비교·참조 축 판정은 T-CT-01의 JSON Schema와 OpenAPI 초안(`openapi/`, 태그에 있을 때)의 타입, 그리고 생성 클라이언트를 포함한다. 탐침 문서는 여전히 `json/` 루트에서만 만들므로 API 응답 봉투(예: `ProductListItem`)를 실제로 역직렬화하지는 않는다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
 - Audit 7 검증에 사용한 체크아웃에는 `contracts-*` 태그가 없었다. 태그가 필요한 경로는 임시 저장소의 합성 태그로 검증했다.
 - 02가 닫지 않은 것: 주장 ID 표기(`a:` 대 `assertion:`, `evidence_ref.md`), `release_hash`와 `content_sha256`의 관계(스키마는 `content_sha256`만), `need_result.id`·`conclusion_id` 형식, `special_conditions`·`usage_counters` 항목 형식(임의 JSON), `judged_by` 등의 값 집합. 임의로 정하지 않고 자리만 두었다(`scope_relation`의 값 집합은 어휘 1.6.0이 온톨로지 설계안 §13에서 가져와 닫았다).
 - `PlanView`는 화면 설계서 §11을 따른다. 검증 표본(`docs/blueprint/validation/screen/*.json`)은 `won`·`man_display` 같은 §11에 없는 필드를 쓰는 설계 검증용 사본이라 이 스키마에 맞추지 않았다.

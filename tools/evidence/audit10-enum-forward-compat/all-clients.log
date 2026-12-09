@@ -3,7 +3,7 @@ test_all_clients_read_compatible_documents_from_a_tagged_baseline (test_compat.C
 test_all_clients_surface_tagged_typescript_and_dart_rejections (test_compat.CheckCompatScript.test_all_clients_surface_tagged_typescript_and_dart_rejections) ... ok
 
 ----------------------------------------------------------------------
-Ran 2 tests in 17.515s
+Ran 2 tests in 13.213s
 
 OK
 exit code: 0

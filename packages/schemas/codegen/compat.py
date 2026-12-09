@@ -8,7 +8,8 @@ Breaking (needs a new major; 0.x counts the minor as major):
   type removed, field removed, field type/constraint changed, field becomes required,
   required field becomes optional, enum value removed, enum axis removed, enum value
   added to an axis the previous model's fields already decode (the generated Rust,
-  Dart and TypeScript clients reject unknown enum values).
+  Dart and TypeScript clients reject unknown enum values). "Fields" includes the v1
+  OpenAPI component and query types, which are generated into those same clients.
 Compatible (needs a version bump, minor is enough):
   new type, new optional field, enum value added to an axis the previous model does not
   decode, new enum axis.
@@ -30,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import openapi_model as om  # noqa: E402
 import schema_model as sm  # noqa: E402
 
 
@@ -41,15 +43,36 @@ PROBE_DEPENDENCIES = {
 
 
 def model_of(schemas_dir: Path) -> sm.Model:
-    """Model of a packages/schemas directory, using ITS vocabulary and ITS vocabulary schema."""
-    return sm.build_model(schemas_dir / "json", schemas_dir / "vocabulary.json", strict=True)
+    """Model of a packages/schemas directory, using ITS vocabulary, schemas and OpenAPI documents.
+
+    The v1 API component and query types are generated into the same tagged Rust, Dart and
+    TypeScript clients as the contract types, and those clients reject unknown enum values too.
+    They are therefore loaded into the same model as the contract structs, so `referenced_axes`
+    sees an axis that only an API field decodes (for example `sale_status`, read by
+    `ProductListItem` in `openapi/public.v1.yaml`). Directories without an `openapi/` directory
+    (releases from before the API draft, or the scratch mutant used by the self-test) are read
+    from `json/` alone.
+    """
+    json_dir = schemas_dir / "json"
+    vocab_path = schemas_dir / "vocabulary.json"
+    openapi_dir = schemas_dir / "openapi"
+    if openapi_dir.is_dir():
+        try:
+            api = om.build(om.load_docs(openapi_dir), json_dir=json_dir, vocab_path=vocab_path)
+        except (KeyError, TypeError) as e:
+            raise sm.SchemaError(f"openapi model: {e}") from e
+        if api.model.errors:
+            raise sm.SchemaError("schema lint failed:\n  " + "\n  ".join(api.model.errors))
+        return api.model
+    return sm.build_model(json_dir, vocab_path, strict=True)
 
 
 def referenced_axes(model: sm.Model) -> set[str]:
     """Axis ids that some field of `model` reads into a generated enum.
 
-    Only these axes can break a previous client when a value is added: the client has no
-    field for any other axis, so it never decodes (and never rejects) the new value.
+    `model` must include the OpenAPI structs when the directory has an `openapi/` document (see
+    `model_of`). Only these axes can break a previous client when a value is added: the client has
+    no field for any other axis, so it never decodes (and never rejects) the new value.
     """
     found: set[str] = set()
     seen: set[str] = set()
@@ -379,6 +402,8 @@ def make_mutant(src: Path, dst: Path, drop: str):
     shutil.copytree(src / "json", dst / "json")
     shutil.copy(src / "vocabulary.json", dst / "vocabulary.json")
     shutil.copy(src / "Cargo.toml", dst / "Cargo.toml")
+    if (src / "openapi").is_dir():
+        shutil.copytree(src / "openapi", dst / "openapi")
     for path in (dst / "json").glob("*.schema.json"):
         doc = json.loads(path.read_text(encoding="utf-8"))
         targets = [doc] if doc.get("title") == type_name else []

@@ -1,29 +1,7 @@
-Capturing schema evidence in target/audit8-evidence.mFTpFr
-   Compiling version_check v0.9.5
-   Compiling proc-macro2 v1.0.107
-   Compiling typenum v1.20.1
-   Compiling unicode-ident v1.0.26
-   Compiling quote v1.0.47
-   Compiling serde_core v1.0.229
-   Compiling zmij v1.0.23
-   Compiling serde v1.0.229
-   Compiling serde_json v1.0.154
-   Compiling cfg-if v1.0.5
-   Compiling memchr v2.8.3
-   Compiling cpufeatures v0.2.17
-   Compiling itoa v1.0.18
-   Compiling generic-array v0.14.7
-   Compiling syn v3.0.8
-   Compiling crypto-common v0.1.7
-   Compiling block-buffer v0.10.4
-   Compiling digest v0.10.7
-   Compiling sha2 v0.10.9
-   Compiling serde_derive v1.0.229
-   Compiling onjeon-rules-engine v0.1.0 (/workspace/onjeon-run/wt/audit10-enum-forward-compat/packages/rules-engine)
-   Compiling ontology-case-runner v0.0.0 (/workspace/onjeon-run/wt/audit10-enum-forward-compat/docs/blueprint/proposals/온톨로지/검증/runner)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.67s
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+Capturing schema evidence in target/audit8-evidence.wnZtAc
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
   Executable unittests src/lib.rs (target/debug/deps/onjeon_ai_gateway-30ef85d975ea53d9)
   Executable tests/gateway.rs (target/debug/deps/gateway-0d3f40fd418bacb4)
   Executable tests/provider_sdk_only_here.rs (target/debug/deps/provider_sdk_only_here-e4f557ba295f2d08)
@@ -118,6 +96,9 @@ test_a_new_value_on_a_referenced_axis_needs_0_2_0_not_0_1_1 (test_compat.CheckCo
 test_a_new_value_on_a_referenced_axis_with_a_major_bump_skips_the_probe (test_compat.CheckCompatScript.test_a_new_value_on_a_referenced_axis_with_a_major_bump_skips_the_probe) ... ok
 test_a_new_value_on_a_referenced_axis_without_a_major_bump_fails (test_compat.CheckCompatScript.test_a_new_value_on_a_referenced_axis_without_a_major_bump_fails)
 Regression: the structural diff used to call this compatible while the probe silently ... ok
+test_a_new_value_on_an_openapi_only_axis_fails_without_a_major_bump (test_compat.CheckCompatScript.test_a_new_value_on_an_openapi_only_axis_fails_without_a_major_bump)
+Regression: `sale_status` appears in no json schema, but ProductListItem reads it. ... ok
+test_a_new_value_on_an_openapi_only_axis_with_a_major_bump_skips_the_probe (test_compat.CheckCompatScript.test_a_new_value_on_an_openapi_only_axis_with_a_major_bump_skips_the_probe) ... ok
 test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe (test_compat.CheckCompatScript.test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe) ... ok
 test_a_probe_that_cannot_be_prepared_is_a_setup_error_not_a_verdict (test_compat.CheckCompatScript.test_a_probe_that_cannot_be_prepared_is_a_setup_error_not_a_verdict) ... ok
 test_a_removed_enum_value_fails_without_a_major_bump (test_compat.CheckCompatScript.test_a_removed_enum_value_fails_without_a_major_bump) ... ok
@@ -137,12 +118,16 @@ test_tagged_rust_client_rejects_a_document_the_current_client_reads (test_compat
 test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe (test_compat.CheckCompatScript.test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe) ... ok
 test_unknown_tag_is_an_error_once_a_contracts_tag_exists (test_compat.CheckCompatScript.test_unknown_tag_is_an_error_once_a_contracts_tag_exists) ... ok
 test_without_any_tag_the_check_says_so_and_runs_the_self_test (test_compat.CheckCompatScript.test_without_any_tag_the_check_says_so_and_runs_the_self_test) ... ok
+test_a_directory_without_openapi_falls_back_to_the_json_types (test_compat.Diff.test_a_directory_without_openapi_falls_back_to_the_json_types)
+Older tags predate openapi/; the check must still read them, without the API axes. ... ok
 test_deleting_an_optional_field_is_breaking_too (test_compat.Diff.test_deleting_an_optional_field_is_breaking_too) ... ok
 test_enum_axis_removal_is_breaking (test_compat.Diff.test_enum_axis_removal_is_breaking) ... ok
 test_enum_value_addition_to_a_referenced_axis_is_breaking (test_compat.Diff.test_enum_value_addition_to_a_referenced_axis_is_breaking)
 The previous client decodes this axis, and its generated enum rejects unknown values. ... ok
+test_enum_value_addition_to_an_openapi_only_axis_is_breaking (test_compat.Diff.test_enum_value_addition_to_an_openapi_only_axis_is_breaking)
+`sale_status` is read by ProductListItem in public.v1.yaml, not by a JSON contract type. ... ok
 test_enum_value_addition_to_an_unreferenced_axis_is_compatible (test_compat.Diff.test_enum_value_addition_to_an_unreferenced_axis_is_compatible)
-No field of the previous model decodes this axis, so no old client sees the new value. ... ok
+No JSON or OpenAPI field of the previous model decodes this axis. ... ok
 test_enum_value_removal_is_breaking (test_compat.Diff.test_enum_value_removal_is_breaking) ... ok
 test_field_deletion_is_breaking (test_compat.Diff.test_field_deletion_is_breaking) ... ok
 test_identical_schemas_have_no_changes (test_compat.Diff.test_identical_schemas_have_no_changes) ... ok
@@ -150,6 +135,8 @@ test_making_a_field_required_or_optional_is_breaking (test_compat.Diff.test_maki
 test_nested_definition_field_deletion_is_breaking (test_compat.Diff.test_nested_definition_field_deletion_is_breaking) ... ok
 test_optional_field_addition_is_compatible (test_compat.Diff.test_optional_field_addition_is_compatible) ... ok
 test_required_field_addition_is_breaking (test_compat.Diff.test_required_field_addition_is_breaking) ... ok
+test_the_previous_model_includes_openapi_only_axes (test_compat.Diff.test_the_previous_model_includes_openapi_only_axes)
+API types are generated into the same clients, so their axes count as decoded. ... ok
 test_type_pattern_and_nullability_changes_are_breaking (test_compat.Diff.test_type_pattern_and_nullability_changes_are_breaking) ... ok
 test_type_removal_and_addition (test_compat.Diff.test_type_removal_and_addition) ... ok
 test_values_on_a_new_axis_are_compatible (test_compat.Diff.test_values_on_a_new_axis_are_compatible)
@@ -160,6 +147,8 @@ test_each_probe_directory_gets_its_own_crate_name (test_compat.Probe.test_each_p
 test_enum_sample_fallbacks (test_compat.Probe.test_enum_sample_fallbacks) ... ok
 test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility (test_compat.Probe.test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility)
 The shared code only keeps direct probe callers from feeding an old client a value it ... ok
+test_probe_document_carries_a_new_value_in_a_new_optional_field (test_compat.Probe.test_probe_document_carries_a_new_value_in_a_new_optional_field)
+A compatible enum addition is exercised by the probe, not just classified. ... ok
 test_probe_fills_every_root_document_and_only_known_previous_types (test_compat.Probe.test_probe_fills_every_root_document_and_only_known_previous_types) ... ok
 test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins (test_compat.Probe.test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins) ... ok
 test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump (test_compat.Versions.test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump)
@@ -265,6 +254,6 @@ test_pending_axes_must_move_to_the_vocabulary_once_it_has_them (test_schemas.Lin
 test_pending_axis_table_matches_the_schemas (test_schemas.Readme.test_pending_axis_table_matches_the_schemas) ... ok
 
 ----------------------------------------------------------------------
-Ran 168 tests in 71.797s
+Ran 174 tests in 75.010s
 
 OK

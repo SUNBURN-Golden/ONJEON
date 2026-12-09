@@ -1,0 +1,29 @@
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+   Compiling onjeon-contracts v0.1.0 (/workspace/onjeon-run/wt/audit10-scenario-result-checks/packages/schemas)
+   Compiling onjeon-ontology v0.1.0 (/workspace/onjeon-run/wt/audit10-scenario-result-checks/packages/ontology)
+   Compiling onjeon-api-types v0.1.0 (/workspace/onjeon-run/wt/audit10-scenario-result-checks/packages/api-types)
+   Compiling onjeon-twin-runtime v0.1.0 (/workspace/onjeon-run/wt/audit10-scenario-result-checks/packages/twin-runtime)
+   Compiling onjeon-scenario-api v0.1.0 (/workspace/onjeon-run/wt/audit10-scenario-result-checks/services/scenario-api)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.06s
+     Running unittests src/lib.rs (target/scenario-api/debug/deps/onjeon_scenario_api-eeea478fae41f7f5)
+
+running 1 test
+test tests::facts_are_normalized_before_runtime_fill ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scenario.rs (target/scenario-api/debug/deps/scenario-d647254bec1cd9c8)
+
+running 3 tests
+test pre_engine_link_block_retains_its_distinct_wire_shape ... ok
+test event_list_confirmation_is_scoped_and_preserves_unknown_amounts ... ok
+test zero_and_missing_denominators_have_distinct_api_responses ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests onjeon_scenario_api
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

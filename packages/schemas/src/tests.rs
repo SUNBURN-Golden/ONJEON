@@ -1022,6 +1022,188 @@ fn blocked_scenario_carries_no_engine_result() {
 }
 
 #[test]
+fn explain_needs_an_engine_result_and_amounts_need_sources() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    // A circuit-breaker hold may carry no engine call and no link block (02 §2.5).
+    let mut missing_engine = evaluated.clone();
+    missing_engine.evaluation = None;
+    missing_engine.explain = None;
+    missing_engine.display_status = DisplayStatus::Hold;
+    assert!(check_scenario_result(&missing_engine).is_empty());
+
+    // An explanation claims an engine result to explain.
+    missing_engine.explain = evaluated.explain.clone();
+    assert_eq!(rules(&missing_engine), vec!["explain_requires_evaluation"]);
+
+    let mut bad_source = evaluated.clone();
+    bad_source.explain.as_mut().unwrap().amounts[0].source = "unknown:1".into();
+    assert_eq!(rules(&bad_source), vec!["explain_amount_has_source"]);
+}
+
+#[test]
+fn scenario_display_status_matches_the_payout() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    let mut confirmed = evaluated.clone();
+    confirmed.display_status = DisplayStatus::Confirmed;
+    assert!(check_scenario_result(&confirmed).is_empty());
+
+    let zero: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.zero_denominator")).unwrap();
+    let mut unknown = zero.clone();
+    unknown.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&unknown),
+        vec![
+            "calculation_issue_means_hold",
+            "confirmed_requires_determined_payout"
+        ]
+    );
+    unknown.evaluation.as_mut().unwrap().amount_issues = None;
+    assert_eq!(
+        rules(&unknown),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let undetermined: EvaluationResult =
+        serde_json::from_str(fixture!("EvaluationResult.undetermined")).unwrap();
+    let mut unknown_eligibility = evaluated.clone();
+    unknown_eligibility.evaluation = Some(undetermined);
+    unknown_eligibility.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&unknown_eligibility),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let mut no_engine = evaluated.clone();
+    no_engine.evaluation = None;
+    no_engine.explain = None;
+    no_engine.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&no_engine),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let mut not_applicable = evaluated.clone();
+    not_applicable.display_status = DisplayStatus::NotApplicable;
+    assert_eq!(
+        rules(&not_applicable),
+        vec!["not_applicable_requires_not_payable"]
+    );
+
+    not_applicable.evaluation = None;
+    not_applicable.explain = None;
+    assert_eq!(
+        rules(&not_applicable),
+        vec!["not_applicable_requires_not_payable"]
+    );
+
+    let mut not_payable = evaluated.clone();
+    not_payable.display_status = DisplayStatus::NotApplicable;
+    let engine = not_payable.evaluation.as_mut().unwrap();
+    engine.eligibility = Tri::False;
+    engine.payout = PayoutResult {
+        kind: Payout::NotPayable,
+        amount: None,
+        conditional_amount: None,
+    };
+    engine.contract_effect = Some(ContractEffectResult {
+        kind: CONTRACT_EFFECT_NONE.into(),
+        effect: None,
+        conditional_effect: None,
+    });
+    assert!(check_scenario_result(&not_payable).is_empty());
+}
+
+#[test]
+fn scenario_evaluation_release_matches_the_echoed_release() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    // The legacy shape (no publication_state) is still checked for the release tie.
+    let mut current = evaluated.clone();
+    let release = current.release_id.clone();
+    let engine = current.evaluation.as_mut().unwrap();
+    engine.publication_state = None;
+    engine.release_id = Some(release);
+    assert!(check_scenario_result(&current).is_empty());
+
+    let mut other = evaluated.clone();
+    let engine = other.evaluation.as_mut().unwrap();
+    engine.publication_state = None;
+    engine.release_id = Some("rel:20261001-9".into());
+    assert_eq!(rules(&other), vec!["evaluation_release_matches_result"]);
+}
+
+#[test]
+fn publishable_evaluation_needs_evidence_refs() {
+    let payable: EvaluationResult =
+        serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();
+    let rules = |e: &EvaluationResult| {
+        check_evaluation_result(e)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        payable.publication_state,
+        Some(PublicationState::FixtureOnly)
+    );
+
+    // fixture_only rules may cite no clause (the engine loader allows an empty list).
+    let mut fixture = payable.clone();
+    fixture.evidence_refs.clear();
+    assert!(check_evaluation_result(&fixture).is_empty());
+
+    let mut candidate = payable.clone();
+    candidate.publication_state = Some(PublicationState::Candidate);
+    candidate.release_id = Some("rel:20261001-1".into());
+    candidate.evidence_refs.clear();
+    assert_eq!(
+        rules(&candidate),
+        vec!["evidence_refs_required_for_publishable_rule"]
+    );
+
+    candidate.evidence_refs = vec!["clause-1".into()];
+    assert!(check_evaluation_result(&candidate).is_empty());
+
+    // A legacy result without publication_state cannot bypass the check when it names a release.
+    let mut legacy_publishable = payable.clone();
+    legacy_publishable.publication_state = None;
+    legacy_publishable.release_id = Some("rel:20261001-1".into());
+    legacy_publishable.evidence_refs.clear();
+    assert_eq!(
+        rules(&legacy_publishable),
+        vec!["evidence_refs_required_for_publishable_rule"]
+    );
+
+    // A legacy fixture result (no release) still round-trips with an empty list.
+    legacy_publishable.release_id = None;
+    assert!(check_evaluation_result(&legacy_publishable).is_empty());
+}
+
+#[test]
 fn evaluation_result_invariants_catch_mismatched_kinds() {
     let payable: EvaluationResult =
         serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();

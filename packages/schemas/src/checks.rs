@@ -828,6 +828,9 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 }
 
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
+/// A result can also carry no evaluation without a link block (for example a circuit-breaker
+/// hold), so a missing evaluation is only a violation when the payload claims an engine
+/// conclusion: an explanation, `display_status=confirmed` or `display_status=not_applicable`.
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
     let mut out = Vec::new();
     if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
@@ -836,8 +839,31 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
             "blocked_by is set but evaluation or explain is present",
         ));
     }
+    if let Some(explain) = &s.explain {
+        if s.evaluation.is_none() {
+            out.push(v(
+                "explain_requires_evaluation",
+                "an explanation without an engine evaluation has no result to explain",
+            ));
+        }
+        if !explain.amounts.iter().all(valid_amount) {
+            out.push(v(
+                "explain_amount_has_source",
+                "each explanation amount needs a valid source",
+            ));
+        }
+    }
     if let Some(e) = &s.evaluation {
         out.extend(check_evaluation_result(e));
+        if e.release_id
+            .as_ref()
+            .is_some_and(|release| release != &s.release_id)
+        {
+            out.push(v(
+                "evaluation_release_matches_result",
+                "evaluation.release_id must be the release_id echoed by the result",
+            ));
+        }
         if e.amount_issues
             .as_ref()
             .is_some_and(|issues| !issues.is_empty())
@@ -849,7 +875,46 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
             ));
         }
     }
+    check_scenario_display_status(s, &mut out);
     out
+}
+
+/// `confirmed` is an accepted, observed or derived value, so it cannot accompany an undetermined
+/// payout, an unknown amount or a missing evaluation. `not_applicable` is a confirmed
+/// non-application, so it needs an evaluation that reports `not_payable`.
+fn check_scenario_display_status(s: &ScenarioResult, out: &mut Vec<Violation>) {
+    match s.display_status {
+        DisplayStatus::Confirmed => {
+            let determined = match &s.evaluation {
+                None => false,
+                Some(e) => {
+                    e.payout.kind != Payout::Undetermined
+                        && (e.payout.kind != Payout::Payable
+                            || e.payout
+                                .amount
+                                .as_ref()
+                                .is_some_and(|amount| amount.kind != AmountKind::Unknown))
+                }
+            };
+            if !determined {
+                out.push(v(
+                    "confirmed_requires_determined_payout",
+                    "display_status=confirmed needs an evaluation whose payout is determined (not undetermined, not an unknown payable amount)",
+                ));
+            }
+        }
+        DisplayStatus::NotApplicable
+            if s.evaluation
+                .as_ref()
+                .is_none_or(|e| e.payout.kind != Payout::NotPayable) =>
+        {
+            out.push(v(
+                "not_applicable_requires_not_payable",
+                "display_status=not_applicable needs an evaluation with payout.kind=not_payable",
+            ));
+        }
+        _ => {}
+    }
 }
 
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
@@ -862,6 +927,19 @@ pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
         out.push(v(
             "release_matches_publication_state",
             "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
+    // The rule loader already refuses a publishable rule without evidence (principle 5) and
+    // permits an empty list only for fixture-only rules. A release id also marks a publishable
+    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
+    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
+    let publishable = e.release_id.is_some()
+        || e.publication_state
+            .is_some_and(|state| state != PublicationState::FixtureOnly);
+    if publishable && e.evidence_refs.is_empty() {
+        out.push(v(
+            "evidence_refs_required_for_publishable_rule",
+            "a rule that belongs to a release needs at least one evidence reference",
         ));
     }
     let expected = match e.eligibility {

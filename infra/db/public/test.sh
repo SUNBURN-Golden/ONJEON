@@ -19,6 +19,7 @@ pass=0; fail=0
 tmp_cluster=""
 suffix="$$"
 PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"
+EGUARD="onjeon_dbtest_eguard_$suffix"
 admin_base=""
 
 say() { printf '%s\n' "$*"; }
@@ -27,7 +28,7 @@ bad() { fail=$((fail + 1)); say "FAIL  $1"; [ $# -ge 2 ] && printf '%s\n' "$2" |
 
 cleanup() {
   if [ -n "${admin_base:-}" ] || [ -n "${tmp_cluster:-}" ]; then
-    for d in "$PUB" "$PRV" "$MUT" "$GUARD"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for d in "$PUB" "$PRV" "$MUT" "$GUARD" "$EGUARD"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
   fi
   if [ -n "$tmp_cluster" ]; then
     "$PG_CTL" -D "$tmp_cluster/data" -m immediate stop >/dev/null 2>&1
@@ -92,6 +93,8 @@ CL="clause:$SEG/art1#p1:docproc-text@1.0"
 CL_SUM="clause:$SEG_SUM/s1#p7:docproc-text@1.0"
 TED="ted:$(uid 1)"; LIN="tl:$(uid 1)"
 RD_OK="rd:$(uid 1)"; RD_TEST="rd:$(uid 2)"; RD_HOLD="rd:$(uid 3)"
+# upgrade용 임시 DB(MUT·EGUARD)에는 PUB의 준비 데이터가 없으므로 accepted decision을 따로 넣는다.
+rd_accepted_sql="INSERT INTO review_decision (id,environment,outcome,provider_family_labels,families_count,code_checks_passed,redteam_counterexamples,cross_doc_conflict_free,prompt_version,audit_log_sha256,decided_at) VALUES ('$RD_OK','production','accepted','{family_a,family_b}',2,true,0,true,'p1','$SHA_A',now());"
 EV_OBS_SEG="[{\"ref\":\"$SEG\",\"role\":\"observation\"}]"
 EV_OBS_RAW="[{\"ref\":\"$RAW\",\"role\":\"observation\"}]"
 EV_BASIS="[{\"ref\":\"$CL\",\"role\":\"basis\"}]"
@@ -114,8 +117,10 @@ A() {
 # P ID ELIGIBLE STATUS ORIGIN DECISION_SQL CONDITIONS_SQL BINDING_SQL ASOF_SQL MISSING_SQL
 # Observed rows use price_basis=illustrative: table_derived is the evidence type of a reproduced
 # amount and is rejected on an observed row (chk_premium_table_derived_requires_derivation).
+# Cycle and comparison basis are supplied so the row can be comparison_eligible; rejection tests
+# for their absence use explicit INSERTs below.
 P() {
-  printf "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:%s','%s'::jsonb,12000,'illustrative',now(),%s,%s,%s,%s,%s,'observed','%s',%s,'%s');\n" \
+  printf "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,payment_cycle,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:%s','%s'::jsonb,12000,'illustrative',now(),%s,%s,%s,%s,'monthly','cb:test',%s,'observed','%s',%s,'%s');\n" \
     "$(uid "$1")" "$EV_OBS_RAW" "$8" "$6" "$7" "$9" "$2" "$3" "$5" "$4"
 }
 members() { printf '{"raw_assets":[],"segments":[],"terms_editions":[],"terms_lineages":[],"clauses":[],"nodes":[],"assertions":%s,"conflicts":[],"gaps":[],"premium_observations":%s}' "$1" "${2:-[]}"; }
@@ -137,7 +142,7 @@ if apply "$PRV" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-prv.$$ 2>&1; the
 rm -f /tmp/onjeon-dbtest-pub.$$ /tmp/onjeon-dbtest-prv.$$
 if apply "$PUB" "$db_dir/public/apply.sh" >/dev/null 2>&1; then bad "re-applying must fail loudly (migrations are not idempotent)"; else ok "re-applying the schema is refused (no silent drift)"; fi
 
-say "== 공개 DB 02 → 03 → 04 업그레이드 =="
+say "== 공개 DB 02 → 03 → 04 → 05 업그레이드 =="
 # 뒤의 변이 시험이 재사용할 임시 DB에 기존 마이그레이션을 02까지 적용한다.
 psql_admin postgres -c "CREATE DATABASE \"$MUT\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
@@ -173,6 +178,32 @@ psql_admin postgres -c "DROP DATABASE \"$GUARD\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/04_premium_derivation.sql" || exit 1
 must_ok "upgraded schema stores a derived price with structured derivation" "$MUT" data_writer \
   "$(D 31 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb")"
+# 05는 01_schema.sql을 고치지 않는 새 마이그레이션이다. 04 상태의 기존 DB에는 비교 상태·납입주기·
+# 비교 기준을 보지 않던 자격 행이 있을 수 있으므로, 조용히 깨지지 않고 고칠 조건을 알린 뒤 거부한다.
+psql_admin postgres -c "CREATE DATABASE \"$EGUARD\"" || exit 1
+psql_admin "$EGUARD" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
+  -f "$db_dir/criteria/01_criteria.sql" -f "$here/02_grants.sql" -f "$db_dir/criteria/02_grants.sql" \
+  -f "$here/03_engine_version.sql" -f "$here/04_premium_derivation.sql" || exit 1
+psql_admin "$EGUARD" -c "$rd_accepted_sql" || exit 1
+must_ok "schema before 05 accepts an eligible row without a payment cycle" "$EGUARD" knowledge_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 60)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','cb:test',true,'observed','accepted','$RD_OK','pipeline');"
+if psql_admin "$EGUARD" --single-transaction -f "$here/05_premium_eligibility_state.sql" >/tmp/onjeon-dbtest-05elig.$$ 2>&1; then
+  bad "05 upgrade refuses eligible rows without a cycle/basis (expected rejection, but it succeeded)"
+elif grep -qF "lack value_state=observed|derived, payment_cycle or comparison_basis_id" /tmp/onjeon-dbtest-05elig.$$; then
+  ok "05 upgrade refuses eligible rows without a cycle/basis with a clear message"
+else
+  bad "05 upgrade refuses eligible rows without a cycle/basis (wrong reason)" "$(cat /tmp/onjeon-dbtest-05elig.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-05elig.$$
+psql_admin postgres -c "DROP DATABASE \"$EGUARD\"" || exit 1
+psql_admin "$MUT" --single-transaction -f "$here/05_premium_eligibility_state.sql" || exit 1
+psql_admin "$MUT" -c "$rd_accepted_sql" || exit 1
+must_ok "upgraded schema stores a complete eligible row" "$MUT" knowledge_writer \
+  "$(P 61 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
+must_fail "upgraded schema rejects an eligible row without a payment cycle" "$MUT" knowledge_writer "chk_premium_raw_vs_eligible" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 62)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','cb:test',true,'observed','accepted','$RD_OK','pipeline');"
+must_fail "upgraded schema rejects an eligible row without a comparison basis" "$MUT" knowledge_writer "chk_premium_raw_vs_eligible" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,payment_cycle,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 63)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','monthly',true,'observed','accepted','$RD_OK','pipeline');"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -246,6 +277,13 @@ must_ok "price row with conditions but blank package/as-of is preserved with hon
   "$(P 8 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "NULL" "'{package_binding,as_of}'")"
 must_ok "complete accepted price row is eligible" "$PUB" knowledge_writer \
   "$(P 9 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
+# I8: 비교 자격은 납입주기와 비교 기준 없이는 줄 수 없다. 없으면 원시 관측으로 보존할 뿐이다.
+must_fail "I8 eligible row without a payment cycle is rejected" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 59)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','cb:test',true,'observed','accepted','$RD_OK','pipeline');"
+must_fail "I8 eligible row without a comparison basis is rejected" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,payment_cycle,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 58)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','monthly',true,'observed','accepted','$RD_OK','pipeline');"
+must_ok "not eligible row without a payment cycle and basis is preserved" "$PUB" data_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 57)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{payment_cycle,comparison_basis_id}',false,'observed','pending','pipeline');"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
@@ -535,6 +573,7 @@ mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE  — 변이마다 새 복제본�
 mutate "chk_fixture_never_accepted" x "ALTER TABLE assertion DROP CONSTRAINT chk_fixture_never_accepted;" "$(A 200 "n:x" has_condition "'n:y'" accepted c1 fixture "'$RD_OK'" "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_accepted_needs_decision" x "ALTER TABLE assertion DROP CONSTRAINT chk_accepted_needs_decision; DROP TRIGGER assertion_guard ON assertion;" "$(A 201 "n:x" has_condition "'n:y'" accepted c1 pipeline NULL "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_premium_raw_vs_eligible" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_raw_vs_eligible;" "$(P 202 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{package_binding}'")" knowledge_writer
+mutate "chk_premium_raw_vs_eligible payment cycle" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_raw_vs_eligible;" "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin) VALUES ('premium:$(uid 210)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'2026-01-01','{\"age\":\"40\"}'::jsonb,'none','{}','cb:test',true,'observed','accepted','$RD_OK','pipeline');" knowledge_writer
 mutate "chk_premium_table_derived_requires_derivation" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_table_derived_requires_derivation;" "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 206)','$EV_OBS_RAW'::jsonb,12000,'table_derived',now(),'2026-01-01','monthly','{\"age\":\"40\"}'::jsonb,'none','{}',false,'observed','pending','pipeline');" data_writer
 mutate "chk_premium_rate_table_artifacts" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_rate_table_artifacts;" "$(DT 207 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":null,\"reproduction_record_ref\":null}'::jsonb")" data_writer
 mutate "chk_no_private_ids" x "DROP TRIGGER chk_no_private_ids ON node;" "INSERT INTO node (id,kind,label,onto_version,origin) VALUES ('n:mut','Condition','contract:$(uid 1)','onto-0.2','pipeline');" knowledge_writer

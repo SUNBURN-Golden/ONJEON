@@ -291,10 +291,14 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
         ));
     }
     if p.comparison_eligible {
-        if !amount_known || p.raw_amount.is_none() {
+        // A `conflicting`, `not_found`, `unreadable`, `not_applicable` or `not_disclosed`
+        // observation has no comparable amount even when raw_amount is present by mistake.
+        // Tie the state to eligibility explicitly instead of relying on the amount rule.
+        let comparable_state = matches!(p.value_state, ValueState::Observed | ValueState::Derived);
+        if !comparable_state || p.raw_amount.is_none() {
             out.push(v(
                 "chk_premium_raw_vs_eligible",
-                "comparison_eligible needs an observed or derived amount",
+                "comparison_eligible needs value_state=observed|derived and an amount",
             ));
         }
         let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
@@ -324,7 +328,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
         {
             out.push(v(
                 "chk_premium_raw_vs_eligible",
-                "comparison_eligible needs evidenced conditions, a comparison basis, a complete priced subject, a source revision and a period covering source_as_of (K13)",
+                "comparison_eligible needs an observed or derived state, an evidenced payment cycle and comparison basis, a complete priced subject, a source revision and a period covering source_as_of (K13, I8)",
             ));
         }
         if p.review_status != ReviewStatus::Accepted {

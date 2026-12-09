@@ -4,9 +4,9 @@
 
 | 디렉터리 | 대상 DB | 내용 |
 |---|---|---|
-| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), 파생 가격 계산 기록(`04_premium_derivation.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
+| `public/` | 공개 영역 DB | 역할(`00_roles.sql`), 15개 테이블(+보조 표 `conflict_member`)·제약·트리거(`01_schema.sql`), 권한(`02_grants.sql`), 릴리스 엔진 빌드 식별자(`03_engine_version.sql`), 파생 가격 계산 기록(`04_premium_derivation.sql`), 금액을 모르는 관측의 NULL 금액·사유(`05_premium_unknown_amount.sql`), `apply.sh`, **시험 `test.sh`**, 어휘 대조 `tests/test_vocab_sync.py`, 실행 기록 `evidence/test.log`(임시 PostgreSQL 17)·`evidence/test_compose_pg16.log`(compose의 16.15) |
 | `criteria/` | 공개 영역 DB의 `criteria` 스키마 | `criterion`·`criterion_version`·`criterion_source`(`01_criteria.sql`), 권한(`02_grants.sql`). `public/apply.sh`가 함께 적용한다 |
-| `personal/` | 개인 영역 DB (다른 서버) | `personal` 스키마 9개 테이블(`01_schema.sql`), 권한, `apply.sh` |
+| `personal/` | 개인 영역 DB (다른 서버) | `personal` 스키마 9개 테이블(`01_schema.sql`), 권한(`02_grants.sql`), 계약 구성 금액·`value_state` 계약(`03_components_value_state.sql`), `apply.sh` |
 
 ## 적용
 
@@ -18,17 +18,24 @@ bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<d
 
 마이그레이션은 한 번 적용하는 판이다(단일 트랜잭션, 다시 적용하면 거부된다). 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
-공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03과 04를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 04까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다.
+공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03·04·05를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 05까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을, 05는 `raw_amount`의 NULL 허용·`unknown_reason` 열·금액↔`value_state` 제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다. 05는 금액을 모르는 상태(`observed`·`derived`가 아님)인 기존 행이 있으면 그 수와 고칠 방법을 알리고 거부한다(기존 행은 append_only라 UPDATE할 수 없으므로 정정 행을 새로 넣거나 별도 절차로 옮긴 뒤 적용한다).
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/03_engine_version.sql
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/04_premium_derivation.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/05_premium_unknown_amount.sql
+```
+
+개인 DB에 이미 02까지 적용했다면 `03_components_value_state.sql`을 적용한다. 새 DB에서는 `personal/apply.sh`가 03까지 실행한다. 03은 `vocab_value_state` 도메인과 `personal.components_valid`의 금액·`value_state` 계약을 추가하며, 새 계약을 만족하지 못하는 기존 `contract_snapshot` 행이 있으면 그 수를 알리고 거부한다(이 표는 UPDATE할 수 있으므로 행을 고친 뒤 다시 적용한다).
+
+```sh
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/personal/03_components_value_state.sql
 ```
 
 ## 시험
 
 ```sh
-bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 업그레이드, 스키마 제약을 검증한다
+bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 → 04 → 05와 개인 DB의 01 → 03 업그레이드, 스키마 제약을 검증한다
 
 # compose 스택(bash infra/compose/up.sh)의 공개 DB에서 돌릴 때. 관리 역할 이름은 .env의 PUBLIC_DB_ADMIN_USER,
 # 비밀번호는 .env의 PUBLIC_DB_ADMIN_PASSWORD 값을 PGPASSWORD 환경 변수로만 넘긴다(명령줄·URL·파일에 쓰지 않는다).
@@ -57,7 +64,8 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 
 | 요구 | 제약 | 위치 |
 |---|---|---|
-| I7 가격은 조건·구성·기준일·근거 없이 비교에 쓰이지 않는다 | `chk_premium_raw_vs_eligible`, `chk_premium_conditions_required`, `chk_premium_missing_*`, `evidence`·`raw_amount`·`observed_at` NOT NULL | `premium_observation` |
+| I7 가격은 조건·구성·기준일·근거 없이 비교에 쓰이지 않는다 | `chk_premium_raw_vs_eligible`, `chk_premium_conditions_required`, `chk_premium_missing_*`, `chk_premium_amount_matches_value_state`(관측·파생이 아니면 `raw_amount` NULL), `chk_premium_unknown_reason_matches_value_state`, `evidence`·`observed_at` NOT NULL | `premium_observation` |
+| I1 가입금액을 읽지 못한 상태를 숫자로 바꾸지 않는다 | `personal.components_valid`(`insured_amount_krw`는 `value_state`가 observed/derived일 때만 숫자, 그 외에는 없거나 null + 공백 아닌 `unknown_reason`) | 개인 `contract_snapshot.components` |
 | K8 / I12 공개 스키마에 개인 식별자 금지 | `chk_no_private_ids` 트리거(모든 텍스트 열·jsonb 값과 키·배열), `personal` 역할의 쓰기 권한 없음 | 모든 공개·criteria 테이블 |
 | accepted ⇒ ReviewDecision | `chk_accepted_needs_decision`(CHECK + 결정 outcome=accepted 확인), `review_decision`의 `chk_review_families`(계열 2개 이상)·`chk_review_accepted_complete` | `assertion`, `premium_observation` |
 | fixture ⇒ not accepted | `chk_fixture_never_accepted` | `assertion`, `premium_observation` |
@@ -74,7 +82,7 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 
 ## 해석과 한계 (정직한 기록)
 
-- **I7 해석.** BLUEPRINT I7("가격은 조건·구성·기준일·근거 없이 저장되지 않는다")과 이 과제의 수락 기준("조건 없는 가격 행 삽입이 거부된다")을 따랐다: `premium_observation`은 **조건(`conditions`)이 비어 있거나 NULL이면 삽입이 거부된다**(`chk_premium_conditions_required`). 근거·금액·관측 시각도 항상 필수다. 특약 구성·기준일이 빈 행은 저장되되 `comparison_eligible=false`이고 `missing_dimensions`에 빈 차원을 정직하게 적어야 한다(적은 것과 실제 공백이 다르면 거부). `comparison_eligible=true`는 조건·구성·기준일이 모두 있고 accepted일 때만 가능하다. 조건 없는 원시 관측의 보존(02 §1.2, T-KN-04 `price-raw-kept-comparison-gated`)은 이 표의 몫이 아니며 별도 경로가 필요하다 — 설계 담당 확인 사항.
+- **I7 해석.** BLUEPRINT I7("가격은 조건·구성·기준일·근거 없이 저장되지 않는다")과 이 과제의 수락 기준("조건 없는 가격 행 삽입이 거부된다")을 따랐다: `premium_observation`은 **조건(`conditions`)이 비어 있거나 NULL이면 삽입이 거부된다**(`chk_premium_conditions_required`). 근거·관측 시각은 항상 필수이고, 금액은 `value_state`가 `observed`·`derived`일 때만 필수이며 그 밖의 상태에서는 NULL과 공백이 아닌 `unknown_reason`이 필수다. 특약 구성·기준일이 빈 행은 저장되되 `comparison_eligible=false`이고 `missing_dimensions`에 빈 차원을 정직하게 적어야 한다(적은 것과 실제 공백이 다르면 거부). `comparison_eligible=true`는 조건·구성·기준일이 모두 있고 accepted일 때만 가능하다. 조건 없는 원시 관측의 보존(02 §1.2, T-KN-04 `price-raw-kept-comparison-gated`)은 이 표의 몫이 아니며 별도 경로가 필요하다 — 설계 담당 확인 사항.
 - **K16(판의 근거 묶음 완전성)·K12·B1·B4는 DB가 아니다.** 판 구성 덮음 여부, 코드 우주 비교, R2 관측 목록 대조, 적재기 경로 allowlist는 적재기·릴리스 빌더(T-KN-04·T-KN-07) 몫이다. 이 스키마는 `terms_edition.parts`(역할·지문)와 `realizes` 지문 요건까지만 강제한다. `fk_evidence_clause`는 계약대로 FK가 아니며 `evidence`는 jsonb다.
 - `content_sha256` 재계산, `criteria_release`·`criteria_application`(서비스 적용 승인 관문, D-08), `release_notice`, 오류 신고 격리 테이블, `need_result`는 이 과제의 산출물 목록 밖이다.
 - K8은 문자열 접두어 검사다: `contract:` 등이 **값의 시작이거나 영문·숫자·밑줄이 아닌 문자 바로 뒤**에 오면 거부한다. 자연어 설명에 우연히 들어간 같은 모양도 거부된다(허용 쪽 오류보다 거부 쪽 오류를 택했다).

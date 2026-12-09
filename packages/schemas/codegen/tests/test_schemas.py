@@ -441,6 +441,46 @@ class Fixtures(unittest.TestCase):
                 errors = self.broken(n, lambda d: d.update(unknown_reason=bad))
                 self.assertTrue(any("unknown_reason" in e for e in errors), errors)
 
+    def test_premium_amount_fields_are_nullable(self):
+        # An unavailable amount is absent or null, never a number (I1). A present amount is
+        # still an integer KRW, so 0/negative/float checks in the other tests keep applying.
+        unavailable = "PremiumObservation.unavailable.fixture.json"
+        self.assertEqual(self.broken(unavailable, lambda d: d.update(raw_amount=None)), [])
+        full = "PremiumObservation.full.fixture.json"
+        self.assertEqual(
+            self.broken(full, lambda d: d["components"][0].update(insured_amount_krw=None)), [],
+        )
+        self.assertEqual(
+            self.broken(full, lambda d: d["components"][0].pop("insured_amount_krw")), [],
+        )
+        self.assertTrue(self.broken(full, lambda d: d["components"][0].update(insured_amount_krw=-1)))
+        self.assertTrue(self.broken(full, lambda d: d["components"][0].update(insured_amount_krw=1.5)))
+
+    def test_contract_component_amount_is_nullable_and_declares_value_state(self):
+        n = "ContractSnapshot.fixture.json"
+        component = lambda d: d["components"][0]
+        self.assertEqual(self.broken(n, lambda d: component(d).update(insured_amount_krw=None)), [])
+        self.assertEqual(self.broken(n, lambda d: component(d).pop("insured_amount_krw")), [])
+        self.assertEqual(self.broken(n, lambda d: component(d).update(
+            value_state="unreadable", insured_amount_krw=None,
+            unknown_reason="스캔 판독 불가",
+        )), [])
+        self.assertTrue(any(
+            "value_state" in e for e in self.broken(n, lambda d: component(d).pop("value_state"))
+        ))
+        self.assertTrue(any(
+            "vocabulary" in e
+            for e in self.broken(n, lambda d: component(d).update(value_state="maybe"))
+        ))
+        for bad in ("", " \t\n"):
+            with self.subTest(reason=bad):
+                errors = self.broken(n, lambda d: component(d).update(unknown_reason=bad))
+                self.assertTrue(any("unknown_reason" in e for e in errors), errors)
+        for bad in (-1, 1.5, "30000000"):
+            with self.subTest(amount=bad):
+                errors = self.broken(n, lambda d: component(d).update(insured_amount_krw=bad))
+                self.assertTrue(any("insured_amount_krw" in e for e in errors), errors)
+
     def test_premium_subject_and_period_field_shapes(self):
         n = "PremiumObservation.full.fixture.json"
         for key, bad in (

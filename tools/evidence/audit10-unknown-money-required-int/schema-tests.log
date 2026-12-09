@@ -1,0 +1,44 @@
+$ python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py -v
+test_each_form_accepts_its_sample_and_only_its_sample (test_schemas.EvidenceRefs.test_each_form_accepts_its_sample_and_only_its_sample) ... ok
+test_evidence_ref_is_exactly_the_union_of_the_forms (test_schemas.EvidenceRefs.test_evidence_ref_is_exactly_the_union_of_the_forms) ... ok
+test_malformed_refs_are_rejected (test_schemas.EvidenceRefs.test_malformed_refs_are_rejected) ... ok
+test_the_grammar_doc_lists_every_form (test_schemas.EvidenceRefs.test_the_grammar_doc_lists_every_form) ... ok
+test_all_fixtures_validate (test_schemas.Fixtures.test_all_fixtures_validate) ... ok
+test_compare_cell_refs_are_nonempty_evidence_refs_when_present (test_schemas.Fixtures.test_compare_cell_refs_are_nonempty_evidence_refs_when_present) ... ok
+test_contract_component_amount_is_nullable_and_declares_value_state (test_schemas.Fixtures.test_contract_component_amount_is_nullable_and_declares_value_state) ... ok
+test_every_required_type_has_a_fixture (test_schemas.Fixtures.test_every_required_type_has_a_fixture) ... ok
+test_fixtures_are_marked_test_only (test_schemas.Fixtures.test_fixtures_are_marked_test_only) ... ok
+test_missing_required_unknown_field_bad_enum_bad_pattern_are_rejected (test_schemas.Fixtures.test_missing_required_unknown_field_bad_enum_bad_pattern_are_rejected) ... ok
+test_money_must_be_integer_krw (test_schemas.Fixtures.test_money_must_be_integer_krw) ... ok
+test_pending_axes_are_closed_by_pattern_not_open_text (test_schemas.Fixtures.test_pending_axes_are_closed_by_pattern_not_open_text) ... ok
+test_premium_amount_fields_are_nullable (test_schemas.Fixtures.test_premium_amount_fields_are_nullable) ... ok
+test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text (test_schemas.Fixtures.test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text) ... ok
+test_premium_derivation_is_structured_and_uses_the_vocabulary (test_schemas.Fixtures.test_premium_derivation_is_structured_and_uses_the_vocabulary) ... ok
+test_premium_subject_and_period_field_shapes (test_schemas.Fixtures.test_premium_subject_and_period_field_shapes) ... ok
+test_results_for_the_manifest_release_use_its_engine (test_schemas.Fixtures.test_results_for_the_manifest_release_use_its_engine) ... ok
+test_retired_and_estimated_prices_are_rejected (test_schemas.Fixtures.test_retired_and_estimated_prices_are_rejected) ... ok
+test_unknown_states_are_not_silently_accepted (test_schemas.Fixtures.test_unknown_states_are_not_silently_accepted) ... ok
+test_view_lines_require_nonempty_evidence_refs (test_schemas.Fixtures.test_view_lines_require_nonempty_evidence_refs) ... ok
+test_all_three_languages_carry_every_axis_and_type (test_schemas.Generated.test_all_three_languages_carry_every_axis_and_type) ... ok
+test_dart_reserved_words_and_unknown_values (test_schemas.Generated.test_dart_reserved_words_and_unknown_values) ... ok
+test_generated_files_are_up_to_date (test_schemas.Generated.test_generated_files_are_up_to_date) ... ok
+test_generated_files_say_they_are_generated (test_schemas.Generated.test_generated_files_say_they_are_generated) ... ok
+test_generation_is_deterministic (test_schemas.Generated.test_generation_is_deterministic) ... ok
+test_metadata_changes_update_every_client_without_changing_wire_schemas (test_schemas.Generated.test_metadata_changes_update_every_client_without_changing_wire_schemas) ... ok
+test_a_hand_edited_vocabulary_schema_is_a_lint_error (test_schemas.Lint.test_a_hand_edited_vocabulary_schema_is_a_lint_error) ... ok
+test_a_vocabulary_change_without_regeneration_is_a_lint_error (test_schemas.Lint.test_a_vocabulary_change_without_regeneration_is_a_lint_error) ... ok
+test_an_enum_in_a_schema_is_a_lint_error (test_schemas.Lint.test_an_enum_in_a_schema_is_a_lint_error) ... ok
+test_current_schemas_pass_the_lint (test_schemas.Lint.test_current_schemas_pass_the_lint) ... ok
+test_deprecated_names_are_not_used_as_field_names (test_schemas.Lint.test_deprecated_names_are_not_used_as_field_names) ... ok
+test_every_enum_comes_only_from_the_vocabulary (test_schemas.Lint.test_every_enum_comes_only_from_the_vocabulary) ... ok
+test_every_vocabulary_reference_points_at_a_live_axis (test_schemas.Lint.test_every_vocabulary_reference_points_at_a_live_axis) ... ok
+test_inline_objects_unknown_keywords_and_open_structs_are_rejected (test_schemas.Lint.test_inline_objects_unknown_keywords_and_open_structs_are_rejected) ... ok
+test_money_is_integer_krw (test_schemas.Lint.test_money_is_integer_krw) ... ok
+test_pending_axes_must_move_to_the_vocabulary_once_it_has_them (test_schemas.Lint.test_pending_axes_must_move_to_the_vocabulary_once_it_has_them) ... ok
+test_pending_axis_table_matches_the_schemas (test_schemas.Readme.test_pending_axis_table_matches_the_schemas) ... ok
+
+----------------------------------------------------------------------
+Ran 37 tests in 0.397s
+
+OK
+exit code: 0

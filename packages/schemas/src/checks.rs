@@ -796,13 +796,35 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
         }
     }
     for component in &snapshot.components {
+        let amount_known = matches!(
+            component.value_state,
+            ValueState::Observed | ValueState::Derived
+        );
         if !is_coverage_ref(&component.cov_ref)
-            || component.insured_amount_krw < 0
+            || component
+                .insured_amount_krw
+                .is_some_and(|amount| amount < 0)
             || !is_iso_date(&component.as_of)
         {
             out.push(v(
                 "contract_component_valid",
-                "a component needs a coverage reference, a non-negative amount and a valid date",
+                "a component needs a coverage reference, a non-negative amount when present and a valid date",
+            ));
+        }
+        if component.insured_amount_krw.is_some() != amount_known {
+            out.push(v(
+                "chk_contract_component_amount_matches_value_state",
+                "insured_amount_krw is required for observed or derived and forbidden for other value states",
+            ));
+        }
+        let reason_valid = match &component.unknown_reason {
+            Some(reason) => !amount_known && !reason.trim().is_empty(),
+            None => amount_known,
+        };
+        if !reason_valid {
+            out.push(v(
+                "chk_contract_component_unknown_reason_matches_value_state",
+                "a non-blank unknown_reason is required for unavailable amounts and forbidden for observed or derived",
             ));
         }
         if component.fact_source == FactSource::UserConfirmedExtract

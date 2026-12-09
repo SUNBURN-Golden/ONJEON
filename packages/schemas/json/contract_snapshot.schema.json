@@ -105,13 +105,27 @@
     },
     "SnapshotComponent": {
       "type": "object",
-      "description": "계약의 담보 구성 한 건",
+      "description": "계약의 담보 구성 한 건. 가입금액을 읽지 못한 상태도 숫자로 바꾸지 않고 value_state·unknown_reason으로 보존한다(I1)",
       "properties": {
         "cov_ref": {
           "$ref": "common.schema.json#/$defs/CoverageId"
         },
         "insured_amount_krw": {
-          "$ref": "common.schema.json#/$defs/Krw"
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "원문에서 확인한 담보 가입금액. value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null"
+        },
+        "value_state": {
+          "$ref": "vocabulary.schema.json#/$defs/value_state",
+          "description": "가입금액을 무엇으로 아는가. not_found·unreadable·conflicting을 0원으로 기록하지 않는다"
+        },
+        "unknown_reason": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "가입금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수"
         },
         "fact_source": {
           "$ref": "vocabulary.schema.json#/$defs/fact_source",
@@ -127,12 +141,16 @@
       },
       "required": [
         "cov_ref",
-        "insured_amount_krw",
+        "value_state",
         "fact_source",
         "confirm_party",
         "as_of"
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "x-onjeon-invariants": [
+    "value_state=observed 또는 derived => insured_amount_krw 필수, unknown_reason 금지 (chk_contract_component_amount_matches_value_state)",
+    "그 외 value_state => insured_amount_krw 생략 또는 null, 공백이 아닌 unknown_reason 필수 (chk_contract_component_unknown_reason_matches_value_state)"
+  ]
 }

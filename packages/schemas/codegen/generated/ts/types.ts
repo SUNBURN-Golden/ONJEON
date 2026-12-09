@@ -425,11 +425,22 @@ export interface AppliedEdition {
 }
 
 /**
- * 계약의 담보 구성 한 건
+ * 계약의 담보 구성 한 건. 가입금액을 읽지 못한 상태도 숫자로 바꾸지 않고 value_state·unknown_reason으로 보존한다(I1)
  */
 export interface SnapshotComponent {
   cov_ref: string;
-  insured_amount_krw: number;
+  /**
+   * 원문에서 확인한 담보 가입금액. value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
+   */
+  insured_amount_krw?: number | null;
+  /**
+   * 가입금액을 무엇으로 아는가. not_found·unreadable·conflicting을 0원으로 기록하지 않는다
+   */
+  value_state: ValueState;
+  /**
+   * 가입금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
+   */
+  unknown_reason?: string;
   /**
    * pdf_extracted, user_stated, user_confirmed_extract, assumed, release_derived (02 §1.4)
    */
@@ -870,9 +881,9 @@ export interface PlanView {
 export interface PremiumComponent {
   cov_ref: string;
   /**
-   * 원문에서 확인한 담보 가입금액. 미확인 시 생략하며 비교 자격은 보류한다
+   * 원문에서 확인한 담보 가입금액. 미확인 시 생략하거나 null이며 비교 자격은 보류한다
    */
-  insured_amount_krw?: number;
+  insured_amount_krw?: number | null;
 }
 
 /**
@@ -943,9 +954,9 @@ export interface PremiumObservation {
    */
   source_revision?: string;
   /**
-   * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
+   * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
    */
-  raw_amount?: number;
+  raw_amount?: number | null;
   price_basis: PriceBasis;
   /**
    * 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다

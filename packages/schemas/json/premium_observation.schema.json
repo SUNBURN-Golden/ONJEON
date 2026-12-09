@@ -41,8 +41,12 @@
       "description": "가격 원문 바이트의 불변 개정 식별자(raw:sha256). 같은 URL의 가격표 변경도 구분한다"
     },
     "raw_amount": {
-      "$ref": "common.schema.json#/$defs/Krw",
-      "description": "관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지"
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null"
     },
     "price_basis": {
       "$ref": "vocabulary.schema.json#/$defs/price_basis"
@@ -157,8 +161,12 @@
           "$ref": "common.schema.json#/$defs/CoverageId"
         },
         "insured_amount_krw": {
-          "$ref": "common.schema.json#/$defs/Krw",
-          "description": "원문에서 확인한 담보 가입금액. 미확인 시 생략하며 비교 자격은 보류한다"
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "원문에서 확인한 담보 가입금액. 미확인 시 생략하거나 null이며 비교 자격은 보류한다"
         }
       },
       "required": [
@@ -245,7 +253,7 @@
   },
   "x-onjeon-invariants": [
     "value_state=observed 또는 derived => raw_amount 필수, unknown_reason 금지 (chk_premium_amount_matches_value_state)",
-    "그 외 value_state => raw_amount 금지, 공백이 아닌 unknown_reason 필수 (chk_premium_unknown_reason_matches_value_state)",
+    "그 외 value_state => raw_amount 생략 또는 null, 공백이 아닌 unknown_reason 필수 (chk_premium_unknown_reason_matches_value_state)",
     "value_state=derived => derivation_kind가 none이 아니고 derivation이 있으며 derivation.kind와 같다. derivation.result_krw=raw_amount (chk_premium_derivation_matches_value_state)",
     "value_state<>derived => derivation_kind는 생략 또는 none이고 derivation은 금지 (chk_premium_derivation_matches_value_state)",
     "price_basis=table_derived => value_state=derived이고 derivation_kind는 rate_table_reproduction 또는 annual_over_12 (chk_premium_table_derived_requires_derivation). 관측 금액에는 붙일 수 없다",

@@ -8,3 +8,4 @@ run() { psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --single-transaction "${targ
 run "$here/00_roles.sql"
 run "$here/01_schema.sql"
 run "$here/02_grants.sql"
+run "$here/03_components_value_state.sql"

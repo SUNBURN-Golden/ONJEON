@@ -1,0 +1,17 @@
+$ python3 -m unittest discover -s tools/tests -p test_audit10_unknown_money_required_int.py -v
+test_personal_base_schema_is_still_the_pre_change_schema (test_audit10_unknown_money_required_int.FrozenBaseSchemas.test_personal_base_schema_is_still_the_pre_change_schema) ... ok
+test_public_base_schema_is_still_the_pre_change_schema (test_audit10_unknown_money_required_int.FrozenBaseSchemas.test_public_base_schema_is_still_the_pre_change_schema) ... ok
+test_json_null_value_state_is_rejected_explicitly (test_audit10_unknown_money_required_int.PersonalAmountMigration.test_json_null_value_state_is_rejected_explicitly) ... ok
+test_migration_adds_the_domain_and_replaces_the_component_validator (test_audit10_unknown_money_required_int.PersonalAmountMigration.test_migration_adds_the_domain_and_replaces_the_component_validator) ... ok
+test_migration_refuses_to_strand_old_components (test_audit10_unknown_money_required_int.PersonalAmountMigration.test_migration_refuses_to_strand_old_components) ... ok
+test_migration_makes_the_amount_nullable_and_ties_it_to_value_state (test_audit10_unknown_money_required_int.PublicAmountMigration.test_migration_makes_the_amount_nullable_and_ties_it_to_value_state) ... ok
+test_migration_refuses_to_strand_rows_that_stored_a_numeric_unknown_amount (test_audit10_unknown_money_required_int.PublicAmountMigration.test_migration_refuses_to_strand_rows_that_stored_a_numeric_unknown_amount) ... ok
+test_apply_scripts_run_the_new_migrations_in_order (test_audit10_unknown_money_required_int.Wiring.test_apply_scripts_run_the_new_migrations_in_order) ... ok
+test_docs_describe_the_numbered_upgrade_route (test_audit10_unknown_money_required_int.Wiring.test_docs_describe_the_numbered_upgrade_route) ... ok
+test_upgrade_test_starts_from_the_previous_schema (test_audit10_unknown_money_required_int.Wiring.test_upgrade_test_starts_from_the_previous_schema) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK
+exit code: 0

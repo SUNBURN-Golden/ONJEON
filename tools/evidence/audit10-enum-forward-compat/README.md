@@ -1,6 +1,6 @@
 # audit10-enum-forward-compat evidence
 
-기록일: 2026-12-09. 노드: `audit10-enum-forward-compat` (fix round 2).
+기록일: 2026-12-09. 노드: `audit10-enum-forward-compat` (fix round 3).
 
 ## 감리 지적과 수정
 
@@ -23,6 +23,24 @@ Rust·Dart·TypeScript 클라이언트는 알 수 없는 enum 값을 거부한�
    탐침 문서는 `json/` 루트에서만 만들어져 그 값이 어느 문서에도 나타나지 않았다. 즉 선택 필드
    `note`만 시험했고 enum 값은 시험하지 않았다. 게다가 고른 축은 시험하지 않는 `ts-api`/`dart-api`가
    실제로 디코드하는 축이라 증거 문장과 모순됐다.
+
+### fix round 3 지적과 수정
+
+1. **BLOCKING — 낡은 문서 주장.** `packages/schemas/openapi/README.md` 말미가 아직
+   "OpenAPI diff 호환 검사는 없다, `check_compat.sh`는 `json/`만 비교한다"고 적었지만, 같은
+   파일 24행과 `compat.py`·`check_compat.sh`는 이미 OpenAPI 컴포넌트·쿼리 구조체를 비교 모델에
+   넣는다. 이 문장을 "부분적"으로 고쳐, 구조 비교가 OpenAPI 타입의 삭제·타입/필수 변경과 참조 축
+   enum 값 추가를 판정하고, API 응답 필드 삭제를 `/v2`로 강제하는 검사는 후속이라고 적었다.
+2. **NON-BLOCKING — 낡은 docstring.** `compat.py`의 `model_of()` 설명에서 self-test mutant를
+   `openapi/` 없는 디렉터리 예로 들던 문장을 지웠다. `make_mutant()`가 `openapi/`를 복사하므로
+   mutant는 원본과 같은 모델로 읽힌다.
+3. **NON-BLOCKING — 정책 문구.** `02_구현계약` §5 contracts 행의 "(`0.x`에서는 minor가 major)"를
+   깨지는 변경(major) 쪽으로 옮기고, `packages/schemas/README.md`의 additive 문장은 minor가 아니라
+   patch 이상 상향이면 통과한다고 고쳤다(검사는 0.1.1을 허용한다).
+4. **NON-BLOCKING — 탐침 범위 정밀도.** 아래 한계에 적듯 all-clients 실행은 구버전이 디코드하는
+   축의 새 값을 넣지 않는다(그런 변경은 breaking이라 탐침을 건너뛴다). 참조 축 회귀는 Rust
+   생성물의 실제 거부 시험이 증명하고, TS/Dart 태그 실행은 무시되는 필드의 forward-compatible
+   문서 읽기를 증명한다. 이번 라운드는 코드 동작을 바꾸지 않았고 문서만 정정했다.
 
 ## 결정
 
@@ -78,10 +96,11 @@ Rust·Dart·TypeScript 클라이언트는 알 수 없는 enum 값을 거부한�
 | `bash packages/schemas/codegen/check_compat.sh --selftest` | 종료 0, self-test ok | [check-compat-selftest.log](check-compat-selftest.log) |
 | `ONJ_COMPAT_ALL_CLIENTS=1 python3 -I -m unittest discover -s packages/schemas/codegen/tests` | 174개 통과 | [schema-codegen-tests.log](schema-codegen-tests.log) |
 | `cargo test -p onjeon-contracts --locked --offline` | 81개 통과(`python_codegen_suite_passes` 포함) | [cargo-contracts-tests.log](cargo-contracts-tests.log) |
-| `bash packages/schemas/codegen/refresh_evidence.sh` | generic checks 9개 종료 0, 증거 게시, 마지막 schema suite 174개 통과 | [evidence-refresh.log](evidence-refresh.log) |
+| `bash packages/schemas/codegen/refresh_evidence.sh` | 종료 0, 일반 검사 통과·증거 게시(색인 트리 해시 일치), 마지막 schema suite 174개 통과 | [evidence-refresh.log](evidence-refresh.log) |
 
-`packages/schemas` 트리 SHA-256은 `9bfa0c99c62792a899973f8a8070bd515b7284cde3ed61002abe2235db87058c`이고,
+`packages/schemas` 트리 SHA-256은 `59d5fc1920a833f491516de2ce373a9ba9566ca1c16847402439c91801247a34`이고,
 `packages/schemas/codegen/evidence/EVIDENCE.md`의 트리 해시와 일치한다. `test_evidence.py` 15개가 통과한다.
+위 표의 로그는 fix round 3의 현재 트리에서 다시 생성했다.
 
 ## 한계
 
@@ -96,3 +115,10 @@ Rust·Dart·TypeScript 클라이언트는 알 수 없는 enum 값을 거부한�
   판정해 major 상향 없이는 탐침 전에 실패하므로 이번 감리 지적의 우회 경로는 닫혔다.
 - OpenAPI 타입의 요청·쿼리 구조체도 참조 축 집합에 포함한다(보수적). 응답만 읽는 축보다
   더 많은 추가를 breaking으로 볼 수 있지만, 같은 클라이언트에 생성되는 이상 안전한 쪽이다.
+- **탐침이 새 enum 값을 실제로 역직렬화하지는 않는다.** 구버전 클라이언트가 이미 디코드하는
+  축의 값 추가는 구조 비교가 breaking으로 판정하므로 원래 탐침을 건너뛴다. all-clients 실행이
+  새 값을 넣는 곳은 구버전이 무시하는 새 선택 필드뿐이고, 그 시험은 enum 관용이 아니라 forward
+  compatible 문서 읽기를 증명한다. 알 수 없는 enum 값 거부의 직접 증거는 태그된 Rust 생성물이
+  `criticality.zz_new_first`를 거부하는 시험이다. 태그된 TS/Dart 회귀는 태그된 생성물의 필드
+  이름을 바꿔 타입 검사·역직렬화 실패를 확인하는 수준이며, 알 수 없는 enum 값 거부 자체를 따로
+  실행하지는 않는다.

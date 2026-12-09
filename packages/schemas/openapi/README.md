@@ -67,4 +67,4 @@ bash packages/schemas/codegen/gen.sh --check   # 최신 여부(CI)
 - 관제 본문 `release_id`는 TypeScript 타입·파서와 Rust 역직렬화에서 키의 존재를 요구한다. Dart의 `fromJson`은 키가 생략되면 `null`로 읽는다.
 - 민감 필드(`SessionRequest.credential`, `PolicyImportForm.password`)를 가진 생성 Rust 타입은 `Debug`를 파생하므로 `{:?}`로 로그하면 값이 찍힌다. 로그 금지는 사용처의 규칙이다. 가림 처리는 T-AP-01 전에 생성기에 더할 후속이다.
 - `cov_ids` xor `concept_id`, `contract_ids` xor `cov_ids`는 JSON Schema 부분집합으로 쓸 수 없어 `onjeon-api-types`의 `checks`가 검사한다. 그 외 제약(`pattern`·`minimum`)은 파이썬 시험용 검증기만 확인하고 생성 타입은 강제하지 않는다(contracts와 같다).
-- **OpenAPI diff 호환 검사(02 §5의 "공개·개인·관제 API 경로 `/v1`")는 아직 없다.** `check_compat.sh`는 `json/` 스키마만 비교한다. 필드 삭제를 `/v2`로 강제하는 검사는 후속이다.
+- **OpenAPI diff 호환 검사(02 §5의 "공개·개인·관제 API 경로 `/v1`")는 부분적이다.** `codegen/compat.py`의 구조 비교와 `check_compat.sh`는 태그에 이 디렉터리가 있으면 이 문서의 컴포넌트·쿼리 구조체를 `json/` 계약 구조체와 함께 읽어, 타입 삭제·필드 삭제·타입 변경·필수 여부 변경과 구버전 필드가 읽는 축의 enum 값 추가를 판정한다. 다만 API 응답 필드 삭제를 `/v2`로 강제하는 검사(02 §5 API 행)는 후속이다.

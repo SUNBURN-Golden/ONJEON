@@ -84,7 +84,7 @@ const assertion = parseAssertion(document);
 
 어휘 1.10.0은 `price_basis`와 별개인 `derivation_kind` 축(`none`, `rate_table_reproduction`, `period_total_over_count`, `annual_over_12`)을 추가한다. `PremiumObservation`의 `derivation` 구조와 함께 `result_krw`·입력 금액·횟수·반올림을 재현한다. `price_basis` 값은 늘리지 않았고 연납÷12는 `annual_over_12`로만 표시한다. [Audit 9 결정](../../docs/decisions/audit9-premium-derived-prices.md)
 
-패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제·**구버전 필드가 이미 읽는 축의 enum 값 추가**(major, `0.x`에서는 minor를 올려야 한다). 새 축·새 타입·선택 필드 추가와, 구버전 필드가 읽지 않는 축의 enum 값 추가는 버전을 올리면 된다(minor). 스키마가 바뀌었는데 버전이 그대로면 실패한다.
+패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제·**구버전 필드가 이미 읽는 축의 enum 값 추가**(major, `0.x`에서는 minor를 올려야 한다). 새 축·새 타입·선택 필드 추가와, 구버전 필드가 읽지 않는 축의 enum 값 추가는 patch 이상 버전을 올리면 된다(검사는 0.1.1 같은 patch 상향도 통과시키고, minor는 당연히 통과한다). 스키마가 바뀌었는데 버전이 그대로면 실패한다.
 
 `check_compat.sh <prev_tag>`는 태그의 JSON Schema와 OpenAPI 타입(태그에 `openapi/`가 있을 때)을 새 스키마와 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. 비교 모델은 계약 구조체와 API 컴포넌트·쿼리 구조체를 함께 담으므로, `json/` 스키마에는 없고 v1 응답 필드만 읽는 축(예: `ProductListItem.sale_status`)도 "구버전 필드가 읽는 축"에 포함된다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 구버전 필드가 읽는 축에 값이 추가되면 구조 비교가 `BREAKING enum value added to a referenced axis`로 보고하므로, 버전을 올리지 않으면 탐침 전에 실패하고 올리면 탐침을 건너뛴다. 탐침을 실행하는 호환 변경에서는 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 쓰고, 이전 판에 없던 축은 새 어휘의 첫 값을 쓴다. 이 선택은 구버전 클라이언트가 무시하는 필드에 새 값을 넣지 않기 위한 것이지 새 값의 호환성 증거가 아니다. 생성 클라이언트는 알 수 없는 값을 거부한다.
 

@@ -1,5 +1,5 @@
-Capturing schema evidence in target/audit8-evidence.wnZtAc
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+Capturing schema evidence in target/audit8-evidence.fghMZn
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
   Executable unittests src/lib.rs (target/debug/deps/onjeon_ai_gateway-30ef85d975ea53d9)
@@ -254,6 +254,6 @@ test_pending_axes_must_move_to_the_vocabulary_once_it_has_them (test_schemas.Lin
 test_pending_axis_table_matches_the_schemas (test_schemas.Readme.test_pending_axis_table_matches_the_schemas) ... ok
 
 ----------------------------------------------------------------------
-Ran 174 tests in 75.010s
+Ran 174 tests in 83.979s
 
 OK

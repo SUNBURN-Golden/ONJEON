@@ -50,8 +50,8 @@ def model_of(schemas_dir: Path) -> sm.Model:
     They are therefore loaded into the same model as the contract structs, so `referenced_axes`
     sees an axis that only an API field decodes (for example `sale_status`, read by
     `ProductListItem` in `openapi/public.v1.yaml`). Directories without an `openapi/` directory
-    (releases from before the API draft, or the scratch mutant used by the self-test) are read
-    from `json/` alone.
+    (releases from before the API draft) are read from `json/` alone. The self-test mutant keeps
+    the source tree's `openapi/` (see `make_mutant`), so it is read the same way as the source.
     """
     json_dir = schemas_dir / "json"
     vocab_path = schemas_dir / "vocabulary.json"

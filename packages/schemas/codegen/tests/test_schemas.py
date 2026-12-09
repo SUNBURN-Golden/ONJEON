@@ -26,10 +26,12 @@ REQUIRED_TYPES = [
 
 
 def copy_schemas(dst: Path) -> Path:
-    """A scratch copy of the pieces the loader reads."""
+    """A scratch copy of the pieces the loader and the compatibility check read."""
     shutil.copytree(sm.JSON_DIR, dst / "json")
     shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
     shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+    if (sm.SCHEMAS_DIR / "openapi").is_dir():
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
     return dst
 
 

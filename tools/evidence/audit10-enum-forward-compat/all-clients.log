@@ -1,0 +1,7 @@
+test_all_clients_read_compatible_documents_from_a_tagged_baseline (test_compat.CheckCompatScript.test_all_clients_read_compatible_documents_from_a_tagged_baseline) ... ok
+test_all_clients_surface_tagged_typescript_and_dart_rejections (test_compat.CheckCompatScript.test_all_clients_surface_tagged_typescript_and_dart_rejections) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 16.903s
+
+OK

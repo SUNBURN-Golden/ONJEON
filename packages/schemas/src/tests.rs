@@ -805,6 +805,60 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
     assert_eq!(check_premium_observation(&no_as_of).len(), 1);
 }
 
+#[test]
+fn premium_comparison_eligibility_needs_a_known_state_a_cycle_and_a_basis() {
+    let eligible = eligible_premium_bundle();
+    assert!(check_premium_observation(&eligible).is_empty());
+
+    // A conflicting observation has no amount to compare, even if all other dimensions exist.
+    let mut conflicting = eligible.clone();
+    conflicting.value_state = ValueState::Conflicting;
+    conflicting.raw_amount = None;
+    conflicting.unknown_reason = Some("two source rows disagree on the amount".into());
+    let found = check_premium_observation(&conflicting);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].rule, "chk_premium_raw_vs_eligible");
+    assert!(found[0].message.contains("value_state"));
+    conflicting.comparison_eligible = false;
+    assert!(check_premium_observation(&conflicting).is_empty());
+
+    // A cycle-less observation cannot be compared: monthly and annual amounts are not the same metric.
+    for cycle in [None, Some(""), Some("  ")] {
+        let mut observation = eligible.clone();
+        observation.payment_cycle = cycle.map(str::to_string);
+        let found = check_premium_observation(&observation);
+        assert!(
+            found
+                .iter()
+                .any(|v| v.rule == "chk_premium_raw_vs_eligible"),
+            "{cycle:?}"
+        );
+        observation.comparison_eligible = false;
+        assert!(
+            check_premium_observation(&observation).is_empty(),
+            "not eligible, so a blank cycle is a preserved raw observation: {cycle:?}"
+        );
+    }
+
+    // Without a comparison basis, prices from different bases/versions/bundles could be summed (I8).
+    for basis in [None, Some(""), Some("\t ")] {
+        let mut observation = eligible.clone();
+        observation.comparison_basis_id = basis.map(str::to_string);
+        let found = check_premium_observation(&observation);
+        assert!(
+            found
+                .iter()
+                .any(|v| v.rule == "chk_premium_raw_vs_eligible"),
+            "{basis:?}"
+        );
+        observation.comparison_eligible = false;
+        assert!(
+            check_premium_observation(&observation).is_empty(),
+            "not eligible, so a missing basis is a preserved raw observation: {basis:?}"
+        );
+    }
+}
+
 fn eligible_premium_bundle() -> PremiumObservation {
     // Accepted pipeline prices are created in memory, so fixture files remain test-only.
     let mut observation: PremiumObservation =

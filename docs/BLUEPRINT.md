@@ -290,13 +290,13 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 
 | ID | 불변식 | 강제 위치 | 상태 |
 |---|---|---|---|
-| I1 | 미확인은 0원·없음·거짓이 되지 않는다 | 엔진 골든·건전성 테스트(실제 조항 7개, `null`·키 누락, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·온톨로지 금액 표시·비교 자체 시험([Audit 4 증거](blueprint/audits/2026-10-30_ontology_check_unknown_as_zero.md))·공유 보험료 관측 계약 시험([Audit 8 증거](blueprint/audits/2026-11-25_premium_unknown_as_zero.md))·일부 수익자 고의 시 교보 검증 규칙의 지급 판정 보류([Audit 8 G11 증거](blueprint/audits/2026-11-27_beneficiary_partial_harm_unknown.md)) | 구현(엔진·공유 가격 계약) |
+| I1 | 미확인은 0원·없음·거짓이 되지 않는다 | 엔진 골든·건전성 테스트(실제 조항 7개, `null`·키 누락, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·온톨로지 금액 표시·비교 자체 시험([Audit 4 증거](blueprint/audits/2026-10-30_ontology_check_unknown_as_zero.md))·공유 보험료 관측 계약 시험([Audit 8 증거](blueprint/audits/2026-11-25_premium_unknown_as_zero.md))·계약 스냅샷·가격 관측 금액의 nullable/value_state 시험([Audit 10 증거](../tools/evidence/audit10-unknown-money-required-int/README.md))·일부 수익자 고의 시 교보 검증 규칙의 지급 판정 보류([Audit 8 G11 증거](blueprint/audits/2026-11-27_beneficiary_partial_harm_unknown.md)) | 구현(엔진·공유 가격 계약) |
 | I2 | 계산 결과는 규칙 버전·릴리스·내용 해시·근거를 갖는다 | 엔진 `review_fixes`·키 삽입 순서를 보존하는 JSON 맵의 규칙 내용 해시 회귀 시험([Audit 8 증거](../tools/evidence/audit8-hash-canonicalization-test/README.md)) | 구현(엔진) |
 | I3 | 로드된 규칙은 바뀌지 않고, 바꾸려면 재검증·재해시 | `compile_fail,E0616` 문서 테스트·`immutable_rule_doctests`의 실제 진단 코드 검사([Audit 6 재검증](blueprint/audits/2026-11-14_engine_loader_tightening.md)) | 구현(엔진) |
 | I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더 | 구현(엔진) |
 | I5 | 허용 목록 밖 연산과 타입이 맞지 않는 식은 로드되지 않는다 | 엔진 로더·`static_types`(#40: 로드 단계 타입 검사)·`range_comparisons`(범위 가능 금액 비교의 로드 거부, [Audit 4 재검증](blueprint/audits/2026-12-04_engine_range_compare_load_check.md)) | 구현(엔진) |
 | I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
-| I7 | 가격은 조건·특약 구성·기준일·근거 없이 저장되지 않는다 | DB 제약, 테스트 | 공유 계약에서 비교 자격 검증. DB 저장 불변식은 미완료 |
+| I7 | 가격은 조건·특약 구성·기준일·근거 없이 저장되지 않는다 | DB 제약, 테스트 | 공유 계약에서 비교 자격 검증. DB 제약은 조건·구성·기준일과 금액↔value_state(NULL 허용)를 검증하며, 서비스 적재·운영 연결은 미완료 |
 | I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | 뷰모델 테스트 | 공유 계약에서 가격 대상·적용 기간·원문 판 구분. 뷰모델 합산 검증은 미완료 |
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | 정적 검사 | 미구현 |

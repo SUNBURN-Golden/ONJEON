@@ -484,13 +484,20 @@ export function parseAppliedEdition(value: unknown, path = "AppliedEdition"): Ap
 /** Decode a JSON value as SnapshotComponent. Throws on invalid field types or enum values. */
 export function parseSnapshotComponent(value: unknown, path = "SnapshotComponent"): SnapshotComponent {
   const fields = readers.readObject(value, path);
-  return {
+  const result: SnapshotComponent = {
     cov_ref: readers.readField(fields, "cov_ref", path, readers.readString),
-    insured_amount_krw: readers.readField(fields, "insured_amount_krw", path, readers.readInteger),
+    value_state: readers.readField(fields, "value_state", path, readers.vocabulary(parseValueState)),
     fact_source: readers.readField(fields, "fact_source", path, readers.vocabulary(parseFactSource)),
     confirm_party: readers.readField(fields, "confirm_party", path, readers.vocabulary(parseConfirmParty)),
     as_of: readers.readField(fields, "as_of", path, readers.readString),
   };
+  if (readers.hasField(fields, "insured_amount_krw")) {
+    result.insured_amount_krw = readers.nullable(readers.readInteger)(fields.insured_amount_krw, `${path}.insured_amount_krw`);
+  }
+  if (readers.hasField(fields, "unknown_reason")) {
+    result.unknown_reason = readers.readString(fields.unknown_reason, `${path}.unknown_reason`);
+  }
+  return result;
 }
 
 /** Decode a JSON value as ContractSnapshot. Throws on invalid field types or enum values. */
@@ -919,7 +926,7 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
     cov_ref: readers.readField(fields, "cov_ref", path, readers.readString),
   };
   if (readers.hasField(fields, "insured_amount_krw")) {
-    result.insured_amount_krw = readers.readInteger(fields.insured_amount_krw, `${path}.insured_amount_krw`);
+    result.insured_amount_krw = readers.nullable(readers.readInteger)(fields.insured_amount_krw, `${path}.insured_amount_krw`);
   }
   return result;
 }
@@ -995,7 +1002,7 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
     result.source_revision = readers.readString(fields.source_revision, `${path}.source_revision`);
   }
   if (readers.hasField(fields, "raw_amount")) {
-    result.raw_amount = readers.readInteger(fields.raw_amount, `${path}.raw_amount`);
+    result.raw_amount = readers.nullable(readers.readInteger)(fields.raw_amount, `${path}.raw_amount`);
   }
   if (readers.hasField(fields, "derivation_kind")) {
     result.derivation_kind = readers.vocabulary(parseDerivationKind)(fields.derivation_kind, `${path}.derivation_kind`);

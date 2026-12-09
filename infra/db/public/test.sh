@@ -246,6 +246,17 @@ must_ok "price row with conditions but blank package/as-of is preserved with hon
   "$(P 8 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "NULL" "'{package_binding,as_of}'")"
 must_ok "complete accepted price row is eligible" "$PUB" knowledge_writer \
   "$(P 9 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
+# I1: 금액을 읽지 못한 상태는 0원이나 임의의 숫자로 저장하지 않고 NULL + 이유로 보존한다.
+must_ok "unreadable price keeps a NULL amount with a reason" "$PUB" data_writer \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 46)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "unreadable price cannot carry a numeric amount" "$PUB" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 47)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "an observed price without an amount is rejected" "$PUB" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 48)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','pending','pipeline');"
+must_fail "an unknown price needs a non-blank reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 49)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'not_found','  ','pending','pipeline');"
+must_fail "an observed price cannot carry an unknown reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 50)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','이유 없음','pending','pipeline');"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
@@ -487,9 +498,17 @@ must_fail "unknown consent purpose is rejected" "$PRV" personal "consent_purpose
 must_fail "snapshot 'matched' without a release/sales config is rejected" "$PRV" personal "chk_snapshot_match_has_config" \
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match) VALUES ('contract:$(uid 1)','$PID','matched');"
 must_fail "snapshot component with an unknown fact_source is rejected" "$PRV" personal "vocab_fact_source" \
-  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1,\"fact_source\":\"guess\",\"confirm_party\":\"user\",\"as_of\":\"2026-01-01\"}]');"
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1,\"value_state\":\"observed\",\"fact_source\":\"guess\",\"confirm_party\":\"user\",\"as_of\":\"2026-01-01\"}]');"
 must_ok "snapshot with vocabulary-valid components (contract: ids are legal here)" "$PRV" personal \
-  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','upload:$(uid 1)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','upload:$(uid 1)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_ok "snapshot component keeps an unreadable amount unknown instead of a number" "$PRV" personal \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 2)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with an unknown state cannot carry an amount" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 3)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":0,\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component without a reason for an unknown amount is rejected" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 4)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"not_found\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with a known state but no amount is rejected" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 5)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 must_ok "assumption v1 then v2 superseding v1" "$PRV" personal \
   "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at) VALUES ('assume:$(uid 1)',1,'$PID','income','{\"v\":1}','{}',now());
 INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',2,'$PID','income','{\"v\":2}','{}',now(),1);"
@@ -542,6 +561,8 @@ mutate "I12 grants" x "GRANT INSERT ON node TO personal;" "INSERT INTO node (id,
 mutate "fk_realizes_edition" x "ALTER TABLE assertion DROP CONSTRAINT fk_realizes_edition;" "$(A 203 "$SEG" realizes "'ted:$(uid 99)'" pending c1 pipeline NULL "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_structural_ref_object" x "ALTER TABLE assertion DROP CONSTRAINT chk_structural_ref_object;" "INSERT INTO assertion (id,subject,predicate,value,scope,recorded_at,observed_at,evidence,criticality,value_state,review_status,extractor_tool,extractor_version,origin,onto_version,created_by_run) VALUES ('a:$(uid 921)','$SEG','realizes','{\"raw\":\"x\"}','{}',now(),now(),'$EV_OBS_SEG'::jsonb,'c1','observed','pending','tool','1','pipeline','onto-0.2','run-1');" knowledge_writer
 mutate "chk_premium_missing_no_null" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_missing_no_null;" "$(P 205 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{NULL}'")" data_writer
+mutate "chk_premium_amount_matches_value_state" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_amount_matches_value_state;" "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 208)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');" data_writer
+mutate "chk_premium_unknown_reason_matches_value_state" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_unknown_reason_matches_value_state;" "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 209)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'not_found','pending','pipeline');" data_writer
 mutate "chk_c0_basis" x "DROP TRIGGER assertion_guard ON assertion;" "$(A 204 "n:cov9" has_condition "'n:y'" accepted c0 pipeline "'$RD_OK'" "$EV_BASIS_SUM")" knowledge_writer
 
 say "== 정적 검사 =="

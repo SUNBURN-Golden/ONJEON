@@ -57,7 +57,8 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 
 | 요구 | 제약 | 위치 |
 |---|---|---|
-| I7 가격은 조건·구성·기준일·근거 없이 비교에 쓰이지 않는다 | `chk_premium_raw_vs_eligible`, `chk_premium_conditions_required`, `chk_premium_missing_*`, `evidence`·`raw_amount`·`observed_at` NOT NULL | `premium_observation` |
+| I7 가격은 조건·구성·기준일·근거 없이 비교에 쓰이지 않는다 | `chk_premium_raw_vs_eligible`, `chk_premium_conditions_required`, `chk_premium_missing_*`, `chk_premium_amount_matches_value_state`(관측·파생이 아니면 `raw_amount` NULL), `chk_premium_unknown_reason_matches_value_state`, `evidence`·`observed_at` NOT NULL | `premium_observation` |
+| I1 가입금액을 읽지 못한 상태를 숫자로 바꾸지 않는다 | `personal.components_valid`(`insured_amount_krw`는 `value_state`가 observed/derived일 때만 숫자, 그 외에는 없거나 null + 공백 아닌 `unknown_reason`) | 개인 `contract_snapshot.components` |
 | K8 / I12 공개 스키마에 개인 식별자 금지 | `chk_no_private_ids` 트리거(모든 텍스트 열·jsonb 값과 키·배열), `personal` 역할의 쓰기 권한 없음 | 모든 공개·criteria 테이블 |
 | accepted ⇒ ReviewDecision | `chk_accepted_needs_decision`(CHECK + 결정 outcome=accepted 확인), `review_decision`의 `chk_review_families`(계열 2개 이상)·`chk_review_accepted_complete` | `assertion`, `premium_observation` |
 | fixture ⇒ not accepted | `chk_fixture_never_accepted` | `assertion`, `premium_observation` |

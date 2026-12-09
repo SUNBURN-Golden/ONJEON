@@ -5,6 +5,7 @@ CREATE SCHEMA personal;
 
 -- 어휘 도메인 (정본: packages/schemas/vocabulary.json; tests/test_vocab_sync.py가 대조)
 CREATE DOMAIN vocab_fact_source AS text CHECK (VALUE IN ('pdf_extracted', 'user_stated', 'user_confirmed_extract', 'assumed', 'release_derived'));
+CREATE DOMAIN vocab_value_state AS text CHECK (VALUE IN ('observed', 'derived', 'not_found', 'unreadable', 'conflicting', 'not_applicable', 'not_disclosed'));
 CREATE DOMAIN vocab_fact_kind AS text CHECK (VALUE IN ('actual', 'hypothetical'));
 CREATE DOMAIN vocab_confirm_party AS text CHECK (VALUE IN ('user', 'insurer', 'document', 'none'));
 CREATE DOMAIN vocab_contract_version_match AS text CHECK (VALUE IN ('matched', 'ambiguous', 'unmatched'));
@@ -15,14 +16,26 @@ CREATE DOMAIN vocab_sensitivity AS text CHECK (VALUE IN ('public_product', 'priv
 CREATE DOMAIN vocab_plan_action AS text CHECK (VALUE IN ('keep', 'add', 'remove', 'modify'));
 
 -- JSON 목록의 각 원소가 object이고, 지정한 키가 어휘 도메인 값인지 확인한다(잘못된 값이면 도메인 위반으로 거부).
+-- 가입금액을 모르는 상태(value_state가 observed/derived가 아님)는 숫자로 저장하지 않고 이유를 남긴다(I1).
 CREATE FUNCTION personal.components_valid(c jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE e jsonb;
 BEGIN
   IF jsonb_typeof(c) <> 'array' THEN RETURN false; END IF;
   FOR e IN SELECT value FROM jsonb_array_elements(c) LOOP
-    IF jsonb_typeof(e) <> 'object' OR NOT (e ?& ARRAY['cov_ref', 'insured_amount_krw', 'fact_source', 'confirm_party', 'as_of']) THEN RETURN false; END IF;
-    PERFORM (e ->> 'fact_source')::vocab_fact_source, (e ->> 'confirm_party')::vocab_confirm_party;
-    IF jsonb_typeof(e -> 'insured_amount_krw') <> 'number' OR (e ->> 'insured_amount_krw')::numeric < 0 THEN RETURN false; END IF;
+    IF jsonb_typeof(e) <> 'object' OR NOT (e ?& ARRAY['cov_ref', 'value_state', 'fact_source', 'confirm_party', 'as_of']) THEN RETURN false; END IF;
+    PERFORM (e ->> 'fact_source')::vocab_fact_source, (e ->> 'confirm_party')::vocab_confirm_party,
+            (e ->> 'value_state')::vocab_value_state;
+    IF (e ->> 'value_state') IN ('observed', 'derived') THEN
+      IF NOT (e ? 'insured_amount_krw')
+         OR jsonb_typeof(e -> 'insured_amount_krw') <> 'number'
+         OR (e ->> 'insured_amount_krw')::numeric < 0 THEN RETURN false; END IF;
+      IF e ? 'unknown_reason' THEN RETURN false; END IF;
+    ELSE
+      IF (e ? 'insured_amount_krw') AND (e -> 'insured_amount_krw') <> 'null'::jsonb THEN RETURN false; END IF;
+      IF NOT (e ? 'unknown_reason')
+         OR jsonb_typeof(e -> 'unknown_reason') <> 'string'
+         OR btrim(e ->> 'unknown_reason') = '' THEN RETURN false; END IF;
+    END IF;
   END LOOP;
   RETURN true;
 END $$;

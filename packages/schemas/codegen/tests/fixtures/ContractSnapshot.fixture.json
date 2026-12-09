@@ -18,6 +18,7 @@
     {
       "cov_ref": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
       "insured_amount_krw": 30000000,
+      "value_state": "observed",
       "fact_source": "user_confirmed_extract",
       "confirm_party": "user",
       "as_of": "2026-10-01"

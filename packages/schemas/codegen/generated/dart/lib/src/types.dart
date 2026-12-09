@@ -843,10 +843,15 @@ class AppliedEdition {
       };
 }
 
-/// 계약의 담보 구성 한 건
+/// 계약의 담보 구성 한 건. 가입금액을 읽지 못한 상태도 숫자로 바꾸지 않고 value_state·unknown_reason으로 보존한다(I1)
 class SnapshotComponent {
   final String covRef;
-  final int insuredAmountKrw;
+  /// 원문에서 확인한 담보 가입금액. value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
+  final int? insuredAmountKrw;
+  /// 가입금액을 무엇으로 아는가. not_found·unreadable·conflicting을 0원으로 기록하지 않는다
+  final ValueState valueState;
+  /// 가입금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
+  final String? unknownReason;
   /// pdf_extracted, user_stated, user_confirmed_extract, assumed, release_derived (02 §1.4)
   final FactSource factSource;
   /// user, insurer, document, none (02 §1.4)
@@ -855,7 +860,9 @@ class SnapshotComponent {
 
   const SnapshotComponent({
     required this.covRef,
-    required this.insuredAmountKrw,
+    this.insuredAmountKrw,
+    required this.valueState,
+    this.unknownReason,
     required this.factSource,
     required this.confirmParty,
     required this.asOf,
@@ -863,7 +870,9 @@ class SnapshotComponent {
 
   factory SnapshotComponent.fromJson(Map<String, dynamic> json) => SnapshotComponent(
         covRef: json['cov_ref'] as String,
-        insuredAmountKrw: json['insured_amount_krw'] as int,
+        insuredAmountKrw: json['insured_amount_krw'] == null ? null : json['insured_amount_krw'] as int,
+        valueState: ValueState.fromJson(json['value_state'] as String),
+        unknownReason: json['unknown_reason'] == null ? null : json['unknown_reason'] as String,
         factSource: FactSource.fromJson(json['fact_source'] as String),
         confirmParty: ConfirmParty.fromJson(json['confirm_party'] as String),
         asOf: json['as_of'] as String,
@@ -871,7 +880,9 @@ class SnapshotComponent {
 
   Map<String, dynamic> toJson() => {
         'cov_ref': covRef,
-        'insured_amount_krw': insuredAmountKrw,
+        if (insuredAmountKrw != null) 'insured_amount_krw': insuredAmountKrw!,
+        'value_state': valueState.toJson(),
+        if (unknownReason != null) 'unknown_reason': unknownReason!,
         'fact_source': factSource.toJson(),
         'confirm_party': confirmParty.toJson(),
         'as_of': asOf,
@@ -1858,7 +1869,7 @@ class PlanView {
 /// 가격에 포함된 담보 한 건. 묶음 금액을 담보 단가로 배분하지 않는다
 class PremiumComponent {
   final String covRef;
-  /// 원문에서 확인한 담보 가입금액. 미확인 시 생략하며 비교 자격은 보류한다
+  /// 원문에서 확인한 담보 가입금액. 미확인 시 생략하거나 null이며 비교 자격은 보류한다
   final int? insuredAmountKrw;
 
   const PremiumComponent({
@@ -1978,7 +1989,7 @@ class PremiumObservation {
   final List<EvidenceLink> evidence;
   /// 가격 원문 바이트의 불변 개정 식별자(raw:sha256). 같은 URL의 가격표 변경도 구분한다
   final String? sourceRevision;
-  /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
+  /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
   final int? rawAmount;
   final PriceBasis priceBasis;
   /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다

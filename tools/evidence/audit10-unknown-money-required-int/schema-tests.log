@@ -38,7 +38,7 @@ test_pending_axes_must_move_to_the_vocabulary_once_it_has_them (test_schemas.Lin
 test_pending_axis_table_matches_the_schemas (test_schemas.Readme.test_pending_axis_table_matches_the_schemas) ... ok
 
 ----------------------------------------------------------------------
-Ran 37 tests in 0.370s
+Ran 37 tests in 0.397s
 
 OK
 exit code: 0

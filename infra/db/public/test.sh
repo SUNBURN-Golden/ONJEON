@@ -19,6 +19,7 @@ pass=0; fail=0
 tmp_cluster=""
 suffix="$$"
 PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"
+AGUARD="onjeon_dbtest_aguard_$suffix"; PUP="onjeon_dbtest_pup_$suffix"
 admin_base=""
 
 say() { printf '%s\n' "$*"; }
@@ -27,7 +28,7 @@ bad() { fail=$((fail + 1)); say "FAIL  $1"; [ $# -ge 2 ] && printf '%s\n' "$2" |
 
 cleanup() {
   if [ -n "${admin_base:-}" ] || [ -n "${tmp_cluster:-}" ]; then
-    for d in "$PUB" "$PRV" "$MUT" "$GUARD"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for d in "$PUB" "$PRV" "$MUT" "$GUARD" "$AGUARD" "$PUP"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
   fi
   if [ -n "$tmp_cluster" ]; then
     "$PG_CTL" -D "$tmp_cluster/data" -m immediate stop >/dev/null 2>&1
@@ -137,7 +138,7 @@ if apply "$PRV" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-prv.$$ 2>&1; the
 rm -f /tmp/onjeon-dbtest-pub.$$ /tmp/onjeon-dbtest-prv.$$
 if apply "$PUB" "$db_dir/public/apply.sh" >/dev/null 2>&1; then bad "re-applying must fail loudly (migrations are not idempotent)"; else ok "re-applying the schema is refused (no silent drift)"; fi
 
-say "== 공개 DB 02 → 03 → 04 업그레이드 =="
+say "== 공개 DB 02 → 03 → 04 → 05 업그레이드 =="
 # 뒤의 변이 시험이 재사용할 임시 DB에 기존 마이그레이션을 02까지 적용한다.
 psql_admin postgres -c "CREATE DATABASE \"$MUT\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
@@ -173,6 +174,32 @@ psql_admin postgres -c "DROP DATABASE \"$GUARD\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/04_premium_derivation.sql" || exit 1
 must_ok "upgraded schema stores a derived price with structured derivation" "$MUT" data_writer \
   "$(D 31 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb")"
+# 05는 01_schema.sql을 고치지 않는 새 마이그레이션이다. 04 상태의 기존 DB에는 금액을 모르는 관측도
+# 숫자로 저장돼 있을 수 있으므로, 조용히 깨지지 않고 무엇을 고쳐야 하는지 알린 뒤 거부해야 한다.
+psql_admin postgres -c "CREATE DATABASE \"$AGUARD\"" || exit 1
+psql_admin "$AGUARD" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
+  -f "$db_dir/criteria/01_criteria.sql" -f "$here/02_grants.sql" -f "$db_dir/criteria/02_grants.sql" \
+  -f "$here/03_engine_version.sql" -f "$here/04_premium_derivation.sql" || exit 1
+must_ok "schema before 05 stores an unreadable price by inventing a number" "$AGUARD" data_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 32)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','pending','pipeline');"
+if psql_admin "$AGUARD" --single-transaction -f "$here/05_premium_unknown_amount.sql" >/tmp/onjeon-dbtest-05.$$ 2>&1; then
+  bad "05 upgrade refuses non-observed rows with numeric amounts (expected rejection, but it succeeded)"
+elif grep -qF "cannot keep a numeric raw_amount" /tmp/onjeon-dbtest-05.$$; then
+  ok "05 upgrade refuses non-observed rows with numeric amounts with a clear message"
+else
+  bad "05 upgrade refuses non-observed rows with numeric amounts (wrong reason)" "$(cat /tmp/onjeon-dbtest-05.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-05.$$
+psql_admin postgres -c "DROP DATABASE \"$AGUARD\"" || exit 1
+psql_admin "$MUT" --single-transaction -f "$here/05_premium_unknown_amount.sql" || exit 1
+[ "$(q "$MUT" "SELECT raw_amount FROM premium_observation WHERE id='premium:$(uid 31)'")" = '12000' ] \
+  && ok "05 upgrade preserves an existing observed/derived amount" || bad "05 upgrade changed a known amount"
+must_ok "upgraded schema stores an unreadable price with NULL amount and reason" "$MUT" data_writer \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 51)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "upgraded schema rejects an unreadable price with a numeric amount" "$MUT" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 52)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "upgraded schema rejects an observed price without an amount" "$MUT" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 53)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','pending','pipeline');"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -509,6 +536,8 @@ must_fail "snapshot component without a reason for an unknown amount is rejected
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 4)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"not_found\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 must_fail "snapshot component with a known state but no amount is rejected" "$PRV" personal "contract_snapshot_components_check" \
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 5)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with a JSON-null value_state is rejected (not treated as SQL NULL)" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 6)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":null,\"unknown_reason\":\"x\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 must_ok "assumption v1 then v2 superseding v1" "$PRV" personal \
   "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at) VALUES ('assume:$(uid 1)',1,'$PID','income','{\"v\":1}','{}',now());
 INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',2,'$PID','income','{\"v\":2}','{}',now(),1);"
@@ -541,6 +570,34 @@ for r in data_writer knowledge_writer criteria_writer; do
   must_fail "I12 $r cannot write personal data" "$PRV" "$r" "permission denied" "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 7)');"
 done
 must_fail "personal DB has no public knowledge tables" "$PRV" personal "does not exist" "SELECT * FROM assertion;"
+
+say "== 개인 DB 01 → 03 업그레이드 =="
+# 01_schema.sql은 고치지 않는다. 기존 설치(01~02)에 03을 적용해 value_state 계약이 실제로 추가되는지 본다.
+psql_admin postgres -c "CREATE DATABASE \"$PUP\"" || exit 1
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/00_roles.sql" -f "$db_dir/personal/01_schema.sql" \
+  -f "$db_dir/personal/02_grants.sql" || exit 1
+must_ok "schema before 03 stores a component without value_state" "$PUP" personal \
+  "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 40)');
+INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 40)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+if psql_admin "$PUP" --single-transaction -f "$db_dir/personal/03_components_value_state.sql" >/tmp/onjeon-dbtest-p03.$$ 2>&1; then
+  bad "03 upgrade refuses components without value_state (expected rejection, but it succeeded)"
+elif grep -qF "without a valid value_state" /tmp/onjeon-dbtest-p03.$$; then
+  ok "03 upgrade refuses components without value_state with a clear message"
+else
+  bad "03 upgrade refuses components without value_state (wrong reason)" "$(cat /tmp/onjeon-dbtest-p03.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-p03.$$
+# contract_snapshot은 append_only가 아니므로 기존 행을 새 계약 모양으로 고친 뒤 다시 적용할 수 있다.
+psql_admin "$PUP" --single-transaction -c "SET ROLE personal; UPDATE personal.contract_snapshot SET components='[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]' WHERE id='contract:$(uid 40)';" || exit 1
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/03_components_value_state.sql" || exit 1
+must_ok "03 upgrade keeps a corrected existing component" "$PUP" personal \
+  "SELECT 1 FROM personal.contract_snapshot WHERE id='contract:$(uid 40)';"
+must_ok "upgraded personal schema stores an unreadable amount with NULL and a reason" "$PUP" personal \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 41)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "upgraded personal schema rejects an unreadable amount stored as a number" "$PUP" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 42)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "upgraded personal schema rejects an observed component without an amount" "$PUP" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 43)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 
 say "== 변이 시험: 제약을 풀면 같은 입력이 통과해야 한다 (시험이 그 제약을 보고 있다는 증거) =="
 mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE  — 변이마다 새 복제본에서 하나만 푼다

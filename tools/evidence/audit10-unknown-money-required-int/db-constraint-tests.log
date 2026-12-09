@@ -4,7 +4,7 @@ server: 17.12 (Debian 17.12-0+deb13u1) (temporary cluster, binaries: /tmp/pg17ro
 PASS  public + criteria migrations apply
 PASS  personal migrations apply
 PASS  re-applying the schema is refused (no silent drift)
-== 공개 DB 02 → 03 → 04 업그레이드 ==
+== 공개 DB 02 → 03 → 04 → 05 업그레이드 ==
 PASS  previous schema stores a frozen 0.1.0 manifest
 PASS  previous schema rejects the snapshot-qualified version
 PASS  upgraded schema stores the same snapshot-qualified manifest
@@ -13,6 +13,12 @@ PASS  upgraded schema rejects an empty build suffix
 PASS  previous schema stores a derived row without a structured derivation
 PASS  04 upgrade refuses unstructured derived rows with a clear message
 PASS  upgraded schema stores a derived price with structured derivation
+PASS  schema before 05 stores an unreadable price by inventing a number
+PASS  05 upgrade refuses non-observed rows with numeric amounts with a clear message
+PASS  05 upgrade preserves an existing observed/derived amount
+PASS  upgraded schema stores an unreadable price with NULL amount and reason
+PASS  upgraded schema rejects an unreadable price with a numeric amount
+PASS  upgraded schema rejects an observed price without an amount
 == 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 ==
 PASS  chk_no_private_ids on every public/criteria table (19)
 PASS  all 15 public + 3 criteria + 9 personal tables exist
@@ -181,6 +187,7 @@ PASS  snapshot component keeps an unreadable amount unknown instead of a number
 PASS  snapshot component with an unknown state cannot carry an amount
 PASS  snapshot component without a reason for an unknown amount is rejected
 PASS  snapshot component with a known state but no amount is rejected
+PASS  snapshot component with a JSON-null value_state is rejected (not treated as SQL NULL)
 PASS  assumption v1 then v2 superseding v1
 PASS  assumption v2 without supersedes is rejected
 PASS  an assumption cannot be an 'actual' fact
@@ -202,6 +209,13 @@ PASS  I12 knowledge_writer cannot write personal data
 PASS  I12 criteria_writer cannot read personal data
 PASS  I12 criteria_writer cannot write personal data
 PASS  personal DB has no public knowledge tables
+== 개인 DB 01 → 03 업그레이드 ==
+PASS  schema before 03 stores a component without value_state
+PASS  03 upgrade refuses components without value_state with a clear message
+PASS  03 upgrade keeps a corrected existing component
+PASS  upgraded personal schema stores an unreadable amount with NULL and a reason
+PASS  upgraded personal schema rejects an unreadable amount stored as a number
+PASS  upgraded personal schema rejects an observed component without an amount
 == 변이 시험: 제약을 풀면 같은 입력이 통과해야 한다 (시험이 그 제약을 보고 있다는 증거) ==
 PASS  mutation 'chk_fixture_never_accepted': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_accepted_needs_decision': input now passes, so the real constraint was what rejected it
@@ -221,6 +235,6 @@ PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=201 failed=0
+RESULT: passed=214 failed=0
 DB CONSTRAINTS: PASSED
 exit code: 0

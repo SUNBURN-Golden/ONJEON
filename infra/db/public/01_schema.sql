@@ -396,8 +396,7 @@ CREATE CONSTRAINT TRIGGER chk_supersedes_linear AFTER INSERT ON assertion
 CREATE TABLE premium_observation (
     id                  text PRIMARY KEY CHECK (id ~ '^premium:[0-9A-HJKMNP-TV-Z]{26}$'),
     evidence            jsonb NOT NULL CHECK (evidence_valid(evidence)),
-    raw_amount          bigint CHECK (raw_amount > 0),                    -- 값이 없으면 NULL. 0으로 바꾸지 않는다(I1)
-    unknown_reason      text,                                             -- 금액을 알 수 없는 이유. value_state가 observed/derived이면 NULL
+    raw_amount          bigint NOT NULL CHECK (raw_amount > 0),
     price_basis         vocab_price_basis NOT NULL,
     observed_at         timestamptz NOT NULL,
     source_published_at timestamptz,
@@ -417,17 +416,6 @@ CREATE TABLE premium_observation (
     CONSTRAINT chk_accepted_needs_decision CHECK (review_status <> 'accepted' OR review_decision_id IS NOT NULL),
     CONSTRAINT chk_fixture_never_accepted CHECK (origin <> 'fixture' OR review_status <> 'accepted'),
     -- I7: 조건이 없는 가격 행은 저장하지 않는다. 구성·기준일 공백은 숨기지 않고 missing_dimensions에 적는다(적은 것과 실제 공백이 다르면 거부).
-    -- I1: 금액을 모르는 상태는 숫자로 저장하지 않고 NULL로 남긴다. 알려진 상태는 금액이 있어야 한다.
-    CONSTRAINT chk_premium_amount_matches_value_state CHECK (
-        (value_state IN ('observed', 'derived')) = (raw_amount IS NOT NULL)
-    ),
-    -- 금액이 없으면 공백이 아닌 이유가 있어야 하고, 알려진 금액에는 이유를 붙이지 않는다.
-    CONSTRAINT chk_premium_unknown_reason_matches_value_state CHECK (
-        CASE
-            WHEN value_state IN ('observed', 'derived') THEN unknown_reason IS NULL
-            ELSE unknown_reason IS NOT NULL AND btrim(unknown_reason) <> ''
-        END
-    ),
     CONSTRAINT chk_premium_conditions_required CHECK (conditions IS NOT NULL AND conditions <> '{}'::jsonb),
     CONSTRAINT chk_premium_missing_no_null CHECK (array_position(missing_dimensions, NULL) IS NULL),   -- NULL 원소는 아래 두 검사를 NULL(통과)로 만든다
     CONSTRAINT chk_premium_missing_package CHECK ((package_binding IS NULL) = ('package_binding' = ANY (missing_dimensions))),

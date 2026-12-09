@@ -593,12 +593,12 @@ export interface EvaluationResult {
    */
   publication_state?: PublicationState;
   /**
-   * 규칙이 속한 릴리스. fixture 규칙만 null
+   * 규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다
    */
   release_id: string | null;
   rule_content_hash: string;
   /**
-   * 규칙이 인코딩한 근거 조항(불변 원칙 5)
+   * 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
    */
   evidence_refs: string[];
   /**
@@ -1140,7 +1140,7 @@ export interface ScenarioResult {
   remaining_gaps: string[];
   explain?: Explain;
   /**
-   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
    */
   display_status: DisplayStatus;
   result_state: ResultState;

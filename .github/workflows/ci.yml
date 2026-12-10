@@ -45,6 +45,10 @@ jobs:
           python3 tools/workflow_check.py .github/workflows/ci.yml .github/workflows/sources.yml \
             .github/workflows/pr-traceability.yml .github/workflows/runner-verify.yml
           python3 -m unittest discover -s tools/tests -p test_workflow_pins.py -v
+      - name: CI contract and tool gates
+        run: |
+          python3 -I tools/ci/check_ci_contract.py --selftest
+          python3 -I tools/ci/check_ci_contract.py
       - name: Tracked credentials and virtual environments
         run: python3 -I tools/check_tracked_secrets.py
       - name: Local Compose policy and probe regressions
@@ -109,6 +113,8 @@ jobs:
           echo "ea864bc64df30a6b8bdf30b2e32550f7717d9a890de8f40293aeabb924fe232b  $dart_zip" | sha256sum --check
           unzip -q "$dart_zip" -d "$contract_tools"
           export PATH="$contract_tools/node_modules/.bin:$contract_tools/dart-sdk/bin:$PATH"
+          node --version
+          dart --version
           bash packages/schemas/codegen/build_check.sh
           bash packages/schemas/codegen/check_compat.sh --latest
           python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -k stale_probe_lockfile -v

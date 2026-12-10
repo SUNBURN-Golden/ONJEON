@@ -1,0 +1,45 @@
+$ python3 tools/workflow_check.py .github/workflows/ci.yml .github/workflows/sources.yml .github/workflows/pr-traceability.yml .github/workflows/runner-verify.yml
+ok   .github/workflows/ci.yml
+ok   .github/workflows/sources.yml
+ok   .github/workflows/pr-traceability.yml
+ok   .github/workflows/runner-verify.yml
+exit: 0
+
+$ python3 -m unittest tools.tests.test_ci_workflow tools.tests.test_ci_workflow_security tools.tests.test_runner_verify_workflow tools.tests.test_workflow_pins -v
+test_compose_smoke_requires_static_tests_and_live_docker (tools.tests.test_ci_workflow.CodeCIWorkflow.test_compose_smoke_requires_static_tests_and_live_docker) ... ok
+test_contract_builds_and_compatibility_require_all_three_clients (tools.tests.test_ci_workflow.CodeCIWorkflow.test_contract_builds_and_compatibility_require_all_three_clients) ... ok
+test_contract_builds_use_workspace_lockfile (tools.tests.test_ci_workflow.CodeCIWorkflow.test_contract_builds_use_workspace_lockfile) ... ok
+test_registry_normalization_and_read_only_integrity_both_run (tools.tests.test_ci_workflow.CodeCIWorkflow.test_registry_normalization_and_read_only_integrity_both_run) ... ok
+test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles (tools.tests.test_ci_workflow.CodeCIWorkflow.test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles) ... ok
+test_vocabulary_gate_compares_against_the_event_base (tools.tests.test_ci_workflow.CodeCIWorkflow.test_vocabulary_gate_compares_against_the_event_base) ... ok
+test_workspace_tests_run_without_rule_02_opt_in (tools.tests.test_ci_workflow.CodeCIWorkflow.test_workspace_tests_run_without_rule_02_opt_in) ... ok
+test_each_action_rejects_mutable_or_short_refs (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_each_action_rejects_mutable_or_short_refs) ... ok
+test_each_checkout_rejects_missing_or_persisted_credentials (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_each_checkout_rejects_missing_or_persisted_credentials) ... ok
+test_each_workflow_rejects_job_permission_overrides (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_each_workflow_rejects_job_permission_overrides) ... ok
+test_live_workflows_pass_declared_gate (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_live_workflows_pass_declared_gate) ... ok
+test_missing_or_nonminimal_permissions_fail_declared_gate (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_missing_or_nonminimal_permissions_fail_declared_gate) ... ok
+test_other_step_cannot_supply_checkout_credential_setting (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_other_step_cannot_supply_checkout_credential_setting) ... ok
+test_same_step_env_cannot_supply_checkout_credential_setting (tools.tests.test_ci_workflow_security.CiWorkflowSecurity.test_same_step_env_cannot_supply_checkout_credential_setting) ... ok
+test_runner_job_uses_full_discovery_and_blocks_on_failures (tools.tests.test_runner_verify_workflow.RunnerVerifyWorkflow.test_runner_job_uses_full_discovery_and_blocks_on_failures) ... ok
+test_triggers_match_ci_without_path_filters (tools.tests.test_runner_verify_workflow.RunnerVerifyWorkflow.test_triggers_match_ci_without_path_filters) ... ok
+test_accepts_full_sha_with_tag_comment_and_local_actions (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_accepts_full_sha_with_tag_comment_and_local_actions) ... ok
+test_comments_and_flow_separators_end_scalars (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_comments_and_flow_separators_end_scalars) ... ok
+test_comments_and_script_strings_are_not_actions (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_comments_and_script_strings_are_not_actions) ... ok
+test_flags_tags_branches_and_short_shas (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_flags_tags_branches_and_short_shas) ... ok
+test_flow_mappings_accept_full_shas_and_local_actions (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_flow_mappings_accept_full_shas_and_local_actions) ... ok
+test_flow_mappings_flag_unpinned_refs (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_flow_mappings_flag_unpinned_refs) ... ok
+test_multiline_step_name_does_not_hide_sibling_action (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_multiline_step_name_does_not_hide_sibling_action) ... ok
+test_rejected_block_scalar_does_not_hide_following_action (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_rejected_block_scalar_does_not_hide_following_action) ... ok
+test_rejects_block_scalar_action_values (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_rejects_block_scalar_action_values) ... ok
+test_rejects_empty_or_next_line_action_values (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_rejects_empty_or_next_line_action_values) ... ok
+test_rejects_sha_prefix_with_scalar_suffix (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_rejects_sha_prefix_with_scalar_suffix) ... ok
+test_rejects_uppercase_or_non_hex_sha (tools.tests.test_workflow_pins.UnpinnedRefsParser.test_rejects_uppercase_or_non_hex_sha) ... ok
+test_unpinned_refs_match_known_list (tools.tests.test_workflow_pins.WorkflowPins.test_unpinned_refs_match_known_list) ... ok
+test_workflows_exist (tools.tests.test_workflow_pins.WorkflowPins.test_workflows_exist) ... ok
+test_guard_rejects_unpinned_actions_in_both_yaml_extensions (tools.tests.test_workflow_pins.WorkflowPinsDiscovery.test_guard_rejects_unpinned_actions_in_both_yaml_extensions) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 3.860s
+
+OK
+exit: 0

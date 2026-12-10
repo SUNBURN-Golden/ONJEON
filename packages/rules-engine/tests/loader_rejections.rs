@@ -126,7 +126,7 @@ fn metadata_values_do_not_silently_default() {
             (
                 "rule_version",
                 vec![json!(""), json!(" \t\n")],
-                "must not be empty",
+                "^[A-Za-z0-9._-]+$",
             ),
             (
                 "release_id",
@@ -138,7 +138,7 @@ fn metadata_values_do_not_silently_default() {
                     json!([]),
                     json!({}),
                 ],
-                "must be a non-empty string",
+                "^rel:[0-9]{8}-[0-9]+$",
             ),
         ] {
             for value in values {
@@ -162,12 +162,14 @@ fn metadata_values_do_not_silently_default() {
                 } else {
                     rejects(&doc, "release_id", "must name the release");
                 }
-                doc["release_id"] = json!("synthetic-release");
-                if state == "fixture_only" {
-                    rejects(&doc, "release_id", "fixture_only");
-                } else {
-                    accepts(&doc);
-                }
+            }
+            let mut doc = base(version);
+            doc["publication_state"] = json!(state);
+            doc["release_id"] = json!("rel:20261206-1");
+            if state == "fixture_only" {
+                rejects(&doc, "release_id", "fixture_only");
+            } else {
+                accepts(&doc);
             }
         }
         if version == "rule-0.2" {

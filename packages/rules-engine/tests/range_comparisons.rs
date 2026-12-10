@@ -123,7 +123,7 @@ fn audit_p201_is_rejected_before_input_dependent_failure() {
                 }),
             );
             source["publication_state"] = json!(state);
-            source["release_id"] = json!("synthetic-release");
+            source["release_id"] = json!("rel:20261206-1");
             source["evidence_refs"] = json!(["synthetic-clause"]);
             assert_load_rejected(&source, "amount.if.eq");
 

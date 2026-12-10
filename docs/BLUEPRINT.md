@@ -218,7 +218,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 | `policy_holdings_status` / `contract_version_match` | 내 가입내역을 얼마나 아나 / 어느 버전인가 | confirmed, pending_confirmation, none_declared, unknown, skipped / matched, ambiguous, unmatched |
 | `clause_path_basis` / `relation_type` / `amount_form` | 조항 번호를 읽었나 추정했나 / 간선의 종류 / 원문이 금액을 적은 형식 | printed, inferred / attached_to, routes_to, parameter_from … / example_amount, per_unit_krw … |
 
-전체 축과 화면 문구, 폐기된 표기의 대응은 VOCABULARY.md에 있다. 제3부 §44.3·§56, 화면 설계서 §6의 이전 표기는 이 정본으로 대체된다.
+제3부 §44.3·§56과 화면 설계서 §6의 이전 상태 표기는 이 정본으로 대체된다. [화면·조작 설계서 §0](design/화면_조작_설계서.md#0-문서의-지위)의 상위 문서 목록과 [§6 서두](design/화면_조작_설계서.md#6-상태-어휘)의 제3부 §44.3 상태 어휘 참조에는 [`packages/schemas/vocabulary.json`](../packages/schemas/vocabulary.json)을 적용한다. §6.1의 [어휘표](blueprint/VOCABULARY.md)는 같은 정본에서 생성한다. 이 표에서 전체 축, 화면 문구, 폐기된 표기의 대응을 확인한다. [Audit 1 정정·검증 증거](blueprint/audits/2026-12-05_screen_spec_vocab_reference.md).
 
 어휘 확장 과제는 정본과 함께 계약 생성물·스키마 README를 갱신한다. 대기 축별 담당 과제는 [계약 패키지의 대기 축 표](../packages/schemas/README.md#어휘-승격-대기-축-x-onjeon-pending-axis)에서 확인한다. T-CT-02의 재생성 경로와 잔여 축 배정은 [Audit 8 검증 기록](blueprint/audits/2026-11-20_t_ct_02_allowed_paths.md)을 따른다.
 

@@ -11,16 +11,20 @@
   LEAK-VOCAB-DRIFT     the sensitivity axis of packages/schemas/vocabulary.json has a label this check does not know
   LEAK-RULES           a rules-file entry is malformed (an allow entry without a reason)
 
-Matching is textual (line- and path-based) and skips comment-only lines. It catches the direct
-mention of a label, field or type; it does not follow data flow, so a value passed through an
-untyped variable is invisible to it. Multi-line log or analytics calls are only seen when the
-label sits on the call's first line (log) or the literal dict is on one line (analytics). The
-runtime leak tests of T-PS-04 cover what a static check cannot.
+Matching is textual (line- and path-based). A character scanner skips lines that carry no code
+outside comments: it tracks line comments, /* ... */ blocks (nested in Rust) and string
+literals, so a /* inside a string or a line comment never opens a block, and code after a
+closing */ on the same line is still scanned. String contents count as code (a label in a
+string literal is caught); a trailing comment on a code line is scanned too. It catches the
+direct mention of a label, field or type; it does not follow data flow, so a value passed
+through an untyped variable is invisible to it. Multi-line log or analytics calls are only seen
+when the label sits on the call's first line (log) or the literal dict is on one line
+(analytics). The runtime leak tests of T-PS-04 cover what a static check cannot.
 
 Usage:
   python3 -I tools/ci/check_leak.py [--root DIR] [--rules FILE]
   python3 -I tools/ci/check_leak.py --selftest
-Exit: 0 clean, 1 findings, 2 usage or unreadable rules.
+Exit: 0 clean, 1 findings, 2 usage, missing root or unreadable rules.
 """
 import os
 import re
@@ -30,9 +34,19 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_common as C  # noqa: E402
 
-COMMENT = re.compile(r"^\s*(//|#(?!!?\[)|/\*|--|<!--)")
 CAMEL_A = re.compile(r"([A-Z]+)([A-Z][a-z])")
 CAMEL_B = re.compile(r"([a-z0-9])([A-Z])")
+
+# Language families for the comment/string scanner, keyed by file extension. An unknown
+# extension ("") keeps the permissive defaults: every comment form, no nesting. Python,
+# YAML, TOML and JSON have no /* or // comments; there /* is code (or string content).
+_BLOCK = {".rs", ".ts", ".tsx", ".js", ".jsx", ".dart", ".sql", ""}
+_SLASH = {".rs", ".ts", ".tsx", ".js", ".jsx", ".dart", ""}
+_HASH = {".py", ".yaml", ".yml", ".toml", ".sql", ".rs", ""}
+_DASH = {".sql", ""}
+_TRIPLE = {".py", ".dart", ".toml", ""}
+_BACKTICK = {".ts", ".tsx", ".js", ".jsx", ""}
+_RAW_RS = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"')  # r"..." r#"..."# br"..."
 
 
 def snake(line):
@@ -40,22 +54,102 @@ def snake(line):
     return CAMEL_B.sub(r"\1_\2", CAMEL_A.sub(r"\1_\2", line))
 
 
-def comment_lines(lines):
-    """Flags per line: comment-only lines and the inside of /* ... */ blocks. A bare leading '*' is not a comment (rustfmt operator continuation)."""
-    out, in_block = [], False
+def comment_lines(lines, ext=""):
+    """Flags per line: True when the line carries no code outside comments.
+
+    A character scanner tracks line comments, /* ... */ blocks (nested in Rust) and string
+    literals, so a /* inside a string or a line comment never opens a block, and code after
+    a closing */ on the same line is still scanned. String contents count as code: a label
+    inside a string literal must be caught. A bare leading '*' is not a comment (rustfmt
+    operator continuation), and a Rust lifetime 'a does not open a string.
+    """
+    out, block, string = [], 0, None  # string = (closing delimiter, raw, multiline)
     for line in lines:
-        if in_block:
-            out.append(True)
-            in_block = "*/" not in line
-            continue
-        if COMMENT.match(line):
-            out.append(True)
-            stripped = line.lstrip()
-            in_block = stripped.startswith("/*") and "*/" not in stripped
-            continue
-        out.append(False)
-        i = line.find("/*")
-        in_block = i >= 0 and "*/" not in line[i:] and not re.search(r"""["'`].*/\*""", line[:i + 2])
+        code, i, n = False, 0, len(line)
+        while i < n:
+            if block:
+                end = line.find("*/", i)
+                if ext == ".rs":
+                    nest = line.find("/*", i)
+                    if nest != -1 and (end == -1 or nest < end):
+                        block += 1
+                        i = nest + 2
+                        continue
+                if end != -1:
+                    block -= 1
+                    i = end + 2
+                else:
+                    i = n
+                continue
+            if string is not None:
+                close, raw, _ = string
+                j = i
+                while j < n:
+                    if not raw and line[j] == "\\":
+                        j += 2
+                    elif line.startswith(close, j):
+                        break
+                    else:
+                        j += 1
+                code = True
+                if j < n and line.startswith(close, j):
+                    string = None
+                    i = j + len(close)
+                else:
+                    i = n
+                continue
+            ch = line[i]
+            if ext == ".rs":
+                m = _RAW_RS.match(line, i)
+                if m:
+                    string = ('"' + m.group(1), True, True)
+                    code = True
+                    i = m.end()
+                    continue
+            if ch == '"' or (ch == "`" and ext in _BACKTICK):
+                if ch == '"' and ext in _TRIPLE and line.startswith('"""', i):
+                    string = ('"""', False, True)
+                    i += 3
+                else:
+                    string = (ch, False, ch == "`" or ext == ".rs")
+                    i += 1
+                code = True
+                continue
+            if ch == "'":
+                if ext in _TRIPLE and line.startswith("'''", i):
+                    string = ("'''", False, True)
+                    code = True
+                    i += 3
+                    continue
+                j = i + 1
+                while j < n:
+                    if line[j] == "\\":
+                        j += 2
+                    elif line[j] == "'":
+                        break
+                    else:
+                        j += 1
+                code = True
+                i = j + 1 if j < n else i + 1  # no closing quote on the line: a lifetime, not a string
+                continue
+            if line.startswith("//", i) and ext in _SLASH:
+                break
+            if line.startswith("/*", i) and ext in _BLOCK:
+                block = 1
+                i += 2
+                continue
+            if ch == "#" and ext in _HASH and not (ext == ".rs" and line[i + 1:i + 2] in ("[", "!")):
+                break  # # comment, but not a Rust attribute (#[...] or #![...])
+            if line.startswith("--", i) and ext in _DASH:
+                break
+            if line.startswith("<!--", i):
+                break
+            if not ch.isspace():
+                code = True
+            i += 1
+        out.append(not code)
+        if string is not None and not string[2]:
+            string = None  # a plain quoted string cannot span lines in this language
     return out
 
 
@@ -99,7 +193,7 @@ def check(root, rules=None):
             continue
         lines = text.splitlines()
         path_ranks = C.match(rel, i10_paths)
-        skip = comment_lines(lines)
+        skip = comment_lines(lines, full.suffix)
         for n, raw in enumerate(lines, 1):
             if skip[n - 1]:
                 continue
@@ -184,6 +278,18 @@ def selftest_cases():
         ("print call naming a private field (Python)", {"services/docproc/a.py": "print(pdf_password)\n"}, "LEAK-I11-LOG"),
         ("analytics event with a field outside the schema", {"apps/web/src/a.ts": "track('home_view', { screen: 'home', diagnosis: d });\n"}, "LEAK-ANALYTICS-FIELD"),
         ("comment-only mention does not fail", {"services/api/src/public/a.rs": "// never expose private_health here\n"}, None),
+        # Audit 13: a /* inside a line comment or a string must not hide the lines after it,
+        # and code sharing a line with a block comment must still be scanned.
+        ("log call after a // comment containing /*", {"services/personal/src/x.rs": 'let x = 1; // /*\neprintln!("{}", family_history);\n'}, "LEAK-I11-LOG"),
+        ("log call after a multi-line string containing /*", {"services/personal/src/x.rs": 'let s = "text\nmore /* text\n";\neprintln!("{}", family_history);\n'}, "LEAK-I11-LOG"),
+        ("log call after a raw string containing /*", {"services/personal/src/x.rs": 'let s = r#"/*"#;\neprintln!("{}", family_history);\n'}, "LEAK-I11-LOG"),
+        ("log call after a template literal containing /*", {"apps/web/src/a.ts": "const s = `text\n/* more`;\nconsole.log(row.private_health);\n"}, "LEAK-I11-LOG"),
+        ("code after */ on a comment-leading line", {"services/personal/src/x.rs": '/* note */ eprintln!("{}", family_history);\n'}, "LEAK-I11-LOG"),
+        ("code between two block comments, the second unclosed", {"services/personal/src/x.rs": '/* a */ eprintln!("{}", family_history); /* b\nlet y = 2;\n'}, "LEAK-I11-LOG"),
+        ("python # comment containing /* does not hide the next line", {"services/docproc/a.py": "x = 1  # /*\nprint(pdf_password)\n"}, "LEAK-I11-LOG"),
+        ("Rust lifetime does not swallow the next line", {"services/personal/src/x.rs": "fn f<'a>(x: &'a str) {\n    eprintln!(\"{}\", family_history);\n}\n"}, "LEAK-I11-LOG"),
+        ("quote before a real block comment keeps the body skipped", {"services/api/src/public/a.rs": 'let s = "ok"; /* comment\nnever expose private_health\n*/\nfn f() {}\n'}, None),
+        ("nested Rust block comment body does not fail", {"services/api/src/public/a.rs": "/* outer /* inner */ still private_health */\nfn f() {}\n"}, None),
         ("vocabulary has a sensitivity label the check does not know", {"packages/schemas/vocabulary.json": '{"axes":[{"id":"sensitivity","values":[{"code":"public_product"},{"code":"private_policy"},{"code":"private_health"},{"code":"genetic_private"},{"code":"private_new"}]}]}'}, "LEAK-VOCAB-DRIFT"),
     ]
 
@@ -212,6 +318,8 @@ def main(argv):
             rules_path = Path(args.pop(0))
         else:
             return C.usage_error(__doc__.split("Usage:")[1].strip())
+    if not root.is_dir():
+        return C.usage_error(f"--root is not an existing directory: {root}")
     try:
         rules = C.load_rules(rules_path)
     except (OSError, ValueError) as e:

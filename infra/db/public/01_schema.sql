@@ -1,6 +1,6 @@
 -- 공개 영역 DB 스키마 (T-CT-05). 근거: 02_구현계약 §1.2~§1.3·§6·§8.2, 온톨로지 onto-0.2.
 -- 공개 영역에는 개인 식별자(contract:/person:/upload:/del:/consent:/assume:)가 들어가지 못한다(K8, I12).
--- 이 파일은 단일 트랜잭션으로 적용한다(apply.sh). 어휘 값은 packages/schemas/vocabulary.json에서 온다:
+-- 이 파일은 apply.sh의 단일 트랜잭션 안에서 적용된다(전체 마이그레이션 파일이 한 트랜잭션: 부분 적용 없음). 어휘 값은 packages/schemas/vocabulary.json에서 온다:
 -- vocab_* 도메인은 tests/test_vocab_sync.py가 정본과 대조한다. 값을 여기서 바꾸지 않는다.
 
 -- ---------------------------------------------------------------------------------------------

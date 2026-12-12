@@ -16,7 +16,7 @@ bash infra/db/public/apply.sh   postgresql://<admin>@<public-db-host>:<port>/<db
 bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<db>
 ```
 
-마이그레이션은 한 번 적용하는 판이다(단일 트랜잭션, 다시 적용하면 거부된다). 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
+마이그레이션은 한 번 적용하는 판이다. `apply.sh`는 전체 파일을 **하나의 트랜잭션**으로 적용한다: 뒤 파일이 실패하면 앞 파일의 역할·스키마·권한도 함께 롤백되어 부분 적용 상태가 남지 않는다. 다시 적용하면 거부된다. 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
 공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03과 04를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 04까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다.
 
@@ -38,13 +38,18 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 시험 파일은 `infra/db/public/test.sh`다. 이 과제의 허용 경로가 `infra/db/public|personal|criteria/**`와 이 README뿐이라 `infra/db/test.sh` 자리에는 둘 수 없다.
 
 - 서버: `ONJEON_DB_ADMIN_URL=postgresql://<슈퍼유저>@host:port/postgres`(예: compose의 공개 DB, 비밀번호는 `PGPASSWORD`)로 기존 서버를 쓰거나, `initdb`·`pg_ctl`·`psql`이 PATH(또는 `ONJEON_PG_BIN`)에 있으면 임시 클러스터를 띄운다. Debian/Ubuntu처럼 `initdb`·`pg_ctl`이 PATH에 없고 `/usr/lib/postgresql/<판>/bin`에만 있으면 그중 가장 높은 판을 스스로 찾아 쓴다(첫 줄 `server:`에 어느 바이너리를 썼는지 적는다). `ONJEON_PG_BIN`을 주면 그것이 우선이고, 거기에 바이너리가 없으면 찾지 않고 실패한다. 둘 다 없으면 **통과가 아니라 실패**(`NOT RUN`)로 끝난다. 기존 서버를 쓸 때도 임시 DB 셋만 만들었다 지우며, 클러스터 전역 역할 네 개(NOLOGIN)가 남는다.
-- 거부 시험은 "실패했다"만 보지 않고 제약 이름 등 **이유 문구**를 확인한다. 마지막 변이 시험은 제약 하나를 풀고 같은 입력이 통과함을 보인다.
+- 거부 시험은 "실패했다"만 보지 않고 제약 이름 등 **이유 문구**를 확인한다. 마지막 변이 시험은 제약 하나를 풀고 같은 입력이 통과함을 보인다(개인 영역 트리거 변이는 `$PRV` 복제본에서 한다).
+- 적용 자체도 시험한다: `00_roles.sql`이 속성 다른 같은 이름 역할의 재사용을 거부하는지(클러스터 전역 실제 역할은 건드리지 않고 파일의 역할 이름만 시험용 이름으로 바꿔 검사), `apply.sh`의 뒤 파일이 실패하면 앞 파일의 역할·스키마까지 롤백되는지(부분 적용 없음), 두 DB에서 PUBLIC의 CONNECT·TEMPORARY가 회수되고 역할별 CONNECT가 의도대로인지, 늦은 쓰기 거부가 `profile`·`consent`(INSERT·UPDATE)까지 덮는지 본다.
 - `tests/test_vocab_sync.py`: SQL의 `vocab_*` 도메인이 `packages/schemas/vocabulary.json`과 값까지 같은지, `node.kind`가 온톨로지 tbox 클래스의 부분집합인지 대조한다. 어휘가 바뀌면 이 시험이 실패한다(정본은 여기서 고치지 않는다).
-- `evidence/test.log`는 환경 변수 없이 `bash infra/db/public/test.sh`만 실행한 기록이다(PostgreSQL 17.11 임시 클러스터, 바이너리는 위 자동 탐색으로 찾았다). `evidence/test_compose_pg16.log`는 `infra/compose` 스택(`postgres:16.15-alpine`, 작업 VM에 임시로 올린 Docker 데몬)의 공개 DB 서버와 개인 DB 서버 각각에서 위 URL 경로로 돌린 기록(둘 다 149/0)이고, 이어서 compose가 만든 실제 두 DB에 `apply.sh`를 적용한 결과와 `down.sh --purge` 뒤 남은 것이 없음을 담았다.
+- `evidence/test.log`는 환경 변수 없이 `bash infra/db/public/test.sh`만 실행한 기록이다(PostgreSQL 17.12 임시 클러스터, 바이너리는 위 자동 탐색으로 찾았다. [Audit 13 적용 강화](../../tools/evidence/audit13-db-apply-hardening/README.md) 뒤 244/0). `evidence/test_compose_pg16.log`는 `infra/compose` 스택(`postgres:16.15-alpine`, 작업 VM에 임시로 올린 Docker 데몬)의 공개 DB 서버와 개인 DB 서버 각각에서 위 URL 경로로 돌린 기록(둘 다 149/0)이고, 이어서 compose가 만든 실제 두 DB에 `apply.sh`를 적용한 결과와 `down.sh --purge` 뒤 남은 것이 없음을 담았다.
 
 ## 역할 (I12)
 
 로그인 없는 그룹 역할 4종. 서비스 계정은 이 역할의 구성원으로 만든다(`GRANT data_writer TO <계정>`). DELETE·TRUNCATE 권한은 누구에게도 없다(삭제는 개인 영역의 `deletion_job` 절차, 공개 영역은 불변).
+
+같은 이름의 역할이 이미 있으면 `00_roles.sql`은 여섯 속성(NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS)을 확인한 뒤에만 재사용한다. 속성이 다르면 역할 이름과 어긋난 속성을 밝히며 실패한다(조용한 재사용 없음).
+
+두 DB 모두 데이터베이스의 CONNECT·TEMPORARY를 PUBLIC에서 회수한다(`02_grants.sql`). 공개 DB는 네 그룹 역할에, 개인 DB는 `personal`에만 CONNECT를 연다: 공개 쓰기 역할은 개인 DB에 접속 자체가 안 된다. TEMPORARY는 어떤 역할에도 주지 않는다(슈퍼유저·DB 소유자는 여전히 임시 표를 만들 수 있다).
 
 | 역할 | 공개 DB | 개인 DB |
 |---|---|---|
@@ -68,7 +73,7 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 | K15 릴리스 고정 | `release_manifest_guard`(구성원 존재·정렬·유일, production에 fixture·test 결정 금지(B10), 고정 뒤 철회 표시 외 변경 금지) | `release_manifest` |
 | B8 코드 체계 | `chk_code_system_official_source`, `chk_code_system_fixture_name` | `code_system` |
 | 판단 기준 판 (§1.5) | 출처 1개 이상(`chk_criterion_version_has_source`, 지연), 정정은 새 판 + `supersedes`(`chk_criterion_supersedes`, 같은 판 이중 대체 불가), 수정·삭제 불가 | `criteria.*` |
-| 삭제 중 늦은 쓰기 (§7.2) | `ONJ-PS-S-031` 트리거 | 개인 `upload`·`contract_snapshot`·`user_assumption`·`evaluation`·`conclusion_dependency`·`plan` |
+| 삭제 중 늦은 쓰기 (§7.2) | `ONJ-PS-S-031` 트리거(INSERT·UPDATE) | 개인 데이터 표 전체: `profile`·`consent`·`upload`·`contract_snapshot`·`user_assumption`·`evaluation`·`conclusion_dependency`·`plan`. `deletion_job`만 제외 — 삭제 절차 자체가 그 표에 쓴다(단계·카운터) |
 
 불변 테이블(`raw_asset`·`observation`·`document_segment`·`clause`·`terms_*`·`node`·`code_system`·`review_decision`·`assertion`·`premium_observation`·`conflict`·`conflict_member`·`gap`, `criteria.*`)은 UPDATE·DELETE·TRUNCATE가 소유자에게도 거부된다(`append_only`). 정정은 새 행이다. `acquisition_task`(운영 상태)는 가변이고 릴리스 밖이다.
 
@@ -82,4 +87,4 @@ PGPASSWORD="<.env의 PUBLIC_DB_ADMIN_PASSWORD>" ONJEON_DB_ADMIN_URL=postgresql:/
 - 원문 발췌는 저장하지 않는다(`clause.quote_sha256`만). PDF 비밀번호 열은 없다.
 - 이 스키마의 설계 근거 문서가 아직 채택본이 아니므로 이름·열은 채택 과정에서 바뀔 수 있다. 바뀌면 새 번호 마이그레이션이다.
 - 03을 포함한 새 설치와 02에서의 업그레이드는 PostgreSQL 17.11 임시 클러스터에서 171개 점검을 통과했다([Audit 7 검증 기록](../../tools/evidence/audit7-engine-version-bump/README.md)). compose의 16.15 두 서버에서 기록한 149/0은 03 도입 전 스키마의 결과다. 다른 메이저 판은 확인하지 않았다. 생성 열, 도메인, 지연 제약 트리거, jsonb만 쓴다.
-- **가드 함수와 TEMP.** 다른 표를 읽는 가드 함수(`assertion_guard`·`premium_guard`·`release_manifest_guard`)는 `search_path = public, pg_temp`로 고정하고 `02_grants.sql`이 데이터베이스의 TEMPORARY 권한을 PUBLIC에서 회수한다. 슈퍼유저·DB 소유자는 여전히 임시 표를 만들 수 있다. 릴리스의 철회·대체 표시는 한 방향이다(철회 취소·사유 변경·대체 대상 재지정·자기 대체 거부). B5(fixture_only 규칙 거부)는 DB가 아니라 릴리스 빌더 몫이다. `conditions`는 비어 있지 않은 객체이기만 하면 되며 값의 의미는 보지 않는다.
+- **가드 함수와 TEMP·CONNECT.** 다른 표를 읽는 가드 함수(`assertion_guard`·`premium_guard`·`release_manifest_guard`)는 `search_path = public, pg_temp`로 고정하고, 두 DB의 `02_grants.sql`이 데이터베이스의 CONNECT·TEMPORARY 권한을 PUBLIC에서 회수한다(CONNECT는 위 역할 절처럼 필요한 역할에만 연다). 슈퍼유저·DB 소유자는 여전히 임시 표를 만들 수 있다. 릴리스의 철회·대체 표시는 한 방향이다(철회 취소·사유 변경·대체 대상 재지정·자기 대체 거부). B5(fixture_only 규칙 거부)는 DB가 아니라 릴리스 빌더 몫이다. `conditions`는 비어 있지 않은 객체이기만 하면 되며 값의 의미는 보지 않는다.

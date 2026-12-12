@@ -1,8 +1,59 @@
-server: 17.11 (Debian 17.11-0+deb13u1) (temporary cluster, binaries: /usr/lib/postgresql/17/bin)
+server: 17.12 (Debian 17.12-0+deb13u1) (temporary cluster, binaries: /usr/lib/postgresql/17/bin)
+== 00_roles: 속성이 다른 같은 이름 역할은 재사용 거부 ==
+PASS  role guard (public): existing role with LOGIN is refused by name
+PASS  role guard (public): existing role with SUPERUSER is refused by name
+PASS  role guard (public): existing role with CREATEDB is refused by name
+PASS  role guard (public): existing role with CREATEROLE is refused by name
+PASS  role guard (public): existing role with REPLICATION is refused by name
+PASS  role guard (public): existing role with BYPASSRLS is refused by name
+PASS  role guard (public): same-named role with the expected attributes is reused
+PASS  role guard (personal): existing role with LOGIN is refused by name
+PASS  role guard (personal): existing role with SUPERUSER is refused by name
+PASS  role guard (personal): existing role with CREATEDB is refused by name
+PASS  role guard (personal): existing role with CREATEROLE is refused by name
+PASS  role guard (personal): existing role with REPLICATION is refused by name
+PASS  role guard (personal): existing role with BYPASSRLS is refused by name
+PASS  role guard (personal): same-named role with the expected attributes is reused
+== 단일 트랜잭션: 뒤 파일이 실패하면 앞 파일도 롤백된다 ==
+PASS  public apply fails when 04 cannot run
+PASS  failed public apply left no tables: 00~03 rolled back with 04
+PASS  rollback kept the pre-existing domain
+PASS  failed public apply created no roles (00 rolled back)
+PASS  personal apply fails when the schema already exists
+PASS  failed personal apply left no tables
+PASS  failed personal apply created no roles (00 rolled back)
 == 마이그레이션 적용 ==
 PASS  public + criteria migrations apply
 PASS  personal migrations apply
 PASS  re-applying the schema is refused (no silent drift)
+== 데이터베이스 권한: PUBLIC의 CONNECT·TEMPORARY 회수 ==
+PASS  PUBLIC has no CONNECT on onjeon_dbtest_pub_2225037
+PASS  PUBLIC has no TEMPORARY on onjeon_dbtest_pub_2225037
+PASS  PUBLIC has no CONNECT on onjeon_dbtest_prv_2225037
+PASS  PUBLIC has no TEMPORARY on onjeon_dbtest_prv_2225037
+PASS  data_writer may CONNECT to the public DB
+PASS  data_writer has no TEMPORARY on the public DB
+PASS  knowledge_writer may CONNECT to the public DB
+PASS  knowledge_writer has no TEMPORARY on the public DB
+PASS  criteria_writer may CONNECT to the public DB
+PASS  criteria_writer has no TEMPORARY on the public DB
+PASS  personal may CONNECT to the public DB
+PASS  personal has no TEMPORARY on the public DB
+PASS  personal may CONNECT to the personal DB
+PASS  personal has no TEMPORARY on the personal DB
+PASS  data_writer cannot CONNECT to the personal DB
+PASS  knowledge_writer cannot CONNECT to the personal DB
+PASS  criteria_writer cannot CONNECT to the personal DB
+PASS  personal cannot create TEMP tables in the personal DB
+== 공개 DB 02 → 03 → 04 업그레이드 ==
+PASS  previous schema stores a frozen 0.1.0 manifest
+PASS  previous schema rejects the snapshot-qualified version
+PASS  upgraded schema stores the same snapshot-qualified manifest
+PASS  upgrade preserves the frozen manifest's engine version
+PASS  upgraded schema rejects an empty build suffix
+PASS  previous schema stores a derived row without a structured derivation
+PASS  04 upgrade refuses unstructured derived rows with a clear message
+PASS  upgraded schema stores a derived price with structured derivation
 == 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 ==
 PASS  chk_no_private_ids on every public/criteria table (19)
 PASS  all 15 public + 3 criteria + 9 personal tables exist
@@ -14,7 +65,7 @@ PASS  FK fk_realizes_edition exists
 PASS  FK fk_segment_of_raw exists
 PASS  FK fk_in_segment_clause exists
 PASS  FK fk_edition_of_lineage exists
-vocab-sync: 20 axes checked, 0 problem(s)
+vocab-sync: 21 axes checked, 0 problem(s)
 PASS  vocabulary domains match packages/schemas/vocabulary.json (and node kinds ⊆ tbox classes)
 == 준비 데이터 (관리 역할) ==
 PASS  seed: raw, segments, clause, edition, lineage, decisions
@@ -37,6 +88,20 @@ PASS  price row without evidence is rejected
 PASS  accepted price row without review_decision is rejected
 PASS  price row with conditions but blank package/as-of is preserved with honest missing_dimensions, not eligible
 PASS  complete accepted price row is eligible
+PASS  derived price without a derivation kind is rejected
+PASS  derived price with a free-text derivation is rejected
+PASS  derived result that differs from the stored amount is rejected
+PASS  rate_table_reproduction without artifact evidence is rejected
+PASS  annual_over_12 with a monthly payment cycle is rejected
+PASS  annual_over_12 with an annual payment cycle is stored
+PASS  observed amount cannot use price_basis=table_derived
+PASS  table_derived with a period-total derivation is rejected
+PASS  annual_over_12 with a NULL payment cycle is rejected
+PASS  rate_table_reproduction with JSON-null artifact refs is rejected
+PASS  rate_table_reproduction with empty artifact refs is rejected
+PASS  table_derived annual_over_12 without rate artifacts is rejected
+PASS  table_derived annual_over_12 with its annual amount's artifacts is stored
+PASS  rate_table_reproduction with both artifact refs is stored
 == K8: 공개 스키마에 개인 식별자 접두어 ==
 PASS  K8 node.label with 'contract:' is rejected
 PASS  K8 node.label with 'person:' is rejected
@@ -98,7 +163,7 @@ PASS  production release with a test-environment decision is rejected (B10)
 PASS  release naming a row that is not stored is rejected (I3)
 PASS  release members must be sorted and unique
 PASS  test release may contain test-environment and fixture rows
-PASS  clean production release is stored
+PASS  clean production release is stored with the snapshot-qualified engine version
 PASS  frozen release content cannot be changed
 PASS  even the owner cannot change frozen release content
 PASS  withdrawal mark is allowed
@@ -161,6 +226,16 @@ PASS  deletion step with an unknown target is rejected
 PASS  deletion job starts
 PASS  write after deletion started is rejected (ONJ-PS-S-031)
 PASS  late evaluation write is rejected too
+PASS  reject_late_write covers all 8 personal data tables (incl. profile, consent)
+PASS  deletion_job has no late-write trigger (the deletion procedure writes it)
+PASS  late consent grant is rejected (ONJ-PS-S-031 covers consent)
+PASS  late consent withdrawal is rejected too
+PASS  late profile update is rejected (ONJ-PS-S-031 covers profile)
+PASS  late upload UPDATE is rejected (not just INSERT)
+PASS  deletion job for a second person starts
+PASS  re-creating a deleted person's profile is rejected
+PASS  the deletion procedure itself can still update its job (counter)
+PASS  another person's profile and consent are unaffected
 PASS  the deletion record itself cannot be deleted
 PASS  I12 data_writer cannot read personal data
 PASS  I12 data_writer cannot write personal data
@@ -173,16 +248,23 @@ PASS  personal DB has no public knowledge tables
 PASS  mutation 'chk_fixture_never_accepted': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_accepted_needs_decision': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_premium_raw_vs_eligible': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_table_derived_requires_derivation': input now passes, so the real constraint was what rejected it
+PASS  mutation 'chk_premium_rate_table_artifacts': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_no_private_ids': input now passes, so the real constraint was what rejected it
 PASS  mutation 'I12 grants': input now passes, so the real constraint was what rejected it
 PASS  mutation 'fk_realizes_edition': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_structural_ref_object': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_premium_missing_no_null': input now passes, so the real constraint was what rejected it
 PASS  mutation 'chk_c0_basis': input now passes, so the real constraint was what rejected it
+PASS  mutation 'reject_late_write on consent': input now passes, so the real constraint was what rejected it
+PASS  mutation 'reject_late_write on profile': input now passes, so the real constraint was what rejected it
 == 정적 검사 ==
 PASS  B7: no packages/fixtures or docs/blueprint reference in migrations
+PASS  public/apply.sh: one psql --single-transaction invocation
+PASS  personal/apply.sh: one psql --single-transaction invocation
+PASS  apply.sh lists every migration file
 PASS  no secret-looking literals
 PASS  no model identifier strings in db files
 
-RESULT: passed=166 failed=0
+RESULT: passed=244 failed=0
 DB CONSTRAINTS: PASSED

@@ -165,6 +165,7 @@ CREATE TABLE personal.deletion_job (
 CREATE UNIQUE INDEX deletion_job_person_idx ON personal.deletion_job (person_id);
 
 -- 삭제 시작 뒤 도착한 쓰기는 거부한다(ONJ-PS-S-031). 거부 횟수는 서비스가 별도 트랜잭션으로 올린다(이 트리거의 예외는 같은 트랜잭션을 되돌린다).
+-- profile·consent를 포함한 모든 개인 데이터 표에 건다. deletion_job만 제외한다: 삭제 절차 자체가 그 표에 쓴다(단계·카운터).
 CREATE FUNCTION personal.reject_late_write() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE pid text;
 BEGIN
@@ -182,7 +183,7 @@ END $$;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['upload', 'contract_snapshot', 'user_assumption', 'evaluation', 'conclusion_dependency', 'plan'] LOOP
+  FOREACH t IN ARRAY ARRAY['profile', 'consent', 'upload', 'contract_snapshot', 'user_assumption', 'evaluation', 'conclusion_dependency', 'plan'] LOOP
     EXECUTE format('CREATE TRIGGER reject_late_write BEFORE INSERT OR UPDATE ON personal.%I FOR EACH ROW EXECUTE FUNCTION personal.reject_late_write()', t);
   END LOOP;
 END $$;

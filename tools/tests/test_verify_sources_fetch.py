@@ -34,9 +34,10 @@ class SourceHostRegistry(unittest.TestCase):
     def test_registry_is_explicit_and_covers_recorded_sources_and_samples(self):
         hosts = vs.registered_source_hosts()
         self.assertNotIn("example.org", hosts)
-        for host in hosts:
-            with self.subTest(host=host):
-                self.assertEqual(vs.source_origin(f"https://{host}/"), ("https", host, 443))
+        for scheme, port in (("https", 443), ("http", 80)):
+            for host in hosts:
+                with self.subTest(scheme=scheme, host=host):
+                    self.assertEqual(vs.source_origin(f"{scheme}://{host}/"), (scheme, host, port))
         for row in vs.rows():
             # Registration does not override the separate robots hold.
             self.assertIn(vs.source_origin(row["url"])[1], hosts)
@@ -50,18 +51,20 @@ class SourceHostRegistry(unittest.TestCase):
                             self.assertIn(vs.urllib.parse.urlsplit(row[column]).hostname, hosts)
 
     def test_unregistered_initial_hosts_never_open_or_retry(self):
-        for host in ("example.org", "127.0.0.1", "localhost", "169.254.169.254", "[::1]",
-                     "sub.www.kyobo.com", "www.kyobo.com.evil.org", "www.kyobo.com.",
-                     "www%2ekyobo.com", "www.kyobo.com%00.evil.org"):
-            url = f"https://{host}/www.kyobo.com?next=https://www.kyobo.com/"
-            with self.subTest(host=host), \
-                    mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
-                    mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")), \
-                    mock.patch.object(vs.time, "sleep") as sleep:
-                with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: host"):
-                    vs.fetch(url)
-                run.assert_not_called()
-                sleep.assert_not_called()
+        hosts = ("example.org", "127.0.0.1", "localhost", "169.254.169.254", "[::1]",
+                 "sub.www.kyobo.com", "www.kyobo.com.evil.org", "www.kyobo.com.",
+                 "www%2ekyobo.com", "www.kyobo.com%00.evil.org")
+        for scheme in ("https", "http"):
+            for host in hosts:
+                url = f"{scheme}://{host}/www.kyobo.com?next=https://www.kyobo.com/"
+                with self.subTest(scheme=scheme, host=host), \
+                        mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
+                        mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")), \
+                        mock.patch.object(vs.time, "sleep") as sleep:
+                    with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: host"):
+                        vs.fetch(url)
+                    run.assert_not_called()
+                    sleep.assert_not_called()
 
     def test_missing_or_invalid_registry_fails_before_network(self):
         bad = ("not JSON", "null", "[]", "{}", '{"hosts": "www.kyobo.com"}',
@@ -132,7 +135,8 @@ class RedirectPolicy(unittest.TestCase):
 
     def test_redirect_bodies_close_on_rejection_without_opening_target(self):
         for code in (301, 302, 303, 307, 308):
-            for target in ("//other.org/document", "http://www.kyobo.com/document", "file:///tmp/document"):
+            for target in ("//other.org/document", "http://www.kyobo.com/document", "file:///tmp/document",
+                           "ftp://www.kyobo.com/file", "data:text/html,%3Chtml%3E"):
                 with self.subTest(code=code, target=target):
                     req = urllib.request.Request("https://www.kyobo.com/start")
                     response = Response(b"untrusted redirect body")
@@ -152,7 +156,8 @@ class RedirectPolicy(unittest.TestCase):
             "https://other.org/file", "https://sub.www.kyobo.com/file", "https://www.kyobo.com.evil.org/file",
             "https://www.kbinsure.co.kr/file",  # Registered, but a different origin is still refused.
             "http://www.kyobo.com/file", "https://www.kyobo.com:444/file", "ftp://www.kyobo.com/file",
-            "file:///tmp/document", "https://user@www.kyobo.com/file", "https://www.kyobo.com:bad/file",
+            "file:///tmp/document", "data:text/html,%3Chtml%3E", "https://user@www.kyobo.com/file",
+            "https://www.kyobo.com:bad/file",
         )
         for code in (301, 302, 303, 307, 308):
             for target in targets:
@@ -165,12 +170,14 @@ class RedirectPolicy(unittest.TestCase):
                     fp.close.assert_called_once()
 
     def test_same_origin_and_default_port_are_allowed(self):
+        origins = (("https", 443), ("http", 80))
         for code in (301, 302, 303, 307, 308):
-            for target in ("https://www.kyobo.com/new?version=2", "https://WWW.KYOBO.com:443/new"):
-                with self.subTest(code=code, target=target):
-                    req = urllib.request.Request("https://www.kyobo.com/start")
-                    new = vs.PolicyRedirectHandler().redirect_request(req, None, code, "redirect", {}, target)
-                    self.assertEqual(new.full_url, target)
+            for scheme, port in origins:
+                for target in (f"{scheme}://www.kyobo.com/new?version=2", f"{scheme}://WWW.KYOBO.com:{port}/new"):
+                    with self.subTest(code=code, target=target):
+                        req = urllib.request.Request(f"{scheme}://www.kyobo.com/start")
+                        new = vs.PolicyRedirectHandler().redirect_request(req, None, code, "redirect", {}, target)
+                        self.assertEqual(new.full_url, target)
 
     def test_same_origin_redirect_still_requires_registered_host(self):
         for code in (301, 302, 303, 307, 308):
@@ -185,20 +192,23 @@ class RedirectPolicy(unittest.TestCase):
                 self.assertTrue(response.closed)
                 self.assertEqual(response.read_sizes, [])
 
-    def test_non_https_and_credentialed_initial_urls_never_open(self):
-        for url in ("http://www.kyobo.com/file", "file:///tmp/document", "ftp://www.kyobo.com/file",
-                    "https://user:pass@www.kyobo.com/file", "https:///file", "https://www.kyobo.com:0/file",
-                    " https://www.kyobo.com/file", "https://www.kyobo.com/\nfile", "data:text/plain,body"):
+    def test_non_web_and_invalid_initial_urls_never_open(self):
+        for url in ("file:///tmp/document", "ftp://www.kyobo.com/file", "data:text/plain,body",
+                    "//www.kyobo.com/file", "https://user:pass@www.kyobo.com/file",
+                    "http://user@www.kyobo.com/file", "https:///file", "http:///file",
+                    "https://www.kyobo.com:0/file", "http://www.kyobo.com:65536/file",
+                    " http://www.kyobo.com/file", "https://www.kyobo.com/\nfile", "http://[broken/file", None):
             with self.subTest(url=url), \
                     mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
                     mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")):
-                with self.assertRaises(vs.FetchRejected):
+                with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: invalid source URL"):
                     vs.fetch(url)
                 run.assert_not_called()
 
     def test_worker_entry_point_revalidates_source_url(self):
         command = [sys.executable, "-I", str(Path(vs.__file__).resolve()), "--fetch-worker"]
-        for url in ("file:///must-not-read", "data:text/plain,body", "https://localhost/"):
+        for url in ("file:///must-not-read", "ftp://www.kyobo.com/doc", "data:text/plain,body",
+                    "https://localhost/", "http://localhost/", "http://user@www.kyobo.com/doc"):
             with self.subTest(url=url):
                 proc = subprocess.run(command, input=json.dumps([url, 1, 1024, "html"]).encode(),
                                       capture_output=True, check=True, timeout=5)
@@ -208,13 +218,13 @@ class RedirectPolicy(unittest.TestCase):
 
 
 class ResponseAdmission(unittest.TestCase):
-    def fetch_with(self, response, **kwargs):
+    def fetch_with(self, response, url="https://www.kyobo.com/start", **kwargs):
         opener = mock.Mock()
         opener.open.return_value = response
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(vs.time, "sleep") as sleep:
             try:
-                return vs._fetch_https("https://www.kyobo.com/start", **kwargs)
+                return vs._fetch_document(url, **kwargs)
             finally:
                 opener.open.assert_called_once()
                 sleep.assert_not_called()
@@ -286,6 +296,16 @@ class ResponseAdmission(unittest.TestCase):
                     self.fetch_with(response)
                 self.assertEqual(response.read_sizes, [])
 
+    def test_http_response_with_invalid_final_url_is_refused_unread(self):
+        for url in ("http://example.org/final", "http://www.kbinsure.co.kr/final", "http://www.kyobo.com:81/final",
+                    "https://www.kyobo.com/final", "ftp://www.kyobo.com/final", "file:///tmp/document",
+                    "data:text/html,%3Chtml%3E"):
+            with self.subTest(url=url):
+                response = Response(PDF, url=url)
+                with self.assertRaisesRegex(vs.FetchRejected, "redirect_disallowed"):
+                    self.fetch_with(response, url="http://www.kyobo.com/start")
+                self.assertEqual(response.read_sizes, [])
+
     def test_size_limit_is_bounded_with_missing_false_or_malformed_length(self):
         for length in (None, 1, "invalid"):
             with self.subTest(length=length):
@@ -334,7 +354,7 @@ class ResponseAdmission(unittest.TestCase):
         opener.open.side_effect = [urllib.error.URLError("offline"), Response(PDF)]
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(vs.time, "sleep") as sleep:
-            self.assertEqual(vs._fetch_https("https://www.kyobo.com/start")[0], PDF)
+            self.assertEqual(vs._fetch_document("https://www.kyobo.com/start")[0], PDF)
         self.assertEqual(opener.open.call_count, 2)
         self.assertTrue(all(c.kwargs["timeout"] == vs.FETCH_SOCKET_TIMEOUT_SECONDS
                             for c in opener.open.call_args_list))
@@ -344,12 +364,12 @@ class ResponseAdmission(unittest.TestCase):
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(vs.time, "sleep") as sleep:
             with self.assertRaises(urllib.error.HTTPError):
-                vs._fetch_https("https://www.kyobo.com/start")
+                vs._fetch_document("https://www.kyobo.com/start")
         opener.open.assert_called_once()
         sleep.assert_not_called()
 
 
-class DetectLocalHTTPS(unittest.TestCase):
+class DetectLocalWeb(unittest.TestCase):
     # The redirect and final header delays each fit within the deadline. Their sum
     # exceeds it, with room before the second request for startup and both TLS connections.
     REDIRECT_DEADLINE_SECONDS = 5
@@ -436,17 +456,20 @@ class DetectLocalHTTPS(unittest.TestCase):
                        check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
-        cls.worker = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.worker.start()
-        cls.origin = f"https://127.0.0.1:{cls.server.server_port}"
+        cls.origin = cls.start_server("https", Handler, context)
+        cls.http_origin = cls.start_server("http", Handler)
 
     @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.worker.join()
+    def start_server(cls, scheme, handler, context=None):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.addClassCleanup(server.server_close)
+        if context is not None:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        cls.addClassCleanup(worker.join)
+        cls.addClassCleanup(server.shutdown)
+        return f"{scheme}://127.0.0.1:{server.server_port}"
 
     def run_detect(self, root, path, fmt="text_pdf", cap=vs.MAX_FETCH_BYTES, baseline="0" * 64):
         args = argparse.Namespace(raw=(root / "archive").as_uri(), out=str(root / "downloads"),
@@ -509,34 +532,27 @@ class DetectLocalHTTPS(unittest.TestCase):
             self.assertFalse((root / "archive").exists())
 
     def test_redirect_chain_records_final_url_in_report_and_actual_archive(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            code, result = self.run_detect(root, "/start")
-            self.assertEqual((code, result["status"]), (0, "changed"))
-            self.assertEqual(result["requested_url"], self.origin + "/start")
-            self.assertEqual(result["url"], self.origin + "/document?edition=2")
-            self.assertEqual(result["final_url"], result["url"])
-            self.assertEqual((root / "downloads/source/document").read_bytes(), PDF)
-            observation = json.loads((root / "archive" / result["observation"]).read_text())
-            self.assertEqual(observation["url"], result["final_url"])
-            self.assertEqual(observation["final_url"], result["final_url"])
-            self.assertEqual(observation["requested_url"], result["requested_url"])
-            self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), PDF)
+        for origin in (self.origin, self.http_origin):
+            with self.subTest(origin=origin), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(self, "origin", origin):
+                root = Path(d)
+                before = len(self.requests)
+                code, result = self.run_detect(root, "/start")
+                self.assertEqual((code, result["status"]), (0, "changed"), result)
+                self.assertEqual(self.requests[before:], ["/start", "/middle", "/document?edition=2"])
+                self.assertEqual(result["requested_url"], origin + "/start")
+                self.assertEqual(result["url"], origin + "/document?edition=2")
+                self.assertEqual(result["final_url"], result["url"])
+                self.assertEqual((root / "downloads/source/document").read_bytes(), PDF)
+                observation = json.loads((root / "archive" / result["observation"]).read_text())
+                self.assertEqual(observation["url"], result["final_url"])
+                self.assertEqual(observation["final_url"], result["final_url"])
+                self.assertEqual(observation["requested_url"], result["requested_url"])
+                self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), PDF)
 
-    def test_initial_http_url_fails_without_request_cache_or_archive(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = list(self.requests)
-            with mock.patch.object(self, "origin", self.origin.replace("https:", "http:")):
-                code, result = self.run_detect(root, "/document")
-            self.assertEqual((code, result["status"]), (1, "fetch_failed"))
-            self.assertTrue(result["detail"].startswith("url_disallowed"), result)
-            self.assertEqual(self.requests, before)
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def test_unregistered_initial_url_and_file_fail_without_request_or_writes(self):
-        for origin in (self.origin, "file:///must-not-read", "ftp://127.0.0.1"):
+    def test_invalid_initial_urls_fail_without_request_or_writes(self):
+        for origin in (self.origin, self.http_origin, "file:///must-not-read", "ftp://127.0.0.1",
+                       "data:text/html,%3Chtml%3E", "http://[broken"):
             with self.subTest(origin=origin), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 before = list(self.requests)
@@ -549,6 +565,17 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertFalse((root / "downloads").exists())
                 self.assertFalse((root / "archive").exists())
                 self.assertNotIn("sha256_now", result)
+
+    def test_http_cross_host_redirect_fails_without_target_request_or_writes(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(self, "origin", self.http_origin):
+            root = Path(d)
+            before = len(self.requests)
+            code, result = self.run_detect(root, "/relative-external")
+            self.assertEqual((code, result["status"]), (1, "fetch_failed"))
+            self.assertTrue(result["detail"].startswith("redirect_disallowed:"), result)
+            self.assertEqual(self.requests[before:], ["/relative-external"])
+            self.assertFalse((root / "downloads").exists())
+            self.assertFalse((root / "archive").exists())
 
     def test_redirected_http_error_records_final_url_without_archiving(self):
         with tempfile.TemporaryDirectory() as d:

@@ -553,7 +553,7 @@ class RecordedRobotsPolicy(unittest.TestCase):
             # time.sleep this test patches (0.001s doubling to 0.05s). Under load those
             # polls land in the mock and masquerade as fetch retries.
             with mock.patch.object(vs, "rows", return_value=[row]), \
-                    mock.patch.object(vs, "fetch", vs._fetch_https), \
+                    mock.patch.object(vs, "fetch", vs._fetch_document), \
                     mock.patch.object(vs, "tool_version", return_value=None), \
                     mock.patch.object(vs.urllib.request, "build_opener", return_value=opener) as build, \
                     mock.patch.object(vs.time, "sleep") as sleep, \
@@ -598,7 +598,7 @@ class FetchSizeCap(unittest.TestCase):
         opener = mock.Mock()
         opener.open.return_value = resp
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener):
-            return vs._fetch_https("https://www.kyobo.com/x", max_bytes=max_bytes)
+            return vs._fetch_document("https://www.kyobo.com/x", max_bytes=max_bytes)
 
     def test_body_at_the_cap_is_returned(self):
         body, ctype, final_url = self.fetch_with(self.Resp(b"%PDF-12345"), 10)

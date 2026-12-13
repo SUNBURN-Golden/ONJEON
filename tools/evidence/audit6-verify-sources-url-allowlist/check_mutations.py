@@ -43,8 +43,11 @@ check("remove host admission", source.replace(host_check, ""),
 check("remove redirect origin comparison", source.replace(
     "if origin != target_origin:", "if False:"),
     ["RedirectPolicy.test_every_redirect_code_refuses_cross_origin_before_standard_handler"])
-check("remove initial HTTPS validation", source.replace(
-    "origin = sm.https_origin(url)",
-    "p = urllib.parse.urlsplit(url)\n        origin = ('https', p.hostname, p.port or 443)"),
-    ["RedirectPolicy.test_non_https_and_credentialed_initial_urls_never_open"])
-print("Baseline and three policy-removal mutations rejected by assertions.")
+origin_check = "origin = sm.http_origin(url)"
+assert origin_check in source
+check("admit FTP to registered hosts", source.replace(
+    origin_check, "origin = sm.http_origin(url.replace('ftp://', 'http://', 1) if isinstance(url, str) else url)"),
+    ["RedirectPolicy.test_non_web_and_invalid_initial_urls_never_open"])
+check("restore HTTPS-only fetch", source.replace(origin_check, "origin = sm.https_origin(url)"),
+      ["DetectLocalWeb.test_redirect_chain_records_final_url_in_report_and_actual_archive"])
+print("Baseline and four policy mutations rejected by assertions.")

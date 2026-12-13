@@ -17,10 +17,10 @@ detect     현재 출처 변경 감지 — fetch permitted recorded URLs and com
            `fetch_failed` with detail `robots_disallow`, and keep the run nonzero.
 
 Originals come from the raw archive (tools/source_archive.py layout; file:// or s3://) or from a
-cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: HTTPS-only,
-exact hosts in data/registry/source_fetch_hosts.json, same-origin
-redirects only, final URL recorded, MIME/signature and known HTML block-page checks before any
-write. Redirect response bodies are closed unread. Final bodies over MAX_FETCH_BYTES are refused
+cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: HTTP or HTTPS,
+exact hosts in data/registry/source_fetch_hosts.json, same-origin redirects only, final URL recorded,
+MIME/signature and known HTML block-page checks before any write. Redirect response bodies are
+closed unread. Final bodies over MAX_FETCH_BYTES are refused
 (streaming stops at cap + 1 byte). TLS verification stays on; only network errors are retried.
 Each fetch has one wall-clock deadline across redirects, body reads and retries. Rejections are
 `fetch_failed`. Reproduction bounds extractor subprocesses and removes its temporary files.
@@ -373,7 +373,12 @@ class RobotsDisallowed(Exception):
 
 
 def check_recorded_robots_policy(url):
-    host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    if not isinstance(url, str):
+        return
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return  # Source URL admission reports malformed URLs.
     if host in ROBOTS_DISALLOWED_HOSTS:
         raise RobotsDisallowed(f"robots_disallow: {host}: User-agent: *; Disallow: /; {ROBOTS_POLICY_SOURCE}")
 
@@ -400,9 +405,9 @@ def registered_source_hosts():
 
 
 def source_origin(url):
-    """Only registered HTTPS hosts without credentials; default ports compare equally."""
+    """Allow HTTP and HTTPS on exact registry hosts without credentials."""
     try:
-        origin = sm.https_origin(url)
+        origin = sm.http_origin(url)
     except ValueError as e:
         raise FetchRejected("url_disallowed: invalid source URL") from e
     if origin[1] not in registered_source_hosts():
@@ -416,7 +421,7 @@ def check_redirect(source, target):
     try:
         target_origin = source_origin(target)
     except FetchRejected as e:
-        raise FetchRejected("redirect_disallowed: invalid HTTPS target") from e
+        raise FetchRejected("redirect_disallowed: invalid or unregistered target") from e
     if origin != target_origin:
         raise FetchRejected("redirect_disallowed: scheme, host or port changed")
 
@@ -544,7 +549,7 @@ def _fetch_worker(input_stream, output_stream):
     url, attempts, max_bytes, kind = json.load(input_stream)
     body = b""
     try:
-        body, ctype, final_url = _fetch_https(url, attempts, max_bytes, expected_format=kind)
+        body, ctype, final_url = _fetch_document(url, attempts, max_bytes, expected_format=kind)
         result = {"content_type": ctype, "final_url": final_url}
     except urllib.error.HTTPError as e:
         result = {"error": "HTTPError", "detail": e.reason, "code": e.code, "final_url": e.geturl()}
@@ -556,7 +561,7 @@ def _fetch_worker(input_stream, output_stream):
     output_stream.write(body)
 
 
-def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format="pdf"):
+def _fetch_document(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format="pdf"):
     kind = _validate_fetch_request(url, attempts, max_bytes, expected_format)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (onjeon source change detection)"})
     opener = urllib.request.build_opener(PolicyRedirectHandler())

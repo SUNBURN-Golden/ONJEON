@@ -659,6 +659,36 @@ class ReviewRegressionTest(unittest.TestCase):
                 self.assertEqual(out.reason, "connection_reset" if fail else "origin_denied")
                 self.assertEqual(t.urls, [ROBOTS])
 
+    def test_incomplete_404_robots_blocks_before_page(self):
+        for prefix_len in (100, BODY_PREFIX_BYTES + 16):
+            with self.subTest(prefix_len=prefix_len):
+                def body(size=prefix_len):
+                    yield b"<html>" + b"x" * size
+                    raise TransportError("response body does not match Content-Length")
+
+                f, t, _, _ = make_fetcher({ROBOTS: lambda url, fn=body: Response(404, {"Content-Type": "text/html"}, fn())})
+                out = f.fetch(self.page, "src")
+                self.assertEqual((out.kind, out.reason), ("blocked", "connection_reset"))
+                self.assertEqual(t.urls, [ROBOTS])
+
+    def test_unsupported_robots_encoding_and_204_framing_error_block_before_page(self):
+        utf16 = "User-agent: *\nDisallow: /page\n".encode("utf-16")
+        def malformed_204():
+            raise TransportError("Content-Length is not allowed on 1xx or 204 responses")
+            yield b""
+
+        cases = (
+            ("utf-16 header", (200, {"Content-Type": "text/plain; charset=utf-16"}, utf16)),
+            ("utf-16 body without charset", (200, {"Content-Type": "text/plain"}, utf16)),
+            ("malformed 204", lambda url: Response(204, {"Content-Length": "31"}, malformed_204())),
+        )
+        for name, route in cases:
+            with self.subTest(name=name):
+                f, t, _, _ = make_fetcher({ROBOTS: route})
+                out = f.fetch(self.page, "src")
+                self.assertEqual((out.kind, out.reason), ("blocked", "connection_reset"))
+                self.assertEqual(t.urls, [ROBOTS])
+
     def test_robots_refresh_keeps_known_delay_after_page_near_expiry(self):
         clock = FakeClock()
         start = clock()

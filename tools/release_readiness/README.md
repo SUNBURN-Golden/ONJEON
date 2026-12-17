@@ -125,7 +125,12 @@ only; these files and outcomes are not supplied by the scaffold):
   "environment": "release",
   "evidence": ["T-DT-04/denominator-report.md", "T-WB-01/screens.png"],
   "acceptance_tests": [
-    {"name": "P01 actual-data acceptance", "log": "T-DT-04/acceptance.log", "exit_code": 0}
+    {"name": "history-editions-enumerated", "log": "T-DT-04/acceptance.log", "exit_code": 0},
+    {"name": "denominator-two-path-survey", "log": "T-DT-07/discovery.log", "exit_code": 0},
+    {"name": "denominator-agreement-not-completeness", "log": "T-DT-07/discovery.log", "exit_code": 0},
+    {"name": "coverage-denominator-basis-independent", "log": "T-AP-04/coverage.log", "exit_code": 0},
+    {"name": "daily-check-achievement-rate", "log": "T-DT-05/schedule.log", "exit_code": 0},
+    {"name": "Q10", "log": "T-PS-02/history-e2e.log", "exit_code": 0}
   ]
 }
 ```
@@ -135,8 +140,9 @@ and integer exit code 0 for every registered execution. Every path in `evidence`
 and every `acceptance_tests[].log` must also resolve to exactly one
 `evidence_records` entry described below. For features, every name in the
 contract's `acceptance_tests` must have a matching execution entry. Each purpose
-row requires a named acceptance execution. Five rows require specific
-executions and input provenance, and P18/P19 require a passing DEC-D-16
+row requires a named acceptance execution. P01 and P18 require all executions
+listed under [Partial scope](#partial-scope). Five other rows require specific
+executions and input provenance. P18/P19 require a passing DEC-D-16
 `ux_confirmation` result (see below). Duplicate test names, fixture/test
 environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
@@ -377,6 +383,33 @@ the exports against their source systems, reviews the original clauses and
 sample approvals, and checks the recorded observations against the redacted
 captures. The checker validates the exported identities, outcomes and bytes.
 [ADR-0023](../../docs/decisions/ADR-0023-제품-완료-증거의-출처.md)
+
+## Partial scope
+
+Apply the scope column of [09 §6](../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md#6-최종-관문과의-연결)
+only to the requirement named by the decision. Every linked task and the
+row's release evidence remain mandatory. Both the judge and progress report
+check the following requirements independently of the scope text.
+
+- **P01**. ADR-0018 excludes mutual aid (공제) from the survey denominator.
+  The in-scope insurers and postal insurance still require a `coverage_report`
+  in `evidence` and all six acceptance names in the P01 example above.
+  `Q10` denotes the end-to-end selection of a historical edition by enrollment
+  date. Review the report for counts, gaps, independent surveys, rendered
+  coverage and daily check results.
+- **P18**. BLUEPRINT §1 A7 defers automatic proposal comparison. Anonymous
+  access to source clauses and factual conditions still requires a
+  `screen_capture` in `evidence`, the passing `ux_confirmation` result and
+  these acceptance names from the entry-points feature, T-MB-02 and T-UX-01.
+  - `flutter integration_test entry_points`
+  - `누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음`
+  - `condition-labels-factual`
+  - `ux-prereg-frozen`
+  - `ux-confirmation-round-passed`
+  - `ux-u7-explanation-vs-source`
+
+For these names the checker verifies log registration, provenance and exit
+codes. T-OP-08 reviews the contents of the logs, reports and captures.
 
 ## Exclusions and limits
 

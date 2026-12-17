@@ -1,0 +1,81 @@
+$ unset RUSTUP_TOOLCHAIN
+$ export CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true
+$ cargo --version
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+$ python3 -m unittest tools.tests.test_ci_rust_toolchain -v
+test_ci_build_lint_and_test_commands_use_the_lockfile (tools.tests.test_ci_rust_toolchain.CiRustToolchain.test_ci_build_lint_and_test_commands_use_the_lockfile) ... ok
+test_ci_engine_runner_and_local_setup_pin_the_same_toolchain (tools.tests.test_ci_rust_toolchain.CiRustToolchain.test_ci_engine_runner_and_local_setup_pin_the_same_toolchain) ... ok
+test_directory_override_works_without_affecting_other_checkouts (tools.tests.test_ci_rust_toolchain.CiRustToolchain.test_directory_override_works_without_affecting_other_checkouts) ... ok
+test_engine_cargo_uses_pin_without_global_default (tools.tests.test_ci_rust_toolchain.CiRustToolchain.test_engine_cargo_uses_pin_without_global_default) ... ok
+test_root_cargo_with_ci_pin_and_no_global_default (tools.tests.test_ci_rust_toolchain.CiRustToolchain.test_root_cargo_with_ci_pin_and_no_global_default) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.104s
+
+OK
+$ python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py -k partial_scope -v
+test_partial_scope_claim_does_not_suppress_outstanding_obligations (test_release_readiness.ReleaseReadinessTests.test_partial_scope_claim_does_not_suppress_outstanding_obligations) ... ok
+test_partial_scope_keeps_each_release_requirement (test_release_readiness.ReleaseReadinessTests.test_partial_scope_keeps_each_release_requirement) ... ok
+test_partial_scope_still_requires_report_and_capture (test_release_readiness.ReleaseReadinessTests.test_partial_scope_still_requires_report_and_capture) ... ok
+test_unsupported_exclusions_including_partial_scope_and_pending_gates (test_release_readiness.ReleaseReadinessTests.test_unsupported_exclusions_including_partial_scope_and_pending_gates) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 2.390s
+
+OK
+$ python3 -m unittest discover -s tools/tests -p test_purpose_progress.py -v
+test_complete_denominators_partial_merges_and_no_manifest (test_purpose_progress.PurposeProgress.test_complete_denominators_partial_merges_and_no_manifest) ... ok
+test_invalid_inputs_emit_diagnostic_instead_of_counts (test_purpose_progress.PurposeProgress.test_invalid_inputs_emit_diagnostic_instead_of_counts) ... ok
+test_judge_and_report_share_the_default_ledger (test_purpose_progress.PurposeProgress.test_judge_and_report_share_the_default_ledger) ... ok
+test_missing_empty_or_outside_row_evidence_is_not_counted (test_purpose_progress.PurposeProgress.test_missing_empty_or_outside_row_evidence_is_not_counted) ... ok
+test_missing_historical_edition_execution_keeps_row_open (test_purpose_progress.PurposeProgress.test_missing_historical_edition_execution_keeps_row_open) ... ok
+test_paths_can_be_supplied_from_another_working_directory (test_purpose_progress.PurposeProgress.test_paths_can_be_supplied_from_another_working_directory) ... ok
+test_release_fixture_with_all_task_prerequisites_stays_open_in_progress (test_purpose_progress.PurposeProgress.test_release_fixture_with_all_task_prerequisites_stays_open_in_progress) ... ok
+test_row_evidence_presence_does_not_close_row_without_release_execution (test_purpose_progress.PurposeProgress.test_row_evidence_presence_does_not_close_row_without_release_execution) ... ok
+test_task_artifacts_are_visible_before_row_evidence_registration (test_purpose_progress.PurposeProgress.test_task_artifacts_are_visible_before_row_evidence_registration) ... ok
+test_verified_row_closes_with_all_merges_and_successful_release_logs (test_purpose_progress.PurposeProgress.test_verified_row_closes_with_all_merges_and_successful_release_logs) ... ok
+test_workflow_writes_summary_and_marks_report_as_advisory (test_purpose_progress.PurposeProgress.test_workflow_writes_summary_and_marks_report_as_advisory) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 1.211s
+
+OK
+$ python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py
+...............................................................
+----------------------------------------------------------------------
+Ran 63 tests in 38.700s
+
+OK
+$ python3 -I tools/ci/check_product_purpose.py
+product-purpose: 09 P01..P20 task links, row evidence owners and product-purpose test IDs registered on assigned tasks (static only)
+$ python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/
+P01: open: T-DT-04: not post_merge (state=missing); T-DT-07: not post_merge (state=missing); T-DT-05: not post_merge (state=missing); T-AP-04: not post_merge (state=missing); T-TW-01: not post_merge (state=missing); T-WB-01: not post_merge (state=missing); T-PS-02: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: history-editions-enumerated; missing acceptance test: denominator-two-path-survey; missing acceptance test: denominator-agreement-not-completeness; missing acceptance test: coverage-denominator-basis-independent; missing acceptance test: daily-check-achievement-rate; missing acceptance test: Q10; P01: missing evidence record for declared evidence ID E-P01; missing evidence kind: coverage_report
+P18: open: T-AP-01: not post_merge (state=missing); T-AP-02: not post_merge (state=missing); T-MB-01: not post_merge (state=missing); T-MB-02: not post_merge (state=missing); T-MB-03: not post_merge (state=missing); T-AP-07: not post_merge (state=missing); T-UX-01: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: flutter integration_test entry_points; missing acceptance test: 누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음; missing acceptance test: condition-labels-factual; missing acceptance test: ux-prereg-frozen; missing acceptance test: ux-confirmation-round-passed; missing acceptance test: ux-u7-explanation-vs-source; P18: missing evidence record for declared evidence ID E-P18; missing evidence kind: screen_capture; missing D-16 confirmation-round result record (ux_confirmation)
+purpose-rows-all-closed: open=20, closed=0, excluded=0
+release-readiness-rejects-incomplete: open=64, closed=0, excluded=0
+readiness exit code 1 (expected, incomplete release evidence)
+$ python3 -I tools/release_readiness/progress.py | grep -E "^[|] P(01|18) "
+| P01 | 1/7 | T-AP-04, T-DT-04, T-DT-05, T-DT-07, T-PS-02, T-WB-01 | 0/7 | 0/0 | Open |
+| P18 | 1/7 | T-AP-01, T-AP-02, T-AP-07, T-MB-02, T-MB-03, T-UX-01 | 0/7 | 0/0 | Open |
+
+# Full suite summaries in the restricted sandbox. Local socket creation denied.
+$ python3 -m unittest discover -s tools/tests -v
+test_directory_override_works_without_affecting_other_checkouts (test_ci_rust_toolchain.CiRustToolchain.test_directory_override_works_without_affecting_other_checkouts) ... ok
+Ran 2045 tests in 194.319s
+FAILED (errors=42, skipped=6)
+     42 PermissionError: [Errno 1] Operation not permitted
+setUpClass (test_verify_sources_fetch.DetectLocalHTTPS) failed before its tests ran.
+$ python3 -m unittest discover -s tools/daemon/runner_verify/tests
+Ran 103 tests in 159.780s
+FAILED (failures=7, errors=3)
+Local HTTP and proxy failures include PermissionError, missing http_port and failed scenario aggregates.
+$ cargo test --manifest-path Cargo.toml --all --locked --offline --no-fail-fast
+578 passed, 1 failed, 1 ignored
+called `Result::unwrap()` on an `Err` value: Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }
+error: test failed, to rerun pass `-p onjeon-collect --test http_conformance`
+$ cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --all --locked --offline
+2 passed, 0 failed, 0 ignored
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --all --locked --offline
+4 passed, 0 failed, 0 ignored
+$ cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --all --locked --offline
+4 passed, 0 failed, 0 ignored

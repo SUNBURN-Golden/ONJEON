@@ -45,18 +45,15 @@
 
 ## 로컬 시험
 
-CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은 셸에서
-실행한다. 전역 Rust 기본값이 없어도 plain `cargo`가 같은 도구 체인을 쓰도록
-작업 트리 경로에만 rustup 재정의를 등록한다. 이 설정은 다른 작업 트리에
-적용되지 않는다. 규칙 엔진과 온톨로지 실행기의 `rust-toolchain.toml`은 각
-디렉터리와 하위 디렉터리에서 실행하는 명령에 적용된다. 저장소 루트에서 실행할
-때는 아래 재정의를 사용한다. `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
+저장소 루트와 규칙 엔진, 온톨로지 실행기의 `rust-toolchain.toml`은 CI와 같은
+Rust `1.98.1`을 지정한다. 전역 기본값이나 작업 트리별 재정의 없이도 rustup이
+이 버전을 선택한다. 아래 명령은 저장소 루트의 같은 셸에서 실행한다.
+`cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
 빌드 산출물과 Python 가상 환경은 각 작업 트리의 `target/`에 둔다. `CARGO_TARGET_DIR`를
 명시하면 공용 캐시에서 다른 작업 트리의 경로가 포함된 시험 바이너리를 재사용하는 실패를 피할 수 있다.
 
 ```sh
 rustup toolchain install 1.98.1 --profile minimal
-rustup override set --path "$PWD" 1.98.1
 cargo --version
 export CARGO_HOME="$PWD/target/cargo-home"
 export CARGO_TARGET_DIR="$PWD/target"
@@ -82,10 +79,6 @@ Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하�
 같은 `CARGO_HOME`을 사용한다. 이미 의존성을 받은 Cargo 캐시가 있으면 위
 `CARGO_HOME`에 그 경로를 지정할 수 있다. Rust 오프라인 시험도 각 작업 공간의
 사전 준비가 필요하다.
-
-재정의는 rustup의 로컬 설정이며 Git에 포함되지 않는다. 새 작업 트리에서는
-위 준비를 반복한다. 해제하려면 저장소 루트에서
-`rustup override unset --path "$PWD"`를 실행한다.
 
 코드 CI는 Docker와 ShellCheck를 사용하는 `bash infra/compose/smoke.sh`, 기관 원장 검사
 `python3 -I tools/registry_check.py`, Rust·TypeScript·Dart 계약 빌드와 태그 호환 검사도 실행한다.

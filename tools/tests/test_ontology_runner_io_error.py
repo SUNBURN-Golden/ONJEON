@@ -9,6 +9,7 @@ emit a per-case `io_error` object and keep evaluating the remaining jobs, exitin
 Set ONJEON_ONTOLOGY_RUNNER to use an already-built runner (both rules-engine and
 design-specs CI jobs build it before discovery). Otherwise run `cargo build --locked`
 and use its reported executable path, including target directory and target overrides.
+A dangling CARGO_TARGET_DIR symlink falls back to the worktree target directory.
 Cargo can download missing dependencies to its cache. For offline runs, prepare the
 cache first and set CARGO_NET_OFFLINE=true. The runner's rust-toolchain.toml selects
 Rust even when rustup has no global default. A failed or timed-out build or missing
@@ -66,10 +67,14 @@ class RunnerIoError(unittest.TestCase):
         cls.runner = os.environ.get("ONJEON_ONTOLOGY_RUNNER")
         if cls.runner:
             return
+        command = ["cargo", "build", "--locked", "--bin", "ontology-case-runner",
+                   "--message-format=json-render-diagnostics"]
+        target = RUNNER_DIR / os.environ.get("CARGO_TARGET_DIR", "")
+        if target.is_symlink() and not target.exists():
+            command.extend(["--target-dir", str(REPO / "target" / "ontology-runner")])
         try:
             build = subprocess.run(
-                ["cargo", "build", "--locked", "--bin", "ontology-case-runner",
-                 "--message-format=json-render-diagnostics"],
+                command,
                 cwd=RUNNER_DIR, capture_output=True, text=True, check=True, timeout=BUILD_TIMEOUT_S,
             )
         except subprocess.CalledProcessError as exc:
@@ -289,6 +294,26 @@ class RunnerSetup(unittest.TestCase):
                     self.assertNotIn("--offline", build.call_args.args[0])
                     self.assertEqual(build.call_args.kwargs["cwd"], RUNNER_DIR)
                     self.assertTrue(build.call_args.kwargs["check"])
+
+    def test_only_dangling_target_link_uses_worktree_build_directory(self):
+        def build_command(target):
+            artifact = {"reason": "compiler-artifact", "executable": "/built/runner",
+                        "target": {"name": "ontology-case-runner", "kind": ["bin"]}}
+            result = subprocess.CompletedProcess([], 0, stdout=json.dumps(artifact))
+            with mock.patch.dict(os.environ, {"ONJEON_ONTOLOGY_RUNNER": "", "CARGO_TARGET_DIR": str(target)}), \
+                    mock.patch.object(RunnerIoError, "runner", create=True), \
+                    mock.patch.object(subprocess, "run", return_value=result) as build:
+                RunnerIoError.setUpClass()
+                return build.call_args.args[0]
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache"
+            link = Path(directory) / "shared"
+            link.symlink_to(cache, target_is_directory=True)
+            self.assertNotIn("--target-dir", build_command(cache))
+            self.assertEqual(build_command(link)[-2:], ["--target-dir", str(REPO / "target/ontology-runner")])
+            cache.mkdir()
+            self.assertNotIn("--target-dir", build_command(link))
 
     def test_successful_build_without_executable_fails_at_setup(self):
         for messages in ([], [{"reason": "compiler-artifact", "target": {

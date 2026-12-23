@@ -1,6 +1,8 @@
 """A minimal in-memory S3 endpoint for tests (path-style, no auth): PutObject with If-None-Match,
 GetObject, HeadObject, ListObjectsV2. Every HTTP request is logged, and faults can be queued, so a
-test can compare what the server actually received with what the budget ledger recorded."""
+test can compare what the server actually received with what the budget ledger recorded.
+Listings default to 1,000 keys per page and resume after an encoded key token."""
+import base64
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -12,6 +14,8 @@ class S3Stub:
         self.objects = {}   # (bucket, key) -> bytes
         self.log = []       # (kind, bucket, key_or_prefix, status, body_bytes); kind: put/get/head/list
         self.faults = []    # [(method, key_prefix, status)] each used once
+        self.committed_put_faults = []  # [(key_prefix, status)] commit, then report an error once
+        self.page_size = 1000
         self.lock = threading.Lock()
         stub = self
 
@@ -65,25 +69,52 @@ class S3Stub:
                         else:
                             stub.objects[(bucket, key)] = body
                             result = (200, None)
+                            for i, (prefix, status) in enumerate(stub.committed_put_faults):
+                                if key.startswith(prefix):
+                                    del stub.committed_put_faults[i]
+                                    result = (status, None)
+                                    break
                     elif self.command in ("GET", "HEAD") and key:
                         obj = stub.objects.get((bucket, key))
                         result = (200, obj) if obj is not None else (404, None)
                     else:  # ListObjectsV2
                         prefix = q.get("prefix", [""])[0]
                         keys = sorted(k for (b, k) in stub.objects if b == bucket and k.startswith(prefix))
-                        result = (200, keys)
+                        try:
+                            max_keys = min(int(q.get("max-keys", ["1000"])[0]), stub.page_size)
+                            if max_keys < 0:
+                                raise ValueError("negative max-keys")
+                            token = q.get("continuation-token", [None])[0]
+                            if token:
+                                last_key = base64.b64decode(token, validate=True).decode("utf-8")
+                                keys = [k for k in keys if k > last_key]
+                            page = keys[:max_keys]
+                            truncated = bool(page) and len(keys) > len(page)
+                            result = (200, (page, max_keys, truncated))
+                        except ValueError:
+                            result = (400, None)
                     stub.log.append((kind, bucket, logged, result[0], len(body)))
                 code, payload = result
                 if self.command == "PUT":
+                    if code >= 500:
+                        return self._error(code, "ServiceUnavailable")
                     return self._send(200, b"", {"ETag": '"x"'}) if code == 200 else self._error(412, "PreconditionFailed")
                 if self.command in ("GET", "HEAD") and key:
                     if code == 404:
                         return self._error(404, "NoSuchKey") if self.command == "GET" else self._send(404)
                     return self._send(200, payload, {"ETag": '"x"', "Content-Type": "application/octet-stream"})
-                items = "".join(f"<Contents><Key>{escape(k)}</Key><Size>1</Size></Contents>" for k in payload)
+                if code == 400:
+                    return self._error(400, "InvalidArgument")
+                page, max_keys, truncated = payload
+                continuation = (f"<ContinuationToken>{escape(token)}</ContinuationToken>" if token else "")
+                if truncated:
+                    next_token = base64.b64encode(page[-1].encode("utf-8")).decode("ascii")
+                    continuation += f"<NextContinuationToken>{next_token}</NextContinuationToken>"
+                items = "".join(f"<Contents><Key>{escape(k)}</Key><Size>1</Size></Contents>" for k in page)
                 xml = (f'<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>{bucket}</Name>'
-                       f"<Prefix>{escape(q.get('prefix', [''])[0])}</Prefix><KeyCount>{len(payload)}</KeyCount>"
-                       f"<MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{items}</ListBucketResult>")
+                       f"<Prefix>{escape(q.get('prefix', [''])[0])}</Prefix><KeyCount>{len(page)}</KeyCount>"
+                       f"<MaxKeys>{max_keys}</MaxKeys><IsTruncated>{str(truncated).lower()}</IsTruncated>"
+                       f"{continuation}{items}</ListBucketResult>")
                 return self._send(200, xml.encode(), {"Content-Type": "application/xml"})
 
             do_PUT = do_GET = do_HEAD = _handle

@@ -33,20 +33,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # python3 -I ignores user site-packages, so dependencies go into a venv (its own site-packages
       # stay visible under -I). The first run on main failed here: pdfplumber installed with --user.
       - name: Extractors
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pdfplumber==0.11.10
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --only-binary=:all: -r tools/ci/requirements-sources-detect.txt
       - name: Detect current source changes
         # exit 1 if any source could not be fetched: a green run means every source was observed
         run: |
           "$RUNNER_TEMP/venv/bin/python" -I tools/verify_sources.py detect --out "$RUNNER_TEMP/now" \
             --report "$RUNNER_TEMP/detect.json"
       - name: Per-source result
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           python3 - "$RUNNER_TEMP/detect.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
@@ -71,33 +73,47 @@ jobs:
     concurrency: { group: r2-budget, cancel-in-progress: false }
     timeout-minutes: 120
     env:
-      ONJEON_S3_ENDPOINT: ${{ secrets.ONJEON_S3_ENDPOINT }}
-      R2_ACCESS_KEY_ID: ${{ secrets.R2_VERIFIER_ACCESS_KEY_ID }}
-      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_VERIFIER_SECRET_ACCESS_KEY }}
-      R2_LEDGER_ACCESS_KEY_ID: ${{ secrets.R2_LEDGER_ACCESS_KEY_ID }}
-      R2_LEDGER_SECRET_ACCESS_KEY: ${{ secrets.R2_LEDGER_SECRET_ACCESS_KEY }}
       JOB: infra/r2/jobs/initial-119.json
+      # Repository variables are data, never interpolated into shell source.
+      ONJEON_RAW_BUCKET: ${{ vars.ONJEON_RAW_BUCKET }}
+      ONJEON_DERIVED_BUCKET: ${{ vars.ONJEON_DERIVED_BUCKET }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Extractors
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q poppler-utils ${{ inputs.ocr && 'tesseract-ocr tesseract-ocr-kor' || '' }}
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pdfplumber==0.11.10 boto3==1.43.100
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes --only-binary=:all: -r tools/ci/requirements-sources-reproduce.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # Only archive consumers receive R2 secrets. Installers and actions do not.
       - name: Every archived key matches the pinned listing
+        shell: bash
+        env:
+          ONJEON_S3_ENDPOINT: ${{ secrets.ONJEON_S3_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_VERIFIER_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_VERIFIER_SECRET_ACCESS_KEY }}
+          R2_LEDGER_ACCESS_KEY_ID: ${{ secrets.R2_LEDGER_ACCESS_KEY_ID }}
+          R2_LEDGER_SECRET_ACCESS_KEY: ${{ secrets.R2_LEDGER_SECRET_ACCESS_KEY }}
         run: |
           L=docs/blueprint/validation/source_checks
           python3 -I tools/source_archive.py --job "$JOB" verify-copy --expected $L/archive_listing_raw.json \
-            --dst "s3://${{ vars.ONJEON_RAW_BUCKET }}" --report "$RUNNER_TEMP/listing_raw.json"
+            --dst "s3://$ONJEON_RAW_BUCKET" --report "$RUNNER_TEMP/listing_raw.json"
           python3 -I tools/source_archive.py --job "$JOB" verify-copy --expected $L/archive_listing_derived_v2.json \
-            --dst "s3://${{ vars.ONJEON_DERIVED_BUCKET }}" --report "$RUNNER_TEMP/listing_derived.json"
+            --dst "s3://$ONJEON_DERIVED_BUCKET" --report "$RUNNER_TEMP/listing_derived.json"
+      # Require the listing step to succeed before opening another budget session.
       - name: Reproduce from the archive
-        if: always()
+        env:
+          ONJEON_S3_ENDPOINT: ${{ secrets.ONJEON_S3_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_VERIFIER_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_VERIFIER_SECRET_ACCESS_KEY }}
+          R2_LEDGER_ACCESS_KEY_ID: ${{ secrets.R2_LEDGER_ACCESS_KEY_ID }}
+          R2_LEDGER_SECRET_ACCESS_KEY: ${{ secrets.R2_LEDGER_SECRET_ACCESS_KEY }}
         run: |
-          python3 -I tools/verify_sources.py --job "$JOB" reproduce --raw "s3://${{ vars.ONJEON_RAW_BUCKET }}" \
-            --derived "s3://${{ vars.ONJEON_DERIVED_BUCKET }}" ${{ inputs.ocr && '--ocr' || '--allow-unverified' }} \
+          python3 -I tools/verify_sources.py --job "$JOB" reproduce --raw "s3://$ONJEON_RAW_BUCKET" \
+            --derived "s3://$ONJEON_DERIVED_BUCKET" ${{ inputs.ocr && '--ocr' || '--allow-unverified' }} \
             --report "$RUNNER_TEMP/reproduce.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

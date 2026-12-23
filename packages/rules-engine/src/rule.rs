@@ -2,10 +2,11 @@
 //! Anything outside the allow-list (unknown operators, floats, bare arrays,
 //! missing rounding, unknown top-level keys) is rejected at load time.
 
+use crate::canonical::{canonicalize, Canon};
 use crate::value::{parse_rate, Value};
 use serde_json::Value as J;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const SCHEMA_VERSION: &str = "rule-0.1";
@@ -16,6 +17,12 @@ pub const CONTRACT_EFFECTS: [&str; 3] = ["none", "void_refund_premium", "termina
 pub const UNKNOWN_POLICY: &str = "use_three_valued_logic_never_default_to_zero";
 /// Allowed `publication_state` values; must match `publication_state` in vocabulary.json.
 pub const PUBLICATION_STATES: [&str; 3] = ["fixture_only", "candidate", "released"];
+/// Optional provenance tags for synthetic and design-validation rules (`fixture_only`).
+pub const EXAMPLE_KINDS: [&str; 3] = [
+    "synthetic_not_a_real_product",
+    "real_clause_design_validation",
+    "ontology_case_validation",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputType {
@@ -37,13 +44,14 @@ pub enum ContractEffect {
     TerminatedPayReserve,
 }
 
-/// Static type of an expression, checked while the rule loads. `Money` covers both an exact
-/// amount and a range from unspecified rounding; the range is a runtime value, not a type.
+/// Static type of an expression, checked while the rule loads. `MoneyRange` means the
+/// expression may produce a range, even if some inputs happen to yield an exact amount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ty {
     Bool,
     Int,
     Money,
+    MoneyRange,
     Rate,
     Date,
     Str,
@@ -56,11 +64,31 @@ impl Ty {
             Ty::Bool => "bool",
             Ty::Int => "int",
             Ty::Money => "money",
+            Ty::MoneyRange => "money_range",
             Ty::Rate => "rate",
             Ty::Date => "date",
             Ty::Str => "string",
             Ty::List => "class_money_list",
         }
+    }
+
+    /// Money arithmetic and the top-level amount accept exact amounts and ranges.
+    fn accepts(self, got: Ty) -> bool {
+        self == got || (self == Ty::Money && got == Ty::MoneyRange)
+    }
+
+    /// Once any operand can be a range, the result can be a range as well. Explicit
+    /// rounding does not necessarily collapse distinct input bounds to one amount.
+    fn with_range(self, range: bool) -> Ty {
+        if range && self == Ty::Money {
+            Ty::MoneyRange
+        } else {
+            self
+        }
+    }
+
+    fn rounded(self, rounding: Rounding) -> Ty {
+        self.with_range(rounding == Rounding::Unspecified)
     }
 }
 
@@ -275,7 +303,7 @@ pub struct Rule {
     pub(crate) rule_id: String,
     /// Version of this rule's content. Bump whenever the clause or its encoding changes.
     pub(crate) rule_version: String,
-    /// Dataset release that published this rule. Required unless `fixture_only`.
+    /// Dataset release for a candidate or released rule. Fixtures have no release ID.
     pub(crate) release_id: Option<String>,
     /// SHA-256 of the canonical rule JSON (keys sorted, `release_id` excluded).
     /// Identifies the exact content even if someone forgets to bump `rule_version`.
@@ -307,20 +335,72 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
     "contract_effect",
 ];
 
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 8_192;
+
+fn validate_json_size(root: &J) -> Result<(), RuleError> {
+    let mut pending = vec![(root, 1)];
+    let mut nodes = 1;
+    while let Some((value, depth)) = pending.pop() {
+        let children = value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(value.as_object().into_iter().flat_map(|obj| obj.values()));
+        for child in children {
+            if depth == MAX_DEPTH {
+                return Err(RuleError::at(
+                    "$",
+                    format!("rule JSON exceeds maximum depth of {MAX_DEPTH}"),
+                ));
+            }
+            // Count each child before pushing it so the traversal stays bounded.
+            if nodes == MAX_NODES {
+                return Err(RuleError::at(
+                    "$",
+                    format!("rule JSON exceeds maximum node count of {MAX_NODES}"),
+                ));
+            }
+            nodes += 1;
+            pending.push((child, depth + 1));
+        }
+    }
+    Ok(())
+}
+
 impl Rule {
+    /// Load rule JSON text, rejecting duplicate keys at every depth (including
+    /// keys that become equal after JSON escape decoding). After deserialization,
+    /// apply the tree limits in [`Rule::from_json`].
     pub fn from_json_str(s: &str) -> Result<Rule, RuleError> {
-        let v: J = serde_json::from_str(s)
+        let v = crate::strict_json::from_slice(s.as_bytes())
             .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))?;
         Rule::from_json(&v)
     }
 
+    /// Load an already parsed JSON value. Duplicate members cannot be recovered
+    /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text.
+    ///
+    /// The whole rule is limited to 64 levels and 8,192 JSON values. The root
+    /// counts as both level one and one value. Object keys do not count as values.
+    /// The limits are checked before parsing expressions or hashing the rule.
     pub fn from_json(v: &J) -> Result<Rule, RuleError> {
         let obj = v
             .as_object()
             .ok_or_else(|| RuleError::at("$", "rule must be a JSON object"))?;
+        validate_json_size(v)?;
         for k in obj.keys() {
             if !TOP_LEVEL_KEYS.contains(&k.as_str()) {
                 return Err(RuleError::at("$", format!("unknown top-level key `{k}`")));
+            }
+        }
+        let example_kind = obj.get("example_kind");
+        if let Some(kind) = example_kind {
+            if !kind.as_str().is_some_and(|s| EXAMPLE_KINDS.contains(&s)) {
+                return Err(RuleError::at(
+                    "example_kind",
+                    format!("must be one of {}", EXAMPLE_KINDS.join("|")),
+                ));
             }
         }
         let get_str = |key: &str| -> Result<String, RuleError> {
@@ -330,6 +410,9 @@ impl Rule {
                 .ok_or_else(|| RuleError::at("$", format!("`{key}` must be a string")))
         };
         let rule_id = get_str("rule_id")?;
+        if rule_id.trim().is_empty() {
+            return Err(RuleError::at("rule_id", "must not be empty"));
+        }
         let rule_version = get_str("rule_version")?;
         if rule_version.trim().is_empty() {
             return Err(RuleError::at("rule_version", "must not be empty"));
@@ -395,6 +478,19 @@ impl Rule {
                 "must be fixture_only|candidate|released (packages/schemas/vocabulary.json)",
             ));
         }
+        let fixture_only = publication_state == "fixture_only";
+        if example_kind.is_some() && !fixture_only {
+            return Err(RuleError::at(
+                "example_kind",
+                "validation examples must have publication_state fixture_only",
+            ));
+        }
+        if fixture_only && release_id.is_some() {
+            return Err(RuleError::at(
+                "release_id",
+                "fixture_only rules cannot belong to a release",
+            ));
+        }
         let evidence_refs: Vec<String> = match obj.get("evidence_refs") {
             Some(J::Array(a)) => a
                 .iter()
@@ -412,13 +508,22 @@ impl Rule {
                 "evidence reference must not be blank",
             ));
         }
-        if publication_state != "fixture_only" && evidence_refs.is_empty() {
+        let mut seen = BTreeSet::new();
+        for (i, reference) in evidence_refs.iter().enumerate() {
+            if !seen.insert(reference) {
+                return Err(RuleError::at(
+                    &format!("evidence_refs[{i}]"),
+                    "duplicate evidence reference",
+                ));
+            }
+        }
+        if !fixture_only && evidence_refs.is_empty() {
             return Err(RuleError::at(
                 "evidence_refs",
                 "a publishable rule needs at least one evidence reference (principle 5)",
             ));
         }
-        if publication_state != "fixture_only" && release_id.is_none() {
+        if !fixture_only && release_id.is_none() {
             return Err(RuleError::at(
                 "release_id",
                 "a publishable rule must name the release it belongs to",
@@ -532,36 +637,6 @@ impl Rule {
     }
 }
 
-/// Canonical JSON tree for hashing. Objects are `BTreeMap`s, so keys are emitted in
-/// byte-wise order no matter how `serde_json::Map` is configured (its `preserve_order`
-/// feature, enabled by any crate in the build graph, would otherwise make the hash
-/// depend on key order in the file).
-#[derive(serde::Serialize)]
-#[serde(untagged)]
-enum Canon {
-    Null,
-    Bool(bool),
-    Number(serde_json::Number),
-    String(String),
-    Array(Vec<Canon>),
-    Object(BTreeMap<String, Canon>),
-}
-
-fn canonicalize(v: &J) -> Canon {
-    match v {
-        J::Null => Canon::Null,
-        J::Bool(b) => Canon::Bool(*b),
-        J::Number(n) => Canon::Number(n.clone()),
-        J::String(s) => Canon::String(s.clone()),
-        J::Array(a) => Canon::Array(a.iter().map(canonicalize).collect()),
-        J::Object(o) => Canon::Object(
-            o.iter()
-                .map(|(k, x)| (k.clone(), canonicalize(x)))
-                .collect(),
-        ),
-    }
-}
-
 /// Compact JSON with recursively sorted keys, excluding the top-level `release_id`
 /// so re-releasing identical content keeps the same hash.
 fn canonical_bytes(v: &J) -> Vec<u8> {
@@ -633,17 +708,27 @@ fn args<'a>(v: &'a J, min: usize, max: usize, path: &str) -> Result<&'a Vec<J>, 
     Ok(a)
 }
 
-/// Parses `v` and requires it to have static type `want`, so a type mismatch is a load error
+/// Parses `v` and requires a static type accepted by `want`, so a mismatch is a load error
 /// (invariant I5) instead of an evaluation error on whichever input happens to reach it.
 fn parse_expr(v: &J, inputs: &Scope<'_>, path: &str, want: Ty) -> Result<Expr, RuleError> {
+    parse_expected(v, inputs, path, want).map(|(e, _)| e)
+}
+
+/// Like `parse_expr`, retaining the inferred type for operators that propagate ranges.
+fn parse_expected(
+    v: &J,
+    inputs: &Scope<'_>,
+    path: &str,
+    want: Ty,
+) -> Result<(Expr, Ty), RuleError> {
     let (e, got) = parse_typed(v, inputs, path)?;
-    if got != want {
+    if !want.accepts(got) {
         return Err(RuleError::at(
             path,
             format!("expected {}, found {}", want.name(), got.name()),
         ));
     }
-    Ok(e)
+    Ok((e, got))
 }
 
 fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), RuleError> {
@@ -682,7 +767,12 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
                 }
                 let cond = parse_expr(&map["if"], inputs, &format!("{path}.if"), Ty::Bool)?;
                 let (then, ty) = parse_typed(&map["then"], inputs, &format!("{path}.then"))?;
-                let els = parse_expr(&map["else"], inputs, &format!("{path}.else"), ty)?;
+                // Exact and range money branches are compatible; the joined type must
+                // remember either branch's range, regardless of branch order or condition.
+                let want = if ty == Ty::MoneyRange { Ty::Money } else { ty };
+                let (els, et) =
+                    parse_expected(&map["else"], inputs, &format!("{path}.else"), want)?;
+                let ty = ty.with_range(et == Ty::MoneyRange);
                 return Ok((Expr::If(Box::new(cond), Box::new(then), Box::new(els)), ty));
             }
             if map.len() != 1 {
@@ -693,30 +783,43 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
             }
             let (op, a) = map.iter().next().expect("len checked");
             let p = format!("{path}.{op}");
-            // Every argument of an n-ary operator must have type `want`.
-            let list = |a: &J, min: usize, p: &str, want: Ty| -> Result<Vec<Expr>, RuleError> {
-                let items = args(a, min, 64, p)?;
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| parse_expr(x, inputs, &format!("{p}[{i}]"), want))
-                    .collect()
-            };
-            let two = |a: &J, p: &str, want: Ty| -> Result<(Box<Expr>, Box<Expr>), RuleError> {
+            // Every argument must be accepted by `want`; propagate any money range.
+            let list =
+                |a: &J, min: usize, p: &str, want: Ty| -> Result<(Vec<Expr>, Ty), RuleError> {
+                    let items = args(a, min, 64, p)?;
+                    let mut exprs = Vec::with_capacity(items.len());
+                    let mut ty = want;
+                    for (i, x) in items.iter().enumerate() {
+                        let (expr, got) = parse_expected(x, inputs, &format!("{p}[{i}]"), want)?;
+                        ty = ty.with_range(got == Ty::MoneyRange);
+                        exprs.push(expr);
+                    }
+                    Ok((exprs, ty))
+                };
+            let two = |a: &J, p: &str, want: Ty| -> Result<(Box<Expr>, Box<Expr>, Ty), RuleError> {
                 let items = args(a, 2, 2, p)?;
+                let (l, lt) = parse_expected(&items[0], inputs, &format!("{p}[0]"), want)?;
+                let (r, rt) = parse_expected(&items[1], inputs, &format!("{p}[1]"), want)?;
                 Ok((
-                    Box::new(parse_expr(&items[0], inputs, &format!("{p}[0]"), want)?),
-                    Box::new(parse_expr(&items[1], inputs, &format!("{p}[1]"), want)?),
+                    Box::new(l),
+                    Box::new(r),
+                    want.with_range(lt == Ty::MoneyRange || rt == Ty::MoneyRange),
                 ))
             };
             let typed = match op.as_str() {
-                "all" => (Expr::All(list(a, 1, &p, Ty::Bool)?), Ty::Bool),
-                "any" => (Expr::Any(list(a, 1, &p, Ty::Bool)?), Ty::Bool),
+                "all" => (Expr::All(list(a, 1, &p, Ty::Bool)?.0), Ty::Bool),
+                "any" => (Expr::Any(list(a, 1, &p, Ty::Bool)?.0), Ty::Bool),
                 "not" => (Expr::Not(Box::new(parse_expr(a, inputs, &p, Ty::Bool)?)), Ty::Bool),
                 "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => {
                     let items = args(a, 2, 2, &p)?;
                     let (l, lt) = parse_typed(&items[0], inputs, &format!("{p}[0]"))?;
                     let (r, rt) = parse_typed(&items[1], inputs, &format!("{p}[1]"))?;
+                    if lt == Ty::MoneyRange || rt == Ty::MoneyRange {
+                        return Err(RuleError::at(
+                            &p,
+                            "money_range operands cannot be compared; exact amounts are required",
+                        ));
+                    }
                     if lt != rt {
                         return Err(RuleError::at(
                             &p,
@@ -747,6 +850,10 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
                     Some((name, t)) => (Expr::Input(name.to_string()), Ty::from(t)),
                     None => return Err(RuleError::at(&p, "must name a declared input")),
                 },
+                "str" => a
+                    .as_str()
+                    .map(|s| (Expr::Lit(Value::Str(s.to_owned())), Ty::Str))
+                    .ok_or_else(|| RuleError::at(&p, "must be a string"))?,
                 "rate" => a
                     .as_str()
                     .and_then(parse_rate)
@@ -765,16 +872,23 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
                 "multiply_rate" => {
                     let items = args(a, 3, 3, &p)?;
                     let (rounding, unit) = rounding_params(&items[2], &p)?;
-                    let money = Box::new(parse_expr(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?);
+                    let (money, mt) = parse_expected(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?;
+                    let money = Box::new(money);
                     let rate = Box::new(parse_expr(&items[1], inputs, &format!("{p}[1]"), Ty::Rate)?);
-                    (Expr::MultiplyRate { money, rate, rounding, unit }, Ty::Money)
+                    (Expr::MultiplyRate { money, rate, rounding, unit }, mt.rounded(rounding))
                 }
-                "add" => (Expr::Add(list(a, 2, &p, Ty::Money)?), Ty::Money),
-                "min" => (Expr::Min(list(a, 2, &p, Ty::Money)?), Ty::Money),
-                "max" => (Expr::Max(list(a, 2, &p, Ty::Money)?), Ty::Money),
+                "add" | "min" | "max" => {
+                    let (items, ty) = list(a, 2, &p, Ty::Money)?;
+                    let expr = match op.as_str() {
+                        "add" => Expr::Add(items),
+                        "min" => Expr::Min(items),
+                        _ => Expr::Max(items),
+                    };
+                    (expr, ty)
+                }
                 "apply_cap" => {
-                    let (m, c) = two(a, &p, Ty::Money)?;
-                    (Expr::ApplyCap(m, c), Ty::Money)
+                    let (m, c, ty) = two(a, &p, Ty::Money)?;
+                    (Expr::ApplyCap(m, c), ty)
                 }
                 "days_between" => {
                     let items = args(a, 3, 3, &p)?;
@@ -831,32 +945,35 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
                 }
                 "multiply_count" => {
                     let items = args(a, 2, 2, &p)?;
-                    let money = Box::new(parse_expr(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?);
+                    let (money, mt) = parse_expected(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?;
+                    let money = Box::new(money);
                     let count = Box::new(parse_expr(&items[1], inputs, &format!("{p}[1]"), Ty::Int)?);
-                    (Expr::MultiplyCount(money, count), Ty::Money)
+                    (Expr::MultiplyCount(money, count), mt)
                 }
                 "subtract_floor0" => {
-                    let (x, y) = two(a, &p, Ty::Money)?;
-                    (Expr::SubtractFloor0(x, y), Ty::Money)
+                    let (x, y, ty) = two(a, &p, Ty::Money)?;
+                    (Expr::SubtractFloor0(x, y), ty)
                 }
                 "pro_rata" => {
                     let items = args(a, 4, 4, &p)?;
                     let (rounding, unit) = rounding_params(&items[3], &p)?;
-                    let money = Box::new(parse_expr(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?);
-                    // part and whole are both counts (int) or both amounts (money).
+                    let (money, mt) = parse_expected(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?;
+                    let money = Box::new(money);
+                    // part and whole are both counts (int) or both exact amounts (money).
                     let (part, pt) = parse_typed(&items[1], inputs, &format!("{p}[1]"))?;
                     let (whole, wt) = parse_typed(&items[2], inputs, &format!("{p}[2]"))?;
                     if pt != wt || !matches!(pt, Ty::Int | Ty::Money) {
                         return Err(RuleError::at(&p, format!("part and whole must both be int or both be money, found {} and {}", pt.name(), wt.name())));
                     }
-                    (Expr::ProRata { money, part: Box::new(part), whole: Box::new(whole), rounding, unit }, Ty::Money)
+                    (Expr::ProRata { money, part: Box::new(part), whole: Box::new(whole), rounding, unit }, mt.rounded(rounding))
                 }
                 "divide_count" => {
                     let items = args(a, 3, 3, &p)?;
                     let (rounding, unit) = rounding_params(&items[2], &p)?;
-                    let money = Box::new(parse_expr(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?);
+                    let (money, mt) = parse_expected(&items[0], inputs, &format!("{p}[0]"), Ty::Money)?;
+                    let money = Box::new(money);
                     let count = Box::new(parse_expr(&items[1], inputs, &format!("{p}[1]"), Ty::Int)?);
-                    (Expr::DivideCount { money, count, rounding, unit }, Ty::Money)
+                    (Expr::DivideCount { money, count, rounding, unit }, mt.rounded(rounding))
                 }
                 "anniversary_band" => {
                     let items = args(a, 4, 4, &p)?;

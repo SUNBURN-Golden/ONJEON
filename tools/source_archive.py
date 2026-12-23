@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Content-addressed archive of public source originals and their derived outputs (ADR-0015).
+"""Content-addressed archive of public source originals and their derived outputs (ADR-0015/0016).
 
 Two stores, never mixed:
   raw     public disclosure originals (PDF, HTML, price tables) exactly as fetched
@@ -13,22 +13,32 @@ Derived store layout:
   derived/<raw sha256>/<kind>/<tool>@<version>/<name>
   derived/<raw sha256>/manifests/<sha256 of manifest>.json   (outputs: key + sha256)
 
-Rules enforced here (on AWS also by the bucket policy in infra/s3/; R2 has no bucket policy, see infra/r2/):
+Rules enforced by the archive tool (see infra/r2/ for storage controls):
 - a key is written once; an existing key is never overwritten (S3: If-None-Match: *;
   local: refuse). Re-archiving identical bytes is a no-op that is verified, not a rewrite.
 - a changed document at the same URL is a new object plus a new observation; the old object and
   its observations stay.
+- observation extras must be a JSON object and cannot replace source_id, url, observed_at,
+  sha256, bytes, content_type or object_key, even with the same value.
+- local keys must be canonical relative paths; resolved paths (including symlinks) must stay
+  inside the store root. Unsafe keys are rejected, never rewritten into a different key.
+- samples.csv must have exactly one sha256 column with 64 lowercase hexadecimal characters per row.
+- sample bytes must match samples.csv before any archive write or restored-file write.
 - there is no delete command.
 - personal policy, health, family history or DNA data never enter these stores
   (only rows from docs/blueprint/validation/samples.csv or explicit public-source arguments).
 
-Targets: file:///abs/dir  or  s3://bucket[/prefix]. The S3 API endpoint comes from --endpoint-url or
-ONJEON_S3_ENDPOINT (unset = AWS S3, ap-northeast-2). An endpoint on *.r2.cloudflarestorage.com selects
-Cloudflare R2 (infra/r2/): region "auto", credentials from R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY,
-no SSE header (R2 encrypts every object at rest). Otherwise credentials come from the standard AWS chain.
+Targets: file:///abs/dir or s3://bucket[/prefix]. The s3:// target requires an S3 API endpoint from
+--endpoint-url or ONJEON_S3_ENDPOINT. Cloudflare R2 (infra/r2/) requires HTTPS, a budget job
+(--job), region "auto", and credentials from R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY. R2 encrypts
+every object at rest. For local testing, HTTP(S) on localhost, localhost., or 127.0.0.1 uses the SDK
+credential chain and requires --emulator before the subcommand. Emulator requests connect directly
+to 127.0.0.1 with path-style bucket addressing.
+HTTPS emulator certificates must be valid for 127.0.0.1. AWS S3 and other remote endpoints are
+unsupported. R2 hostnames are normalized to lowercase without the DNS root dot.
 Never pass keys on the command line, never print them.
 
-Usage:
+Usage (pass --job before the subcommand for R2):
   source_archive.py archive-samples --cache DIR --raw T --derived T [--derived-src DIR]
   source_archive.py add-observation --file F --source-id ID --url U --observed-at TS --raw T
   source_archive.py fetch --raw T --out DIR          # restore samples.csv originals by hash (cache_path must stay inside DIR)
@@ -50,12 +60,17 @@ import mimetypes
 import os
 import re
 import sys
-from pathlib import Path
+import tempfile
+from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))  # r2_budget; -I leaves the script directory off sys.path
+import source_metadata as sm  # noqa: E402
+
 SAMPLES = ROOT / "docs/blueprint/validation/samples.csv"
 SAFE_ID = re.compile(r"^[a-z0-9_]+$")
+OBSERVATION_FIELDS = frozenset({"source_id", "url", "observed_at", "sha256", "bytes", "content_type", "object_key"})
 
 
 def sha256_bytes(b):
@@ -63,6 +78,10 @@ def sha256_bytes(b):
 
 
 def object_key(digest):
+    try:
+        sm.check_sha256(digest)
+    except ValueError as e:
+        raise UnsafeStoreKey(str(e)) from e
     return f"objects/sha256/{digest[0:2]}/{digest[2:4]}/{digest}"
 
 
@@ -119,17 +138,66 @@ def put_once(st, key, body, content_type):
         return "already_present"
 
 
+class UnsafeStoreKey(ValueError):
+    """An archive key is not canonical or would access a path outside the local store."""
+
+
+def checked_sample_rows(rows):
+    """Validate all original digests before any row supplies a key or filename."""
+    rows = list(rows)
+    for row in rows:
+        try:
+            sm.check_sha256(row.get("sha256"))
+        except ValueError as e:
+            raise UnsafeStoreKey(f"samples.csv: {row.get('sample_id')!r}: {e}") from e
+    return rows
+
+
+def read_sample_csv(path):
+    with path.open(encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        try:
+            sm.check_sample_sha256_header(reader.fieldnames)
+        except sm.SampleCsvHeaderError as e:
+            raise UnsafeStoreKey(str(e)) from e
+        return list(reader)
+
+
+def load_samples():
+    return checked_sample_rows(read_sample_csv(SAMPLES))
+
+
 class LocalStore:
     def __init__(self, root):
-        self.root = Path(root)
+        self.root = Path(root).resolve()
+
+    def _path(self, key, *, listing=False):
+        # Bucket keys are opaque strings. Reject aliases rather than normalizing them:
+        # e.g. a/../b and b must never silently map to the same local archive object.
+        if listing and key == "":
+            return self.root
+        rel = key[:-1] if listing and key.endswith("/") else key
+        if (not rel or "\\" in rel or "\x00" in rel or PureWindowsPath(rel).drive
+                or any(part in ("", ".", "..") for part in rel.split("/"))):
+            raise UnsafeStoreKey(f"noncanonical key: {key!r}")
+        path = (self.root / rel).resolve()
+        if self.root not in path.parents:
+            raise UnsafeStoreKey(f"key leaves local store: {key!r}")
+        return path
 
     def put_new(self, key, body, content_type):
-        p = self.root / key
+        p = self._path(key)
         if p.exists():
             raise Exists(key)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.{id(body)}.partial")
-        tmp.write_bytes(body)
+        # Exclusive random staging names cannot follow a planted .partial symlink.
+        with tempfile.NamedTemporaryFile(dir=p.parent, suffix=".partial", delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(body)
+            except BaseException:
+                tmp.unlink()
+                raise
         try:
             os.link(tmp, p)  # atomic create-if-absent: a concurrent writer gets Exists, never an overwrite
         except FileExistsError:
@@ -138,48 +206,74 @@ class LocalStore:
             tmp.unlink()
 
     def get(self, key):
-        return (self.root / key).read_bytes()
+        return self._path(key).read_bytes()
 
     def exists(self, key):
-        return (self.root / key).exists()
+        return self._path(key).exists()
 
     def list(self, prefix):
-        base = self.root / prefix
+        base = self._path(prefix, listing=True)
         if not base.exists():
             return []
-        return sorted(str(p.relative_to(self.root)) for p in base.rglob("*") if p.is_file() and not p.name.endswith(".partial"))
+        keys = []
+        for p in base.rglob("*"):
+            key = p.relative_to(self.root).as_posix()
+            # Validate directory and dangling symlinks too, before probing their targets.
+            path = self._path(key)
+            if path.is_file() and not p.name.endswith(".partial"):
+                keys.append(key)
+        return sorted(keys)
 
 
 R2_HOST_SUFFIX = ".r2.cloudflarestorage.com"
 
 
-def provider_of(endpoint_url):
-    """aws (no endpoint), r2 (Cloudflare R2 S3 API) or emulator (any other endpoint, tests only)."""
+def provider_of(endpoint_url, *, emulator=False):
+    """Classify R2 or allowlisted local emulators; refuse missing or other endpoints."""
+    provider, _ = _s3_endpoint(endpoint_url, emulator=emulator)
+    return provider
+
+
+def _s3_endpoint(endpoint_url, *, emulator=False):
+    """Return the provider and the endpoint URL to pass to the SDK."""
     if not endpoint_url:
-        return "aws"
-    from urllib.parse import urlparse
-    u = urlparse(endpoint_url)
-    if (u.hostname or "").endswith(R2_HOST_SUFFIX):
+        raise SystemExit("S3 API endpoint is required for s3:// targets; set --endpoint-url or ONJEON_S3_ENDPOINT")
+    refused = "unsupported S3 endpoint; use HTTPS R2 or a loopback endpoint with --emulator"
+    try:
+        u = urlsplit(endpoint_url)
+        host = u.hostname or ""
+        port = u.port
+    except ValueError:
+        raise SystemExit(refused) from None
+    # The SDK can treat a backslash as the end of the authority; urlsplit does not.
+    if "\\" in u.netloc or u.username is not None:
+        raise SystemExit(refused)
+    # A final dot is a DNS root marker. Require an exact match for the IP literal.
+    dns_host = host.removesuffix(".")
+    port_suffix = "" if port is None else f":{port}"
+    if dns_host.endswith(R2_HOST_SUFFIX):
         if u.scheme != "https":
             raise SystemExit("R2 endpoint must be https")
-        return "r2"
-    return "emulator"
+        return "r2", u._replace(netloc=dns_host + port_suffix).geturl()
+    if emulator is True and u.scheme in ("http", "https") and (dns_host == "localhost" or host == "127.0.0.1"):
+        # Pin the SDK authority so even localhost. never relies on host resolution.
+        return "emulator", u._replace(netloc="127.0.0.1" + port_suffix).geturl()
+    raise SystemExit(refused)
 
 
 class S3Store:
-    def __init__(self, url, endpoint_url=None, ledger=False):
-        import boto3  # only needed for s3:// targets
-        from botocore.config import Config
+    def __init__(self, url, endpoint_url=None, ledger=False, *, budget=None, emulator=False):
         rest = url[len("s3://"):]
         self.bucket, _, prefix = rest.partition("/")
         self.prefix = prefix.strip("/")
         endpoint_url = endpoint_url or os.environ.get("ONJEON_S3_ENDPOINT") or None
-        self.provider = provider_of(endpoint_url)
+        self.provider, endpoint_url = _s3_endpoint(endpoint_url, emulator=emulator)
         import r2_budget
-        budget = r2_budget.ACTIVE
-        if self.provider in ("aws", "r2") and budget is None and not ledger:
-            raise SystemExit(f"{self.provider} access needs a budget job (--job infra/r2/jobs/<job>.json); "
-                             "nothing was sent")
+        # The session opens its ledger before ACTIVE is set. Use that session's
+        # policy and meter from construction, including the admission requests.
+        budget = budget if budget is not None else r2_budget.ACTIVE
+        if self.provider == "r2" and budget is None and not ledger:
+            raise SystemExit("r2 access needs a budget job (--job infra/r2/jobs/<job>.json); nothing was sent")
         kw = {}
         if self.provider == "r2":
             key, secret = os.environ.get("R2_ACCESS_KEY_ID"), os.environ.get("R2_SECRET_ACCESS_KEY")
@@ -188,15 +282,22 @@ class S3Store:
             if not (key and secret):  # never fall back to the AWS chain for R2
                 raise SystemExit("R2 endpoint selected but R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY are not set")
             kw = {"aws_access_key_id": key, "aws_secret_access_key": secret}
+        import boto3  # only needed for s3:// targets
+        from botocore.config import Config
         # checksums only when we send one ourselves (SHA-256 below); keeps S3-compatible stores working
         attempts = budget.policy["per_request"]["max_attempts"] if budget else 3
-        base = {"signature_version": "s3v4", "retries": {"max_attempts": attempts, "mode": "standard"},
+        # Config.max_attempts counts retries; the policy counts the initial attempt too.
+        base = {"signature_version": "s3v4", "retries": {"total_max_attempts": attempts, "mode": "standard"},
                 "connect_timeout": r2_budget.CONNECT_TIMEOUT, "read_timeout": r2_budget.READ_TIMEOUT}
+        if self.provider == "emulator":
+            # Connect directly to the approved host and keep the bucket in the request path.
+            base.update(proxies={}, s3={"addressing_style": "path"})
         try:  # botocore >= 1.36 adds default CRC checksums; older versions have neither the default nor the option
             cfg = Config(**base, request_checksum_calculation="when_required",
                          response_checksum_validation="when_required")
         except TypeError:
             cfg = Config(**base)
+        # Preserve the signing region used by existing loopback emulators.
         self.s3 = boto3.client("s3", region_name="auto" if self.provider == "r2" else "ap-northeast-2",
                                endpoint_url=endpoint_url, config=cfg, **kw)
         put = self.s3.meta.service_model.operation_model("PutObject").input_shape.members
@@ -213,15 +314,11 @@ class S3Store:
 
     def put_new(self, key, body, content_type):
         from botocore.exceptions import ClientError
-        kw = {}
-        if self.provider == "aws":
-            kw["ServerSideEncryption"] = "AES256"  # R2 encrypts at rest itself and rejects this header
         try:
             self.s3.put_object(
                 Bucket=self.bucket, Key=self._k(key), Body=body, ContentType=content_type,
-                IfNoneMatch="*",  # never overwrite (AWS: the bucket policy also denies writes without it)
+                IfNoneMatch="*",
                 ChecksumSHA256=base64.b64encode(hashlib.sha256(body).digest()).decode(),
-                **kw,
             )
         except ClientError as e:
             if e.response["Error"]["Code"] in ("PreconditionFailed", "ConditionalRequestConflict") \
@@ -231,13 +328,23 @@ class S3Store:
 
     def get(self, key):
         r = self.s3.get_object(Bucket=self.bucket, Key=self._k(key))
-        if self.meter:  # refuse to read a body that would exceed the byte limit
-            try:
-                self.meter.charge_get_bytes(r.get("ContentLength") or 0)
-            except BaseException:
-                r["Body"].close()
-                raise
-        return r["Body"].read()
+        body = r["Body"]
+        try:
+            if not self.meter:
+                return body.read()
+            chunks = []
+            self.meter.charge_get_bytes(0)  # an already exceeded limit permits no further read
+            while True:
+                remaining = self.meter.limits["get_bytes"] - self.meter.used["get_bytes"]
+                # ContentLength can be absent or wrong. At the boundary, one byte distinguishes
+                # EOF from an oversized body; charge that byte too and stop immediately.
+                chunk = body.read(min(64 * 1024, remaining + 1))
+                self.meter.charge_get_bytes(len(chunk))
+                if not chunk:
+                    return b"".join(chunks)
+                chunks.append(chunk)
+        finally:
+            body.close()
 
     def stored_sha256(self, key):
         """HEAD (Class B): ABSENT, the SHA-256 recorded at upload, or None if it exists without one."""
@@ -281,12 +388,16 @@ def describe(st, target):
     return target.split("://")[0]
 
 
-def store(target, endpoint_url=None):
+def store(target, endpoint_url=None, *, emulator=False):
     if target.startswith("file://"):
         return LocalStore(target[len("file://"):])
     if target.startswith("s3://"):
-        return S3Store(target, endpoint_url)
+        return S3Store(target, endpoint_url, emulator=emulator)
     raise SystemExit(f"target must be file:///dir or s3://bucket[/prefix], got {target}")
+
+
+def store_from_args(target, args):
+    return store(target, args.endpoint_url, emulator=getattr(args, "emulator", False))
 
 
 def put_raw(raw, body, content_type):
@@ -295,15 +406,31 @@ def put_raw(raw, body, content_type):
     return digest, put_once(raw, object_key(digest), body, content_type)
 
 
+class InvalidObservationExtra(ValueError):
+    """Additional metadata is not an object or attempts to replace observation provenance."""
+
+
+def validate_observation_extra(extra):
+    if not isinstance(extra, dict):
+        raise InvalidObservationExtra("observation extra must be a JSON object")
+    reserved = OBSERVATION_FIELDS.intersection(extra)
+    if reserved:
+        raise InvalidObservationExtra("observation extra contains reserved keys: " + ", ".join(sorted(reserved)))
+    return extra
+
+
 def put_observation(raw, source_id, url, observed_at, digest, size, content_type, extra=None):
+    extra = validate_observation_extra({} if extra is None else extra)
     if not SAFE_ID.match(source_id):
         raise SystemExit(f"source_id must be lower snake_case: {source_id}")
     stamp = re.sub(r"[^0-9TZ]", "", observed_at)
     key = f"observations/{source_id}/{stamp}_{digest[:16]}.json"
-    rec = {"source_id": source_id, "url": url, "observed_at": observed_at, "sha256": digest,
-           "bytes": size, "content_type": content_type, "object_key": object_key(digest)}
-    rec.update(extra or {})
-    body = (json.dumps(rec, ensure_ascii=False, indent=2) + "\n").encode()
+    core = {"source_id": source_id, "url": url, "observed_at": observed_at, "sha256": digest,
+            "bytes": size, "content_type": content_type, "object_key": object_key(digest)}
+    rec = {**extra, **core}  # Provenance wins independently of reserved-key validation.
+    # Keep historical core-first JSON ordering: immutable records compare exact bytes on rerun.
+    ordered_rec = {field: rec[field] for field in (*core, *extra)}
+    body = (json.dumps(ordered_rec, ensure_ascii=False, indent=2) + "\n").encode()
     return key, put_once(raw, key, body, "application/json")
 
 
@@ -314,9 +441,9 @@ def content_type_of(path, fmt):
 
 
 def cmd_archive_samples(a):
-    raw = store(a.raw, a.endpoint_url)
-    derived = store(a.derived, a.endpoint_url) if a.derived else None
-    rows = list(csv.DictReader(SAMPLES.open(encoding="utf-8")))
+    rows = load_samples()
+    raw = store_from_args(a.raw, a)
+    derived = store_from_args(a.derived, a) if a.derived else None
     results = []
     for r in rows:
         try:
@@ -327,12 +454,15 @@ def cmd_archive_samples(a):
         if not p.exists():
             results.append({"sample_id": r["sample_id"], "status": "missing_in_cache"})
             continue
+        # Validate this snapshot before any write; pass the same bytes to put_raw,
+        # since the cache file may change after the comparison.
         body = p.read_bytes()
-        ctype = content_type_of(p, r["format"])
-        digest, state = put_raw(raw, body, ctype)
+        digest = sha256_bytes(body)
         if digest != r["sha256"]:
             results.append({"sample_id": r["sample_id"], "status": "hash_differs_from_samples_csv", "sha256": digest})
             continue
+        ctype = content_type_of(p, r["format"])
+        digest, state = put_raw(raw, body, ctype)
         extra = {"sample_id": r["sample_id"], "doc_role": r["doc_role"], "format": r["format"]}
         okey, ostate = put_observation(raw, r["sample_id"], r["url"], r["retrieved_at"], digest, len(body), ctype, extra)
         results.append({"sample_id": r["sample_id"], "sha256": digest, "object": state, "observation": ostate})
@@ -389,32 +519,41 @@ def put_derived_for(derived, src_dir, digest, row):
 
 
 def cmd_add_observation(a):
-    raw = store(a.raw, a.endpoint_url)
+    extra = validate_observation_extra(json.loads(a.extra) if a.extra else {})
+    raw = store_from_args(a.raw, a)
     body = Path(a.file).read_bytes()
     ctype = a.content_type or content_type_of(Path(a.file), "html" if a.file.endswith(".html") else "")
     digest, state = put_raw(raw, body, ctype)
-    extra = json.loads(a.extra) if a.extra else {}
     okey, ostate = put_observation(raw, a.source_id, a.url, a.observed_at, digest, len(body), ctype, extra)
     print(json.dumps({"sha256": digest, "object": state, "observation": okey, "observation_state": ostate}, indent=2))
     return 0
 
 
 def cmd_fetch(a):
-    raw = store(a.raw, a.endpoint_url)
+    rows = load_samples()
+    raw = store_from_args(a.raw, a)
     out = Path(a.out)
-    for r in csv.DictReader(SAMPLES.open(encoding="utf-8")):
+    for r in rows:
         dest = confined_path(out, r["cache_path"])  # before any fetch or write; a bad row aborts the restore
+        key = object_key(r["sha256"])
+        body = raw.get(key)
+        # R2 has no bucket write-once policy: even a hash-addressed key can be overwritten.
+        # Hash the downloaded bytes ourselves before touching the destination; metadata is not proof.
+        digest = sha256_bytes(body)
+        if digest != r["sha256"]:
+            print(f"{r['sample_id']}: hash_mismatch: {key}: expected {r['sha256']}, downloaded {digest}", file=sys.stderr)
+            return 1
         dest.parent.mkdir(parents=True, exist_ok=True)
-        body = raw.get(object_key(r["sha256"]))
         dest.write_bytes(body)
     print(f"restored originals into {out}")
     return 0
 
 
 def cmd_verify(a):
-    raw = store(a.raw, a.endpoint_url)
+    rows = load_samples()
+    raw = store_from_args(a.raw, a)
     results = []
-    for r in csv.DictReader(SAMPLES.open(encoding="utf-8")):
+    for r in rows:
         key = object_key(r["sha256"])
         try:
             body = raw.get(key)
@@ -440,7 +579,7 @@ def cmd_verify(a):
 
 def cmd_copy(a):
     """Copy every key of one store into another without overwriting (local bundle -> S3)."""
-    src, dst = store(a.src, a.endpoint_url), store(a.dst, a.endpoint_url)
+    src, dst = store_from_args(a.src, a), store_from_args(a.dst, a)
     counts = {"stored": 0, "already_present": 0}
     for key in src.list(""):
         body = src.get(key)
@@ -458,7 +597,7 @@ def listing_of(st):
 
 def cmd_listing(a):
     """Write every key of a store with the SHA-256 of its bytes (no content), to pin a store in Git."""
-    src = store(a.src, a.endpoint_url)
+    src = store_from_args(a.src, a)
     keys = listing_of(src)
     doc = {"listing_rule": "key-sha256-v1", "keys": len(keys), "objects": keys}
     Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -471,12 +610,12 @@ def cmd_verify_copy(a):
     Covers what verify does not: extra originals, every observation, derived outputs and manifests.
     The source is a store (--src) or a pinned listing (--expected, from the listing command).
     Keys in the destination that the source does not have (leaked objects) fail the check unless --allow-extra."""
-    dst = store(a.dst, a.endpoint_url)
+    dst = store_from_args(a.dst, a)
     if getattr(a, "expected", None):
         expected = json.loads(Path(a.expected).read_text(encoding="utf-8"))["objects"]
         src_label = "listing"
     else:
-        src = store(a.src, a.endpoint_url)
+        src = store_from_args(a.src, a)
         expected, src_label = listing_of(src), describe(src, a.src)
     src_keys, dst_keys = sorted(expected), set(dst.list(""))
     results, summary = [], {}
@@ -504,10 +643,15 @@ def cmd_verify_copy(a):
     return 0 if identical and (a.allow_extra or not extra) else 1
 
 
+def add_endpoint_args(parser):
+    parser.add_argument("--endpoint-url", help="S3 API endpoint for s3:// targets; defaults to ONJEON_S3_ENDPOINT")
+    parser.add_argument("--emulator", action="store_true", help="allow a localhost/127.0.0.1 S3 test endpoint")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url", help="S3 API endpoint (R2 or an emulator); default $ONJEON_S3_ENDPOINT, else AWS")
-    ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2/AWS targets")
+    add_endpoint_args(ap)
+    ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2 targets")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("archive-samples")
     s.add_argument("--cache", required=True)
@@ -518,7 +662,7 @@ def main():
     for k in ("--file", "--source-id", "--url", "--observed-at", "--raw"):
         s.add_argument(k, required=True)
     s.add_argument("--content-type")
-    s.add_argument("--extra")
+    s.add_argument("--extra", help="JSON object of additional metadata; observation fields are reserved")
     s = sub.add_parser("fetch")
     s.add_argument("--raw", required=True)
     s.add_argument("--out", required=True)
@@ -540,7 +684,7 @@ def main():
     s.add_argument("--allow-extra", action="store_true",
                    help="report keys only present in the destination but do not fail on them")
     a = ap.parse_args()
-    return with_budget(a.job, a.endpoint_url, lambda: run(a))
+    return with_budget(a.job, a.endpoint_url, lambda: run(a), emulator=a.emulator)
 
 
 def boto_errors():
@@ -552,13 +696,13 @@ def boto_errors():
     return (BotoCoreError, ClientError)
 
 
-def with_budget(job, endpoint_url, fn):
+def with_budget(job, endpoint_url, fn, *, emulator=False):
     """Run fn inside a budget session when a job is given; always settle; print the usage."""
     import r2_budget
     outcome, code = "error", 1
     try:
         if job:
-            r2_budget.start(job, endpoint_url)
+            r2_budget.start(job, endpoint_url, emulator=emulator)
         code = fn()
         outcome = "ok" if code == 0 else f"exit_{code}"
         return code
@@ -569,6 +713,14 @@ def with_budget(job, endpoint_url, fn):
     except UnsafeCachePath as e:
         print(f"unsafe cache_path: {e}", file=sys.stderr)
         outcome, code = "unsafe_cache_path", 1
+        return 1
+    except UnsafeStoreKey as e:
+        print(f"unsafe store key: {e}", file=sys.stderr)
+        outcome, code = "unsafe_store_key", 1
+        return 1
+    except InvalidObservationExtra as e:
+        print(f"invalid observation extra: {e}", file=sys.stderr)
+        outcome, code = "invalid_observation_extra", 1
         return 1
     except r2_budget.BudgetError as e:
         print(str(e), file=sys.stderr)

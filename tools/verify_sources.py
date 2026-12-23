@@ -7,17 +7,23 @@ reproduce  보관본 재현 검사 — with the originals preserved at the time:
            with --ocr, and archived extraction outputs regenerated with the same tool version.
            Status codes: vocabulary axis `archive_reproduction`.
 
-detect     현재 출처 변경 감지 — fetch each recorded URL now and compare with the last observation:
+detect     현재 출처 변경 감지 — fetch permitted recorded URLs and compare with the last observation:
            a different document is a new version candidate to archive and review. It never
            replaces the past original and never turns a past reproduction into a failure.
            Status codes: vocabulary axis `source_change`. For HTML the content hash
-           (tools/html_content_hash.py, rule html-visible-text-v2) is an auxiliary signal; equal
+           (tools/html_content_hash.py, rule html-visible-text-v3) is an auxiliary signal; equal
            content with different bytes is `bytes_changed_content_same`, never byte identity.
+           Survey-recorded robots disallows are held without a request, reported as
+           `fetch_failed` with detail `robots_disallow`, and keep the run nonzero.
 
 Originals come from the raw archive (tools/source_archive.py layout; file:// or s3://) or from a
-cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: hashed and
-parsed only, and a response body over MAX_FETCH_BYTES is refused unread (`fetch_failed`, detail
-`too_large`). TLS verification stays on; only network errors are retried.
+cache directory laid out by samples.csv `cache_path`. Downloads are untrusted input: HTTPS-only,
+exact hosts in data/registry/source_fetch_hosts.json, same-origin
+redirects only, final URL recorded, MIME/signature and known HTML block-page checks before any
+write. Redirect response bodies are closed unread. Final bodies over MAX_FETCH_BYTES are refused
+(streaming stops at cap + 1 byte). TLS verification stays on; only network errors are retried.
+Each fetch has one wall-clock deadline across redirects, body reads and retries. Rejections are
+`fetch_failed`. Reproduction bounds extractor subprocesses and removes its temporary files.
 
 Usage:
   verify_sources.py reproduce --raw file:///archive/raw [--derived file:///archive/derived] [--ocr] --report r.json
@@ -25,10 +31,10 @@ Usage:
   verify_sources.py detect --out NEW_DIR [--raw T] [--archive-new] --report d.json
 """
 import argparse
-import csv
 import datetime as dt
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -38,17 +44,22 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import html_content_hash as hch  # noqa: E402
 import source_archive as sa  # noqa: E402
+import source_metadata as sm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 VAL = ROOT / "docs/blueprint/validation"
 EXTRACT_OF = {"klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
 PAIRED_HTML = {"klia_pub_cancer_compare": "klia_pub_cancer_criteria", "klia_pub_cancer_criteria": "klia_pub_cancer_compare"}
+TOOL_VERSION_TIMEOUT_SECONDS = 10
+EXTRACT_TIMEOUT_SECONDS = 120
 
 
 def now():
@@ -93,7 +104,7 @@ def visible_text(raw):
 
 def tool_version(cmd):
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TOOL_VERSION_TIMEOUT_SECONDS)
         m = re.search(r"(\d+\.\d+(?:\.\d+)?)", r.stdout + r.stderr)
         return m.group(1) if m else None
     except FileNotFoundError:
@@ -105,7 +116,8 @@ def pdf_page_texts(pdf, page, cache):
     if key not in cache:
         outs = []
         for args in (["-layout"], []):
-            r = subprocess.run(["pdftotext", *args, "-f", str(page), "-l", str(page), str(pdf), "-"], capture_output=True, text=True)
+            r = subprocess.run(["pdftotext", *args, "-f", str(page), "-l", str(page), str(pdf), "-"],
+                               capture_output=True, text=True, timeout=EXTRACT_TIMEOUT_SECONDS)
             outs.append(norm(r.stdout))
         import pdfplumber  # required: some quotes (HWP-converted PDFs) were taken from pdfplumber output
         with pdfplumber.open(pdf) as d:
@@ -114,40 +126,45 @@ def pdf_page_texts(pdf, page, cache):
     return cache[key]
 
 
-def ocr_page(pdf, page, workdir):
-    workdir.mkdir(parents=True, exist_ok=True)
-    stem = workdir / f"p{page}"
-    subprocess.run(["pdftoppm", "-r", "300", "-gray", "-f", str(page), "-l", str(page), "-png", str(pdf), str(stem)],
-                   check=True, capture_output=True)
-    png = sorted(workdir.glob(f"p{page}*.png"))[0]
-    return subprocess.run(["tesseract", str(png), "-", "-l", "kor", "--psm", "3"], capture_output=True, text=True).stdout
+def ocr_page(pdf, page):
+    with tempfile.TemporaryDirectory(prefix="onjeon-ocr-") as temp:
+        workdir = Path(temp)
+        stem = workdir / f"p{page}"
+        subprocess.run(["pdftoppm", "-r", "300", "-gray", "-f", str(page), "-l", str(page), "-png", str(pdf), str(stem)],
+                       check=True, capture_output=True, timeout=EXTRACT_TIMEOUT_SECONDS)
+        png = sorted(workdir.glob(f"p{page}*.png"))[0]
+        return subprocess.run(["tesseract", str(png), "-", "-l", "kor", "--psm", "3"],
+                              capture_output=True, text=True, timeout=EXTRACT_TIMEOUT_SECONDS).stdout
 
 
 def rows():
-    return list(csv.DictReader((VAL / "samples.csv").open(encoding="utf-8")))
+    return sa.read_sample_csv(VAL / "samples.csv")
 
 
+@contextmanager
 def materialize(args, sample_rows):
-    """Return {sample_id: local path of the original}, pulling from the raw archive if given."""
+    """Keep local originals available for the duration of reproduction."""
+    sample_rows = sa.checked_sample_rows(sample_rows)
     paths = {}
-    if args.raw:
-        raw = sa.store(args.raw, args.endpoint_url)
-        work = Path(tempfile.mkdtemp(prefix="onjeon-reproduce-"))
-        for r in sample_rows:
-            key = sa.object_key(r["sha256"])
-            if raw.exists(key):
-                p = work / r["sha256"]
-                p.write_bytes(raw.get(key))
-                paths[r["sample_id"]] = p
-    else:
-        for r in sample_rows:
-            try:
-                p = sa.confined_path(args.cache, r["cache_path"])
-            except sa.UnsafeCachePath:
-                continue  # treated as absent: a cache_path outside the cache is never read
-            if p.exists():
-                paths[r["sample_id"]] = p
-    return paths
+    with ExitStack() as stack:
+        if args.raw:
+            raw = sa.store_from_args(args.raw, args)
+            work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="onjeon-reproduce-")))
+            for r in sample_rows:
+                key = sa.object_key(r["sha256"])
+                if raw.exists(key):
+                    p = work / r["sha256"]
+                    p.write_bytes(raw.get(key))
+                    paths[r["sample_id"]] = p
+        else:
+            for r in sample_rows:
+                try:
+                    p = sa.confined_path(args.cache, r["cache_path"])
+                except sa.UnsafeCachePath:
+                    continue  # a cache_path outside the cache is treated as absent
+                if p.exists():
+                    paths[r["sample_id"]] = p
+        yield paths
 
 
 def reproduce_one(r, paths, args, derived):
@@ -179,11 +196,10 @@ def reproduce_one(r, paths, args, derived):
         if not args.ocr:
             res["status"] = "ocr_not_rerun"
             return res
-        work = Path(tempfile.mkdtemp(prefix="onjeon-ocr-"))
         pages = {}
         for page, line in quotes(md):
             if page not in pages:
-                pages[page] = ocr_page(p, page, work)
+                pages[page] = ocr_page(p, page)
             checked += 1
             if norm(line) not in norm(pages[page]):
                 missing.append(f"p{page}: {line.strip()[:80]}")
@@ -250,7 +266,8 @@ class Regenerator:
                 return "tool_version_differs"
             args = ["-layout"] if tool_name.endswith("layout") else []
             if tool_name not in self.cache:
-                self.cache[tool_name] = subprocess.run(["pdftotext", *args, str(self.pdf), "-"], capture_output=True).stdout
+                self.cache[tool_name] = subprocess.run(["pdftotext", *args, str(self.pdf), "-"],
+                                                       capture_output=True, timeout=EXTRACT_TIMEOUT_SECONDS).stdout
             return self.cache[tool_name]
         m = re.match(r"ocr__p-(\d+)\.txt$", name)
         if kind == "ocr" and tool_name == "tesseract" and m:
@@ -260,7 +277,7 @@ class Regenerator:
                 return "not_rerun"
             page = int(m.group(1))
             if page not in self.ocr_pages:
-                self.ocr_pages[page] = ocr_page(self.pdf, page, Path(tempfile.mkdtemp(prefix="onjeon-ocr-")))
+                self.ocr_pages[page] = ocr_page(self.pdf, page)
             return self.ocr_pages[page].encode("utf-8")
         return "no_regenerator"
 
@@ -328,14 +345,101 @@ def verify_derived(derived, raw_digest, pin, sample_id, regen):
 
 def cmd_reproduce(args):
     sample_rows = rows()
-    paths = materialize(args, sample_rows)
-    derived = sa.store(args.derived, args.endpoint_url) if args.derived else None
-    results = [reproduce_one(r, paths, args, derived) for r in sample_rows]
+    results = []
+    with materialize(args, sample_rows) as paths:
+        derived = sa.store_from_args(args.derived, args) if args.derived else None
+        for r in sample_rows:
+            try:
+                results.append(reproduce_one(r, paths, args, derived))
+            except subprocess.TimeoutExpired as e:
+                print(f"tool_timeout: {r['sample_id']}: {e.cmd[0]} exceeded {e.timeout:g}s", file=sys.stderr)
+                return 1
     unverified = {"ocr_not_rerun", "derived_unverified"} if args.allow_unverified else set()
     return report("reproduce", args, results, ok={"reproduced"} | unverified)
 
 
 MAX_FETCH_BYTES = 256 * 1024 * 1024  # ~8x the largest recorded sample (32 MB); a bigger body is not a filing PDF/HTML
+FETCH_DEADLINE_SECONDS = 120
+FETCH_SOCKET_TIMEOUT_SECONDS = 30
+SOURCE_HOST_REGISTRY = ROOT / "data/registry/source_fetch_hosts.json"
+# Conservative hold from the 2026-10-10 survey, not a live robots.txt observation.
+# Removing a hold requires reviewing the recorded policy; detect never overrides it.
+ROBOTS_DISALLOWED_HOSTS = frozenset({"pub.insure.or.kr"})
+ROBOTS_POLICY_SOURCE = "docs/research/2026-10-10_source_survey/A_klia.md#6-접근-제한과-실패"
+
+
+class RobotsDisallowed(Exception):
+    """A source is held by a survey-recorded robots.txt disallow; no request is sent."""
+
+
+def check_recorded_robots_policy(url):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    if host in ROBOTS_DISALLOWED_HOSTS:
+        raise RobotsDisallowed(f"robots_disallow: {host}: User-agent: *; Disallow: /; {ROBOTS_POLICY_SOURCE}")
+
+
+class FetchRejected(Exception):
+    """A response is not an admissible source document. No retry or archive write."""
+
+    final_url = None
+
+
+def registered_source_hosts():
+    """Read the explicit host registry; missing/invalid policy never permits a request."""
+    try:
+        hosts = json.loads(SOURCE_HOST_REGISTRY.read_text(encoding="utf-8"))["hosts"]
+        label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if (not isinstance(hosts, list) or not hosts
+                or any(not isinstance(host, str) or len(host) > 253
+                       or re.fullmatch(rf"{label}(?:\.{label})*", host) is None for host in hosts)
+                or len(hosts) != len(set(hosts))):
+            raise ValueError("invalid hosts")
+        return frozenset(hosts)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise FetchRejected("url_disallowed: source host registry unavailable or invalid") from e
+
+
+def source_origin(url):
+    """Only registered HTTPS hosts without credentials; default ports compare equally."""
+    try:
+        origin = sm.https_origin(url)
+    except ValueError as e:
+        raise FetchRejected("url_disallowed: invalid source URL") from e
+    if origin[1] not in registered_source_hosts():
+        raise FetchRejected("url_disallowed: host is not in the source host registry")
+    return origin
+
+
+def check_redirect(source, target):
+    check_recorded_robots_policy(target)
+    origin = source_origin(source)
+    try:
+        target_origin = source_origin(target)
+    except FetchRejected as e:
+        raise FetchRejected("redirect_disallowed: invalid HTTPS target") from e
+    if origin != target_origin:
+        raise FetchRejected("redirect_disallowed: scheme, host or port changed")
+
+
+class PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        # urllib drains each admitted redirect with an unbounded fp.read() before
+        # opening the next URL. These bytes are not the source document: close the
+        # connection unread and give the standard URL/loop handling an empty body.
+        fp.close()
+        with io.BytesIO() as empty_body:
+            return super().http_error_302(req, empty_body, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            check_redirect(req.full_url, newurl)
+        except (FetchRejected, RobotsDisallowed):
+            if fp is not None:
+                fp.close()
+            raise
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class FetchTooLarge(Exception):
@@ -351,6 +455,8 @@ def read_capped(r, max_bytes):
     while True:
         chunk = r.read(min(1024 * 1024, max_bytes + 1 - total))
         if not chunk:
+            if declared and declared.isdigit() and total != int(declared):
+                raise FetchRejected("length_mismatch: incomplete response body")
             return b"".join(chunks)
         total += len(chunk)
         if total > max_bytes:
@@ -358,13 +464,122 @@ def read_capped(r, max_bytes):
         chunks.append(chunk)
 
 
-def fetch(url, attempts=3, max_bytes=MAX_FETCH_BYTES):
+SOURCE_MIMES = {
+    "pdf": {"application/pdf", "application/octet-stream", "binary/octet-stream"},
+    "html": {"text/html", "application/xhtml+xml"},
+}
+# Specific denial/challenge phrases, not bare "login" links in ordinary site navigation.
+BLOCK_PAGE_MARKERS = (
+    "access denied", "request rejected", "verify you are human", "unusual traffic",
+    "you have been blocked", "your ip has been blocked", "captcha", "bot detected",
+    "automated requests", "the requested url was rejected", "enable javascript and cookies to continue",
+    "login required", "please log in", "sign in to continue",
+    "로그인이 필요", "접근이 차단", "접근 차단", "비정상적인 접근", "자동화된 접근",
+    "서비스 점검", "service unavailable", "internal server error",
+)
+
+
+def check_source_body(body, kind):
+    if not body:
+        raise FetchRejected("empty_body: source returned no document")
+    if kind == "pdf":
+        if not body.startswith(b"%PDF-"):
+            raise FetchRejected("wrong_signature: expected PDF")
+        return
+    if not body.lstrip().startswith(b"<"):
+        raise FetchRejected("wrong_signature: expected HTML markup")
+    text, _ = hch.decode(body[:64 * 1024])
+    text = text.lower()
+    # Check challenge markup before removing scripts; visible text catches split tags/entities.
+    challenge = any(marker in text for marker in (
+        "cf-chl-", "/cdn-cgi/challenge-platform/", "g-recaptcha", "hcaptcha", "_incapsula_resource",
+    )) or re.search(r"<title\b[^>]*>\s*(?:just a moment[.!…\s]*|attention required!\s*\|\s*cloudflare)\s*</title", text)
+    password = re.search(r"<input\b[^>]*\btype\s*=\s*['\"]?password\b", text)
+    text = re.sub(r"<!--.*?-->|<script\b.*?</script\s*>|<style\b.*?</style\s*>", " ", text, flags=re.S)
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text)))
+    if challenge or password or any(marker in text for marker in BLOCK_PAGE_MARKERS):
+        raise FetchRejected("block_page: challenge, login or denial HTML")
+
+
+def _validate_fetch_request(url, attempts, max_bytes, expected_format):
+    if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_FETCH_BYTES:
+        raise ValueError("max_bytes must be between 1 and MAX_FETCH_BYTES")
+    if type(attempts) is not int or attempts < 1:
+        raise ValueError("attempts must be positive")
+    check_recorded_robots_policy(url)
+    source_origin(url)
+    kind = "pdf" if expected_format in {"pdf", "text_pdf", "scanned_pdf"} else expected_format
+    if kind not in SOURCE_MIMES:
+        raise FetchRejected("unsupported_format: expected PDF or HTML")
+    return kind
+
+
+def fetch(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format="pdf"):
+    """Return (admitted bytes, MIME, final URL) within one deadline per source."""
+    kind = _validate_fetch_request(url, attempts, max_bytes, expected_format)
+    command = [sys.executable, "-I", str(Path(__file__).resolve()), "--fetch-worker"]
+    request = json.dumps([url, attempts, max_bytes, kind]).encode()
+    # A socket timeout only caps individual operations. A separate process can be
+    # killed and reaped even during DNS resolution or a slowly streamed response.
+    # Its temporary output is one JSON line followed by the admitted document bytes.
+    with tempfile.TemporaryFile() as output:
+        try:
+            subprocess.run(command, input=request, stdout=output, check=True, timeout=FETCH_DEADLINE_SECONDS)
+        except subprocess.TimeoutExpired as e:
+            raise FetchRejected(f"deadline_exceeded: source fetch exceeded {FETCH_DEADLINE_SECONDS:g}s") from e
+        output.seek(0)
+        result = json.loads(output.readline())
+        if "error" not in result:
+            return output.read(), result["content_type"], result["final_url"]
+    if result["error"] == "HTTPError":
+        raise urllib.error.HTTPError(result["final_url"], result["code"], result["detail"], {}, None)
+    error_type = {"FetchTooLarge": FetchTooLarge, "RobotsDisallowed": RobotsDisallowed}.get(result["error"], FetchRejected)
+    error = error_type(result["detail"])
+    if result.get("final_url"):
+        error.final_url = result["final_url"]
+    raise error
+
+
+def _fetch_worker(input_stream, output_stream):
+    url, attempts, max_bytes, kind = json.load(input_stream)
+    body = b""
+    try:
+        body, ctype, final_url = _fetch_https(url, attempts, max_bytes, expected_format=kind)
+        result = {"content_type": ctype, "final_url": final_url}
+    except urllib.error.HTTPError as e:
+        result = {"error": "HTTPError", "detail": e.reason, "code": e.code, "final_url": e.geturl()}
+    except (FetchRejected, FetchTooLarge, RobotsDisallowed) as e:
+        result = {"error": type(e).__name__, "detail": str(e), "final_url": getattr(e, "final_url", None)}
+    except Exception as e:
+        result = {"error": "FetchRejected", "detail": f"{type(e).__name__}: {e}"}
+    output_stream.write(json.dumps(result).encode() + b"\n")
+    output_stream.write(body)
+
+
+def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format="pdf"):
+    kind = _validate_fetch_request(url, attempts, max_bytes, expected_format)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (onjeon source change detection)"})
+    opener = urllib.request.build_opener(PolicyRedirectHandler())
     for i in range(attempts):
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return read_capped(r, max_bytes), r.headers.get_content_type()
-        except urllib.error.HTTPError:
+            with opener.open(req, timeout=FETCH_SOCKET_TIMEOUT_SECONDS) as r:
+                final_url = r.geturl()
+                try:
+                    check_redirect(url, final_url)
+                    if r.status != 200:
+                        raise FetchRejected(f"unexpected_status: {r.status}")
+                    # Do not use get_content_type(): it silently defaults a missing header to HTML.
+                    ctype = (r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    if ctype not in SOURCE_MIMES[kind]:
+                        raise FetchRejected(f"content_type_mismatch: expected {kind}, received {ctype or 'missing'}")
+                    body = read_capped(r, max_bytes)
+                    check_source_body(body, kind)
+                except (FetchRejected, FetchTooLarge) as e:
+                    e.final_url = final_url
+                    raise
+                return body, ctype, final_url
+        except urllib.error.HTTPError as e:
+            e.close()
             raise  # an HTTP status is an answer, not a network error
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             if i == attempts - 1:
@@ -373,12 +588,20 @@ def fetch(url, attempts=3, max_bytes=MAX_FETCH_BYTES):
 
 
 def cmd_detect(args):
-    raw = sa.store(args.raw, args.endpoint_url) if args.raw else None
+    sample_rows = rows()
+    raw = sa.store_from_args(args.raw, args) if args.raw else None
     out = Path(args.out)
     results = []
-    for r in rows():
+    for r in sample_rows:
         sid = r["sample_id"]
-        res = {"sample_id": sid, "url": r["url"], "baseline_sha256": r["sha256"], "observed_at": now()}
+        res = {"sample_id": sid, "url": r["url"], "requested_url": r["url"],
+               "baseline_sha256": r["sha256"], "observed_at": now()}
+        try:
+            check_recorded_robots_policy(r["url"])
+        except RobotsDisallowed as e:
+            res.update(status="fetch_failed", detail=str(e))
+            results.append(res)
+            continue
         try:
             dest = sa.confined_path(out, r["cache_path"])
         except sa.UnsafeCachePath as e:
@@ -386,15 +609,28 @@ def cmd_detect(args):
             results.append(res)
             continue
         try:
-            body, ctype = fetch(r["url"])
-        except FetchTooLarge as e:
-            res.update(status="fetch_failed", detail=f"too_large: {e}"[:200])
+            body, ctype, final_url = fetch(r["url"], expected_format=r["format"])
+        except RobotsDisallowed as e:
+            res.update(status="fetch_failed", detail=str(e))
+            results.append(res)
+            continue
+        except (FetchRejected, FetchTooLarge) as e:
+            detail = f"too_large: {e}" if isinstance(e, FetchTooLarge) else str(e)
+            res.update(status="fetch_failed", detail=detail[:200])
+            if getattr(e, "final_url", None):
+                res.update(url=e.final_url, final_url=e.final_url)
+            results.append(res)
+            continue
+        except urllib.error.HTTPError as e:
+            res.update(status="fetch_failed", detail=f"HTTPError: {e}"[:200],
+                       url=e.geturl(), final_url=e.geturl())
             results.append(res)
             continue
         except Exception as e:
             res.update(status="fetch_failed", detail=f"{type(e).__name__}: {e}"[:200])
             results.append(res)
             continue
+        res.update(url=final_url, final_url=final_url, content_type=ctype)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(body)
         digest = sa.sha256_bytes(body)
@@ -402,7 +638,7 @@ def cmd_detect(args):
         if digest == r["sha256"]:
             res["status"] = "unchanged_bytes"
         elif r["format"] == "html" and r.get("content_sha256") and r.get("content_hash_rule") == hch.RULE:
-            host = re.sub(r"^https?://([^/]+).*$", r"\1", r["url"])
+            host = urllib.parse.urlsplit(final_url).hostname
             now_content = hch.content_sha256(body, host)
             res["content_hash_rule"] = hch.RULE
             res["status"] = "bytes_changed_content_same" if now_content == r["content_sha256"] else "changed"
@@ -410,8 +646,9 @@ def cmd_detect(args):
             res["status"] = "changed"
         if raw is not None and args.archive_new:
             _, state = sa.put_raw(raw, body, ctype or "application/octet-stream")
-            okey, _ = sa.put_observation(raw, sid, r["url"], res["observed_at"], digest, len(body), ctype or "",
-                                         {"detect_status": res["status"]})
+            okey, _ = sa.put_observation(raw, sid, final_url, res["observed_at"], digest, len(body), ctype,
+                                         {"detect_status": res["status"], "requested_url": r["url"],
+                                          "final_url": final_url})
             res.update(archived_object=state, observation=okey)
         results.append(res)
     # a source that could not be fetched is a failed collection, not a green run (exit 1); a changed
@@ -425,7 +662,8 @@ def target_label(target, args):
         return None
     if target.startswith("s3://"):
         endpoint = getattr(args, "endpoint_url", None) or os.environ.get("ONJEON_S3_ENDPOINT")
-        return f"{sa.provider_of(endpoint)}:{target[len('s3://'):]}"
+        provider = sa.provider_of(endpoint, emulator=getattr(args, "emulator", False))
+        return f"{provider}:{target.removeprefix('s3://')}"
     return target.split("://")[0]
 
 
@@ -433,7 +671,12 @@ def report(kind, args, results, ok):
     counts = {}
     for x in results:
         counts[x["status"]] = counts.get(x["status"], 0) + 1
-    env = {"pdftotext": tool_version(["pdftotext", "-v"]), "tesseract": tool_version(["tesseract", "--version"])}
+    env = {}
+    for name, flag in (("pdftotext", "-v"), ("tesseract", "--version")):
+        try:
+            env[name] = tool_version([name, flag])
+        except subprocess.TimeoutExpired:
+            env[name] = None  # version metadata is optional once the checks have finished
     try:
         import pdfplumber
         env["pdfplumber"] = pdfplumber.__version__
@@ -455,8 +698,8 @@ def report(kind, args, results, ok):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url", help="S3 API endpoint (R2 or an emulator); default $ONJEON_S3_ENDPOINT, else AWS")
-    ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2/AWS targets")
+    sa.add_endpoint_args(ap)
+    ap.add_argument("--job", help="budget job (infra/r2/jobs/*.json); required for R2 targets")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("reproduce")
     src = s.add_mutually_exclusive_group(required=True)
@@ -483,10 +726,13 @@ def main():
             # a missing extractor must stop reproduction, not turn into a false quote_mismatch
             print("pdfplumber is required (pip install pdfplumber==0.11.10)")
             return 2
-    args.endpoint_url = getattr(args, "endpoint_url", None)
     return sa.with_budget(args.job, args.endpoint_url,
-                          lambda: cmd_reproduce(args) if args.cmd == "reproduce" else cmd_detect(args))
+                          lambda: cmd_reproduce(args) if args.cmd == "reproduce" else cmd_detect(args),
+                          emulator=args.emulator)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--fetch-worker"]:
+        _fetch_worker(sys.stdin.buffer, sys.stdout.buffer)
+    else:
+        sys.exit(main())

@@ -161,7 +161,7 @@ class R2Fetch(unittest.TestCase):
         with Stubber(self.raw.s3) as stub, \
                 mock.patch.object(sa, "store", return_value=self.raw) as store, \
                 mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(r2_budget, "start") as start, \
+                mock.patch.object(r2_budget, "start_archive") as start, \
                 mock.patch.object(r2_budget, "finish", return_value={"outcome": "exit_1"}) as finish, \
                 redirect_stdout(out), redirect_stderr(err):
             stream = self.queue_get(stub, self.row, b"corrupt")

@@ -5519,7 +5519,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "data/criteria/defaults/**",
-        "docs/release-readiness/evidence/T-KN-13/**"
+        "docs/release-readiness/evidence/T-KN-13/**",
+        "services/criteria/src/defaults/verification/Cargo.lock",
+        "services/criteria/src/defaults/verification/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "없음. 후보 적재만 한다. 사용자에게 보이는 것은 T-KN-14의 적용 승인(D-08) 뒤",

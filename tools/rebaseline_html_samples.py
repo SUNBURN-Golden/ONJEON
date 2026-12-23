@@ -21,6 +21,7 @@ def rebaseline(samples, raw_dir):
         required = {"sample_id", "format", "url", "sha256", "content_sha256", "content_hash_rule"}
         if not fields or not required.issubset(fields):
             raise ValueError("samples.csv is missing required columns")
+        sm.check_sample_sha256_header(fields)
         rows = list(reader)
 
     raw = sa.LocalStore(raw_dir)

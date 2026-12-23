@@ -26,10 +26,12 @@ REQUIRED_TYPES = [
 
 
 def copy_schemas(dst: Path) -> Path:
-    """A scratch copy of the pieces the loader reads."""
+    """A scratch copy of the pieces the loader and the compatibility check read."""
     shutil.copytree(sm.JSON_DIR, dst / "json")
     shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
     shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+    if (sm.SCHEMAS_DIR / "openapi").is_dir():
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
     return dst
 
 
@@ -204,6 +206,40 @@ class Generated(unittest.TestCase):
     def test_generated_files_are_up_to_date(self):
         self.assertEqual(gen.stale(gen.expected_outputs()), [])
 
+    def test_metadata_changes_update_every_client_without_changing_wire_schemas(self):
+        original = gen.expected_outputs()
+        vocabulary_outputs = {
+            gen.RUST_DIR / "vocabulary.rs",
+            gen.TS_DIR / "vocabulary.ts",
+            gen.DART_DIR / "lib/src/vocabulary.dart",
+        }
+        changes = (
+            ("display_status", "input_missing", "screen_ko", "입력을 확인해 주세요"),
+            ("display_status", "input_missing", "deprecated_aliases", ["legacy_input"]),
+            ("host_access", "not_checked", "maps_to", "failed"),
+            ("host_access", "not_checked", "maps_to", None),
+            ("diff_type", "gain_coverage", "group", "reduced"),
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "vocabulary.json"
+            for axis_id, code, field, replacement in changes:
+                with self.subTest(axis=axis_id, code=code, field=field, replacement=replacement):
+                    vocabulary = sm.load_vocab()
+                    axis = next(axis for axis in vocabulary["axes"] if axis["id"] == axis_id)
+                    value = next(value for value in axis["values"] if value["code"] == code)
+                    if replacement is None:
+                        del value[field]
+                    else:
+                        value[field] = replacement
+                    path.write_text(json.dumps(vocabulary, ensure_ascii=False), encoding="utf-8")
+
+                    updated = gen.expected_outputs(vocab_path=path)
+                    self.assertEqual(updated.keys(), original.keys())
+                    self.assertEqual(
+                        {output for output in updated if updated[output] != original[output]},
+                        vocabulary_outputs,
+                    )
+
     def test_all_three_languages_carry_every_axis_and_type(self):
         model = sm.build_model()
         rust = (sm.SCHEMAS_DIR / "src/generated/vocabulary.rs").read_text(encoding="utf-8")
@@ -224,8 +260,8 @@ class Generated(unittest.TestCase):
 
     def test_dart_reserved_words_and_unknown_values(self):
         dart = (gen.DART_DIR / "lib/src/vocabulary.dart").read_text(encoding="utf-8")
-        self.assertIn("trueValue('true')", dart)
-        self.assertIn("falseValue('false')", dart)
+        self.assertIn("trueValue('true',", dart)
+        self.assertIn("falseValue('false',", dart)
         self.assertIn("throw FormatException('unknown tri: $code')", dart)
         ts = (gen.TS_DIR / "vocabulary.ts").read_text(encoding="utf-8")
         self.assertIn("throw new Error(`unknown tri:", ts)
@@ -412,6 +448,35 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(n, lambda d: d.update(price_basis=bad)), bad)
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=51290.5)))
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=-1)))
+
+    def test_premium_derivation_is_structured_and_uses_the_vocabulary(self):
+        n = "PremiumObservation.full.fixture.json"
+        raw = "raw:sha256:" + "a" * 64
+        derivation = {
+            "kind": "period_total_over_count", "result_krw": 51290,
+            "inputs": [{"amount_krw": 153870, "evidence_ref": raw}], "count": 3,
+        }
+        self.assertFalse(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="trust_me", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation="trust me"),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "result_krw": "51290"},
+            ),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "inputs": []},
+            ),
+        ))
 
     def test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text(self):
         n = "PremiumObservation.unavailable.fixture.json"

@@ -68,6 +68,11 @@ class AccessCodes(unittest.TestCase):
                                                    disclosure_access=access, home_access=home))
                     self.assertNotEqual(status, "archived")
 
+    def test_canonical_host_access_mappings_never_claim_archival(self):
+        mappings = {value["code"]: value["maps_to"] for value in rn.axis("host_access")["values"]}
+        self.assertEqual(mappings["reachable"], "unqueried")
+        self.assertNotIn("archived", mappings.values())
+
     def test_home_access_mapping_keeps_unqueried_blocked_and_failed_distinct(self):
         for home, expected in (("not_checked", "unqueried"), ("reachable", "failed"),
                                ("js_shell", "failed"), ("geo_blocked", "blocked"),
@@ -176,6 +181,15 @@ class RegistryCsv(unittest.TestCase):
                     rn.normalize(self.path)
                 self.assertEqual(self.path.read_bytes(), before)
 
+    def test_unsafe_host_projection_aborts_without_rewriting_csv(self):
+        self.write([dict(entity_evidence="seed", home_access="200"),
+                    dict(entity_evidence="seed", home_access="timeout")])
+        before = self.path.read_bytes()
+        with patch.dict(rn.HOST_CODES["timeout"], maps_to="archived"):
+            with self.assertRaisesRegex(SystemExit, "unsupported acquisition mapping: timeout -> archived"):
+                rn.normalize(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_empty_registry_is_unchanged(self):
         for contents in (b"", b"status,home_access\r\n"):
             with self.subTest(contents=contents):
@@ -274,6 +288,14 @@ class RegistryCsv(unittest.TestCase):
         first = self.path.read_bytes()
         self.assertEqual(rn.normalize_access_log(self.path), 2)
         self.assertEqual(self.path.read_bytes(), first)
+
+    def test_empty_access_log_is_unchanged_and_idempotent(self):
+        for content in (b"", b"url,result\r\n", b"url,result,host_access\r\n"):
+            with self.subTest(content=content):
+                self.path.write_bytes(content)
+                for _ in range(2):
+                    self.assertEqual(rn.normalize_access_log(self.path), 0)
+                    self.assertEqual(self.path.read_bytes(), content)
 
     def test_access_log_preserves_existing_code_and_handles_absent_result(self):
         self.write([dict(url="a", result="unmapped historical detail", host_access="timeout")])

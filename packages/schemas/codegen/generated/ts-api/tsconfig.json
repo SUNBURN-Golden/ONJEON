@@ -12,6 +12,7 @@
   "files": [
     "index.ts",
     "types.ts",
+    "parsers.ts",
     "operations.ts",
     "skeleton.ts"
   ]

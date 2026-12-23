@@ -1,0 +1,9 @@
+readiness=0
+progress=0
+check=1
+progress-tool=0
+spec=0
+product-purpose=0
+decision-status=0
+blueprint-status=0
+full-tools=0

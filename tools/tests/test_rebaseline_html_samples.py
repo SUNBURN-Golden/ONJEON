@@ -107,6 +107,18 @@ class RebaselineHtmlSamples(unittest.TestCase):
                 self.assertEqual(self.run_cli(), (1, "", error + "\n"))
                 self.assertEqual(self.samples.read_bytes(), data)
 
+    def test_rejects_duplicate_sha256_before_reading_archive_or_rewriting_csv(self):
+        row = self.rows[1]
+        with self.samples.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["sha256", *row])
+            writer.writerow([row["sha256"].upper(), *row.values()])
+        original = self.samples.read_bytes()
+        with mock.patch.object(migration.sa, "LocalStore", return_value=self.raw) as store:
+            self.assertEqual(self.run_cli(), (1, "", "samples.csv: duplicate sha256 column\n"))
+            store.assert_not_called()
+        self.assertEqual(self.samples.read_bytes(), original)
+
     def test_blueprint_applies_current_rule_to_both_pipeline_sections(self):
         blueprint = Path(__file__).resolve().parents[2] / "docs" / "BLUEPRINT.md"
         paragraph = next(line for line in blueprint.read_text(encoding="utf-8").splitlines()

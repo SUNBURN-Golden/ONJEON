@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check import (BUNDLE, PURPOSE, ROOT, TASKS_STATE, artifact_problem, inspect_item,
-                   read_contract, read_manifest, read_task_states, task_state_problems)
+from check import (BUNDLE, PURPOSE, ROOT, TASKS_STATE, artifact_problem, evidence_problems,
+                   inspect_item, read_contract, read_manifest, read_pinned_listing,
+                   read_task_states, task_state_problems)
 
 
 def has_task_evidence(directory):
@@ -29,6 +30,10 @@ def report(registry, purpose, tasks_state, directory):
     merged = {task for task, record in states.items() if record["merge_sha"] is not None}
     manifest = read_manifest(directory, tasks, rows, features)
     problems = task_state_problems(rows.values(), states, directory)
+    listing = read_pinned_listing()
+    evidence_problem_map = evidence_problems(
+        [(row, manifest["rows"].get(row_id, {})) for row_id, row in rows.items()],
+        manifest["evidence_records"], listing)
     row_tasks = set().union(*(set(row["tasks"]) for row in rows.values()))
     task_evidence = {task for task in row_tasks if has_task_evidence(directory / task)}
 
@@ -44,7 +49,8 @@ def report(registry, purpose, tasks_state, directory):
         references = record.get("evidence")
         references = references if isinstance(references, list) else []
         present = sum(artifact_problem(directory, reference) is None for reference in references)
-        closed = inspect_item(row, record, problems, directory)["status"] == "closed"
+        closed = inspect_item(row, record, problems, directory,
+                              manifest["evidence_records"], evidence_problem_map)["status"] == "closed"
         closed_count += closed
         lines.append(
             f"| {row_id} | {len(linked & merged)}/{len(linked)} | "

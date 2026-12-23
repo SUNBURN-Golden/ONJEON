@@ -1,0 +1,30 @@
+$ python3 -I tools/release_readiness/progress.py
+## Product purpose progress
+
+Closed purpose rows **0/20** · Merged tasks **20/69**
+
+| Purpose | Tasks merged | Tasks pending merge | Tasks with evidence files | Row evidence files present | Status |
+| --- | ---: | --- | ---: | ---: | --- |
+| P01 | 0/6 | T-AP-04, T-DT-04, T-DT-05, T-DT-07, T-PS-02, T-WB-01 | 0/6 | 0/0 | Open |
+| P02 | 2/9 | T-AP-04, T-CT-10, T-DT-03, T-DT-04, T-DT-06, T-KN-04, T-KN-09 | 0/9 | 0/0 | Open |
+| P03 | 2/9 | T-AP-06, T-CT-10, T-DT-05, T-KN-04, T-KN-07, T-KN-10, T-WB-01 | 0/9 | 0/0 | Open |
+| P04 | 1/5 | T-KN-04, T-KN-05, T-KN-08, T-TW-03 | 0/5 | 0/0 | Open |
+| P05 | 2/6 | T-CT-10, T-KN-08, T-TW-05, T-TW-06 | 0/6 | 0/0 | Open |
+| P06 | 3/7 | T-KN-04, T-KN-06, T-OP-03, T-WB-02 | 0/7 | 0/0 | Open |
+| P07 | 0/4 | T-AP-05, T-PS-01, T-PS-02, T-TW-06 | 0/4 | 0/0 | Open |
+| P08 | 2/7 | T-AP-03, T-CT-10, T-MB-02, T-MB-04, T-TW-04 | 0/7 | 0/0 | Open |
+| P09 | 0/3 | T-AP-07, T-DT-06, T-KN-09 | 0/3 | 0/0 | Open |
+| P10 | 0/4 | T-AP-05, T-MB-03, T-PS-02, T-TW-06 | 0/4 | 0/0 | Open |
+| P11 | 0/2 | T-AP-08, T-TW-06 | 0/2 | 0/0 | Open |
+| P12 | 0/3 | T-AP-05, T-MB-04, T-TW-05 | 0/3 | 0/0 | Open |
+| P13 | 0/3 | T-AP-05, T-TW-05, T-TW-06 | 0/3 | 0/0 | Open |
+| P14 | 0/3 | T-AP-02, T-MB-02, T-TW-05 | 0/3 | 0/0 | Open |
+| P15 | 1/4 | T-MB-02, T-MB-03, T-MB-04 | 0/4 | 0/0 | Open |
+| P16 | 0/5 | T-AP-02, T-AP-08, T-MB-02, T-MB-03, T-MB-04 | 0/5 | 0/0 | Open |
+| P17 | 1/5 | T-AP-07, T-AP-09, T-KN-14, T-MB-04 | 0/5 | 0/0 | Open |
+| P18 | 1/7 | T-AP-01, T-AP-02, T-AP-07, T-MB-02, T-MB-03, T-UX-01 | 0/7 | 0/0 | Open |
+| P19 | 1/4 | T-MB-03, T-UX-01, T-WB-01 | 0/4 | 0/0 | Open |
+| P20 | 2/8 | T-AP-06, T-AP-09, T-MB-04, T-OP-05, T-PS-03, T-PS-04 | 0/8 | 0/0 | Open |
+
+Task files show collection progress. Closed rows require recorded merges and pass the release evidence coverage check. T-OP-08 determines release readiness.
+exit=0

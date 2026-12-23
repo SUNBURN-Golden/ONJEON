@@ -118,6 +118,8 @@ pub struct EvaluationResult {
     pub rule_id: String,
     /// Content version of the rule that produced this result.
     pub rule_version: String,
+    /// Publication state of the rule that produced this result.
+    pub publication_state: String,
     /// Dataset release the rule came from (`None` only for fixtures).
     pub release_id: Option<String>,
     /// Hash of the exact rule content used.
@@ -925,8 +927,8 @@ fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, Ev
 }
 
 fn snapshot_hash(inputs: &BTreeMap<String, Value>) -> String {
-    // Hash typed, converted inputs rather than display strings. Missing and null inputs
-    // are both Unknown; list order and every input name/string are preserved.
+    // Hash the typed inputs as canonical UTF-8 JSON. Missing and null inputs are both
+    // Unknown. List order, input names and string contents are preserved.
     let json = serde_json::to_value(inputs).expect("runtime input values always serialize");
     Sha256::digest(crate::canonical::canonical_bytes(&json))
         .iter()
@@ -981,6 +983,7 @@ impl Rule {
         Ok(EvaluationResult {
             rule_id: self.rule_id.clone(),
             rule_version: self.rule_version.clone(),
+            publication_state: self.publication_state.clone(),
             release_id: self.release_id.clone(),
             rule_content_hash: self.content_hash.clone(),
             evidence_refs: self.evidence_refs.clone(),

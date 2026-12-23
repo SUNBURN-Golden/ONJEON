@@ -1,4 +1,4 @@
-"""Audits 2/3: bounded source admission and redirect handling before permanent writes.
+"""Bounded source admission and redirect handling before permanent writes.
 
 Only loopback sockets and temporary local archives are used; no insurer or R2 access.
 """
@@ -195,6 +195,30 @@ DISCLOSURE_FOOTER_LINK = (
     "</body></html>"
 ).encode("utf-8")
 RECORDED_NOTICE = "<html><title>안내</title><p>고객센터에 문의해 주세요.</p></html>".encode()
+
+
+MAINTENANCE_HTML = (
+    "<html><title>Disclosure</title><a href='/login'>Login</a>"
+    "<h1>상품 공시</h1>"
+    "<p>해외에서 발생한 사고에 대한 보장 범위는 상품별로 제한됩니다.</p>"
+    "<p>해외 IP 접속을 제한하지 않습니다.</p>"
+    "<p>해외 IP 접속 제한이 없습니다.</p>"
+    "<table><tr><td>123</td></tr></table>"
+    "<footer><a href='/notices/maintenance'>시스템 점검 안내</a></footer></html>"
+).encode()
+GEO_BLOCK_CP949 = (
+    "<html><meta charset='cp949'><title>접속 안내</title>"
+    "<p>해외&nbsp;<b>IP</b> 접속을 제한하고 있습니다.</p></html>"
+).encode("cp949")
+
+
+def _cp949_block_at_boundary(window):
+    prefix = GEO_BLOCK_CP949.removesuffix(b"</html>") + b"<p>"
+    return prefix.ljust(window - 1) + "힣</p></html>".encode("cp949")
+
+
+GEO_BLOCK_SCAN_BOUNDARY = _cp949_block_at_boundary(64 * 1024)
+OUTAGE = "<html><title>안내</title><h1>대국민 서비스 일시 중단 안내</h1></html>".encode()
 
 
 class SourceHostRegistry(unittest.TestCase):
@@ -679,6 +703,43 @@ class ResponseAdmission(unittest.TestCase):
                 self.fetch_with(Response(page, "text/html"), expected_format="html")
             self.assertEqual(raised.exception.final_url, "https://www.kyobo.com/final")
 
+    def test_200_geo_block_and_outage_html_are_rejected(self):
+        for page, mime, reason in (
+            (GEO_BLOCK_CP949, "text/html; charset=cp949", "geographic access restriction"),
+            (b"<title>Geo-blocked</title>", "text/html", "geographic access restriction"),
+            (b"<p>This site is not available in your region.</p>", "text/html", "geographic access restriction"),
+            (b"<p>Access from your location is restricted.</p>", "text/html", "geographic access restriction"),
+            ("<p>해외에서의 접속이 불가합니다.</p>".encode(), "text/html", "geographic access restriction"),
+            ("<p>해외 IP에서는 접속이 허용되지 않습니다.</p>".encode(), "text/html",
+             "geographic access restriction"),
+            ("<p>해외 IP 접속은 보안 정책에 따라 제한됩니다.</p>".encode(), "text/html",
+             "geographic access restriction"),
+            ("<p>국내에서만 접속할 수 있습니다.</p>".encode(), "text/html", "geographic access restriction"),
+            ("<p>해외 IP는 보안 정책에 따라 차단됩니다.</p>".encode(), "text/html", "geographic access restriction"),
+            (OUTAGE, "text/html", "service interruption"),
+            (b'<html xmlns="http://www.w3.org/1999/xhtml"><title>Scheduled Maintenance</title></html>',
+             "application/xhtml+xml", "service interruption"),
+            ("<h1>시스템 점검 안내</h1>".encode("euc-kr"), "text/html", "service interruption"),
+            ("<h1>시스템&nbsp;<b>점검</b> 안내</h1>".encode(), "text/html", "service interruption"),
+        ):
+            with self.subTest(page=page), self.assertRaisesRegex(vs.FetchRejected, f"block_page: {reason}"):
+                self.fetch_with(Response(page, mime), expected_format="html")
+
+    def test_cp949_geo_block_at_scan_boundary(self):
+        for window in (64 * 1024, vs.HTML_CHECK_BYTES):
+            page = _cp949_block_at_boundary(window)
+            with self.subTest(window=window), mock.patch.object(vs, "HTML_CHECK_BYTES", window):
+                with self.assertRaisesRegex(vs.FetchRejected, "block_page: geographic access restriction"):
+                    self.fetch_with(Response(page, "text/html"), expected_format="html")
+
+    def test_public_html_with_login_and_maintenance_links_and_pdf_with_markers_are_admitted(self):
+        xhtml = MAINTENANCE_HTML.replace(b"<html>", b'<html xmlns="http://www.w3.org/1999/xhtml">')
+        for mime, body in (("text/html; charset=utf-8", MAINTENANCE_HTML), ("application/xhtml+xml", xhtml)):
+            with self.subTest(mime=mime):
+                self.assertEqual(self.fetch_with(Response(body, mime), expected_format="html")[0], body)
+        pdf = _build_valid_pdf(b"captcha access denied login required scheduled maintenance" + GEO_BLOCK_CP949)
+        self.assertEqual(self.fetch_with(Response(pdf))[0], pdf)
+
     def test_geographic_denial_and_outage_notices_are_rejected(self):
         xhtml_cdata_geo = (
             '<?xml version="1.0" encoding="utf-8"?>'
@@ -811,6 +872,14 @@ class ResponseAdmission(unittest.TestCase):
             xhtml_disclosure_button,
         )
 
+    def test_maintenance_text_in_body_auxiliary_heading_or_heading_link_is_admitted(self):
+        for notice in ("<p>시스템 점검 안내는 별도의 공지를 참고하십시오.</p>",
+                       "<footer><h1>시스템 점검 안내</h1></footer>",
+                       "<h1><a href='/notices/maintenance'>시스템 점검 안내</a></h1>"):
+            with self.subTest(notice=notice):
+                page = MAINTENANCE_HTML.replace(b"<footer>", notice.encode() + b"<footer>")
+                self.assertEqual(self.fetch_with(Response(page, "text/html"), expected_format="html")[0], page)
+
     def test_unexpected_success_status_and_final_origin_are_refused_unread(self):
         for status, url, reason in ((204, "https://www.kyobo.com/final", "unexpected_status"),
                                     (206, "https://www.kyobo.com/final", "unexpected_status"),
@@ -942,6 +1011,10 @@ class DetectLocalHTTPS(unittest.TestCase):
                     return
                 mime, body = {
                     "/waf": ("text/html", WAF),
+                    "/public-maintenance": ("text/html", MAINTENANCE_HTML),
+                    "/geo-block-cp949": ("text/html", GEO_BLOCK_CP949),
+                    "/geo-block-scan-boundary": ("text/html", GEO_BLOCK_SCAN_BOUNDARY),
+                    "/outage": ("text/html", OUTAGE),
                     "/geo-block": ("text/html", GEO_BLOCK),
                     "/geo-block-plain": ("text/html; charset=utf-8", GEO_BLOCK_PLAIN),
                     "/geo-block-button-html": ("text/html; charset=utf-8", GEO_BLOCK_BUTTON_HTML),
@@ -1160,6 +1233,9 @@ class DetectLocalHTTPS(unittest.TestCase):
             ("/loop", "text_pdf", vs.MAX_FETCH_BYTES, "HTTPError"),
             ("/waf", "text_pdf", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/waf", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-cp949", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
+            ("/geo-block-scan-boundary", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
+            ("/outage", "html", vs.MAX_FETCH_BYTES, "block_page: service interruption"),
             ("/geo-block", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block-plain", "html", vs.MAX_FETCH_BYTES, "block_page"),
             ("/geo-block-button-html", "html", vs.MAX_FETCH_BYTES, "block_page"),
@@ -1187,11 +1263,15 @@ class DetectLocalHTTPS(unittest.TestCase):
                 marker.parent.mkdir()
                 marker.write_bytes(b"prior archive")
                 before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                request_start = len(self.requests)
                 code, result = self.run_detect(root, path, fmt, cap)
                 self.assertEqual((code, result["status"]), (1, "fetch_failed"))
                 self.assertTrue(result["detail"].startswith(reason), result)
-                if reason in ("content_type_mismatch", "block_page", "wrong_signature", "too_large"):
+                self.assertEqual(result["baseline_sha256"], "0" * 64)
+                if reason.partition(":")[0] in ("content_type_mismatch", "block_page", "wrong_signature", "too_large"):
                     self.assertEqual(result["final_url"], self.origin + path)
+                if reason.startswith("block_page:"):
+                    self.assertEqual(self.requests[request_start:], [path])
                 if path in ("/geo-block", "/geo-block-plain", "/geo-block-button-html",
                             "/geo-block-button-xhtml", "/geo-block-euckr-cut",
                             "/missing-mime", "/duplicate-mime", "/comma-mime",
@@ -1204,6 +1284,19 @@ class DetectLocalHTTPS(unittest.TestCase):
                          if p.is_file() and p.name != "report.json"}
                 self.assertEqual(before, after)
         self.assertNotIn("/must-not-fetch", self.requests)
+
+    def test_block_pages_are_rejected_even_if_the_baseline_matches(self):
+        for path, body in (("/geo-block-cp949", GEO_BLOCK_CP949), ("/outage", OUTAGE)):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                baseline = vs.sa.sha256_bytes(body)
+                code, result = self.run_detect(root, path, "html", baseline=baseline)
+                self.assertEqual((code, result["status"]), (1, "fetch_failed"))
+                self.assertEqual(result["baseline_sha256"], baseline)
+                self.assertTrue(result["detail"].startswith("block_page:"), result)
+                self.assertNotIn("sha256_now", result)
+                self.assertFalse((root / "downloads").exists())
+                self.assertEqual(list((root / "archive").rglob("*")), [])
 
     def test_recorded_200_notices_are_rejected_even_when_baseline_matches(self):
         good_digest, notice_digest = map(vs.sa.sha256_bytes, (HTML, RECORDED_NOTICE))
@@ -1239,6 +1332,7 @@ class DetectLocalHTTPS(unittest.TestCase):
         for path, fmt, body in (("/document", "text_pdf", PDF),
                                 ("/pdf-escaped-catalog", "text_pdf", PDF_ESCAPED_CATALOG),
                                 ("/public", "html", HTML),
+                                ("/public-maintenance", "html", MAINTENANCE_HTML),
                                 ("/public-xhtml", "html", XHTML),
                                 ("/disclosure-footer-link", "html", DISCLOSURE_FOOTER_LINK)):
             with self.subTest(path=path, fmt=fmt), tempfile.TemporaryDirectory() as d:
@@ -1249,6 +1343,18 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertIn("observation", result)
                 observation = json.loads((root / "archive" / result["observation"]).read_text())
                 self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), body)
+
+    def test_changed_public_html_with_maintenance_link_is_archived_as_new_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            baseline = vs.sa.sha256_bytes(MAINTENANCE_HTML.replace(b"123", b"122"))
+            code, result = self.run_detect(root, "/public-maintenance", "html", baseline=baseline)
+            self.assertEqual((code, result["status"]), (0, "changed"))
+            self.assertEqual(result["sha256_now"], vs.sa.sha256_bytes(MAINTENANCE_HTML))
+            self.assertEqual((root / "downloads/source/document").read_bytes(), MAINTENANCE_HTML)
+            observation = json.loads((root / "archive" / result["observation"]).read_text())
+            self.assertEqual(observation["detect_status"], "changed")
+            self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), MAINTENANCE_HTML)
 
 
 if __name__ == "__main__":

@@ -838,6 +838,29 @@ class HeadersAndLimitsTest(NetworkEnabledCase):
         self.assertEqual(resp.read_sizes, [])
         self.assertTrue(resp.closed)
 
+    def test_listing_post_shares_one_deadline_with_body_reads(self):
+        clock = FakeClock()
+        resp = FakeHttpResponse(200, {}, b"ok")
+        deadline = clock() + 5
+
+        def open_listing(req, timeout):
+            self.assertEqual(req.get_method(), "POST")
+            self.assertEqual(req.data, b"{}")
+            self.assertEqual(req.get_header("Content-type"), "application/json")
+            self.assertEqual(req.deadline, deadline)
+            clock.advance(3)
+            return resp
+
+        with mock.patch.object(self.tr._opener, "open", side_effect=open_listing), \
+                mock.patch.object(t.time, "monotonic", clock):
+            with self.tr.request_listing("https://insurer.invalid/x", None, 5, 100,
+                                         data=b"{}", content_type="application/json") as response:
+                clock.advance(2)
+                with self.assertRaisesRegex(TransportError, "TimeoutError"):
+                    next(response.body_iter)
+        self.assertEqual(resp.read_sizes, [])
+        self.assertTrue(resp.closed)
+
     def test_completed_http_body_validates_even_if_consumer_finishes_after_deadline(self):
         body = b"%PDF-1.7"
         chunked = b"Transfer-Encoding: chunked\r\n\r\n8\r\n" + body + b"\r\n0\r\nX-Trailer: yes\r\n\r\n"
@@ -930,6 +953,16 @@ class DestinationTest(NetworkEnabledCase):
                 with self.assertRaises(t.RefusedRequestError):
                     self.tr.request(other_host, None, 1, 100)
                 open_socket.assert_not_called()
+
+    def test_listing_post_refuses_mixed_dns_answers_before_socket_creation(self):
+        answers = resolved_addresses(GLOBAL_IP, "10.0.0.1", port=443)
+        with mock.patch("socket.getaddrinfo", return_value=answers) as dns, \
+                mock.patch("socket.socket", side_effect=AssertionError("socket opened")) as open_socket:
+            with self.assertRaises(t.RefusedRequestError):
+                self.tr.request_listing("https://insurer.invalid/x", None, 5, 100,
+                                        data=b"page=1", content_type="application/x-www-form-urlencoded")
+            dns.assert_called_once()
+            open_socket.assert_not_called()
 
     def test_non_global_special_purpose_answers_are_refused_before_socket_creation(self):
         for ip in ("192.0.0.8", "192.0.0.11", "192.0.0.255", "::ffff:192.0.0.8",

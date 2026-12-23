@@ -145,7 +145,7 @@ class RunnerIoError(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for schema in ("rule-0.1", "rule-0.2"):
                 released_hashes = []
-                for release in ("omitted", None, "rel:runner-1", "rel:runner-2"):
+                for release in ("omitted", None, "rel:20261206-1", "rel:20261206-2"):
                     changes = {"schema_version": schema}
                     if release != "omitted":
                         changes["release_id"] = release

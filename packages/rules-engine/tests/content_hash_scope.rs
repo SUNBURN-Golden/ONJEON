@@ -46,9 +46,9 @@ fn top_level_release_id_is_excluded_but_a_nested_one_is_hashed() {
     let mut released = base("rule-0.1");
     released["publication_state"] = json!("released");
     let mut a = released.clone();
-    a["release_id"] = json!("rel-a");
+    a["release_id"] = json!("rel:20261206-1");
     let mut b = released.clone();
-    b["release_id"] = json!("rel-b");
+    b["release_id"] = json!("rel:20261206-2");
     assert_eq!(hash(&a), hash(&b));
 
     let mut nested = base("rule-0.1");
@@ -69,16 +69,16 @@ fn unicode_forms_are_not_normalized() {
     assert_ne!(hash(&nfc), hash(&nfd));
 
     let mut syllable = base("rule-0.1");
-    syllable["rule_id"] = json!("\u{d55c}"); // 한 (precomposed)
+    syllable["evidence_refs"][0] = json!("\u{d55c}"); // 한 (precomposed)
     let mut jamo = base("rule-0.1");
-    jamo["rule_id"] = json!("\u{1112}\u{1161}\u{11ab}"); // ᄒ ᅡ ᆫ
+    jamo["evidence_refs"][0] = json!("\u{1112}\u{1161}\u{11ab}"); // ᄒ ᅡ ᆫ
     assert_ne!(hash(&syllable), hash(&jamo));
 }
 
 #[test]
 fn string_whitespace_and_array_order_are_not_normalized() {
     let mut padded = base("rule-0.1");
-    padded["rule_id"] = json!("hash-scope ");
+    padded["evidence_refs"][0] = json!("clause-1 ");
     assert_ne!(hash(&padded), hash(&base("rule-0.1")));
 
     let mut swapped = base("rule-0.1");

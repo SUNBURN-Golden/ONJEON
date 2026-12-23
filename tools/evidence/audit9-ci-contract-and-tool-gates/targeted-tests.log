@@ -1,0 +1,21 @@
+$ python3 -m unittest tools.tests.test_audit9_ci_contract_tool_gates -v
+test_missing_toolchains_not_required_are_reported_as_skipped (tools.tests.test_audit9_ci_contract_tool_gates.BuildCheckFailsClosedWithoutToolchains.test_missing_toolchains_not_required_are_reported_as_skipped) ... ok
+test_missing_typescript_and_dart_fail_under_require (tools.tests.test_audit9_ci_contract_tool_gates.BuildCheckFailsClosedWithoutToolchains.test_missing_typescript_and_dart_fail_under_require) ... ok
+test_non_analyzing_dart_fails_the_build (tools.tests.test_audit9_ci_contract_tool_gates.BuildCheckFailsClosedWithoutToolchains.test_non_analyzing_dart_fails_the_build) ... ok
+test_non_compiling_typescript_fails_the_build (tools.tests.test_audit9_ci_contract_tool_gates.BuildCheckFailsClosedWithoutToolchains.test_non_compiling_typescript_fails_the_build) ... ok
+test_malformed_base_sha_fails_before_the_checker_runs (tools.tests.test_audit9_ci_contract_tool_gates.VocabularyStepFailsClosed.test_malformed_base_sha_fails_before_the_checker_runs) ... ok
+test_missing_base_vocabulary_fails_closed (tools.tests.test_audit9_ci_contract_tool_gates.VocabularyStepFailsClosed.test_missing_base_vocabulary_fails_closed) ... ok
+test_new_branch_falls_back_to_the_origin_main_merge_base (tools.tests.test_audit9_ci_contract_tool_gates.VocabularyStepFailsClosed.test_new_branch_falls_back_to_the_origin_main_merge_base) ... ok
+test_pull_request_base_is_the_additive_baseline (tools.tests.test_audit9_ci_contract_tool_gates.VocabularyStepFailsClosed.test_pull_request_base_is_the_additive_baseline) ... ok
+test_compose_tests_step_is_unconditional (tools.tests.test_audit9_ci_contract_tool_gates.WorkflowWiring.test_compose_tests_step_is_unconditional) ... ok
+test_contract_build_step_requires_node_and_dart (tools.tests.test_audit9_ci_contract_tool_gates.WorkflowWiring.test_contract_build_step_requires_node_and_dart) ... ok
+test_contract_checker_passes_on_the_live_workflows_and_its_selftest (tools.tests.test_audit9_ci_contract_tool_gates.WorkflowWiring.test_contract_checker_passes_on_the_live_workflows_and_its_selftest) ... ok
+test_runner_verify_suite_is_unconditional_on_pull_requests (tools.tests.test_audit9_ci_contract_tool_gates.WorkflowWiring.test_runner_verify_suite_is_unconditional_on_pull_requests) ... ok
+test_vocabulary_gate_is_in_the_pull_request_job (tools.tests.test_audit9_ci_contract_tool_gates.WorkflowWiring.test_vocabulary_gate_is_in_the_pull_request_job) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.528s
+
+OK
+check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass
+exit: 0

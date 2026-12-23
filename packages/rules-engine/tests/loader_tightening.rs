@@ -1,5 +1,5 @@
-//! Audit 6: validate example metadata and reject ambiguous JSON before hashing.
-use onjeon_rules_engine::Rule;
+//! Validate example metadata and reject ambiguous or oversized JSON before hashing.
+use onjeon_rules_engine::{Rule, RuleError};
 use serde_json::{json, Value as J};
 
 const KINDS: [&str; 3] = [
@@ -11,7 +11,8 @@ const KINDS: [&str; 3] = [
 fn base(version: &str, state: &str) -> J {
     json!({
         "rule_id": "loader-tightening", "rule_version": "1", "schema_version": version,
-        "release_id": "rel-1", "publication_state": state,
+        "release_id": if state == "fixture_only" { J::Null } else { json!("rel-1") },
+        "publication_state": state,
         "inputs": {"ok": "bool"}, "eligibility": {"input": "ok"},
         "amount": {"krw": 1}, "evidence_refs": ["clause-1"],
         "unknown_policy": "use_three_valued_logic_never_default_to_zero"
@@ -42,6 +43,89 @@ fn duplicate_error(text: &str, key: &str) {
 fn with_member(doc: &J, member: &str) -> String {
     let text = serde_json::to_string(doc).unwrap();
     format!("{{{member},{}", &text[1..])
+}
+
+fn load_both(doc: &J) -> [Result<Rule, RuleError>; 2] {
+    [Rule::from_json(doc), Rule::from_json_str(&doc.to_string())]
+}
+
+fn assert_json_limit(doc: &J, message: &str) {
+    for result in load_both(doc) {
+        let Err(error) = result else {
+            panic!("oversized rule JSON must fail at load");
+        };
+        assert_eq!(error.path, "$");
+        assert_eq!(error.message, message);
+    }
+}
+
+#[test]
+fn rule_json_depth_limit_is_inclusive() {
+    each_rule(|mut doc| {
+        let mut eligibility = json!(true);
+        // The rule root and the boolean each take one level. Each `all` adds
+        // two levels, one for the operator object and one for its arguments.
+        for _ in 0..31 {
+            eligibility = json!({"all": [eligibility]});
+        }
+        doc["eligibility"] = eligibility;
+        for result in load_both(&doc) {
+            assert_eq!(result.unwrap().source_json(), &doc);
+        }
+
+        doc["eligibility"] = json!({"not": doc["eligibility"].take()});
+        assert_json_limit(&doc, "rule JSON exceeds maximum depth of 64");
+
+        // A chain of `not` objects fits more recursive operators at the same depth.
+        let mut eligibility = json!(true);
+        for _ in 0..62 {
+            eligibility = json!({"not": eligibility});
+        }
+        doc["eligibility"] = eligibility;
+        for result in load_both(&doc) {
+            result.unwrap().evaluate(&json!({})).unwrap();
+        }
+        doc["eligibility"] = json!({"not": doc["eligibility"].take()});
+        assert_json_limit(&doc, "rule JSON exceeds maximum depth of 64");
+    });
+}
+
+#[test]
+fn rule_json_node_limit_is_inclusive_and_covers_metadata() {
+    each_rule(|mut doc| {
+        // Base consumes 14 values including the root, excluding array entries.
+        doc["evidence_refs"] = J::Array(
+            (0..8_192 - 14)
+                .map(|index| json!(format!("clause-{index}")))
+                .collect(),
+        );
+        for result in load_both(&doc) {
+            assert_eq!(result.unwrap().source_json(), &doc);
+        }
+
+        doc["inputs"]["another_flag"] = json!("bool");
+        assert_json_limit(&doc, "rule JSON exceeds maximum node count of 8192");
+    });
+}
+
+#[test]
+fn rule_json_node_budget_is_shared_by_eligibility_and_amount() {
+    each_rule(|mut doc| {
+        let wide = json!({"all": vec![json!({"all": vec![true; 64]}); 63]});
+        let eligibility = wide.clone();
+        let amount = json!({"if": wide, "then": {"krw": 1}, "else": {"krw": 2}});
+        for (field, expression) in [("eligibility", &eligibility), ("amount", &amount)] {
+            let mut single = doc.clone();
+            single[field] = expression.clone();
+            for result in load_both(&single) {
+                result.expect("each expression alone fits the rule budget");
+            }
+        }
+
+        doc["eligibility"] = eligibility;
+        doc["amount"] = amount;
+        assert_json_limit(&doc, "rule JSON exceeds maximum node count of 8192");
+    });
 }
 
 #[test]
@@ -79,9 +163,30 @@ fn example_kind_rejects_wrong_types_blank_and_unknown_values() {
 }
 
 #[test]
-fn example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results() {
+fn example_kind_requires_fixture_only() {
+    each_rule(|mut doc| {
+        for kind in KINDS {
+            doc["example_kind"] = json!(kind);
+            for result in load_both(&doc) {
+                if doc["publication_state"] == "fixture_only" {
+                    assert_eq!(result.unwrap().source_json(), &doc);
+                } else {
+                    let error = result.expect_err("validation examples must be fixture_only");
+                    assert_eq!(error.path, "example_kind");
+                    assert!(error.message.contains("fixture_only"), "{error}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn example_kind_is_optional_and_fixture_tags_preserve_source_hash_and_results() {
     each_rule(|base| {
         let untagged = Rule::from_json(&base).unwrap();
+        if base["publication_state"] != "fixture_only" {
+            return;
+        }
         let mut hashes = std::collections::BTreeSet::new();
         hashes.insert(untagged.content_hash().to_owned());
         for kind in KINDS {
@@ -107,9 +212,25 @@ fn example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results() {
 }
 
 #[test]
+fn evaluation_serializes_the_rule_publication_state() {
+    each_rule(|doc| {
+        for result in load_both(&doc) {
+            let rule = result.unwrap();
+            for inputs in [json!({"ok": true}), json!({"ok": false}), json!({})] {
+                let result = serde_json::to_value(rule.evaluate(&inputs).unwrap()).unwrap();
+                assert_eq!(result["publication_state"], doc["publication_state"]);
+                assert_eq!(result["release_id"], doc["release_id"]);
+            }
+        }
+    });
+}
+
+#[test]
 fn duplicate_top_level_members_fail_even_when_identical_or_last_value_is_valid() {
     each_rule(|mut doc| {
-        doc["example_kind"] = json!(KINDS[0]);
+        if doc["publication_state"] == "fixture_only" {
+            doc["example_kind"] = json!(KINDS[0]);
+        }
         doc["calendar"] = json!("Asia/Seoul");
         if doc["schema_version"] == "rule-0.2" {
             doc["contract_effect"] = json!("none");

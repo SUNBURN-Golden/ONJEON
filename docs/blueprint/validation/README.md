@@ -12,8 +12,12 @@
 | `screen/*.json`, `SCREEN_BINDING.md` | 같은 자료를 내 설계 탭과 담보 상세 시트에 연결한 결과(V1-c) |
 | `source_checks/*.json` | 보관본 재현 검사·현재 출처 변경 감지·다운로드 해시 대조 실행 기록 |
 | `REVERIFY_87a19c5.md`, `REVERIFY_839ecdb.md` | 검사 보강의 재검증 결과와 그때 찾은 결함·수정·회귀 시험 |
+| `REVERIFY_AUDIT1_STORAGE_DOCS.md` | BLUEPRINT의 R2 보존 완료·남은 조건·코드 목록 수정과 회귀 시험, 기존 R2 기록 대조 |
+| `REVERIFY_AUDIT1_DEC_RECORDS.md` | BLUEPRINT §0.1의 DEC 결정 게이트 기록 정의와 결정 원장 §3의 세 기록·상태 등록, 회귀 시험과 프로젝트 검사 결과 |
 
-실제 조항에서 만든 규칙은 `packages/fixtures/rules/real/`에 있고 `publication_state=fixture_only`로 고정된다.
+실제 조항에서 만든 규칙은 `publication_state=fixture_only`로 고정된다. `encoded/*.json`의 `rules[].file`이 현행 규칙 위치를 가리킨다. 교보 암 주계약·종신 재해사망·질병사망의 개정 규칙은 `packages/rules-engine/tests/fixtures/real/`에 있고, 해당 규칙의 이전 판과 나머지 규칙은 `packages/fixtures/rules/real/`에 있다.
+
+V1 종료의 담당·순서·필수 증거와 미재생성 6건 목록은 [Audit 2 V1 종료 결정](../../decisions/audit2-v1-gate-closure.md)을 따른다. 현재 관문은 미통과이며, 로컬 시험 통과와 DEC-D-02 기록만으로 재현·교차 검수 완료로 바꾸지 않는다.
 
 ## 검사
 
@@ -21,7 +25,7 @@
 
 | 검사 | 무엇을 보나 | 어디서 실행되나 |
 |---|---|---|
-| 내부 일관성 | 조항 인용이 지정한 문서·페이지의 인용 구간에 있는지, 필드 원문값·가격 금액이 근거 조항 구간 안에 있는지, 화면 금액이 선언한 출처와 같은지, 화면의 퍼센트·기간 숫자가 근거 문구에 있는지, 지급액 문구가 엔진 결과에서 생성된 것과 같은지, 가격 조건의 일치·불일치·원문 미기재 구분, 상태값·참조, 교차 검수 없는 `accepted` 금지. 해시는 적힌 문자열끼리만 비교 | CI 매 푸시 (`validation_check.py`, `--selftest` 38종, `cargo test --test real_clauses` 변조 5종 포함, Python 단위 시험) |
+| 내부 일관성 | 조항 인용이 지정한 문서·페이지의 인용 구간에 있는지, 필드 원문값·가격 금액이 근거 조항 구간 안에 있는지, 화면 금액이 선언한 출처와 같은지, 화면의 퍼센트·기간 숫자가 근거 문구에 있는지, 지급액 문구가 엔진 결과에서 생성된 것과 같은지, 가격 조건의 일치·불일치·원문 미기재 구분, 파생 가격의 `derivation_kind`·입력 금액·횟수·기간 단위·반올림 재계산과 "공시 예시에서 계산" 라벨(원문 직접 공시와 `table_derived`의 공시 예시 표시 금지, 관측 금액의 `table_derived` 금지), 상태값·참조, 교차 검수 없는 `accepted` 금지. 표본 SHA-256의 64자리 16진수·HTTPS 출처 URL 형식을 검사하며 해시 일치는 적힌 문자열끼리만 비교 | CI 매 푸시 (`validation_check.py`, `--selftest` 56종, `cargo test --test real_clauses` 변조 6종 포함, Python 단위 시험) |
 | 보관본 재현 | 보존한 원본의 바이트 SHA-256, 인용 페이지 재추출, 스캔본 OCR 재실행, `samples.csv`에 고정한 파생 명세(해시·원본 연결·출력 파일 존재와 해시·명세 밖 출력 없음), 명세 출력 전부의 재생성 바이트 일치. 기록이 깨지면 `derived_record_invalid`, 재생성이 다르면 `derived_mismatch`(둘 다 실패), 비교 못 한 것이 있으면 `derived_unverified`(미검증) | 수동: `tools/verify_sources.py reproduce`. CI 아님(판정 로직의 단위 시험만 CI) |
 | 현재 출처 변경 감지 | 원 URL의 현재 문서가 마지막 관측과 같은가. 바뀌면 새 원본으로 보존하고 검수 대기 | 수동: `tools/verify_sources.py detect`. CI 아님. GitHub `sources` 워크플로 detect 작업(수동). main 첫 실행(2026-10-09, run 38005507041)은 추출기를 찾지 못해 출처를 받기 전에 멈췄다(`pip --user` 설치를 `python3 -I`가 보지 못함, venv로 고침). 받지 못한 출처가 하나라도 있으면 종료 코드 1이며, 출처별 결과를 작업 요약에 쓴다. 워크플로 성공은 모든 출처를 받았다는 뜻이다 |
 
@@ -36,11 +40,33 @@ python3 -I tools/verify_sources.py detect --out NEW_DIR --raw file:///…/raw --
 
 원본은 공개 저장소에 넣지 않는다. 보관소는 Cloudflare R2 비공개 버킷이다(ADR-0015·0016, `infra/r2/`). 2026-10-09 원본과 파생 v2를 R2에 보존하고 다시 받아 대조했다(아래 기록). 사용자에게 비공개로 전달한 묶음은 별도 사본이다. `samples.csv`의 `cache_path`는 캐시 기준 상대 경로이고, 보관소 키는 `sha256`에서 정해진다.
 
-동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. `content_sha256`은 변경 감지의 보조 지표이고, 같아도 결과는 `bytes_changed_content_same`이지 바이트 일치가 아니다. 현재 규칙은 `html-visible-text-v2`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. KB의 목록이 실제 페이지의 변동 파라미터를 모두 덮는지는 비공개 원본으로 아직 확인하지 않았다.
+`pdfplumber`는 PDF 인용을 재추출하는 `reproduce`에만 필수다. `detect`는 PDF 바이트를 해시로 비교하므로 `pdfplumber` 없이 실행할 수 있으며 보고서의 해당 도구 버전은 `null`로 기록된다. 회귀 시험은 `tools/tests/test_verify_sources.py`의 `CliDependencies`에 있다. 공통 진입점의 `pdftotext` 필수 검사는 유지한다. [Audit 1 수정 검증 기록](REVERIFY_AUDIT1_DETECT_DEPENDENCY.md)에 실행 결과와 환경 제약을 적었다.
 
-알려진 열화(후속 작업): `samples.csv` 12~14행(HTML 3건)의 `content_hash_rule`은 아직 `html-visible-text-v1`이다. 규칙 이름이 다르면 `detect`는 본문 해시를 비교하지 않고 `changed`로 보고하므로, 기준선을 갱신하기 전까지 이 3건(특히 KB `CG802130001.ec`는 이전에 `bytes_changed_content_same`)은 변경 감지가 거칠어진다. 해시 재계산에는 비공개 R2 원본이 필요해 이 저장소에서는 하지 않았다. 기준선 갱신은 원본 접근 권한이 있는 담당자의 후속 작업이다. 같은 이유로 `source_checks/2026-10-09_detect_current_sources.json`(당시 기록)은 v1 결과 그대로 둔다.
+`detect`는 [2026-10-10 조사](../../research/2026-10-10_source_survey/A_klia.md#6-접근-제한과-실패)에 `User-agent: *; Disallow: /`로 기록된 `pub.insure.or.kr`을 요청하지 않는다. 해당 호스트의 표본 2건은 분모·기준 해시를 유지하며 `fetch_failed`, `detail: robots_disallow: …`와 조사 근거를 기록하고 종료 코드 1을 낸다. 다운로드·새 원본 보존·성공 관측을 만들지 않으며, 다른 출처에서 이 호스트로 리다이렉트되어도 차단한다. 이는 조사에 근거한 보수적 보류이며 실시간 robots 검사나 전체 호스트 정책 검사를 뜻하지 않는다. 정책 해제는 근거 재검토가 필요하고 실행 옵션으로 우회할 수 없다. `reproduce`의 보관본 재현 범위와 과거 관측 기록은 그대로다. [Audit 2 수정·검증 근거](../audits/2026-10-26_detect_robots_disallowed.md).
 
-문서 불일치(후속 작업): 보호 문서라 이 변경에서 고치지 않은 `docs/data/DATA_PIPELINE_CONTRACT.md` 40·55행은 현재 규칙을 `html-visible-text-v1`로 적고 있어 v2로 갱신해야 한다. `docs/decisions/ADR-0015-원본-보관소-S3.md` 26행은 채택 당시 규칙을 적은 기록이므로 고치지 않고 v2로의 이행은 이 문서와 `tools/html_content_hash.py`의 History에 있다.
+`detect`의 최초 출처 URL은 HTTPS만 허용하며, 리다이렉트는 같은 scheme·host·유효 port에서만 허용한다(기본 포트 명시는 동일하게 취급). 다른 호스트·포트·프로토콜로의 이동은 다음 요청 전에 거부하며 HTTPS→HTTP도 포함한다. 성공 보고서와 새 보관 관측의 `url`·`final_url`은 실제 최종 응답 URL이고 `requested_url`은 입력 URL이다. 응답은 HTTP 200, 표본 형식에 맞는 MIME, 비어 있지 않은 본문과 PDF/HTML 시그니처를 검사한 뒤 저장한다. PDF는 공시 다운로드의 `application/octet-stream`·`binary/octet-stream`을 `%PDF-` 시그니처와 함께 허용한다. HTML은 앞 64 KiB에서 알려진 WAF·챌린지·로그인·접근 거부 신호를 검사한다. 기존 256 MiB 상한은 유지하며 선언 길이가 넘으면 본문을 읽지 않고, 실제 스트림이 넘으면 상한 + 1바이트에서 멈춘다. 거부된 응답은 `fetch_failed`·종료 1이고 `--archive-new`로도 캐시·원본·성공 관측을 쓰지 않는다. 이는 완전한 문서 파싱이나 모든 차단 페이지의 탐지를 보증하지 않는다. [Audit 2 로컬 검증 증거](../audits/2026-10-26_fetch_redirect_blockpage.md).
+
+Audit 4에서는 `samples.csv`의 `sha256`이 정확히 64자리 ASCII 16진수인지, `url`이 호스트가 있고 자격증명·공백·제어문자·역슬래시가 없는 HTTPS URL인지 검사한다. `object_key`도 잘못된 해시를 저장소 조회 전에 거부한다. 최초 HTTP·FTP·file URL을 받지 않으며 HTTPS→HTTP 이동은 다음 요청 전에 차단한다. 로컬 보관소를 지정하는 `--raw file://…`는 출처 URL과 별개로 계속 지원한다. [수정·회귀 증거](../audits/2026-11-03_samples_csv_validation.md).
+
+Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문을 무제한 `read()`하는 경로도 제거했다. 301·302·303·307·308 본문은 읽지 않고 연결을 닫으며, URL 정규화·출처 제한·루프 제한은 유지한다. 최종 문서만 위의 256 MiB 검사를 거쳐 해시·다운로드·보관 대상이 된다. [기준 코드 실패 재현과 회귀 검증](../audits/2026-10-28_verify_sources_redirect_cap.md).
+
+### HTML 본문 해시
+
+동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. `content_sha256`은 변경 감지의 보조 지표이고, 같아도 결과는 `bytes_changed_content_same`이지 바이트 일치가 아니다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. KB의 목록이 실제 페이지의 변동 파라미터를 모두 덮는지는 비공개 원본으로 아직 확인하지 않았다.
+
+v3는 HTML 파서로 따옴표 없는 링크 속성까지 읽고, 모든 요소의 `onclick` 전체를 보수적으로 보존한다. JavaScript 실행이나 파일명 추정 없이 다운로드 인수·계산식 변경을 감지하며, 핸들러 안의 세션 값·코드 변경도 `changed`가 될 수 있다. HTML 엔티티는 한 번 해제한다. v1·v2 기준선은 v3와 비교하지 않는다. [Audit 2 회귀·변경 감지 검증 증거](../audits/2026-10-27_content_hash_onclick_links.md).
+
+`DATA_PIPELINE_CONTRACT` §3·§3.1의 v1 표기에는 [BLUEPRINT §4](../../BLUEPRINT.md#4-시스템-계층)의 v3 기준을 적용한다. 보호 문서라 이 작업에서 고치지 않은 `docs/data/DATA_PIPELINE_CONTRACT.md` 40·55행의 v1→v3 직접 정정은 `docs/data/` 편집 권한이 있는 경로의 남은 작업이며, 정정 전에는 설계도가 문서 위계(ADR-0011)로 우선한다. `source_checks/2026-10-09_detect_current_sources.json`과 ADR-0015의 v1은 당시 실행과 채택 기록이라 고치지 않는다. [원본 사본 제공 결정](../../decisions/audit7-pipeline-contract-hash-rule.md).
+
+2026-11-20 확인 시 `samples.csv`의 HTML 표본 3건은 2026-10-09에 계산한 v1 기준값을 사용한다. 기준값을 갱신하기 전까지 바이트가 달라진 응답은 `changed`로 보고된다. 승인된 담당자가 지정 실행 환경에서 고정 키의 원본 3건을 읽어 로컬 보관 사본을 제공하면([결정](../../decisions/audit7-pipeline-contract-hash-rule.md)) 아래 명령으로 기준값을 갱신한다. 입력 디렉터리는 `objects/sha256/<aa>/<bb>/<sha256>` 구조를 사용한다. 도구는 원본의 바이트 SHA-256을 각 행과 대조하고 `content_sha256`·`content_hash_rule`을 함께 갱신한다. 원본이 없거나 해시가 다르면 CSV 갱신 전에 중단한다.
+
+```bash
+python3 -I tools/rebaseline_html_samples.py --raw-dir path/to/local/raw
+```
+
+### 검증 이력
+
+문서 불일치 수정(Audit 1): `docs/BLUEPRINT.md` §11 "코드" 행(318행)을 2026-10-09 기준 단위·통합 테스트 39개 + 문서 시험(doctest) 3개로 나눠 적고, 재실행 근거인 `REVERIFY_87a19c5.md` §2에 연결했다. 두 커밋(87a19c5·839ecdb)의 `cargo test --workspace` 재실행 로그는 `docs/blueprint/validation/evidence/audit1_blueprint_test_count/`에 있다. `tools/tests/test_validation_test_counts.py`는 이제 합산값만 적은 행을 거부하며, 로그·REVERIFY·설계도의 39 + 3을 대조한다. [수정·검증 결과](REVERIFY_AUDIT1_BLUEPRINT_TEST_COUNT.md)에 회귀 시험과 재실행 결과를 적었다.
 
 검사 기록 `source_checks/` (2026-10-09):
 

@@ -1,0 +1,28 @@
+test_bundle_passes_and_new_checks_look_at_real_inputs (tools.tests.test_audit9_spec_check_blind_spots.Baseline.test_bundle_passes_and_new_checks_look_at_real_inputs) ... ok
+test_preserved_spec_check_counts_are_current (tools.tests.test_audit9_spec_check_blind_spots.DocumentCounters.test_preserved_spec_check_counts_are_current) ... ok
+test_readme_ontology_count_matches_the_ontology_log (tools.tests.test_audit9_spec_check_blind_spots.DocumentCounters.test_readme_ontology_count_matches_the_ontology_log) ... ok
+test_readme_spec_check_summary_is_the_preserved_log_summary (tools.tests.test_audit9_spec_check_blind_spots.DocumentCounters.test_readme_spec_check_summary_is_the_preserved_log_summary) ... ok
+test_task_spec_schema_matches_tasks_json (tools.tests.test_audit9_spec_check_blind_spots.DocumentCounters.test_task_spec_schema_matches_tasks_json) ... ok
+test_every_section_six_id_is_in_the_static_list_and_registered (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_every_section_six_id_is_in_the_static_list_and_registered) ... ok
+test_id_only_in_tests_or_done_criteria_is_not_registration (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_id_only_in_tests_or_done_criteria_is_not_registration) ... ok
+test_removing_each_section_six_id_fails_g12_and_g12c (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_removing_each_section_six_id_fails_g12_and_g12c) ... ok
+test_section_six_addition_not_in_the_static_list_fails_g12c (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_section_six_addition_not_in_the_static_list_fails_g12c) ... ok
+test_section_six_removal_fails_g12c_as_drift (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_section_six_removal_fails_g12c_as_drift) ... ok
+test_unparseable_or_empty_section_six_fails_closed (tools.tests.test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_unparseable_or_empty_section_six_fails_closed) ... ok
+test_allowed_flutter_lock_without_conflict_fails (tools.tests.test_audit9_spec_check_blind_spots.G17SharedManifests.test_allowed_flutter_lock_without_conflict_fails) ... ok
+test_allowed_npm_manifest_without_conflict_fails (tools.tests.test_audit9_spec_check_blind_spots.G17SharedManifests.test_allowed_npm_manifest_without_conflict_fails) ... ok
+test_manifest_glob_in_conflict_paths_still_locks (tools.tests.test_audit9_spec_check_blind_spots.G17SharedManifests.test_manifest_glob_in_conflict_paths_still_locks) ... ok
+test_no_manifests_found_fails_instead_of_passing_vacuously (tools.tests.test_audit9_spec_check_blind_spots.G17SharedManifests.test_no_manifests_found_fails_instead_of_passing_vacuously) ... ok
+test_non_cargo_manifests_are_locked (tools.tests.test_audit9_spec_check_blind_spots.G17SharedManifests.test_non_cargo_manifests_are_locked) ... ok
+test_empty_evidence_fails (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_empty_evidence_fails) ... ok
+test_empty_or_non_string_acceptance_tests_fail (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_empty_or_non_string_acceptance_tests_fail) ... ok
+test_empty_or_unknown_task_list_fails (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_empty_or_unknown_task_list_fails) ... ok
+test_evidence_without_an_observable_artifact_fails (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_evidence_without_an_observable_artifact_fails) ... ok
+test_excluded_feature_needs_a_real_scope_decision (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_excluded_feature_needs_a_real_scope_decision) ... ok
+test_placeholder_and_fixture_only_evidence_fails (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_placeholder_and_fixture_only_evidence_fails) ... ok
+test_truthy_non_string_evidence_fails (tools.tests.test_audit9_spec_check_blind_spots.G20EvidenceContent.test_truthy_non_string_evidence_fails) ... ok
+
+----------------------------------------------------------------------
+Ran 23 tests in 4.244s
+
+OK

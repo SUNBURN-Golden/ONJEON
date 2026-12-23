@@ -1,11 +1,11 @@
 """restart_recovery, normal expiry and state corruption (state_integrity)."""
-from . import lease as lease_mod, transition_engine
+from . import effects, lease as lease_mod, transition_engine
 
 
 def _expiry_rows(core, state):
-    """state_integrity.normal_expiry.events_by_state (G43): the expiry event of a state, if it has a row."""
+    """G43: select the state's mapped event from the structured expiry list and transition rows."""
     ev = core.rules.get("state_integrity.normal_expiry.events_by_state").get(state)
-    if ev is None:
+    if ev is None or ev not in core.rules.get("state_integrity.normal_expiry.events"):
         return []
     return [tr["event"] for tr in core.rules.transitions if tr["event"] == ev and tr["from"] == state][:1]
 
@@ -63,8 +63,9 @@ def restart_recovery(core):
     snap = core.snapshot()
     post = []
     for task_id in sorted(snap["tasks"]):
+        effects.finish_lease_cleanup(core, task_id)
         # 1 classify: corruption first, then normal expiry
-        with core.ports.store.transaction() as d:
+        with core._transaction(task_id) as d:
             found = detect_id(core, d, task_id)
             if found:
                 corrupt(core, d, task_id, found)

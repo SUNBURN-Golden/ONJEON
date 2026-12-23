@@ -65,6 +65,28 @@ def m41(rep, R, T):
            (False, ["secret_redacted_outside_scan_states"]),
            ("secret_hits" in env.snap(), [r["what"] for r in jr(env, m) if r["kind"] == "diagnostic_record" and r["what"].startswith("secret_")]))
 
+    # the lease expires between the send and the marking transaction: mark_sent is a compare-and-set on
+    # checks[pending], so the void(expired) row is not overwritten with sent
+    env = MockEnv(R, T)
+    env.start_task(BASIC)
+
+    def expire_now(task_id):
+        env.clock.advance(TTL + 1)
+        env.core.tick()
+    env.ports.sender.during_send = expire_now
+    m = mark(env)
+    env.grant(BASIC)
+    js = jr(env, m)
+    row = env.task(BASIC)["outbox"][0]
+    rep.eq("발송과 표시 사이 만료: 행은 void(expired)로 남고 sent_at 없음, 발송 기록 0, 결과 not_marked",
+           (("void", "expired", None), [], ["not_marked"], ["outbox_not_pending_at_mark"]),
+           ((row["status"], row["void_reason"], row["sent_at"]), se(js, "send_envelope"),
+            [r["outcome"] for r in js if r["kind"] == "result_record" and r["action"] == "send_envelope"],
+            [r["what"] for r in js if r["kind"] == "diagnostic_record" and r["what"] == "outbox_not_pending_at_mark"]))
+    m = mark(env)
+    rep.eq("이미 나간 그 봉투: 빌더는 lease_invalid만, R-11 noop, 상태 queued 그대로", (["lease_invalid"], [("late_envelope_rejected", "R-11")], [], "queued"),
+           ([o[0] for o in env.run_builders()], noops(jr(env, m)), tr(jr(env, m)), env.state(BASIC)))
+
 
 # =============================================================== M42
 def m42(rep, R, T):
@@ -511,10 +533,10 @@ def m28(rep, R, T):
     outs = [env.submit(BASIC, "result", late_result), env.submit(BASIC, "switch_signal", late_signal),
             env.submit(BASIC, "heartbeat", late_hb)]
     push_a = dict(lease_id=instr_a["lease_id"], lease_generation=instr_a["lease_generation"],
-                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", via="daemon", branch=instr_a["branch"], sha="a" * 40)
+                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", sha="a" * 40)
     pout = env.event("push_requested", BASIC, **push_a)
     pr_a = env.event("pr_update_requested", BASIC, lease_id=instr_a["lease_id"], lease_generation=1, fencing_token=1,
-                     envelope_id="U-OLD", via="daemon", pr_number=3)
+                     envelope_id="U-OLD", pr_number=3)
     js = jr(env, m)
     rep.eq("이전 임대 A의 결과·전환 신호·하트비트·푸시·PR 갱신: late_envelope_rejected(R-11)", [("late_envelope_rejected", "R-11")] * 5, noops(js))
     rep.eq("현재 과제 전이 0건, fence_violation 없음, 원격 쓰기 0건", ([], False, []),
@@ -533,15 +555,15 @@ def m28(rep, R, T):
     rep.eq("옛 임대 이름의 위반 신고는 late로만 처리(전이 없음)", ([], [("late_envelope_rejected", "R-11")]), (tr(jr(env, m)), noops(jr(env, m))))
     m = mark(env)
     good = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                     envelope_id="P-CUR", via="daemon", branch=b_instr["branch"], sha="b" * 40)
+                     envelope_id="P-CUR", sha="b" * 40)
     rep.eq("현재 임대 B의 데몬 경유 푸시는 실행된다(execute_write 1건)", (True, [("push", BASIC, 2, "P-CUR")], ["execute_write"]),
            (good["written"], env.ports.remote.writes, se(jr(env, m), "execute_write")))
-    m = mark(env)
-    direct = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                       envelope_id="P-DIRECT", via="builder", branch=b_instr["branch"], sha="c" * 40)
-    rep.eq("현재 임대의 데몬 우회 푸시만 fence_violation → returned(R-11), 쓰기 거부",
-           ([("building", "returned", "fence_violation")], False, 1, ["R-11"]),
-           (tr(jr(env, m)), direct["written"], len(env.ports.remote.writes), rets(jr(env, m))))
+    legacy = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
+                       envelope_id="P-LEGACY", via="builder", branch=instr_a["branch"], sha="c" * 40)
+    request = legacy["writes"][0]["request"] if legacy["written"] else {}
+    rep.eq("이전 형식의 푸시도 현재 임대 B의 브랜치와 코어 경유 값으로 발송",
+           (True, b_instr["branch"], "daemon", 2),
+           (legacy["written"], request.get("branch"), request.get("via"), len(env.ports.remote.writes)))
 
     # a violation report that names the current lease
     env = MockEnv(R, T)
@@ -549,7 +571,7 @@ def m28(rep, R, T):
     b_instr = env.instr(BASIC)
     m = mark(env)
     env.submit(BASIC, "fence_violation", {"envelope_id": "V-CUR", "task_id": BASIC, "lease_id": b_instr["lease_id"],
-               "lease_generation": 1, "fencing_token": 1, "kind": "write_after_revoke", "observed_at": env.clock.now()})
+               "lease_generation": 1, "fencing_token": 1, "kind": "direct_push", "observed_at": env.clock.now()})
     rep.eq("현재 임대 이름의 위반 신고는 fence_violation → returned(R-11), 임대 revoked",
            ([("building", "returned", "fence_violation")], ["R-11"], "revoked"),
            (tr(jr(env, m)), rets(jr(env, m)), env.lease(BASIC)["status"]))
@@ -576,9 +598,10 @@ def m33(rep, R, T):
     rep.eq("기록 순서: stop < isolate < confirm_quiescent < preserve(commit < push) < revoke_token < issue_lease",
            True, all(x is not None for x in order) and order == sorted(order))
     rep.eq("빌더 쓰기 자격 회수도 정지 확인보다 먼저", True, s_rev < s_conf)
-    kills = [r["args"]["terminated"] for r in js if r["kind"] == "side_effect_record" and r["id"] == "terminate_process"]
+    isolated = [r["args"]["terminated"] for r in js if r.get("id") == "terminate_process" and "terminated" in r["args"]]
+    lease_end = [r["outcome"] for r in js if r["kind"] == "result_record" and r["action"] == "terminate_process"]
     rep.eq("응답 없는 빌더: stop 기한이 지나 isolate가 프로세스 그룹을 종료(첫 기록 terminated=True), 임대 종료 때는 이미 없음",
-           [True, False], kills)
+           ([True], ["already_stopped"]), (isolated, lease_end))
     results = [r for r in js if r["kind"] == "result_record" and r["action"] == "stop"]
     rep.eq("stop 결과: 기한 경과", "grace_expired", results[0]["outcome"])
     trace = env.ports.git.trace
@@ -1094,11 +1117,19 @@ def path_queued(env):
 
 
 def path_failed_tests(env):
+    """Failed-test reports have an explicit on_cond_fail return when reissue cannot proceed."""
     env.bring_to_building(BASIC)
+    res = env.builder_for(BASIC).result_envelope(env.instr(BASIC), "failed_tests")
 
     def fail():
-        env.builder_for(BASIC).send_result(env.instr(BASIC), "failed_tests")
+        return env.submit(BASIC, "result", copy.deepcopy(res))
     return BASIC, "building", fail, fail
+
+
+def event_writes(snap):
+    """The store without the journal and the lease lock: the lock has its own committed writes around the
+    event's transaction (G45), the journal keeps the diagnostics of a rejection."""
+    return {k: v for k, v in snap.items() if k not in ("journal", "lease_lock")}
 
 
 def path_ci_failed(env):
@@ -1158,10 +1189,15 @@ def m30(rep, R, T):
             else:
                 inject(env, kind, task)
                 g0, i0, s0 = env.task(task)["lease_generation"], issue_count(env), len(sent_ids(env))
+                before = event_writes(env.snap())
                 m = mark(env)
                 attempt()
                 js = jr(env, m)
                 st_ok = env.state(task) == state0
+                if kind != "envelope" and label != "시험 실패 뒤 재임대":
+                    rep.eq(f"[{label} / 주입 {kind}] 가드 대기는 트랜잭션 전체를 버린다(카운터·inbox_seen·사용량 슬롯 포함 "
+                           "저널·임대 잠금 밖 store 불변), 저널에는 진단만", (True, ["diagnostic_record"]),
+                           (event_writes(env.snap()) == before, sorted({r["kind"] for r in js})))
             t = env.task(task)
             if kind == "envelope":
                 # G48: a deterministic validation failure is envelope_invalid -> returned(R-13) on every path
@@ -1171,6 +1207,11 @@ def m30(rep, R, T):
                         [x for x in tr(js) if x[2] == "envelope_invalid"], rets(js)))
                 if state0 == "building":
                     rep.eq(f"[{label} / 주입 {kind}] building의 지금 임대는 returned로 끝난다", "returned", t["lease_record"]["status"])
+            elif label == "시험 실패 뒤 재임대":
+                rep.eq(f"[{label} / 주입 {kind}] on_cond_fail → returned(R-03), 현재 임대 폐기, 카운터 1, 새 임대·발송 없음",
+                       ([("building", "returned", "unmapped_condition")], ["R-03"], "revoked", 1, g0, 0, s0),
+                       (tr(js), rets(js), t["lease_record"]["status"], t["task_state"]["consecutive_failed_tests"],
+                        t["lease_generation"], issue_count(env) - i0, len(sent_ids(env))))
             else:
                 rep.eq(f"[{label} / 주입 {kind}] 임대 미발급(세대·issue_lease·발송 불변, 상태 유지)", (g0, 0, s0, True),
                        (t["lease_generation"], issue_count(env) - i0, len(sent_ids(env)), st_ok))
@@ -1178,7 +1219,7 @@ def m30(rep, R, T):
             rep.eq(f"[{label} / 주입 {kind}] 평가가 끝나면 이 데몬의 임대 잠금은 풀려 있다(G45)", True,
                    (env.snap().get("lease_lock", {}).get(task) or {}).get("holder") in (None, "other-daemon"))
             release(env, kind, task)
-            if kind == "envelope":
+            if kind == "envelope" or label == "시험 실패 뒤 재임대":
                 env.event("owner_resolved", task, resolution_ref="RES-ENV")
                 env.grant(task, "from_queue")
             else:

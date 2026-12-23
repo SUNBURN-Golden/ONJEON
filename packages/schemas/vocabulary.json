@@ -1,6 +1,6 @@
 {
-  "version": "1.6.0",
-  "updated": "2026-10-17",
+  "version": "1.10.1",
+  "updated": "2026-12-23",
   "rules": [
     "축(axis)이 다른 상태를 한 값에 섞지 않는다. 값 상태·검수 상태·기능 자격·화면 상태·초안 상태는 서로 다른 축이다.",
     "저장값은 소문자 snake_case ASCII다. 화면 문구는 이 파일의 screen_ko만 쓴다.",
@@ -196,7 +196,7 @@
         },
         {
           "code": "reachable",
-          "maps_to": "archived",
+          "maps_to": "unqueried",
           "concept_ko": "정상 응답, 내용 확인",
           "screen_ko": null,
           "deprecated_aliases": []
@@ -957,6 +957,21 @@
       ]
     },
     {
+      "id": "calculation_issue_code",
+      "name_ko": "금액 계산 보류 사유",
+      "applies_to": "EvaluationResult.amount_issues",
+      "layer": "L6-L9",
+      "concept_ko": "값이 주어졌으나 연산의 결과를 정할 수 없는 이유",
+      "values": [
+        {
+          "code": "zero_denominator",
+          "concept_ko": "분모가 0으로 확인돼 나눗셈의 결과를 정할 수 없음",
+          "screen_ko": "나눌 기준이 0이라 금액을 계산할 수 없어요",
+          "deprecated_aliases": []
+        }
+      ]
+    },
+    {
       "id": "price_basis",
       "name_ko": "가격 근거",
       "applies_to": "PremiumObservation",
@@ -997,6 +1012,39 @@
       "forbidden_codes": [
         "estimated",
         "estimated_range"
+      ]
+    },
+    {
+      "id": "derivation_kind",
+      "name_ko": "가격 파생 방식",
+      "applies_to": "PremiumObservation, 가격 표시",
+      "layer": "L3-L9",
+      "concept_ko": "가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다",
+      "values": [
+        {
+          "code": "none",
+          "concept_ko": "계산 변환 없이 원문이 직접 공시한 값",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "rate_table_reproduction",
+          "concept_ko": "공개 요율표·산식 전체를 확보해 원문의 계산을 그대로 재현. 요율표 재현 산출물과 재현 기록이 필요하다",
+          "screen_ko": "요율표 재현",
+          "deprecated_aliases": []
+        },
+        {
+          "code": "period_total_over_count",
+          "concept_ko": "원문이 공시한 기간 합계를 같은 주기의 납입 횟수로 나눈 값. 나누어떨어지지 않으면 선언한 반올림이 필요하며, 주기·횟수·반올림이 모두 확인될 때만 같은 주기 비교에 쓴다",
+          "screen_ko": "공시 예시에서 계산",
+          "deprecated_aliases": []
+        },
+        {
+          "code": "annual_over_12",
+          "concept_ko": "연납 보험료를 12로 나눈 월평균. 월납이 아니므로 월납과 정렬·합산하지 않고 비교 자격을 두지 않는다",
+          "screen_ko": "월평균(연납÷12)",
+          "deprecated_aliases": []
+        }
       ]
     },
     {
@@ -1171,6 +1219,9 @@
       "applies_to": "모든 데이터와 파생물",
       "layer": "전 계층",
       "concept_ko": "저장·권한·로그 경계. 파생물로 상속된다",
+      "subsets": {
+        "contract_snapshot_sensitivity": ["private_policy", "private_health"]
+      },
       "values": [
         {
           "code": "public_product",
@@ -1489,11 +1540,11 @@
       "name_ko": "규칙 공개 상태",
       "applies_to": "Rule",
       "layer": "L6-L7",
-      "concept_ko": "합성 픽스처와 실제 규칙을 구분",
+      "concept_ko": "규칙의 공개 상태. 원문 출처(합성·실제 조항)를 구분하는 축이 아님",
       "values": [
         {
           "code": "fixture_only",
-          "concept_ko": "합성 규칙. 근거·릴리스 없이 허용",
+          "concept_ko": "시험·설계 검증 전용 규칙. 합성 규칙과 실제 조항 기반 검증 규칙을 포함하며 서비스 데이터가 아님. 근거·릴리스 없이 허용",
           "screen_ko": null,
           "deprecated_aliases": []
         },
@@ -1911,6 +1962,294 @@
           "code": "editorial",
           "concept_ko": "온전의 편집 판단. 참고 통계로 표시하지 않는다",
           "screen_ko": "온전의 판단",
+          "deprecated_aliases": []
+        }
+      ]
+    },
+    {
+      "id": "input_type",
+      "name_ko": "규칙 입력 타입",
+      "applies_to": "Rule.inputs (InputType)",
+      "layer": "L6",
+      "concept_ko": "규칙 DSL 입력 선언의 타입. rule-0.1은 앞의 다섯 타입, rule-0.2는 class_money_list도 허용한다. 알 수 없는 타입은 로드에서 거부한다",
+      "values": [
+        {
+          "code": "bool",
+          "concept_ko": "참·거짓 입력",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "int",
+          "concept_ko": "정수 입력",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "money_krw",
+          "concept_ko": "정수 원 금액 입력",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "date",
+          "concept_ko": "달력 날짜 입력",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "string",
+          "concept_ko": "문자열 입력",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "class_money_list",
+          "concept_ko": "rule-0.2: class별 금액 사건 목록. krw가 null이면 그 항목의 금액은 모름",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        }
+      ]
+    },
+    {
+      "id": "rounding",
+      "name_ko": "규칙 금액 반올림",
+      "applies_to": "Rule DSL rounding parameters (Rounding)",
+      "layer": "L6",
+      "concept_ko": "multiply_rate·pro_rata·divide_count의 명시적 반올림 방식. 양의 정수 원 단위 unit과 함께 필수다. rule-0.1과 rule-0.2에서 같은 값을 쓴다",
+      "values": [
+        {
+          "code": "floor",
+          "concept_ko": "지정 단위로 내림",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "ceil",
+          "concept_ko": "지정 단위로 올림",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "half_up",
+          "concept_ko": "가장 가까운 지정 단위로 반올림하며 정확한 절반은 올림",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "half_even",
+          "concept_ko": "가장 가까운 지정 단위로 반올림하며 정확한 절반은 짝수 배수로 반올림",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "unspecified",
+          "concept_ko": "원문에 반올림 방식이 없음. 내림~올림 범위를 보존하며 두 값이 같으면 정확한 금액으로 축약",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        }
+      ]
+    },
+    {
+      "id": "duration_unit",
+      "name_ko": "규칙 날짜 기간 단위",
+      "applies_to": "Rule DSL date_add.unit (DurUnit)",
+      "layer": "L6",
+      "concept_ko": "date_add의 달력 기간 단위. rule-0.1과 rule-0.2에서 같은 값을 쓴다. calendar_month·calendar_year는 month_end=clamp가 필수이고 day에는 month_end를 허용하지 않는다",
+      "values": [
+        {
+          "code": "day",
+          "concept_ko": "일 단위 날짜 이동",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "calendar_month",
+          "concept_ko": "달력 월 단위 날짜 이동. 대상 월에 같은 일이 없으면 말일로 맞춤",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "calendar_year",
+          "concept_ko": "달력 년 단위 날짜 이동. 대상 년에 같은 월일이 없으면 해당 월 말일로 맞춤",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        }
+      ]
+    },
+    {
+      "id": "rule_operator",
+      "name_ko": "규칙 DSL 연산자",
+      "applies_to": "Rule.eligibility, Rule.amount expression objects",
+      "layer": "L6",
+      "concept_ko": "규칙 로더가 허용하는 식 객체의 키. 리터럴 생성자·input·세 키 if 형식도 포함하며 then·else는 if의 구조 키다. rule-0.2 전용 여섯 연산은 각 정의에 표시한다. multiply 등 목록 밖 키는 로드에서 거부한다",
+      "values": [
+        {
+          "code": "all",
+          "concept_ko": "불리언 식 목록의 3값 논리 AND",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "any",
+          "concept_ko": "불리언 식 목록의 3값 논리 OR",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "not",
+          "concept_ko": "불리언 식의 3값 논리 부정",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "eq",
+          "concept_ko": "같은 타입인 두 값의 같음 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "ne",
+          "concept_ko": "같은 타입인 두 값의 다름 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "lt",
+          "concept_ko": "같은 타입인 두 값의 미만 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "lte",
+          "concept_ko": "같은 타입인 두 값의 이하 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "gt",
+          "concept_ko": "같은 타입인 두 값의 초과 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "gte",
+          "concept_ko": "같은 타입인 두 값의 이상 비교",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "if",
+          "concept_ko": "if·then·else 세 키 객체의 조건 분기. 두 가지의 타입이 같아야 한다",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "input",
+          "concept_ko": "선언된 입력 이름 참조",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "str",
+          "concept_ko": "명시적 문자열 리터럴. rule-0.1·rule-0.2에서 JSON 문자열만 허용하며 입력 이름 조회·요율 변환·공백 제거·유니코드 정규화를 하지 않는다",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "rate",
+          "concept_ko": "음이 아닌 십진 문자열 요율 리터럴",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "krw",
+          "concept_ko": "음이 아닌 정수 원 금액 리터럴",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "date",
+          "concept_ko": "지원 범위 내 YYYY-MM-DD 날짜 리터럴",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "multiply_rate",
+          "concept_ko": "금액에 요율을 곱함. 반올림·원 단위를 명시",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "add",
+          "concept_ko": "금액 목록의 합",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "min",
+          "concept_ko": "금액 목록의 최솟값",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "max",
+          "concept_ko": "금액 목록의 최댓값",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "apply_cap",
+          "concept_ko": "금액에 상한 적용",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "days_between",
+          "concept_ko": "두 날짜 사이 일수. 시작일·종료일 포함 여부를 명시",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "date_add",
+          "concept_ko": "날짜에 명시된 단위의 기간을 더함",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "multiply_count",
+          "concept_ko": "rule-0.2: 금액에 음이 아닌 정수 횟수를 곱함",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "subtract_floor0",
+          "concept_ko": "rule-0.2: 두 금액의 차를 0 이상으로 제한",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "pro_rata",
+          "concept_ko": "rule-0.2: 금액을 부분/전체 비율로 배분. 반올림·원 단위를 명시",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "divide_count",
+          "concept_ko": "rule-0.2: 금액을 정수 횟수로 균등 배분. 반올림·원 단위를 명시",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "anniversary_band",
+          "concept_ko": "rule-0.2: 두 날짜의 경과 만 연수와 명시적 경계 규칙으로 구간 요율 선택",
+          "screen_ko": null,
+          "deprecated_aliases": []
+        },
+        {
+          "code": "max_over",
+          "concept_ko": "rule-0.2: class_money_list에서 같은 class의 최고 금액을 고른 뒤 class 간 합산",
+          "screen_ko": null,
           "deprecated_aliases": []
         }
       ]

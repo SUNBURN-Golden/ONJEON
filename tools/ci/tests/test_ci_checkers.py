@@ -12,6 +12,7 @@ CI = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CI))
 import check_bootstrap  # noqa: E402
 import check_build_evidence  # noqa: E402
+import check_ci_contract  # noqa: E402
 import check_deps  # noqa: E402
 import check_history_denominator  # noqa: E402
 import check_leak  # noqa: E402
@@ -30,7 +31,7 @@ def write(root, files):
 class SelfTests(unittest.TestCase):
     def test_each_selftest_passes(self):
         for mod in (check_deps, check_leak, check_skeleton, check_bootstrap, check_build_evidence,
-                    check_history_denominator, check_row_task_links):
+                    check_history_denominator, check_ci_contract, check_row_task_links):
             with self.subTest(mod.__name__):
                 self.assertEqual(0, mod.selftest())
 
@@ -65,7 +66,7 @@ class RepoIsClean(unittest.TestCase):
     def test_cli_exit_codes_under_isolated_mode(self):
         for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py",
                        "check_build_evidence.py", "check_history_denominator.py",
-                       "check_row_task_links.py"):
+                       "check_ci_contract.py", "check_row_task_links.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)

@@ -18,7 +18,9 @@ repo_root="$(cd "$db_dir/../.." && pwd)"
 pass=0; fail=0
 tmp_cluster=""
 suffix="$$"
-PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"
+PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"; ATOM="onjeon_dbtest_atom_$suffix"
+# 역할 속성 시험용 이름(클러스터 전역 실제 역할 네 개는 건드리지 않는다).
+R1="onjeon_dbtest_dw_$suffix"; R2="onjeon_dbtest_kw_$suffix"; R3="onjeon_dbtest_cw_$suffix"; R4="onjeon_dbtest_p_$suffix"
 admin_base=""
 
 say() { printf '%s\n' "$*"; }
@@ -27,8 +29,10 @@ bad() { fail=$((fail + 1)); say "FAIL  $1"; [ $# -ge 2 ] && printf '%s\n' "$2" |
 
 cleanup() {
   if [ -n "${admin_base:-}" ] || [ -n "${tmp_cluster:-}" ]; then
-    for d in "$PUB" "$PRV" "$MUT" "$GUARD"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for d in "$PUB" "$PRV" "$MUT" "$GUARD" "$ATOM"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for r in "$R1" "$R2" "$R3" "$R4"; do psql_admin postgres -c "DROP ROLE IF EXISTS \"$r\"" >/dev/null 2>&1; done
   fi
+  rm -f "/tmp/onjeon-dbtest-roles.$$" "/tmp/onjeon-dbtest-rg.$$" "/tmp/onjeon-dbtest-atom.$$"
   if [ -n "$tmp_cluster" ]; then
     "$PG_CTL" -D "$tmp_cluster/data" -m immediate stop >/dev/null 2>&1
     rm -rf "$tmp_cluster"
@@ -126,16 +130,99 @@ R() {
 }
 
 say "server: $(psql_admin postgres -At -c 'SHOW server_version')${tmp_cluster:+ (temporary cluster, binaries: $(dirname "$PG_CTL"))}"
-say "== 마이그레이션 적용 =="
-psql_admin postgres -c "CREATE DATABASE \"$PUB\"" && psql_admin postgres -c "CREATE DATABASE \"$PRV\"" || { say "cannot create test databases"; exit 1; }
+
 # apply.sh는 psql 환경 변수/URL로 접속한다. 같은 접속 설정으로 임시 DB에 적용한다.
 apply() { # DB SCRIPT
   if [ -n "${ONJEON_DB_ADMIN_URL:-}" ]; then bash "$2" "$admin_base/$1"; else bash "$2" "$1"; fi
 }
+
+say "== 00_roles: 속성이 다른 같은 이름 역할은 재사용 거부 =="
+# 역할은 클러스터 전역이다: 실제 네 역할 이름은 건드리지 않고, 실제 파일의 역할 이름만 시험용 이름으로 바꿔 검사한다.
+roles_tmp="/tmp/onjeon-dbtest-roles.$$"
+drop_scratch_roles() { for r in "$R1" "$R2" "$R3" "$R4"; do psql_admin postgres -c "DROP ROLE IF EXISTS \"$r\"" >/dev/null 2>&1; done; }
+for src in "$here/00_roles.sql" "$db_dir/personal/00_roles.sql"; do
+  tag="$(basename "$(dirname "$src")")"
+  sed "s/'data_writer'/'$R1'/g; s/'knowledge_writer'/'$R2'/g; s/'criteria_writer'/'$R3'/g; s/'personal'/'$R4'/g" "$src" > "$roles_tmp"
+  for attr in LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS; do
+    drop_scratch_roles
+    psql_admin postgres -c "CREATE ROLE \"$R1\" $attr" >/dev/null 2>&1 || { bad "role guard ($tag): cannot create scratch role with $attr"; continue; }
+    if psql_admin postgres -f "$roles_tmp" >/tmp/onjeon-dbtest-rg.$$ 2>&1; then
+      bad "role guard ($tag): existing role with $attr was silently reused"
+    elif grep -qF -- "$R1" /tmp/onjeon-dbtest-rg.$$ && grep -qF -- "$attr" /tmp/onjeon-dbtest-rg.$$; then
+      ok "role guard ($tag): existing role with $attr is refused by name"
+    else
+      bad "role guard ($tag): refused for the wrong reason (wanted role name + $attr)" "$(cat /tmp/onjeon-dbtest-rg.$$)"
+    fi
+  done
+  drop_scratch_roles
+  psql_admin postgres -c "CREATE ROLE \"$R1\" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" >/dev/null 2>&1
+  if psql_admin postgres -f "$roles_tmp" >/tmp/onjeon-dbtest-rg.$$ 2>&1; then
+    ok "role guard ($tag): same-named role with the expected attributes is reused"
+  else
+    bad "role guard ($tag): safe reuse failed" "$(cat /tmp/onjeon-dbtest-rg.$$)"
+  fi
+  drop_scratch_roles
+done
+rm -f "$roles_tmp" /tmp/onjeon-dbtest-rg.$$
+
+say "== 단일 트랜잭션: 뒤 파일이 실패하면 앞 파일도 롤백된다 =="
+roles_before="$(q postgres "SELECT count(*) FROM pg_roles WHERE rolname IN ('data_writer','knowledge_writer','criteria_writer','personal')")"
+# 공개: 04가 만드는 도메인을 미리 만들어 00~03은 성공하고 04에서 실패하게 한다.
+psql_admin postgres -c "CREATE DATABASE \"$ATOM\"" || exit 1
+psql_admin "$ATOM" -c "CREATE DOMAIN vocab_derivation_kind AS text" || exit 1
+if apply "$ATOM" "$db_dir/public/apply.sh" >/tmp/onjeon-dbtest-atom.$$ 2>&1; then
+  bad "public apply must fail when a late file (04) fails"
+else
+  ok "public apply fails when 04 cannot run"
+fi
+[ "$(q "$ATOM" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")" = "0" ] \
+  && ok "failed public apply left no tables: 00~03 rolled back with 04" \
+  || bad "partial application: tables remain after a failed public apply"
+[ "$(q "$ATOM" "SELECT count(*) FROM pg_type WHERE typname='vocab_derivation_kind'")" = "1" ] \
+  && ok "rollback kept the pre-existing domain" || bad "rollback touched the pre-existing domain"
+[ "$(q postgres "SELECT count(*) FROM pg_roles WHERE rolname IN ('data_writer','knowledge_writer','criteria_writer','personal')")" = "$roles_before" ] \
+  && ok "failed public apply created no roles (00 rolled back)" || bad "failed public apply left roles behind"
+psql_admin postgres -c "DROP DATABASE \"$ATOM\"" || exit 1
+# 개인: personal 스키마를 미리 만들어 01이 첫 문장에서 실패하게 한다. 00의 역할도 롤백되어야 한다.
+psql_admin postgres -c "CREATE DATABASE \"$ATOM\"" || exit 1
+psql_admin "$ATOM" -c "CREATE SCHEMA personal" || exit 1
+if apply "$ATOM" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-atom.$$ 2>&1; then
+  bad "personal apply must fail when 01 fails"
+else
+  ok "personal apply fails when the schema already exists"
+fi
+[ "$(q "$ATOM" "SELECT count(*) FROM pg_tables WHERE schemaname='personal'")" = "0" ] \
+  && ok "failed personal apply left no tables" || bad "partial application: tables remain after a failed personal apply"
+[ "$(q postgres "SELECT count(*) FROM pg_roles WHERE rolname IN ('data_writer','knowledge_writer','criteria_writer','personal')")" = "$roles_before" ] \
+  && ok "failed personal apply created no roles (00 rolled back)" || bad "failed personal apply left roles behind"
+psql_admin postgres -c "DROP DATABASE \"$ATOM\"" || exit 1
+rm -f /tmp/onjeon-dbtest-atom.$$
+
+say "== 마이그레이션 적용 =="
+psql_admin postgres -c "CREATE DATABASE \"$PUB\"" && psql_admin postgres -c "CREATE DATABASE \"$PRV\"" || { say "cannot create test databases"; exit 1; }
 if apply "$PUB" "$db_dir/public/apply.sh" >/tmp/onjeon-dbtest-pub.$$ 2>&1; then ok "public + criteria migrations apply"; else bad "public migrations apply" "$(cat /tmp/onjeon-dbtest-pub.$$)"; exit 1; fi
 if apply "$PRV" "$db_dir/personal/apply.sh" >/tmp/onjeon-dbtest-prv.$$ 2>&1; then ok "personal migrations apply"; else bad "personal migrations apply" "$(cat /tmp/onjeon-dbtest-prv.$$)"; exit 1; fi
 rm -f /tmp/onjeon-dbtest-pub.$$ /tmp/onjeon-dbtest-prv.$$
 if apply "$PUB" "$db_dir/public/apply.sh" >/dev/null 2>&1; then bad "re-applying must fail loudly (migrations are not idempotent)"; else ok "re-applying the schema is refused (no silent drift)"; fi
+
+say "== 데이터베이스 권한: PUBLIC의 CONNECT·TEMPORARY 회수 =="
+public_has() { # DB PRIV — PUBLIC(grantee 0)이 그 데이터베이스 권한을 가졌는가. datacl이 NULL이면 기본 권한으로 센다.
+  q "$1" "SELECT count(*) FROM pg_database d, LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a WHERE d.datname = current_database() AND a.grantee = 0 AND a.privilege_type = '$2'"
+}
+for db in "$PUB" "$PRV"; do
+  [ "$(public_has "$db" CONNECT)" = "0" ] && ok "PUBLIC has no CONNECT on $db" || bad "PUBLIC still has CONNECT on $db"
+  [ "$(public_has "$db" TEMPORARY)" = "0" ] && ok "PUBLIC has no TEMPORARY on $db" || bad "PUBLIC still has TEMPORARY on $db"
+done
+for r in data_writer knowledge_writer criteria_writer personal; do
+  [ "$(q "$PUB" "SELECT has_database_privilege('$r', current_database(), 'CONNECT')")" = "t" ] && ok "$r may CONNECT to the public DB" || bad "$r cannot CONNECT to the public DB"
+  [ "$(q "$PUB" "SELECT has_database_privilege('$r', current_database(), 'TEMPORARY')")" = "f" ] && ok "$r has no TEMPORARY on the public DB" || bad "$r has TEMPORARY on the public DB"
+done
+[ "$(q "$PRV" "SELECT has_database_privilege('personal', current_database(), 'CONNECT')")" = "t" ] && ok "personal may CONNECT to the personal DB" || bad "personal cannot CONNECT to the personal DB"
+[ "$(q "$PRV" "SELECT has_database_privilege('personal', current_database(), 'TEMPORARY')")" = "f" ] && ok "personal has no TEMPORARY on the personal DB" || bad "personal has TEMPORARY on the personal DB"
+for r in data_writer knowledge_writer criteria_writer; do
+  [ "$(q "$PRV" "SELECT has_database_privilege('$r', current_database(), 'CONNECT')")" = "f" ] && ok "$r cannot CONNECT to the personal DB" || bad "$r can CONNECT to the personal DB"
+done
+must_fail "personal cannot create TEMP tables in the personal DB" "$PRV" personal "permission denied to create temporary tables" "CREATE TEMP TABLE sneaky_tmp (x int);"
 
 say "== 공개 DB 02 → 03 → 04 업그레이드 =="
 # 뒤의 변이 시험이 재사용할 임시 DB에 기존 마이그레이션을 02까지 적용한다.
@@ -516,6 +603,27 @@ must_fail "write after deletion started is rejected (ONJ-PS-S-031)" "$PRV" perso
   "INSERT INTO personal.upload (id,person_id,received_at,byte_length,sha256,storage_ref) VALUES ('upload:$(uid 2)','$PID',now(),10,'$SHA_A','priv/obj2');"
 must_fail "late evaluation write is rejected too" "$PRV" personal "ONJ-PS-S-031" \
   "INSERT INTO personal.evaluation (id,person_id,release_id,input_hash,result,input_freshness,knowledge_freshness,usage_restriction,reproducible,computed_at) VALUES ('eval:$(uid 2)','$PID','rel:20260101-6','$SHA_A','{}','fresh','fresh','none',true,now());"
+n_late="$(q "$PRV" "SELECT count(DISTINCT tgrelid) FROM pg_trigger WHERE tgname='reject_late_write'")"
+[ "$n_late" = "8" ] && ok "reject_late_write covers all 8 personal data tables (incl. profile, consent)" || bad "reject_late_write coverage wrong" "triggers=$n_late (want 8)"
+[ "$(q "$PRV" "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname='reject_late_write' AND c.relname='deletion_job'")" = "0" ] \
+  && ok "deletion_job has no late-write trigger (the deletion procedure writes it)" || bad "deletion_job must stay writable for the deletion procedure"
+must_fail "late consent grant is rejected (ONJ-PS-S-031 covers consent)" "$PRV" personal "ONJ-PS-S-031" \
+  "INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 3)','$PID','document_processing',now(),'v1');"
+must_fail "late consent withdrawal is rejected too" "$PRV" personal "ONJ-PS-S-031" \
+  "UPDATE personal.consent SET withdrawn_at=now() WHERE id='consent:$(uid 1)';"
+must_fail "late profile update is rejected (ONJ-PS-S-031 covers profile)" "$PRV" personal "ONJ-PS-S-031" \
+  "UPDATE personal.profile SET created_at=now() WHERE person_id='$PID';"
+must_fail "late upload UPDATE is rejected (not just INSERT)" "$PRV" personal "ONJ-PS-S-031" \
+  "UPDATE personal.upload SET state='extracted' WHERE id='upload:$(uid 1)';"
+must_ok "deletion job for a second person starts" "$PRV" personal \
+  "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 2)','person:$(uid 9)',now(),'[{\"target\":\"raw\",\"state\":\"pending\"}]');"
+must_fail "re-creating a deleted person's profile is rejected" "$PRV" personal "ONJ-PS-S-031" \
+  "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 9)');"
+must_ok "the deletion procedure itself can still update its job (counter)" "$PRV" personal \
+  "UPDATE personal.deletion_job SET late_writes_rejected_count=late_writes_rejected_count+1 WHERE person_id='$PID';"
+must_ok "another person's profile and consent are unaffected" "$PRV" personal \
+  "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 8)');
+INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 8)','person:$(uid 8)','service_required',now(),'v1');"
 must_fail "the deletion record itself cannot be deleted" "$PRV" personal "permission denied" "DELETE FROM personal.deletion_job;"
 for r in data_writer knowledge_writer criteria_writer; do
   must_fail "I12 $r cannot read personal data" "$PRV" "$r" "permission denied" "SELECT * FROM personal.profile;"
@@ -524,9 +632,10 @@ done
 must_fail "personal DB has no public knowledge tables" "$PRV" personal "does not exist" "SELECT * FROM assertion;"
 
 say "== 변이 시험: 제약을 풀면 같은 입력이 통과해야 한다 (시험이 그 제약을 보고 있다는 증거) =="
-mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE  — 변이마다 새 복제본에서 하나만 푼다
+mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE [TEMPLATE]  — 변이마다 새 복제본에서 하나만 푼다. 기본 복제본은 $PUB.
+  local tpl="${6:-$PUB}"
   psql_admin postgres -c "DROP DATABASE IF EXISTS \"$MUT\"" >/dev/null 2>&1
-  psql_admin postgres -c "CREATE DATABASE \"$MUT\" TEMPLATE \"$PUB\"" >/dev/null 2>&1 || { bad "mutation '$1': cannot clone database"; return; }
+  psql_admin postgres -c "CREATE DATABASE \"$MUT\" TEMPLATE \"$tpl\"" >/dev/null 2>&1 || { bad "mutation '$1': cannot clone database"; return; }
   run_sql "$MUT" admin "$3"
   [ $rc -ne 0 ] && { bad "mutation '$1': setup failed" "$out"; return; }
   run_sql "$MUT" "$5" "$4"
@@ -543,6 +652,8 @@ mutate "fk_realizes_edition" x "ALTER TABLE assertion DROP CONSTRAINT fk_realize
 mutate "chk_structural_ref_object" x "ALTER TABLE assertion DROP CONSTRAINT chk_structural_ref_object;" "INSERT INTO assertion (id,subject,predicate,value,scope,recorded_at,observed_at,evidence,criticality,value_state,review_status,extractor_tool,extractor_version,origin,onto_version,created_by_run) VALUES ('a:$(uid 921)','$SEG','realizes','{\"raw\":\"x\"}','{}',now(),now(),'$EV_OBS_SEG'::jsonb,'c1','observed','pending','tool','1','pipeline','onto-0.2','run-1');" knowledge_writer
 mutate "chk_premium_missing_no_null" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_missing_no_null;" "$(P 205 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{NULL}'")" data_writer
 mutate "chk_c0_basis" x "DROP TRIGGER assertion_guard ON assertion;" "$(A 204 "n:cov9" has_condition "'n:y'" accepted c0 pipeline "'$RD_OK'" "$EV_BASIS_SUM")" knowledge_writer
+mutate "reject_late_write on consent" x "DROP TRIGGER reject_late_write ON personal.consent;" "INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 4)','$PID','document_processing',now(),'v1');" personal "$PRV"
+mutate "reject_late_write on profile" x "DROP TRIGGER reject_late_write ON personal.profile;" "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 9)');" personal "$PRV"
 
 say "== 정적 검사 =="
 sql_files="$(find "$db_dir" \( -name '*.sql' -o -name '*.sh' -o -name '*.py' \) | sort)"
@@ -551,6 +662,22 @@ migration_files="$(find "$db_dir" \( -name '*.sql' -o -name 'apply.sh' \) | sort
 if grep -nE 'packages/fixtures|docs/blueprint/' $migration_files >/dev/null; then
   bad "B7: migrations must not reference fixture or blueprint-doc paths"; grep -nE 'packages/fixtures|docs/blueprint/' $migration_files
 else ok "B7: no packages/fixtures or docs/blueprint reference in migrations"; fi
+# apply.sh는 모든 파일을 단일 psql --single-transaction 호출로 적용해야 한다(부분 적용 금지).
+for s in "$db_dir/public/apply.sh" "$db_dir/personal/apply.sh"; do
+  if [ "$(grep -cE '^[[:space:]]*psql ' "$s")" = "1" ] && grep -E '^[[:space:]]*psql ' "$s" | grep -q -- '--single-transaction'; then
+    ok "$(basename "$(dirname "$s")")/apply.sh: one psql --single-transaction invocation"
+  else
+    bad "$(basename "$(dirname "$s")")/apply.sh must apply everything in one psql --single-transaction invocation"
+  fi
+done
+missing=""
+for f in "$here"/0*.sql "$db_dir/criteria"/0*.sql; do
+  grep -qF -- "$(basename "$f")" "$db_dir/public/apply.sh" || missing="$missing $(basename "$f")"
+done
+for f in "$db_dir/personal"/0*.sql; do
+  grep -qF -- "$(basename "$f")" "$db_dir/personal/apply.sh" || missing="$missing personal/$(basename "$f")"
+done
+[ -z "$missing" ] && ok "apply.sh lists every migration file" || bad "apply.sh misses files:$missing"
 # shellcheck disable=SC2086
 if grep -nEi '(api[_-]?key|secret|token|passw(or)?d)[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9_-]{8,}' $sql_files >/dev/null; then bad "secret-looking literal found"; else ok "no secret-looking literals"; fi
 # shellcheck disable=SC2086

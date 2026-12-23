@@ -54,6 +54,12 @@ class S11Refresh(unittest.TestCase):
         self.assertIn("아래 자동 생성 표", code)
         self.assertIn("현재 등록 수", code)
 
+    def test_m0_points_to_the_live_engine_build_instead_of_pinning_one(self):
+        milestone = next(line for line in self.text.splitlines() if line.startswith("| M0 |"))
+        self.assertIn("현재 빌드 식별자", milestone)
+        self.assertIn("§11", milestone)
+        self.assertNotRegex(milestone, r"\bv?\d+\.\d+")
+
     def test_no_stale_audit_phrases_or_bare_budget_path(self):
         for phrase in STALE_PHRASES:
             with self.subTest(phrase=phrase):
@@ -91,8 +97,7 @@ class S11Refresh(unittest.TestCase):
 
     def test_generated_table_cheap_sources_match_live_inventory(self):
         block = self.text.split(counts.START, 1)[1].split(counts.END, 1)[0]
-        rules = [path for path in (ROOT / "packages/fixtures/rules/real").glob("*.json")
-                 if not path.name.endswith(".cases.json")]
+        rules = validation_check.real_clause_rule_paths(ROOT)
         vocabulary = json.loads((ROOT / "packages/schemas/vocabulary.json").read_text(encoding="utf-8"))
         for label, expected in (
             ("실제 조항 규칙(fixture_only)", len(rules)),

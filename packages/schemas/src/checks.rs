@@ -5,9 +5,17 @@
 //! checked here, against the typed vocabulary enums. Each violation carries the
 //! name of the database constraint or contract rule it mirrors.
 
+use std::collections::HashSet;
+
+use crate::evidence_ref::{
+    is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
+};
 use crate::{
-    AmountKind, AmountOut, Assertion, AssertionOrigin, DisplayStatus, ErrorClass, ErrorResponse,
-    EvaluationResult, Payout, PremiumObservation, ReviewStatus, ScenarioResult, Tri,
+    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
+    ContractSnapshot, CoverageDetail, DerivationKind, DisplayStatus, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView,
+    PremiumDerivationRounding, PremiumObservation, PriceBasis, PublicationState, ReleaseManifest,
+    ReviewStatus, Rounding, ScenarioResult, Sensitivity, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -57,8 +65,174 @@ pub fn check_assertion(a: &Assertion) -> Vec<Violation> {
     out
 }
 
+/// Integer division with an explicit rounding mode. None means the division must be exact;
+/// `Rounding::Unspecified` is not reproducible and is rejected for a derived price.
+fn round_div(total: i64, count: i64, rounding: Option<&PremiumDerivationRounding>) -> Option<i64> {
+    if count <= 0 {
+        return None;
+    }
+    let Some(rounding) = rounding else {
+        return (total % count == 0).then_some(total / count);
+    };
+    if rounding.unit_krw <= 0 {
+        return None;
+    }
+    let denominator = count.checked_mul(rounding.unit_krw)?;
+    let quotient = total / denominator;
+    let remainder = total % denominator;
+    let units = match rounding.mode {
+        Rounding::Floor => quotient,
+        Rounding::Ceil => quotient + i64::from(remainder != 0),
+        Rounding::HalfUp => quotient + i64::from(remainder * 2 >= denominator),
+        Rounding::HalfEven => {
+            let doubled = remainder * 2;
+            quotient
+                + i64::from(doubled > denominator || (doubled == denominator && quotient % 2 != 0))
+        }
+        Rounding::Unspecified => return None,
+    };
+    units.checked_mul(rounding.unit_krw)
+}
+
+/// A derived amount must carry a structured, reproducible derivation, and a directly observed
+/// amount must not. The rule mirrors the checker (`tools/validation_check.py`) and the DB
+/// constraint `chk_premium_derivation`.
+fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
+    let derived = p.value_state == ValueState::Derived;
+    let kind = p.derivation_kind;
+    if !derived {
+        if kind.is_some_and(|k| k != DerivationKind::None) || p.derivation.is_some() {
+            out.push(v(
+                "chk_premium_derivation_matches_value_state",
+                "only value_state=derived may carry a derivation or a non-none derivation_kind",
+            ));
+        }
+        // table_derived is the evidence type of a reproduced amount, never of an observed one.
+        if p.price_basis == PriceBasis::TableDerived {
+            out.push(v(
+                "chk_premium_table_derived_requires_derivation",
+                "price_basis=table_derived needs value_state=derived",
+            ));
+        }
+        return;
+    }
+    let Some(kind) = kind.filter(|k| *k != DerivationKind::None) else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs derivation_kind other than none",
+        ));
+        return;
+    };
+    let Some(derivation) = p.derivation.as_ref() else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs a structured derivation",
+        ));
+        return;
+    };
+    if derivation.kind != kind
+        || p.raw_amount != Some(derivation.result_krw)
+        || derivation.inputs.is_empty()
+    {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "derivation.kind, derivation.result_krw=raw_amount and at least one input are required",
+        ));
+        return;
+    }
+    let artifacts = derivation
+        .rate_artifact_ref
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+        && derivation
+            .reproduction_record_ref
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+    // table_derived is the evidence type of the reproduced source amount: a rate-table
+    // reproduction, or an annual amount that is itself a reproduction divided by 12.
+    if p.price_basis == PriceBasis::TableDerived
+        && !matches!(
+            kind,
+            DerivationKind::RateTableReproduction | DerivationKind::AnnualOver12
+        )
+    {
+        out.push(v(
+            "chk_premium_derivation_requirements",
+            "price_basis=table_derived requires derivation_kind=rate_table_reproduction or annual_over_12",
+        ));
+    }
+    let requirements = match kind {
+        DerivationKind::None => Some("derivation_kind=none cannot produce a derived amount"),
+        DerivationKind::RateTableReproduction => {
+            (!(p.price_basis == PriceBasis::TableDerived && artifacts)).then_some(
+                "rate_table_reproduction needs price_basis=table_derived and both artifact refs",
+            )
+        }
+        DerivationKind::PeriodTotalOverCount => {
+            let count = derivation.count;
+            let reproduced = count.is_some_and(|count| count >= 2)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| {
+                        round_div(total, count.unwrap_or(0), derivation.rounding.as_ref())
+                    })
+                    == Some(derivation.result_krw);
+            (!reproduced)
+                .then_some("period_total_over_count needs count>=2 and a reproducible total/count")
+        }
+        DerivationKind::AnnualOver12 => {
+            // 연납 금액에서만 ÷12 월평균을 만들 수 있다. 월납 관측을 annual_over_12로
+            // 표시하면 실제 월납과 구별되지 않으므로 payment_cycle=annual을 요구한다.
+            let annual_cycle = p.payment_cycle.as_deref() == Some("annual");
+            let reproduced = derivation.count == Some(12)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| round_div(total, 12, derivation.rounding.as_ref()))
+                    == Some(derivation.result_krw);
+            // 연납 금액 자체가 요율표 재현이면 price_basis=table_derived를 유지하되
+            // 그 재현 산출물 근거가 있어야 한다.
+            let evidence_type_ok = p.price_basis != PriceBasis::TableDerived || artifacts;
+            (!(annual_cycle && reproduced && !p.comparison_eligible && evidence_type_ok)).then_some(
+                "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount, comparison_eligible=false, and rate artifacts when price_basis=table_derived",
+            )
+        }
+    };
+    if let Some(message) = requirements {
+        out.push(v("chk_premium_derivation_requirements", message));
+    }
+}
+
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     let mut out = Vec::new();
+    let amount_known = match p.value_state {
+        ValueState::Observed | ValueState::Derived => true,
+        ValueState::NotFound
+        | ValueState::Unreadable
+        | ValueState::Conflicting
+        | ValueState::NotApplicable
+        | ValueState::NotDisclosed => false,
+    };
+    if p.raw_amount.is_some() != amount_known {
+        out.push(v(
+            "chk_premium_amount_matches_value_state",
+            "raw_amount is required for observed or derived and forbidden for other value states",
+        ));
+    }
+    let reason_valid = match &p.unknown_reason {
+        Some(reason) => !amount_known && !reason.trim().is_empty(),
+        None => amount_known,
+    };
+    if !reason_valid {
+        out.push(v(
+            "chk_premium_unknown_reason_matches_value_state",
+            "a non-blank unknown_reason is required for unavailable amounts and forbidden for observed or derived",
+        ));
+    }
+    check_premium_derivation(p, &mut out);
     if p.review_status == ReviewStatus::Accepted && p.review_decision_id.is_none() {
         out.push(v(
             "chk_accepted_needs_decision",
@@ -71,16 +245,86 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "origin=fixture can never be accepted (ONJ-KN-S-050)",
         ));
     }
+    let components = p.components.as_deref().unwrap_or_default();
+    let mut component_refs = HashSet::new();
+    if p.product_ref.as_deref().is_some_and(|id| !no_ws(id))
+        || p.sales_config_ref
+            .as_deref()
+            .is_some_and(|id| !id.strip_prefix("sc:").is_some_and(is_ulid))
+        || p.coverage_ref
+            .as_deref()
+            .is_some_and(|id| !is_coverage_ref(id))
+        || p.components.as_ref().is_some_and(Vec::is_empty)
+        || components.iter().any(|component| {
+            !is_coverage_ref(&component.cov_ref)
+                || !component_refs.insert(&component.cov_ref)
+                || component
+                    .insured_amount_krw
+                    .is_some_and(|amount| amount < 0)
+        })
+    {
+        out.push(v(
+            "chk_premium_priced_subject",
+            "priced subject references must be valid and component coverage references must be unique with non-negative amounts",
+        ));
+    }
+    if p.source_revision
+        .as_deref()
+        .is_some_and(|id| kind_of(id) != Some(RefKind::Raw))
+    {
+        out.push(v(
+            "chk_premium_source_revision",
+            "source_revision must identify immutable source bytes with a raw:sha256 reference",
+        ));
+    }
+    let start = p.effective_from.as_deref();
+    let end = p.effective_to.as_deref();
+    let open_ended = p.effective_open_ended == Some(true);
+    let period_valid = start.is_none_or(is_iso_date)
+        && end.is_none_or(is_iso_date)
+        && start.zip(end).is_none_or(|(from, to)| from <= to)
+        && !(open_ended && end.is_some());
+    if !period_valid {
+        out.push(v(
+            "chk_premium_effective_period",
+            "the effective period must use valid dates in order and cannot have both an end date and an open end",
+        ));
+    }
     if p.comparison_eligible {
+        if !amount_known || p.raw_amount.is_none() {
+            out.push(v(
+                "chk_premium_raw_vs_eligible",
+                "comparison_eligible needs an observed or derived amount",
+            ));
+        }
         let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
+        let composition_complete = !components.is_empty()
+            && components.iter().all(|c| c.insured_amount_krw.is_some())
+            && p.coverage_ref
+                .as_ref()
+                .is_none_or(|id| components.len() == 1 && components[0].cov_ref == *id)
+            && (p.package_binding.as_deref() != Some("source_bundle") || components.len() >= 2);
+        let covers_basis_date = period_valid
+            && p.source_as_of.as_deref().is_some_and(|as_of| {
+                is_iso_date(as_of)
+                    && start.is_some_and(|from| from <= as_of)
+                    && (open_ended || end.is_some_and(|to| as_of <= to))
+            });
         if conditions_missing
+            || p.evidence.is_empty()
+            || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
+            || p.comparison_basis_id.as_deref().is_none_or(|id| !no_ws(id))
             || p.package_binding.is_none()
-            || p.source_as_of.is_none()
+            || p.product_ref.is_none()
+            || p.sales_config_ref.is_none()
+            || p.source_revision.is_none()
+            || !composition_complete
+            || !covers_basis_date
             || !p.missing_dimensions.is_empty()
         {
             out.push(v(
                 "chk_premium_raw_vs_eligible",
-                "comparison_eligible needs conditions, package_binding, source_as_of and no missing_dimensions (K13)",
+                "comparison_eligible needs evidenced conditions, a comparison basis, a complete priced subject, a source revision and a period covering source_as_of (K13)",
             ));
         }
         if p.review_status != ReviewStatus::Accepted {
@@ -93,7 +337,500 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     out
 }
 
+fn is_coverage_ref(id: &str) -> bool {
+    id.strip_prefix("cov:ted:")
+        .and_then(|id| id.split_once('/'))
+        .is_some_and(|(edition, path)| is_ulid(edition) && no_ws(path))
+}
+
+fn valid_refs(refs: &[String]) -> bool {
+    refs.iter().all(|reference| validate(reference).is_ok())
+}
+
+fn valid_amount(amount: &Amount) -> bool {
+    amount.krw >= 0
+        && amount.source.split_once(':').is_some_and(|(kind, id)| {
+            matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
+        })
+}
+
+/// Checks the two-plan diff classification and the evidence for display rows.
+pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if let Some(diff) = &plan.diff {
+        if !plan.diff_available {
+            out.push(v(
+                "plan_diff_is_available",
+                "a diff payload requires diff_available",
+            ));
+        }
+        let mut groups = HashSet::new();
+        for group in &diff.groups {
+            if !groups.insert(group.group) {
+                out.push(v(
+                    "plan_diff_group_unique",
+                    "a diff group appears more than once",
+                ));
+            }
+            for item in &group.items {
+                let expected = item.diff_type.group();
+                if group.group != expected {
+                    out.push(v(
+                        "plan_diff_type_matches_group",
+                        &format!(
+                            "{} belongs to {}, found {}",
+                            item.diff_type.as_str(),
+                            expected.as_str(),
+                            group.group.as_str()
+                        ),
+                    ));
+                }
+                if !item.amounts.iter().all(valid_amount) {
+                    out.push(v(
+                        "plan_diff_amount_has_source",
+                        "diff amounts need valid sources",
+                    ));
+                }
+            }
+        }
+    }
+    for group in &plan.groups {
+        let price = &group.price_line;
+        let valid_price = match &price.man {
+            None => price.price_unavailable_reason.is_some(),
+            Some(values) => {
+                price.price_unavailable_reason.is_none()
+                    && price.basis.is_some()
+                    && price.as_of.as_deref().is_some_and(is_iso_date)
+                    && (1..=2).contains(&values.len())
+                    && values.iter().all(|n| n.is_finite() && *n >= 0.0)
+                    && values.windows(2).all(|pair| pair[0] <= pair[1])
+            }
+        };
+        if !valid_price {
+            out.push(v(
+                "plan_price_has_basis_or_unavailable_reason",
+                "a displayed price needs its basis and date, or an unavailable price needs its reason",
+            ));
+        }
+        for item in &group.unresolved_items {
+            if !valid_refs(&item.refs) {
+                out.push(v(
+                    "plan_unresolved_refs_valid",
+                    "invalid unresolved item reference",
+                ));
+            }
+        }
+        if let Some(need) = &group.need {
+            check_need_reasons(&need.reasons, &mut out);
+        }
+    }
+    out
+}
+
+/// Checks I6 references and the position of the exclusion layer.
+pub fn check_coverage_detail(detail: &CoverageDetail) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (index, layer) in detail.layers.iter().enumerate() {
+        if layer.layer == "when_not_paid"
+            && (index != 1 || detail.layers[0].layer != "what_is_covered")
+        {
+            out.push(v(
+                "coverage_exclusion_layer_position",
+                "when_not_paid must be the second layer after what_is_covered",
+            ));
+        }
+        for line in &layer.lines {
+            if line.refs.is_empty() || !valid_refs(&line.refs) {
+                out.push(v(
+                    "coverage_line_has_evidence",
+                    "each view line needs valid evidence",
+                ));
+            }
+            if !line.amounts.iter().flatten().all(valid_amount)
+                || !line
+                    .values
+                    .iter()
+                    .flatten()
+                    .all(|value| no_ws(&value.source))
+            {
+                out.push(v(
+                    "coverage_line_values_have_sources",
+                    "each amount or value needs its source",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Checks the alignment of comparison columns, cells and price availability.
+pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let columns: HashSet<_> = view
+        .columns
+        .iter()
+        .map(|column| column.sc_id.as_str())
+        .collect();
+    if columns.len() != view.columns.len() {
+        out.push(v(
+            "compare_columns_unique",
+            "sc_id must identify a single column",
+        ));
+    }
+    for axis in &view.axes {
+        let cells: HashSet<_> = axis
+            .per_column
+            .iter()
+            .map(|cell| cell.sc_id.as_str())
+            .collect();
+        if cells != columns || cells.len() != axis.per_column.len() {
+            out.push(v(
+                "compare_cells_match_columns",
+                "each axis needs one cell for each column",
+            ));
+        }
+        for cell in &axis.per_column {
+            let has_amounts = cell
+                .amounts
+                .as_ref()
+                .is_some_and(|amounts| !amounts.is_empty());
+            let needs_refs = has_amounts
+                || matches!(
+                    cell.display_status,
+                    DisplayStatus::Confirmed | DisplayStatus::NotApplicable
+                )
+                || matches!(cell.applicability.as_str(), "applies" | "not_applies");
+            let refs_ok = cell
+                .refs
+                .as_ref()
+                .map_or(!needs_refs, |refs| !refs.is_empty() && valid_refs(refs));
+            if !refs_ok {
+                out.push(v(
+                    "compare_cell_has_evidence",
+                    "a factual cell or amount needs valid evidence",
+                ));
+            }
+            if !cell.amounts.iter().flatten().all(valid_amount) {
+                out.push(v(
+                    "compare_cell_amount_has_source",
+                    "comparison amounts require a valid source",
+                ));
+            }
+        }
+    }
+    if let Some(price) = &view.price {
+        if view.comparison_basis_id.as_ref() != Some(&price.basis_id) || !no_ws(&price.basis_id) {
+            out.push(v(
+                "compare_price_matches_basis",
+                "the price block must use the view's comparison basis",
+            ));
+        }
+        let priced_and_unpriced: HashSet<_> = price
+            .comparable_columns
+            .iter()
+            .map(String::as_str)
+            .chain(
+                price
+                    .unpriced_columns
+                    .iter()
+                    .map(|column| column.sc_id.as_str()),
+            )
+            .collect();
+        if priced_and_unpriced != columns
+            || priced_and_unpriced.len()
+                != price.comparable_columns.len() + price.unpriced_columns.len()
+        {
+            out.push(v(
+                "compare_price_partitions_columns",
+                "each column must appear once as priced or unpriced",
+            ));
+        }
+    }
+    out
+}
+
+/// Validates the local links of an evidence chain. Storage proves membership and provenance.
+pub fn check_evidence_view(view: &EvidenceView) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if validate(&view.ref_).is_err() || view.chain.first().is_none_or(|step| step.ref_ != view.ref_)
+    {
+        out.push(v(
+            "evidence_chain_starts_at_ref",
+            "the evidence chain must start at the requested reference",
+        ));
+    }
+    let parsed: Vec<_> = view
+        .chain
+        .iter()
+        .map(|step| validate(&step.ref_).ok())
+        .collect();
+    for (index, step) in view.chain.iter().enumerate() {
+        let reference = parsed[index].as_ref();
+        let valid_level = match step.level.as_str() {
+            "viewmodel" => no_ws(&step.ref_),
+            "evaluation" => matches!(reference, Some(ParsedRef::Evaluation(_))),
+            "rule" => matches!(reference, Some(ParsedRef::Rule(_))),
+            "assertion" => matches!(reference, Some(ParsedRef::Assertion(_))),
+            "clause" => matches!(reference, Some(ParsedRef::Clause(_))),
+            "segment" => matches!(reference, Some(ParsedRef::Segment(_))),
+            "edition" => matches!(reference, Some(ParsedRef::Edition(_))),
+            "premium" => matches!(reference, Some(ParsedRef::Premium(_))),
+            "raw" => matches!(reference, Some(ParsedRef::Raw(_))),
+            "source" => matches!(reference, Some(ParsedRef::Observation(_))),
+            "criterion" => matches!(reference, Some(ParsedRef::Criterion(_))),
+            _ => false,
+        };
+        if !valid_level {
+            out.push(v(
+                "evidence_chain_ref_matches_level",
+                "a chain step needs a valid reference of its level",
+            ));
+        }
+        let next = parsed.get(index + 1).and_then(Option::as_ref);
+        let linked = match reference {
+            Some(ParsedRef::Clause(clause)) => {
+                matches!(next, Some(ParsedRef::Segment(segment)) if *segment == clause.segment)
+            }
+            Some(ParsedRef::Segment(segment)) => {
+                let raw = if matches!(next, Some(ParsedRef::Edition(_))) {
+                    parsed.get(index + 2).and_then(Option::as_ref)
+                } else {
+                    next
+                };
+                matches!(raw, Some(ParsedRef::Raw(sha)) if sha.starts_with(&segment.raw_sha))
+            }
+            Some(ParsedRef::Raw(sha)) => {
+                matches!(next, Some(ParsedRef::Observation(obs)) if sha.starts_with(&obs.sha16))
+            }
+            _ => true,
+        };
+        if !linked {
+            out.push(v(
+                "evidence_document_chain_link",
+                "clause, segment, raw and observation must link to the same document",
+            ));
+        }
+    }
+    if view.quote_shown
+        && !parsed
+            .iter()
+            .any(|reference| matches!(reference, Some(ParsedRef::Clause(_))))
+    {
+        out.push(v(
+            "evidence_quote_has_clause",
+            "a shown quote needs its clause",
+        ));
+    }
+    out
+}
+
+fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
+    if reasons.is_empty() {
+        out.push(v(
+            "need_has_reasons",
+            "a need verdict requires at least one reason",
+        ));
+    }
+    for reason in reasons {
+        let has_basis = match reason.statement_kind.as_str() {
+            "fact" => {
+                !reason.assertion_refs.is_empty()
+                    && reason
+                        .assertion_refs
+                        .iter()
+                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
+            }
+            "criteria_eval" => {
+                reason.criterion_version_ref.as_deref().and_then(kind_of)
+                    == Some(RefKind::Criterion)
+            }
+            "user_assumption" => reason
+                .user_assumption_ref
+                .as_deref()
+                .and_then(|id| id.strip_prefix("assume:"))
+                .and_then(|id| id.split_once('@'))
+                .is_some_and(|(id, version)| {
+                    is_ulid(id)
+                        && !version.is_empty()
+                        && version.bytes().all(|byte| byte.is_ascii_digit())
+                }),
+            "calc_result" => {
+                reason.eval_ref.as_deref().and_then(kind_of) == Some(RefKind::Evaluation)
+            }
+            "unknown" => reason.unknown_overlap.as_ref().is_some_and(|items| {
+                !items.is_empty() && items.iter().all(|item| no_ws(&item.ref_))
+            }),
+            _ => false,
+        };
+        if !has_basis || !valid_refs(&reason.evidence) {
+            out.push(v(
+                "need_reason_has_basis_by_kind",
+                "each need reason requires evidence for its statement kind",
+            ));
+        }
+    }
+}
+
+/// Checks the reason payload and the presence of the criteria release reference when used.
+pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_need_reasons(&result.reasons, &mut out);
+    if result
+        .criteria_release_id
+        .as_deref()
+        .is_none_or(|id| !no_ws(id))
+        && result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval")
+    {
+        out.push(v(
+            "need_criteria_has_release",
+            "a criteria evaluation requires a criteria release",
+        ));
+    }
+    out
+}
+
+/// Checks manifest metadata locally. Rehashing needs the frozen rows and rule file bytes.
+pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let members = &manifest.members;
+    for (name, ids) in [
+        ("raw_assets", &members.raw_assets),
+        ("segments", &members.segments),
+        ("terms_editions", &members.terms_editions),
+        ("terms_lineages", &members.terms_lineages),
+        ("clauses", &members.clauses),
+        ("nodes", &members.nodes),
+        ("assertions", &members.assertions),
+        ("conflicts", &members.conflicts),
+        ("gaps", &members.gaps),
+        ("premium_observations", &members.premium_observations),
+    ] {
+        if !ids.iter().all(|id| no_ws(id)) || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+            out.push(v(
+                "release_members_sorted_unique",
+                &format!("{name} must contain sorted, unique IDs"),
+            ));
+        }
+    }
+    let sha256 = |hash: &str| is_hex(hash, 64, 64);
+    if ![
+        &manifest.content_sha256,
+        &manifest.capability_table_hash,
+        &manifest.explain_template_hash,
+    ]
+    .into_iter()
+    .all(|hash| sha256(hash))
+        || !manifest
+            .rule_files
+            .iter()
+            .all(|(path, hash)| !path.trim().is_empty() && sha256(hash))
+        || !manifest
+            .model_versions
+            .iter()
+            .all(|model| sha256(&model.model_ref_hash))
+    {
+        out.push(v(
+            "release_hashes_valid",
+            "manifest hashes must be lowercase SHA-256 values and rule paths must be non-blank",
+        ));
+    }
+    if !is_rfc3339(&manifest.created_at) || !is_rfc3339(&manifest.frozen_at) {
+        out.push(v(
+            "release_timestamps_valid",
+            "created_at and frozen_at must be valid timestamps",
+        ));
+    }
+    let withdrawal_ok = match (&manifest.withdrawn_at, &manifest.withdrawal_reason) {
+        (None, None) => true,
+        (Some(at), Some(reason)) => is_rfc3339(at) && !reason.trim().is_empty(),
+        _ => false,
+    };
+    if !withdrawal_ok {
+        out.push(v(
+            "release_withdrawal_has_time_and_reason",
+            "a withdrawal needs a valid time and reason",
+        ));
+    }
+    if manifest.superseded_by.as_ref() == Some(&manifest.release_id) {
+        out.push(v(
+            "release_cannot_supersede_itself",
+            "superseded_by must name another release",
+        ));
+    }
+    out
+}
+
+/// Checks the private snapshot's edition evidence and component confirmation metadata.
+pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if !matches!(
+        snapshot.sensitivity,
+        Sensitivity::PrivatePolicy | Sensitivity::PrivateHealth
+    ) {
+        out.push(v(
+            "contract_snapshot_sensitivity_private",
+            "a contract snapshot requires private policy or health sensitivity",
+        ));
+    }
+    for edition in &snapshot.applied_editions {
+        if validate(&edition.basis_evidence).is_err() {
+            out.push(v(
+                "contract_edition_has_evidence",
+                "an applied edition needs valid basis evidence",
+            ));
+        }
+        if !is_iso_date(&edition.from)
+            || edition
+                .to
+                .as_ref()
+                .is_some_and(|to| !is_iso_date(to) || to < &edition.from)
+        {
+            out.push(v(
+                "contract_edition_period_valid",
+                "applied edition dates must be valid and in order",
+            ));
+        }
+    }
+    for component in &snapshot.components {
+        if !is_coverage_ref(&component.cov_ref)
+            || component.insured_amount_krw < 0
+            || !is_iso_date(&component.as_of)
+        {
+            out.push(v(
+                "contract_component_valid",
+                "a component needs a coverage reference, a non-negative amount and a valid date",
+            ));
+        }
+        if component.fact_source == FactSource::UserConfirmedExtract
+            && component.confirm_party != ConfirmParty::User
+        {
+            out.push(v(
+                "contract_component_confirmed_by_user",
+                "user_confirmed_extract requires confirm_party=user",
+            ));
+        }
+    }
+    if snapshot
+        .user_confirmed_at
+        .as_deref()
+        .is_some_and(|at| !is_rfc3339(at))
+    {
+        out.push(v(
+            "contract_confirmation_time_valid",
+            "user_confirmed_at must be a valid timestamp",
+        ));
+    }
+    out
+}
+
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
+/// A result can also carry no evaluation without a link block (for example a circuit-breaker
+/// hold), so a missing evaluation is only a violation when the payload claims an engine
+/// conclusion: an explanation, `display_status=confirmed` or `display_status=not_applicable`.
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
     let mut out = Vec::new();
     if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
@@ -102,8 +839,31 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
             "blocked_by is set but evaluation or explain is present",
         ));
     }
+    if let Some(explain) = &s.explain {
+        if s.evaluation.is_none() {
+            out.push(v(
+                "explain_requires_evaluation",
+                "an explanation without an engine evaluation has no result to explain",
+            ));
+        }
+        if !explain.amounts.iter().all(valid_amount) {
+            out.push(v(
+                "explain_amount_has_source",
+                "each explanation amount needs a valid source",
+            ));
+        }
+    }
     if let Some(e) = &s.evaluation {
         out.extend(check_evaluation_result(e));
+        if e.release_id
+            .as_ref()
+            .is_some_and(|release| release != &s.release_id)
+        {
+            out.push(v(
+                "evaluation_release_matches_result",
+                "evaluation.release_id must be the release_id echoed by the result",
+            ));
+        }
         if e.amount_issues
             .as_ref()
             .is_some_and(|issues| !issues.is_empty())
@@ -115,13 +875,73 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
             ));
         }
     }
+    check_scenario_display_status(s, &mut out);
     out
+}
+
+/// `confirmed` is an accepted, observed or derived value, so it cannot accompany an undetermined
+/// payout, an unknown amount or a missing evaluation. `not_applicable` is a confirmed
+/// non-application, so it needs an evaluation that reports `not_payable`.
+fn check_scenario_display_status(s: &ScenarioResult, out: &mut Vec<Violation>) {
+    match s.display_status {
+        DisplayStatus::Confirmed => {
+            let determined = match &s.evaluation {
+                None => false,
+                Some(e) => {
+                    e.payout.kind != Payout::Undetermined
+                        && (e.payout.kind != Payout::Payable
+                            || e.payout
+                                .amount
+                                .as_ref()
+                                .is_some_and(|amount| amount.kind != AmountKind::Unknown))
+                }
+            };
+            if !determined {
+                out.push(v(
+                    "confirmed_requires_determined_payout",
+                    "display_status=confirmed needs an evaluation whose payout is determined (not undetermined, not an unknown payable amount)",
+                ));
+            }
+        }
+        DisplayStatus::NotApplicable
+            if s.evaluation
+                .as_ref()
+                .is_none_or(|e| e.payout.kind != Payout::NotPayable) =>
+        {
+            out.push(v(
+                "not_applicable_requires_not_payable",
+                "display_status=not_applicable needs an evaluation with payout.kind=not_payable",
+            ));
+        }
+        _ => {}
+    }
 }
 
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
 /// eligibility, and every `kind` carries exactly the fields of that kind.
 pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
     let mut out = Vec::new();
+    if e.publication_state
+        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
+    {
+        out.push(v(
+            "release_matches_publication_state",
+            "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
+    // The rule loader already refuses a publishable rule without evidence (principle 5) and
+    // permits an empty list only for fixture-only rules. A release id also marks a publishable
+    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
+    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
+    let publishable = e.release_id.is_some()
+        || e.publication_state
+            .is_some_and(|state| state != PublicationState::FixtureOnly);
+    if publishable && e.evidence_refs.is_empty() {
+        out.push(v(
+            "evidence_refs_required_for_publishable_rule",
+            "a rule that belongs to a release needs at least one evidence reference",
+        ));
+    }
     let expected = match e.eligibility {
         Tri::True => Payout::Payable,
         Tri::False => Payout::NotPayable,

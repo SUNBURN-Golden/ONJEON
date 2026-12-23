@@ -3,6 +3,7 @@
 Offline repository snapshot checks; no regulator or insurer requests are made.
 """
 import csv
+import json
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -38,8 +39,9 @@ class CrosscheckNote(unittest.TestCase):
         self.assertNotIn("감독당국 목록이 복구되면", self.gaps)
         self.assertFalse(any(line.startswith("1. ") for line in self.gaps.splitlines()))
 
-    def test_two_or_more_sources_keeps_its_old_meaning(self):
-        for phrase in ("two_or_more_sources", "`entity_evidence`는 기존 협회·KIDI·DART 조사 기준으로 계산했다"):
+    def test_two_or_more_sources_includes_the_regulator_once(self):
+        for phrase in ("two_or_more_sources", "`listed_in`", "금융감독원 1곳",
+                       "FISIS·파인·DART"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.fss_note)
 
@@ -71,6 +73,12 @@ class CrosscheckNote(unittest.TestCase):
                        "T-DT-04", "D-04", "O19", "초기 상품 목록 관측"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.fss_note)
+
+    def test_product_enumeration_is_separate_and_still_unqueried(self):
+        self.assertIn("당시 상품 목록은 53곳 모두 `unqueried`", self.fss_note)
+        snapshot = json.loads((REG / "product_discovery.json").read_text(encoding="utf-8"))
+        self.assertEqual(Counter(doc["acquisition_status"] for doc in snapshot["expected_documents"]),
+                         Counter(unqueried=29469))
 
     def test_small_insurer_gap_names_the_two_unresolved_entities(self):
         small_insurers = next(line for line in self.gaps.splitlines() if line.startswith("10. "))

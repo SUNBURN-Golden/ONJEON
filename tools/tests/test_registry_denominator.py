@@ -49,6 +49,14 @@ class RegistryCounts(unittest.TestCase):
         self.assertEqual({r["insurer_id"] for r in self.insurers if r["product_list_status"] != "unqueried"},
                          {r["insurer_id"] for r in self.insurers if rn.disclosure_entry_reachable(r)})
 
+    def test_no_product_list_is_enumerated_yet(self):
+        included = [row for row in self.insurers + rows("cooperatives_and_others")
+                    if row["in_denominator"] == "true"]
+        self.assertEqual(Counter(r["product_list_status"] for r in included), Counter(unqueried=46, failed=7, blocked=1))
+        epost = next(row for row in included if row["insurer_id"] == "public-epost")
+        self.assertEqual(epost["product_list_status"], "unqueried")
+        self.assertIn("disclosure_entry_missing", codes(epost))
+
     def test_reason_code_counts(self):
         per_code = Counter(c for r in self.insurers for c in codes(r))
         self.assertEqual(per_code, Counter({"awaiting_T-DT-04": 45, "awaiting_domestic_env": 45,
@@ -187,9 +195,18 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.assertIn("국내 IP", self.task["blocked_by"])
         self.assertIn("P01·P02", self.task["notes"])
 
-    def test_o19_is_gated_only_on_t_dt_04_real_data(self):
+    def test_t_dt_04_consumes_both_registry_inputs_and_keeps_epost(self):
+        registry_inputs = {path for path in self.task["consumes"] if path.startswith("path:data/registry/")}
+        self.assertEqual(registry_inputs, {"path:data/registry/insurers.csv",
+                                           "path:data/registry/cooperatives_and_others.csv"})
+        criteria = "\n".join(self.task["done_criteria"])
+        self.assertIn("in_denominator=true", criteria)
+        self.assertIn("우체국보험을 포함", criteria)
+        self.assertIn("공제는 분모에서 제외", criteria)
+
+    def test_o19_gates_the_enumeration_and_the_two_path_survey_real_data(self):
         users = {(t["id"], k) for t in self.tasks for k, v in t["decision_gates"].items() if "O19" in (v or [])}
-        self.assertEqual(users, {("T-DT-04", "real_data")})
+        self.assertEqual(users, {("T-DT-04", "real_data"), ("T-DT-07", "real_data")})
 
     def test_o19_is_an_open_ledger_item_without_a_decision_record(self):
         ledger = (ROOT / "docs/blueprint/DECISIONS.md").read_text(encoding="utf-8")
@@ -216,7 +233,8 @@ class DomesticEnvironmentGate(unittest.TestCase):
                 rows = [line for line in text.splitlines() if line.startswith("| O19 ")]
                 self.assertEqual(len(rows), 1)
                 cells = [c.strip() for c in rows[0].strip("|").split("|")]
-                self.assertEqual(cells[1:5], ["—", "T-DT-04", "—", "—"])
+                self.assertEqual(cells[1:3], ["미정", "—"])
+                self.assertEqual(cells[3:], ["—", "T-DT-04, T-DT-07", "—", "—"])
         spec = (BUNDLE / "03_작업명세.md").read_text(encoding="utf-8")
         self.assertIn("| T-DT-04 | 분모 열거 어댑터", spec)
         self.assertIn("| T-DT-01 | — / O19 / — / — |", spec)

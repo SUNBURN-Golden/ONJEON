@@ -2,24 +2,34 @@ use onjeon_rules_engine::{Rule, ENGINE_VERSION};
 use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
 
-fn rule(version: &str, inputs: J) -> Rule {
-    Rule::from_json(&json!({
+fn rule_doc(version: &str, inputs: J) -> J {
+    json!({
         "schema_version": version,
         "rule_id": "snapshot-test",
         "rule_version": "1",
-        "release_id": "fixture",
         "publication_state": "fixture_only",
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [],
         "inputs": inputs,
         "eligibility": true,
         "amount": {"krw": 1}
-    }))
-    .unwrap()
+    })
+}
+
+fn rule(version: &str, inputs: J) -> Rule {
+    Rule::from_json(&rule_doc(version, inputs)).unwrap()
 }
 
 fn hash(rule: &Rule, inputs: &J) -> String {
     rule.evaluate(inputs).unwrap().input_snapshot_hash
+}
+
+/// Golden pin for the build identifier recorded in every result and release
+/// manifest. It is the evaluator version, independent of the Cargo package
+/// version (see tools/evidence/audit7-engine-version-bump/README.md).
+#[test]
+fn engine_version_golden() {
+    assert_eq!(ENGINE_VERSION, "0.2.2+snapshot-json-1");
 }
 
 #[test]
@@ -48,10 +58,64 @@ fn hash_matches_independent_canonical_json_with_all_input_types() {
     // Repeated evaluations include the same trace and version as well as the same hash.
     let first = rule.evaluate(&inputs).unwrap();
     assert_eq!(first.engine_version, ENGINE_VERSION);
-    assert!(first.engine_version.ends_with("+snapshot-json-1"));
+    assert_eq!(
+        serde_json::to_value(&first).unwrap()["engine_version"],
+        "0.2.2+snapshot-json-1"
+    );
     assert_eq!(
         serde_json::to_vec(&first).unwrap(),
         serde_json::to_vec(&rule.evaluate(&inputs).unwrap()).unwrap()
+    );
+}
+
+#[test]
+fn escaped_strings_match_golden_hash_and_trace() {
+    // Pins computed independently with Python json (compact, sorted UTF-8) and hashlib.
+    let golden: J =
+        serde_json::from_str(include_str!("fixtures/snapshot-json-1.strings.golden.json")).unwrap();
+    for version in ["rule-0.1", "rule-0.2"] {
+        let value = &golden["value"];
+        let trace_result = &golden["trace_result"];
+        let mut doc = rule_doc(version, json!({"event": "string"}));
+        doc["eligibility"] = json!({"eq": [{"input": "event"}, {"str": value}]});
+        let mut inputs = json!({"event": value});
+        if version == "rule-0.2" {
+            doc["inputs"]["events"] = json!("class_money_list");
+            inputs["events"] = json!([{"class": value, "krw": null}, {"class": "B", "krw": 0}]);
+        }
+        let result = Rule::from_json(&doc).unwrap().evaluate(&inputs).unwrap();
+        assert_eq!(
+            result.input_snapshot_hash,
+            golden["input_snapshot_hashes"][version].as_str().unwrap(),
+            "{version} snapshot"
+        );
+        assert_eq!(
+            serde_json::to_value(&result.trace).unwrap(),
+            json!([
+                {"path": "eligibility.eq[0]", "op": "input", "result": trace_result},
+                {"path": "eligibility.eq[1]", "op": "lit", "result": trace_result},
+                {"path": "eligibility", "op": "eq", "result": "true"},
+                {"path": "amount", "op": "lit", "result": "1 KRW"}
+            ]),
+            "{version} trace"
+        );
+    }
+}
+
+#[test]
+fn date_string_and_ordered_list_match_golden_snapshot() {
+    let golden: J = serde_json::from_str(include_str!(
+        "fixtures/snapshot-json-1.mixed-inputs.golden.json"
+    ))
+    .unwrap();
+    let rule = rule(
+        "rule-0.2",
+        json!({"event_code": "string", "events": "class_money_list", "service_date": "date"}),
+    );
+    // Pin the public evaluation result to a digest computed independently of the engine.
+    assert_eq!(
+        hash(&rule, &golden["inputs"]),
+        golden["input_snapshot_hash"].as_str().unwrap()
     );
 }
 

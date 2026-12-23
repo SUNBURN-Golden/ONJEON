@@ -5,13 +5,16 @@
 #   ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest  # CI
 #   bash packages/schemas/codegen/check_compat.sh --selftest         # prove the check fails on a deleted field
 #
-# 1. structural diff (compat.py): field/type/enum removal, newly required -> needs a new major
+# 1. structural diff (compat.py): field/type/enum removal, newly required, and a value added
+#    to an axis the previous model decodes -> needs a new major (0.x: the minor is the major).
+#    The previous model includes the OpenAPI component/query types when the tag has openapi/,
+#    because those types are generated into the same clients and reject unknown enum values.
 # 2. compile probe: use the generated files committed at the tag to read or type-check
 #    documents from the new schemas. Rust runs by default. ONJ_COMPAT_ALL_CLIENTS=1
 #    also requires TypeScript and Dart. Declared major breaks skip the probes.
 #    Each probe crate has its own name (probes share CARGO_TARGET_DIR, so a shared name would let two
-#    concurrent runs execute each other's binary) and, when the repository has a Cargo.lock, that
-#    lockfile pins serde (no fresh resolution; no registry access once the crates are cached).
+#    concurrent runs execute each other's binary). The probe lockfile keeps the workspace's
+#    pinned dependencies for that crate, and Cargo runs it with --locked.
 # Exit: 0 compatible or first-release self-test passes, 1 incompatible, 2 usage or setup error.
 #
 # --latest requires full history and selects the highest version tag strictly before HEAD.
@@ -25,8 +28,6 @@ repo="$(git -C "$here" rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target/compat-probe}"
-lock=()
-[ -f "$repo/Cargo.lock" ] && lock=(--lock "$repo/Cargo.lock")
 compat() { python3 -I "$here/compat.py" "$@"; }
 
 # probe <prev_dir> <new_dir> [--all-clients]: 0 all requested probes pass,
@@ -34,8 +35,8 @@ compat() { python3 -I "$here/compat.py" "$@"; }
 probe() {
   local out rc=0
   out="$(mktemp -d "$tmp/probe.XXXXXX")" || return 2
-  compat --probe "$out" --prev "$1" --new "$2" "${@:3}" ${lock[@]+"${lock[@]}"} >/dev/null || return 2
-  (cd "$out" && cargo run --quiet) || rc=$?
+  compat --probe "$out" --prev "$1" --new "$2" "${@:3}" --lock "$repo/Cargo.lock" >/dev/null || return 2
+  (cd "$out" && cargo run --quiet --locked) || rc=$?
   case "$rc" in
     0) ;;
     1) return 1 ;;
@@ -70,12 +71,14 @@ selftest() {
   echo "   structural diff: deleted field detected"
   rc=0; probe "$schemas" "$schemas" >"$log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
-    cat "$log"; echo "self-test FAILED: probe rejected identical schemas (exit $rc)"; return 1
+    cat "$log"; echo "self-test FAILED: probe did not pass on identical schemas (exit $rc)"; return "$rc"
   fi
   grep -q "^ok   Assertion" "$log" || { cat "$log"; echo "self-test FAILED: probe did not read Assertion"; return 1; }
   rc=0; probe "$schemas" "$mut" >"$log" 2>&1 || rc=$?
   if [ "$rc" -ne 1 ]; then
-    cat "$log"; echo "self-test FAILED: compile probe did not reject a document without Assertion.created_by_run (exit $rc)"; return 1
+    cat "$log"; echo "self-test FAILED: expected the compile probe to reject the document without Assertion.created_by_run (exit $rc)"
+    [ "$rc" -eq 2 ] && return 2
+    return 1
   fi
   grep -q "FAIL Assertion: missing field .created_by_run." "$log" || { cat "$log"; echo "self-test FAILED: probe failed for another reason"; return 1; }
   echo "   compile probe: previous client cannot read documents without the deleted field"
@@ -127,6 +130,10 @@ fi
 prev="$tmp/prev"
 mkdir -p "$prev"
 paths=(packages/schemas/{json,vocabulary.json,Cargo.toml,src/generated})
+# Older tags predate the OpenAPI draft; only require it when the tag contains it.
+if git -C "$repo" cat-file -e "$baseline:packages/schemas/openapi" 2>/dev/null; then
+  paths+=(packages/schemas/openapi)
+fi
 clients=()
 if [ "${ONJ_COMPAT_ALL_CLIENTS:-0}" = "1" ]; then
   paths+=(packages/schemas/codegen/generated/{ts,dart})

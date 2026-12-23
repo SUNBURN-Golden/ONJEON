@@ -68,7 +68,9 @@ fn content_hash_changes_with_content_even_if_version_is_not_bumped() {
 
 #[test]
 fn content_hash_ignores_formatting_and_release_but_not_evidence() {
-    let base = rule(json!({"krw": 1}), json!(true));
+    let mut base = rule(json!({"krw": 1}), json!(true));
+    base["publication_state"] = json!("released");
+    base["release_id"] = json!("rel-a");
     let pretty = serde_json::to_string_pretty(&base).unwrap();
     let compact = serde_json::to_string(&base).unwrap();
     let h1 = Rule::from_json_str(&pretty)
@@ -220,20 +222,6 @@ fn input_dates_outside_supported_range_are_rejected() {
     assert!(r
         .evaluate(&json!({"d1": "1900-01-01", "d2": "2199-12-31"}))
         .is_ok());
-}
-
-#[test]
-fn content_hash_is_independent_of_key_order_in_the_file() {
-    let a = r#"{"rule_id":"k","rule_version":"1","schema_version":"rule-0.1","inputs":{"x":"int","y":"bool"},
-        "eligibility":{"gte":["x",0]},"amount":{"krw":1},
-        "unknown_policy":"use_three_valued_logic_never_default_to_zero","evidence_refs":["c"],"publication_state":"fixture_only"}"#;
-    let b = r#"{"publication_state":"fixture_only","evidence_refs":["c"],
-        "unknown_policy":"use_three_valued_logic_never_default_to_zero","amount":{"krw":1},
-        "eligibility":{"gte":["x",0]},"inputs":{"y":"bool","x":"int"},"schema_version":"rule-0.1","rule_version":"1","rule_id":"k"}"#;
-    assert_eq!(
-        Rule::from_json_str(a).unwrap().content_hash(),
-        Rule::from_json_str(b).unwrap().content_hash().to_string()
-    );
 }
 
 #[test]

@@ -6,9 +6,13 @@
 
 Breaking (needs a new major; 0.x counts the minor as major):
   type removed, field removed, field type/constraint changed, field becomes required,
-  required field becomes optional, enum value removed, enum axis removed.
+  required field becomes optional, enum value removed, enum axis removed, enum value
+  added to an axis the previous model's fields already decode (the generated Rust,
+  Dart and TypeScript clients reject unknown enum values). "Fields" includes the v1
+  OpenAPI component and query types, which are generated into those same clients.
 Compatible (needs a version bump, minor is enough):
-  new type, new optional field, new enum value, new enum axis.
+  new type, new optional field, enum value added to an axis the previous model does not
+  decode, new enum axis.
 
 `--probe` writes a Rust crate containing the baseline's generated types and minimal
 documents derived from the new schemas. `--all-clients` also prepares TypeScript
@@ -22,20 +26,82 @@ import argparse
 import json
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import openapi_model as om  # noqa: E402
 import schema_model as sm  # noqa: E402
 
 
+PROBE_VERSION = "0.0.0"
+PROBE_DEPENDENCIES = {
+    "serde": '{ version = "1", features = ["derive"] }',
+    "serde_json": '"1"',
+}
+
+
 def model_of(schemas_dir: Path) -> sm.Model:
-    """Model of a packages/schemas directory, using ITS vocabulary and ITS vocabulary schema."""
-    return sm.build_model(schemas_dir / "json", schemas_dir / "vocabulary.json", strict=True)
+    """Model of a packages/schemas directory, using ITS vocabulary, schemas and OpenAPI documents.
+
+    The v1 API component and query types are generated into the same tagged Rust, Dart and
+    TypeScript clients as the contract types, and those clients reject unknown enum values too.
+    They are therefore loaded into the same model as the contract structs, so `referenced_axes`
+    sees an axis that only an API field decodes (for example `sale_status`, read by
+    `ProductListItem` in `openapi/public.v1.yaml`). Directories without an `openapi/` directory
+    (releases from before the API draft) are read from `json/` alone. The self-test mutant keeps
+    the source tree's `openapi/` (see `make_mutant`), so it is read the same way as the source.
+    """
+    json_dir = schemas_dir / "json"
+    vocab_path = schemas_dir / "vocabulary.json"
+    openapi_dir = schemas_dir / "openapi"
+    if openapi_dir.is_dir():
+        try:
+            api = om.build(om.load_docs(openapi_dir), json_dir=json_dir, vocab_path=vocab_path)
+        except (KeyError, TypeError) as e:
+            raise sm.SchemaError(f"openapi model: {e}") from e
+        if api.model.errors:
+            raise sm.SchemaError("schema lint failed:\n  " + "\n  ".join(api.model.errors))
+        return api.model
+    return sm.build_model(json_dir, vocab_path, strict=True)
+
+
+def referenced_axes(model: sm.Model) -> set[str]:
+    """Axis ids that some field of `model` reads into a generated enum.
+
+    `model` must include the OpenAPI structs when the directory has an `openapi/` document (see
+    `model_of`). Only these axes can break a previous client when a value is added: the client has
+    no field for any other axis, so it never decodes (and never rejects) the new value.
+    """
+    found: set[str] = set()
+    seen: set[str] = set()
+
+    def walk(t: sm.Type) -> None:
+        if t.kind == "enum":
+            if t.name:
+                found.add(t.name)
+        elif t.kind in ("array", "map"):
+            if t.item is not None:
+                walk(t.item)
+        elif t.kind == "ref":
+            if t.name in seen:
+                return
+            seen.add(t.name)
+            struct = model.structs.get(t.name)
+            if struct is not None:
+                for f in struct.fields:
+                    walk(f.type)
+
+    for struct in model.structs.values():
+        for f in struct.fields:
+            walk(f.type)
+    return found
 
 
 def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
     breaking, compatible = [], []
+    prev_referenced = referenced_axes(prev)
     for axis_id, pa in prev.axes.items():
         na = new.axes.get(axis_id)
         if na is None:
@@ -48,7 +114,10 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
                 breaking.append(f"enum value removed: {axis_id}.{code}")
         for code in new_codes:
             if code not in old_codes:
-                compatible.append(f"enum value added: {axis_id}.{code}")
+                if axis_id in prev_referenced:
+                    breaking.append(f"enum value added to a referenced axis: {axis_id}.{code}")
+                else:
+                    compatible.append(f"enum value added: {axis_id}.{code}")
     for axis_id in new.axes:
         if axis_id not in prev.axes:
             compatible.append(f"vocabulary axis added: {axis_id}")
@@ -106,8 +175,9 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
     """Smallest valid value for a type, all optional fields filled once so every field is read.
 
     `prev` is the model the probe documents will be READ with (the previous client). Enum values are
-    then chosen from the codes both versions share (see `enum_sample`); without `prev` the first code
-    of `model` is used."""
+    then chosen from the codes both versions share (see `enum_sample`) so a new value on a field the
+    previous client ignores cannot make the probe fail for the wrong reason; without `prev` the first
+    code of `model` is used."""
     if t.kind == "string":
         pattern = dict(t.constraints).get("pattern")
         return sample_string(pattern, dict(t.constraints).get("format"))
@@ -134,16 +204,20 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
 
 
 def enum_sample(new: sm.Model, prev: sm.Model | None, axis_id: str) -> str:
-    """A code of `axis_id` that the previous client can read.
+    """A code of `axis_id` the previous client's generated enum knows, for probe construction.
 
-    The probe documents are built from the NEW schemas but deserialized by the PREVIOUS generated
-    types, which reject unknown enum values. A value that is new in this version is a compatible
-    (minor) change and must not make the probe fail, so the first code in new-vocabulary order that
-    also exists in `prev` is used (a new value inserted at the front is skipped).
-    Fallbacks, both documented here: no `prev`, or an axis the previous version did not have (only
-    reachable through a field the previous client ignores), uses the first code of the new axis; an
-    axis whose every previous value was removed also falls back to the first new code, because that
-    removal is a breaking change the structural diff already reports before any probe runs."""
+    This is NOT evidence that a new enum value is compatible: the generated Rust, Dart and
+    TypeScript clients reject unknown values. `diff` reports a value added to an axis the previous
+    model decodes as breaking, and `check_compat.sh` skips the probe for that change. This helper
+    therefore only builds documents for changes where the previous client either ignores the field
+    (a new axis or new optional field) or the change is otherwise compatible; picking a shared code
+    keeps the probe from failing for a reason the structural diff already reports.
+
+    The first code in new-vocabulary order that also exists in `prev` is used (a new value inserted
+    at the front is skipped). Fallbacks: no `prev`, or an axis the previous version did not have
+    (only reachable through a field the previous client ignores), uses the first code of the new
+    axis; an axis whose every previous value was removed also falls back to the first new code,
+    because that removal is a breaking change the structural diff reports before any probe runs."""
     new_codes = [v["code"] for v in new.axes[axis_id].values]
     if prev is not None and axis_id in prev.axes:
         old_codes = {v["code"] for v in prev.axes[axis_id].values}
@@ -184,21 +258,66 @@ def probe_crate_name(out: Path) -> str:
     return "compat_probe_" + hashlib.sha256(str(out.resolve()).encode("utf-8")).hexdigest()[:12]
 
 
+def write_probe_lock(path: Path, workspace_lock: Path, crate_name: str) -> None:
+    """Keep the workspace's exact pins for the probe's dependency graph."""
+    lock = tomllib.loads(workspace_lock.read_text(encoding="utf-8"))
+    version = lock.get("version")
+    if not isinstance(version, int):
+        raise ValueError(f"{workspace_lock}: missing or invalid lockfile format version")
+    packages = lock.get("package", [])
+    selected = []
+
+    def resolve(reference: str) -> dict:
+        # Cargo qualifies a dependency with version and source when its name is ambiguous.
+        name, *qualifiers = reference.split(maxsplit=2)
+        matches = [
+            pkg for pkg in packages if pkg["name"] == name
+            and (not qualifiers or pkg["version"] == qualifiers[0])
+            and (len(qualifiers) < 2 or f"({pkg.get('source')})" == qualifiers[1])
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{workspace_lock}: expected one locked package for {reference!r}")
+        return matches[0]
+
+    def include(reference: str) -> None:
+        pkg = resolve(reference)
+        if pkg not in selected:
+            selected.append(pkg)
+            for dependency in pkg.get("dependencies", []):
+                include(dependency)
+
+    refs = [
+        ref for ref in resolve("onjeon-contracts").get("dependencies", [])
+        if ref.split()[0] in PROBE_DEPENDENCIES
+    ]
+    if {ref.split()[0] for ref in refs} != PROBE_DEPENDENCIES.keys():
+        raise ValueError(f"{workspace_lock}: missing probe dependencies in the onjeon-contracts entry")
+    for reference in refs:
+        include(reference)
+
+    root = {"name": crate_name, "version": PROBE_VERSION, "dependencies": refs}
+    lines = ["# Generated from the workspace Cargo.lock for this probe.", f"version = {version}"]
+    for pkg in [root, *selected]:
+        lines.extend(["", "[[package]]"])
+        lines.extend(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in pkg.items())
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = None,
                 *, all_clients: bool = False) -> list:
     prev = model_of(prev_dir)
     new = model_of(new_dir)
     (out / "src").mkdir(parents=True, exist_ok=True)
     (out / "docs").mkdir(parents=True, exist_ok=True)
+    crate_name = probe_crate_name(out)
+    dependencies = "".join(f"{name} = {spec}\n" for name, spec in PROBE_DEPENDENCIES.items())
     (out / "Cargo.toml").write_text(
-        f'[package]\nname = "{probe_crate_name(out)}"\nversion = "0.0.0"\nedition = "2021"\npublish = false\n\n'
-        '[workspace]\n\n[dependencies]\nserde = { version = "1", features = ["derive"] }\nserde_json = "1"\n',
+        f'[package]\nname = "{crate_name}"\nversion = "{PROBE_VERSION}"\nedition = "2021"\npublish = false\n\n'
+        f'[workspace]\n\n[dependencies]\n{dependencies}',
         encoding="utf-8",
     )
     if lock is not None:
-        # pin serde/serde_json to the repository's locked versions: no fresh resolution, no drift,
-        # and no registry access when the crates are already in the local cargo cache
-        (out / "Cargo.lock").write_text(lock.read_text(encoding="utf-8"), encoding="utf-8")
+        write_probe_lock(out / "Cargo.lock", lock, crate_name)
     shutil.copytree(prev_dir / "src" / "generated", out / "src" / "generated")
     roots = [s for s in new.structs.values() if s.root]
     arms = []
@@ -283,6 +402,8 @@ def make_mutant(src: Path, dst: Path, drop: str):
     shutil.copytree(src / "json", dst / "json")
     shutil.copy(src / "vocabulary.json", dst / "vocabulary.json")
     shutil.copy(src / "Cargo.toml", dst / "Cargo.toml")
+    if (src / "openapi").is_dir():
+        shutil.copytree(src / "openapi", dst / "openapi")
     for path in (dst / "json").glob("*.schema.json"):
         doc = json.loads(path.read_text(encoding="utf-8"))
         targets = [doc] if doc.get("title") == type_name else []
@@ -302,7 +423,7 @@ def main(argv: list) -> int:
     ap.add_argument("--new", type=Path, default=sm.SCHEMAS_DIR)
     ap.add_argument("--probe", type=Path, help="write the probe crate here instead of diffing")
     ap.add_argument("--all-clients", action="store_true", help="also prepare tagged TypeScript and Dart probes")
-    ap.add_argument("--lock", type=Path, help="Cargo.lock to pin the probe's dependencies with (usually the repository's)")
+    ap.add_argument("--lock", type=Path, help="workspace Cargo.lock to use for the probe's dependency pins")
     ap.add_argument("--make-mutant", type=Path, metavar="OUT", help="copy --prev to OUT with one field deleted (self-test)")
     ap.add_argument("--drop", metavar="TYPE.FIELD", help="field to delete for --make-mutant")
     args = ap.parse_args(argv[1:])

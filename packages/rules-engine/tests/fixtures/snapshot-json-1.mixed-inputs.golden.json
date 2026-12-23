@@ -1,0 +1,12 @@
+{
+  "inputs": {
+    "service_date": "2028-02-29",
+    "event_code": "보험=\"\\\n\u0000\u001f\u2028e\u0301😀",
+    "events": [
+      {"krw": null, "class": "수술=\t\"\\"},
+      {"class": "검사", "krw": 0},
+      {"class": "입원", "krw": 3000000000}
+    ]
+  },
+  "input_snapshot_hash": "a86563b9624db5d3cb357caaa6ac29b96b14c04b33f2c4c38c3bdc998ea38c21"
+}

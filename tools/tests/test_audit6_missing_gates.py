@@ -10,8 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.daemon.bench import BASIC
 from tools.daemon.mock_env import MockEnv
-from tools.release_readiness.check import inspect_item
+from tools.daemon.scenarios_flow import approve_to_wait, pr_of
+from tools.release_readiness.check import inspect_item, task_state_problems
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +30,15 @@ MERGES = {"T-CT-05": ["D-09", "D-10"], "T-CT-03": ["D-15"],
 class MissingGateContracts(unittest.TestCase):
     def test_live_scope_and_index_pass(self):
         self.assertEqual(SC.decision_scope_problems(REGISTRY), [])
+
+    def test_index_requires_status_metadata_and_only_the_four_phases(self):
+        data = copy.deepcopy(REGISTRY)
+        entry = data["decision_index"]["D-09"]
+        entry["production"] = []
+        self.assertTrue(SC.decision_scope_problems(data))
+        del entry["production"]
+        del entry["record_ref"]
+        self.assertTrue(SC.decision_scope_problems(data))
 
     def test_deleting_each_gate_even_from_both_copies_fails(self):
         for tid, task in TASKS.items():
@@ -57,6 +68,7 @@ class MissingGateContracts(unittest.TestCase):
         # Exercise the actual task's gates with the real shared transition core.
         task = copy.deepcopy(TASKS[tid])
         task["task_id"] = tid
+        task["limits"] = env.ports.catalog.task(BASIC)["limits"]
         env.ports.catalog.add(task)
         env.core.register_task(tid, state, decisions=approvals)
         return env
@@ -80,6 +92,27 @@ class MissingGateContracts(unittest.TestCase):
                 with self.subTest(task=tid, event=event):
                     env = self.env(tid, state, gates)
                     self.assertTrue(env.event(event, tid).get("applied"))
+
+    def test_ct05_decision_observations_require_both_execution_ids(self):
+        tid = "T-CT-05"
+        env = self.env(tid, "blocked")
+        for prereq in TASKS[tid]["prereq_tasks"]:
+            env.core.register_task(prereq, "done")
+        approve_to_wait(env, tid, touched=["infra/db/public/001.sql"])
+        self.assertEqual(env.state(tid), "audit_pending")
+        env.observe(tid, "audit_result", verdict="pass", sha=pr_of(env, tid)["head_sha"])
+        self.assertEqual(env.state(tid), "merge_wait")
+        self.assertEqual(pr_of(env, tid)["merge_wait_reason"], "decision_pending")
+
+        # The ledger's current and historical spellings are distinct from gate IDs.
+        for decision in ("BP-D-09", "BP-D-10", "D09", "D10", "D-09", "D-10"):
+            with self.subTest(decision=decision):
+                result = env.observe(None, "decision_record", decision_id=decision, recorded_at=env.clock.now(),
+                                     recorded_by="mock-owner", source_ref="mock://decision/ct05")
+                self.assertTrue(result["applied"])
+                self.assertEqual(env.state(tid), "merge_wait")
+                expected = "ready" if decision == "D-10" else "decision_pending"
+                self.assertEqual(pr_of(env, tid)["merge_wait_reason"], expected)
 
     def test_o03_does_not_block_candidate_code_merge(self):
         for tid in ("T-KN-05", "T-KN-08"):
@@ -109,17 +142,21 @@ class MissingGateContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             (directory / "sample.log").write_text("synthetic completeness result\n")
-            item = {"tasks": ["T-KN-08"], "acceptance_tests": ["label-kinds-complete"]}
+            item = {"row": "P04", "tasks": ["T-KN-08"], "acceptance_tests": ["label-kinds-complete"]}
             record = {"environment": "release", "evidence": ["sample.log"],
                       "acceptance_tests": [{"name": "label-kinds-complete",
                                             "log": "sample.log", "exit_code": 0}]}
-            self.assertEqual(inspect_item(item, record, {"T-KN-08": "done"}, directory)["status"], "closed")
+            states = {"T-KN-08": {"state": "done", "merge_sha": "a" * 40, "evidence_path": "sample.log"}}
+            problems = task_state_problems([item], states, directory)
+            passed_fixture = inspect_item(item, record, problems, directory)
+            self.assertEqual(passed_fixture["status"], "open")
+            self.assertIn("P04 origin: missing/unregistered origin evidence", passed_fixture["reasons"])
             record["acceptance_tests"][0]["exit_code"] = 1
-            failed = inspect_item(item, record, {"T-KN-08": "done"}, directory)
+            failed = inspect_item(item, record, problems, directory)
             self.assertEqual(failed["status"], "open")
             self.assertIn("acceptance test did not pass: label-kinds-complete", failed["reasons"])
             record["acceptance_tests"] = []
-            missing = inspect_item(item, record, {"T-KN-08": "done"}, directory)
+            missing = inspect_item(item, record, problems, directory)
             self.assertIn("missing acceptance test: label-kinds-complete", missing["reasons"])
 
     def test_records_are_pending_and_documented_tables_match(self):

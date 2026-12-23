@@ -13,6 +13,8 @@ python3 -I tools/ci/check_skeleton.py --base-url http://HOST:PORT   # also probe
 python3 -I tools/ci/check_bootstrap.py --strict-paths  # bootstrap-clean-main (static task and repo checks)
 python3 -I tools/ci/check_build_evidence.py    # real next/flutter builds and rehearsal-environment deploy are required
 python3 -I tools/ci/check_build_evidence.py --selftest
+python3 -I tools/ci/check_ci_contract.py       # PR trigger, additive-only vocabulary, Node/Dart contract builds, Compose and runner_verify suites
+python3 -I tools/ci/check_ci_contract.py --selftest
 python3 -I tools/ci/check_product_purpose.py   # 09 P01..P20 evidence owners and product-purpose test IDs
 python3 -I tools/ci/check_history_denominator.py # past editions, two-path AI denominator survey, independent I17 basis, daily check rate
 python3 -I tools/ci/check_history_denominator.py --selftest
@@ -42,6 +44,7 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 | `check_skeleton` | Every skeleton flag defaults to false and names a gate; no config switches one on; app code does not reference a skeleton flag or route; with `--base-url`, inactive routes answer 404/501 | Without `--base-url` it says nothing about any server. No server or screen exists yet, so today this guards the file and the tree only |
 | `check_bootstrap` | Checks task prerequisites, input availability and references in completion criteria (spec_check G1, G2, G31). A path found in a test command can come from the repo or a prerequisite, or the task can create it within its path permissions. The `시험 …` descriptions are skipped for command path checks. CI uses `--strict-paths` to fail on unavailable paths | Test execution and runtime writes. The real sample build is T-CT-07 |
 | `check_build_evidence` | The task contract requires real `next build` and `flutter build` acceptance on the web/mobile features, and a rehearsal-environment task (T-OP-11) deploys those artifacts to a rehearsal environment before T-OP-07 runs. It also requires T-OP-07 to consume the deploy scripts and completion criteria to name the deployed environment | That any build or deploy ran. The execution logs belong to T-WB-01, T-MB-03 and T-OP-11; production deployment is still blocked by D-03/D-20 |
+| `check_ci_contract` | `ci.yml` and `runner-verify.yml` trigger on pull requests; `ci.yml` runs the Compose tests and `vocab_check.py --additive-since` against the pull-request base (with an `origin/main` merge-base fallback for a new branch); the contract step sets `ONJ_REQUIRE_TOOLCHAINS=1`, installs TypeScript and the Dart SDK, verifies Node and Dart, and runs `build_check.sh`; `runner-verify.yml` runs the full runner_verify suite; no gate has `if:`, `continue-on-error:` or `needs:`; and `ci.yml` runs this checker. `--selftest` plants one violation per rule | That GitHub ran the workflows, that either language compiled on this machine, or that any suite passed. Build, compatibility and test logs are separate evidence. It does not inspect `sources.yml` or the release-readiness evidence |
 | `check_history_denominator` | T-DT-04 enumerates on-sale, discontinued and revised editions; T-DT-07 requires two different-path investigation agents plus a comparison agent, per-path DiscoveryManifest, and rejects completeness/전수 from agreement or capture estimates; T-AP-04 requires an independent denominator basis (not a self-referential one) and the I17 lint; T-DT-05 and the `daily-ops` feature measure `일일 확인 달성률` with failures/not-attempted separated; 09 P01 links the tasks and evidence. Every finding is planner-only | That any survey ran, any data was collected, any rate was measured, or that P01/M3 is complete |
 | `check_row_task_links` | Every task and registered test named in a 09 row's evidence is implemented in that row; P01's Q10 evidence carries T-TW-01; T-AP-09's need-flow test covers the canonical `need_verdict` codes and does not treat `unknown` as a verdict; "가입내역 상태 N 가지", `home_states_N`, the P10 evidence and the readiness judge all match the canonical `policy_holdings_status` states. Mutations cover each rule | That any cited test runs, screen exists or P row closes. It reads the plan, registry and vocabulary only |
 | `check_product_purpose` | All nineteen product-purpose test IDs from 09 §6 and P06's profile rejection ID are in `required_test_ids` on every assigned task (§6 and P06/P16/P17), with `PURPOSE-OWNER` reporting the task and missing ID; P02/P03/P06/P08/P16–P20 include their required evidence owners (`PURPOSE-ROW-OWNER`); every P01..P20 implementation task exists in tasks.json. Missing, duplicate or malformed rows fail closed | That registered tests execute or any product-purpose row has completion evidence |
@@ -74,6 +77,12 @@ requirements fails the job.
 [Audit 9 history/denominator evidence](../evidence/audit9-plan-history-and-denominator-gaps/README.md) ·
 [Audit 9 row/task evidence](../evidence/audit9-09-row-task-mismatch/README.md) ·
 [Audit 9 UX closure evidence](../evidence/audit9-t-ux-01-closure-without-pass/README.md).
+
+`ci.yml` runs `tools/ci/check_ci_contract.py` in `rules-engine` right after the
+workflow security gate, so a deleted, conditioned or softened contract/toolchain
+step fails before the suites it wires. The checker reads the workflows only; the
+gates themselves are executed by the steps it requires. [Audit 9 CI contract
+evidence](../evidence/audit9-ci-contract-and-tool-gates/README.md).
 
 `ci.yml` runs `python3 -I tools/registry_check.py` before dependency installation
 and Rust builds. It reuses `vocab_check.lint_registry` and checks entity/source

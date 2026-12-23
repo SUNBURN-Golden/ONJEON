@@ -165,8 +165,8 @@ class StatusCli(Fixture):
         start = b.start
         out, err = io.StringIO(), io.StringIO()
         with self.cli(), redirect_stdout(out), redirect_stderr(err), \
-                mock.patch.object(b, "start", side_effect=lambda *args: start(
-                    args[0], ledger_store=self.ledger_store, policy_path=self.policy_path,
+                mock.patch.object(b, "start", side_effect=lambda path, endpoint, **kwargs: start(
+                    path, **kwargs, ledger_store=self.ledger_store, policy_path=self.policy_path,
                     gate_dir=self.gate_dir)):
             self.assertEqual(self.run_cli(), 0)
         status = json.loads(out.getvalue())
@@ -756,7 +756,7 @@ class EndToEnd(Fixture):
         super().tearDown()
 
     def session(self, gate_dir=None):
-        return b.Session(str(self.job_path), self.stub.endpoint, policy_path=self.policy_path,
+        return b.Session(str(self.job_path), self.stub.endpoint, emulator=True, policy_path=self.policy_path,
                          gate_dir=gate_dir or self.gate_dir)
 
     def run_once(self, gate_dir):
@@ -778,7 +778,7 @@ class EndToEnd(Fixture):
                    for kind, bucket, key, status, _ in self.stub.log[before:]
                    if kind == "get" and status == 200)
 
-    def check_shipped_reservation_races(self, exhaust):
+    def check_shipped_reservation_races(self, exhaust, purpose=None):
         # Use the shipped request/admission limits: the general fixture's larger
         # request allowance must not hide an unreachable reservation attempt.
         shipped = b.load_policy()
@@ -793,9 +793,9 @@ class EndToEnd(Fixture):
         self.job_path.write_text(json.dumps(job))
         attempts = shipped["per_request"]["reserve_attempts"]
         losses = attempts if exhaust else attempts - 1
-        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True)
+        store = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True)
         session = b.Session(str(self.job_path), policy_path=self.policy_path,
-                            gate_dir=self.gate_dir, ledger_store=store)
+                            gate_dir=self.gate_dir, ledger_store=store, purpose=purpose)
         put = store.put_new
         raced = 0
 
@@ -828,10 +828,14 @@ class EndToEnd(Fixture):
             self.assertEqual([entry[3] for entry in writes],
                              [412] * losses + ([] if exhaust else [200]))
             seen = self.stub.counts(before)
-            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1))
+            guard = int(purpose == "preflight" and not exhaust)
+            self.assertEqual(seen["class_a"], 5 + 3 * (attempts - 1) + guard)
             self.assertEqual(session.meter.used["class_a"], seen["class_a"])
             for dimension, actual in seen.items():
-                self.assertLessEqual(actual, shipped["admission"]["limits"][dimension], dimension)
+                self.assertLessEqual(actual - (guard if dimension == "class_a" else 0),
+                                     shipped["admission"]["limits"][dimension], dimension)
+            if guard:
+                self.assertEqual(log[-1][:3], ("list", "ledger", b.CHECKPOINT_PREFIX))
             if exhaust:
                 self.assertIsNone(session.reservation)
                 self.assertFalse(session.meter.archive_allowed)
@@ -843,6 +847,9 @@ class EndToEnd(Fixture):
     def test_shipped_policy_reserves_on_final_attempt_within_admission(self):
         self.check_shipped_reservation_races(exhaust=False)
 
+    def test_archive_preflight_reserves_on_final_attempt_within_admission(self):
+        self.check_shipped_reservation_races(exhaust=False, purpose="preflight")
+
     def test_shipped_policy_reports_concurrency_when_all_reservation_attempts_lose(self):
         self.check_shipped_reservation_races(exhaust=True)
 
@@ -853,9 +860,9 @@ class EndToEnd(Fixture):
         for injected in (False, True):
             with self.subTest(injected=injected, checkpoint=checkpoint):
                 self.assertIsNone(b.ACTIVE)
-                st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True) if injected else None
+                st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True) if injected else None
                 before = len(self.stub.log)
-                s = b.start(str(self.job_path), self.stub.endpoint, ledger_store=st,
+                s = b.start(str(self.job_path), self.stub.endpoint, emulator=True, ledger_store=st,
                             policy_path=self.policy_path, gate_dir=self.root / f"meter-{injected}")
                 self.addCleanup(s._restore_alarm)
                 self.addCleanup(s.gate.leave)
@@ -866,7 +873,7 @@ class EndToEnd(Fixture):
                     self.assertEqual(s.meter.used["get_bytes"], admission_bytes)
                     self.assertEqual(s.meter.limits, PER_RUN)
                     self.stub.objects[("raw", KEY)] = BODY
-                    self.assertEqual(sa.S3Store("s3://raw", self.stub.endpoint).get(KEY), BODY)
+                    self.assertEqual(sa.S3Store("s3://raw", self.stub.endpoint, emulator=True).get(KEY), BODY)
                     self.assertEqual(s.meter.used["get_bytes"], admission_bytes + len(BODY))
                 finally:
                     summary = b.finish("ok")  # clears ACTIVE before the settlement tail GET
@@ -952,12 +959,12 @@ class EndToEnd(Fixture):
                 self.stub.objects.clear()
                 self.stub.objects[("raw", KEY)] = BODY
                 before = len(self.stub.log)
-                s = b.start(str(self.job_path), self.stub.endpoint, policy_path=self.policy_path,
+                s = b.start(str(self.job_path), self.stub.endpoint, emulator=True, policy_path=self.policy_path,
                             gate_dir=self.root / f"settlement-retry-{attempts}")
                 self.addCleanup(s._restore_alarm)
                 self.addCleanup(s.gate.leave)
                 try:
-                    archive = sa.S3Store("s3://raw", self.stub.endpoint)
+                    archive = sa.S3Store("s3://raw", self.stub.endpoint, emulator=True)
                     self.assertEqual(archive.s3.meta.config.retries["total_max_attempts"], attempts)
                     self.stub.faults.extend([("GET", KEY, 503)] * (attempts - 1))
                     with mock.patch("botocore.endpoint.time.sleep", return_value=None):
@@ -1000,7 +1007,7 @@ class EndToEnd(Fixture):
 
         before = len(self.stub.log)
         with mock.patch.object(b, "reserve", side_effect=slow_reservation):
-            s = b.start(str(self.job_path), self.stub.endpoint, policy_path=self.policy_path,
+            s = b.start(str(self.job_path), self.stub.endpoint, emulator=True, policy_path=self.policy_path,
                         gate_dir=self.gate_dir)
         self.addCleanup(s._restore_alarm)
         self.addCleanup(s.gate.leave)
@@ -1029,7 +1036,7 @@ class EndToEnd(Fixture):
         clock.monotonic.return_value = 100
         self.write_policy(per_month_global=10)
         self.write_job(admissions_per_month=5)
-        s = b.start(str(self.job_path), self.stub.endpoint, policy_path=self.policy_path,
+        s = b.start(str(self.job_path), self.stub.endpoint, emulator=True, policy_path=self.policy_path,
                     gate_dir=self.gate_dir)
         self.addCleanup(s._restore_alarm)
         self.addCleanup(s.gate.leave)
@@ -1037,7 +1044,7 @@ class EndToEnd(Fixture):
             try:
                 clock.monotonic.return_value = s.meter.start + PER_RUN["seconds"] + 1
                 with self.assertRaisesRegex(b.BudgetError, "run time 601s exceeds limit 600s"):
-                    sa.S3Store("s3://raw", self.stub.endpoint).get(KEY)
+                    sa.S3Store("s3://raw", self.stub.endpoint, emulator=True).get(KEY)
                 signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
             finally:
                 summary = b.finish("failed")
@@ -1063,8 +1070,8 @@ class EndToEnd(Fixture):
                 with self.subTest(checkpoint=checkpoint, injected=injected):
                     self.stub.objects = {k: v for k, v in seeded.items()
                                          if checkpoint or not k[1].startswith(b.CHECKPOINT_PREFIX)}
-                    st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True) if injected else None
-                    s = b.Session(str(self.job_path), self.stub.endpoint, ledger_store=st,
+                    st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True) if injected else None
+                    s = b.Session(str(self.job_path), self.stub.endpoint, emulator=True, ledger_store=st,
                                   policy_path=self.policy_path,
                                   gate_dir=self.root / f"exhaust-{checkpoint}-{injected}")
                     self.addCleanup(s._restore_alarm)
@@ -1077,8 +1084,9 @@ class EndToEnd(Fixture):
                         self.assertEqual(s.meter.used[dim], count, dim)
                     reads = [key for kind, _, key, status, _ in self.stub.log[before:]
                              if kind == "get" and status == 200]
-                    prefix = b.CHECKPOINT_PREFIX if checkpoint else b.LEDGER_PREFIX
-                    self.assertEqual(reads, [f"{prefix}0000000001.json"])
+                    key = (f"{b.CHECKPOINT_PREFIX}0000000000.next.json" if checkpoint
+                           else f"{b.LEDGER_PREFIX}0000000001.json")
+                    self.assertEqual(reads, [key])
                     self.assertIsNone(s.reservation)
                     self.assertIsNone(s.gate._lock)
                     self.assertIsNone(b.ACTIVE)
@@ -1100,8 +1108,8 @@ class EndToEnd(Fixture):
             with self.subTest(injected=injected):
                 clock.monotonic.return_value = 100
                 self.stub.objects = dict(seeded)
-                st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True) if injected else None
-                s = b.start(str(self.job_path), self.stub.endpoint, ledger_store=st,
+                st = sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True) if injected else None
+                s = b.start(str(self.job_path), self.stub.endpoint, emulator=True, ledger_store=st,
                             policy_path=self.policy_path, gate_dir=self.root / f"settle-{injected}")
                 self.addCleanup(s._restore_alarm)
                 self.addCleanup(s.gate.leave)
@@ -1143,7 +1151,7 @@ class EndToEnd(Fixture):
             for d in ("class_a", "class_b", "put_bytes"):
                 self.assertLessEqual(c[d], ADMISSION[d], d)
         policy, job = self.load()
-        ledger = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True), policy)
+        ledger = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True), policy)
         glob, used = b.Ledger.usage([], "t", MONTH, ledger.admissions(), ADMISSION)
         for d in ("class_a", "class_b", "put_bytes"):
             self.assertGreaterEqual(used[d], sum(c[d] for c in observed), d)
@@ -1275,7 +1283,7 @@ class EndToEnd(Fixture):
         for d in ("class_a", "class_b", "put_bytes"):
             self.assertGreaterEqual(rec["amounts"][d], seen[d], d)
         self.assertGreaterEqual(rec["amounts"]["retries"], 1)
-        records, _ = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True), self.load()[0]).read()
+        records, _ = b.Ledger(sa.S3Store("s3://ledger", self.stub.endpoint, ledger=True, emulator=True), self.load()[0]).read()
         _, used = b.Ledger.usage(records, "t", MONTH)
         self.assertGreaterEqual(used["class_a"], seen["class_a"])
 
@@ -1424,8 +1432,10 @@ class StoreNeedsBudget(Fixture):
         policy, job = self.load()
         session = mock.Mock(policy=policy, meter=b.Meter(policy, job, job["per_run"], 60))
         with mock.patch.object(b, "ACTIVE", session), mock.patch.dict(os.environ, FAKE):
-            st = sa.S3Store("s3://raw", R2 + ".")
+            st = sa.S3Store("s3://raw", R2 + ".", emulator=True)
+        self.addCleanup(st.s3.close)
         self.assertEqual(st.provider, "r2")
+        self.assertEqual(st.s3.meta.endpoint_url, R2)
         self.assertIs(st.meter, session.meter)
         # No responses queued: reaching botocore's request layer would fail the test.
         with Stubber(st.s3) as stub:

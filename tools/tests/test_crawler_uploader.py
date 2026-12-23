@@ -291,15 +291,15 @@ class UploaderTest(unittest.TestCase):
         entry = self.write()
         before = snapshot(self.target_dir)
         with mock.patch.dict("os.environ", {"ONJEON_CRAWLER_ALLOW_R2": "1"}), \
-                mock.patch.object(budget, "start", side_effect=budget.BudgetError("fixture stop")) as start, \
+                mock.patch.object(budget, "start_archive", side_effect=budget.BudgetError("fixture stop")) as start, \
                 mock.patch.object(budget, "finish", return_value=None) as finish, \
                 mock.patch.object(archive, "store") as factory, redirect_stderr(self.err):
             code = uploader.upload(self.spool, "s3://fixture", "apply", allow_real_r2=True,
                                    job="fixture-job", endpoint_url="http://127.0.0.1:1",
                                    clock=lambda: NOW, output=self.out)
         self.assertEqual(code, 4)
-        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1")
-        finish.assert_called_once_with("budget_stop")
+        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1", emulator=False)
+        finish.assert_not_called()
         factory.assert_not_called()
         self.assertEqual(snapshot(self.target_dir), before)
         self.assertEqual(self.marks(), [])
@@ -309,6 +309,21 @@ class UploaderTest(unittest.TestCase):
         self.assertTrue(flag["upload_failed"])
         self.assertTrue(upload_failed(flag))
         self.assertEqual(self.rows()[-1], {"exit_code": 4, "upload_failed": True})
+
+    def test_budget_stop_after_preflight_settles_the_open_session(self):
+        self.write()
+        with mock.patch.dict("os.environ", {"ONJEON_CRAWLER_ALLOW_R2": "1"}), \
+                mock.patch.object(budget, "start_archive") as start, \
+                mock.patch.object(budget, "finish", return_value={"settlement": 2}) as finish, \
+                mock.patch.object(archive, "store", side_effect=budget.BudgetError("fixture stop")), \
+                redirect_stderr(self.err):
+            code = uploader.upload(self.spool, "s3://fixture", "apply", allow_real_r2=True,
+                                   job="fixture-job", endpoint_url="http://127.0.0.1:1",
+                                   clock=lambda: NOW, output=self.out)
+        self.assertEqual(code, 4)
+        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1", emulator=False)
+        finish.assert_called_once_with("budget_stop")
+        self.assertEqual(self.marks(), [])
 
     def test_budget_stop_after_documents_preserves_every_entry_and_recovery_clears_alert(self):
         entry = self.write()

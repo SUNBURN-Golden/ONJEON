@@ -66,16 +66,17 @@ impl fmt::Display for Value {
             Value::MoneyRange { min, max } => write!(f, "{min}..{max} KRW"),
             Value::Rate { num, den } => write!(f, "{num}/{den}"),
             Value::Date(d) => write!(f, "{}", format_date(*d)),
-            Value::Str(s) => write!(f, "{s:?}"),
+            Value::Str(s) => write_json_string(f, s),
             Value::List(items) => {
                 write!(f, "[")?;
                 for (i, it) in items.iter().enumerate() {
                     if i > 0 {
                         write!(f, ",")?;
                     }
+                    write_json_string(f, &it.class)?;
                     match it.krw {
-                        Some(k) => write!(f, "{:?}={k}", it.class)?,
-                        None => write!(f, "{:?}=unknown", it.class)?,
+                        Some(k) => write!(f, "={k}")?,
+                        None => write!(f, "=unknown")?,
                     }
                 }
                 write!(f, "]")
@@ -83,6 +84,11 @@ impl fmt::Display for Value {
             Value::Unknown => write!(f, "unknown"),
         }
     }
+}
+
+// Trace results use JSON quoting with raw UTF-8 outside the JSON escape set.
+fn write_json_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
+    f.write_str(&serde_json::to_string(text).expect("strings always serialize"))
 }
 
 /// Parse a non-negative ASCII decimal string like "0.5" into a rational rate.
@@ -121,6 +127,24 @@ pub fn parse_rate(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_display_uses_json_escapes_for_class_names() {
+        let list = Value::List(vec![
+            ListItem {
+                class: "수술=\u{0000}\n\"\\".to_owned(),
+                krw: Some(7),
+            },
+            ListItem {
+                class: "B\u{001f}".to_owned(),
+                krw: None,
+            },
+        ]);
+        assert_eq!(
+            list.to_string(),
+            r#"["수술=\u0000\n\"\\"=7,"B\u001f"=unknown]"#
+        );
+    }
 
     #[test]
     fn rate_parsing() {

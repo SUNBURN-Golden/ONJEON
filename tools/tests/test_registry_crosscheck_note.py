@@ -3,6 +3,7 @@
 Offline repository snapshot checks; no regulator or insurer requests are made.
 """
 import csv
+import json
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -28,9 +29,9 @@ class CrosscheckNote(unittest.TestCase):
         for phrase in ("공백 1 해소", "2026-11-10에 수행했다", "기준년월 202606",
                        "파인 제도권 금융회사 조회", "authority_crosscheck_2026-11-10.csv",
                        "`insurers.csv` 53곳은 모두 두 목록에 있다",
-                       "젠워스", "동경해상일동화재보험",
-                       "기관 목록에 한정", "상품 목록은 53곳 모두 `unqueried`",
-                       "T-DT-04", "D-04", "O19", "Audit 7"):
+                       "젠워스", "동경해상일동화재보험", "다시 계산하지 않았다",
+                       "기관 목록에 한정", "당시 상품 목록은 53곳 모두 `unqueried`",
+                       "T-DT-04", "D-04", "O19", "Audit 5", "Audit 7"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.fss_note)
         self.assertNotIn("후속 교차검증은 미수행", self.gaps)
@@ -62,14 +63,22 @@ class CrosscheckNote(unittest.TestCase):
         self.assertTrue(any(urlsplit(r["url"]).hostname == "dart.fss.or.kr"
                             for r in rows("sources")))
 
-    def test_product_enumeration_is_separate_and_still_unqueried(self):
+    def test_product_enumeration_has_separate_evidence_from_the_crosscheck(self):
+        # The crosscheck note keeps the historical "all unqueried" framing; the
+        # 2026-11-19 initial discovery superseded it for the 8 verified entries.
         insurers = rows("insurers")
         self.assertEqual(Counter(r["product_list_status"] for r in insurers),
-                         Counter(unqueried=53))
-        for phrase in ("이 대조는 기관 목록에 한정", "상품 목록은 53곳 모두 `unqueried`",
-                       "T-DT-04", "D-04", "O19"):
+                         Counter(unqueried=45, failed=7, blocked=1))
+        for phrase in ("이 대조는 기관 목록에 한정", "당시 상품 목록은 53곳 모두 `unqueried`",
+                       "T-DT-04", "D-04", "O19", "초기 상품 목록 관측"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.fss_note)
+
+    def test_product_enumeration_is_separate_and_still_unqueried(self):
+        self.assertIn("당시 상품 목록은 53곳 모두 `unqueried`", self.fss_note)
+        snapshot = json.loads((REG / "product_discovery.json").read_text(encoding="utf-8"))
+        self.assertEqual(Counter(doc["acquisition_status"] for doc in snapshot["expected_documents"]),
+                         Counter(unqueried=29469))
 
     def test_small_insurer_gap_names_the_two_unresolved_entities(self):
         small_insurers = next(line for line in self.gaps.splitlines() if line.startswith("10. "))

@@ -163,7 +163,11 @@ fn metadata_values_do_not_silently_default() {
                     rejects(&doc, "release_id", "must name the release");
                 }
                 doc["release_id"] = json!("synthetic-release");
-                accepts(&doc);
+                if state == "fixture_only" {
+                    rejects(&doc, "release_id", "fixture_only");
+                } else {
+                    accepts(&doc);
+                }
             }
         }
         if version == "rule-0.2" {

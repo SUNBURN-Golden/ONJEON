@@ -322,6 +322,10 @@ class AdditiveBaseline(unittest.TestCase):
     def axis(self, vocab):
         return next(axis for axis in vocab["axes"] if axis["id"] == "rule_operator")
 
+    def host_value(self, vocab, code):
+        host = next(axis for axis in vocab["axes"] if axis["id"] == "host_access")
+        return next(value for value in host["values"] if value["code"] == code)
+
     def run_check(self, vocabulary, *args):
         output = io.StringIO()
         with mock.patch.object(vc, "load", return_value=vocabulary), \
@@ -381,6 +385,7 @@ class AdditiveBaseline(unittest.TestCase):
         self.assertIn("content changed but version did not move", output)
 
         newer["version"] = "1.9.1"
+        self.host_value(newer, "reachable")["maps_to"] = "unqueried"
         self.doc.write_text(vc.render(newer), encoding="utf-8")
         status, output = self.run_check(newer)
         self.assertEqual(status, 0, output)
@@ -388,12 +393,36 @@ class AdditiveBaseline(unittest.TestCase):
 
         extra = self.root / "additional-baseline.json"
         extra.write_text(json.dumps(newer), encoding="utf-8")
-        reverted = copy.deepcopy(self.baseline)
+        reverted = copy.deepcopy(newer)
+        self.axis(reverted)["values"].pop()
         reverted["version"] = "1.9.2"
         self.doc.write_text(vc.render(reverted), encoding="utf-8")
         status, output = self.run_check(reverted, "--additive-since", str(extra))
         self.assertEqual(status, 1, output)
         self.assertIn("rule_operator.new_test_operator was removed or renamed", output)
+
+    def test_only_the_versioned_reachable_mapping_correction_is_accepted(self):
+        corrected = copy.deepcopy(self.baseline)
+        self.host_value(corrected, "reachable")["maps_to"] = "unqueried"
+        error = "host_access.reachable: `maps_to` changed"
+        self.assertIn(error, vc.additive_since(self.baseline, corrected))
+
+        corrected["version"] = "1.9.1"
+        self.assertEqual(vc.additive_since(self.baseline, corrected), [])
+        future = copy.deepcopy(corrected)
+        future["version"] = "1.9.2"
+        self.assertEqual(vc.additive_since(self.baseline, future), [])
+        for target in ("archived", "failed"):
+            self.host_value(future, "reachable")["maps_to"] = target
+            for base in (self.baseline, corrected):
+                with self.subTest(target=target, baseline=base["version"]):
+                    self.assertIn(error, vc.additive_since(base, future))
+
+        self.host_value(corrected, "reachable")["concept_ko"] += " 변경"
+        self.host_value(corrected, "js_shell")["maps_to"] = "unqueried"
+        self.assertEqual(vc.additive_since(self.baseline, corrected), [
+            "host_access.reachable: `concept_ko` changed", "host_access.js_shell: `maps_to` changed",
+        ])
 
     def test_missing_pinned_or_requested_baseline_fails_closed(self):
         with mock.patch.object(vc, "load_baseline", side_effect=subprocess.CalledProcessError(128, "git")):

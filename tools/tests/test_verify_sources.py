@@ -574,9 +574,13 @@ class FetchSizeCap(unittest.TestCase):
     class Resp:
         def __init__(self, data, length=None):
             import io
+            from email.message import Message
+
             self.buf, self.reads = io.BytesIO(data), 0
-            self.headers = mock_headers(length)
+            self.headers = Message()
             self.headers["Content-Type"] = "application/pdf"
+            if length is not None:
+                self.headers["Content-Length"] = str(length)
             self.status = 200
 
         def geturl(self):
@@ -594,15 +598,15 @@ class FetchSizeCap(unittest.TestCase):
 
     def fetch_with(self, resp, max_bytes):
         from unittest import mock
-        resp.headers.get_content_type = lambda: "application/pdf"
         opener = mock.Mock()
         opener.open.return_value = resp
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener):
             return vs._fetch_https("https://www.kyobo.com/x", max_bytes=max_bytes)
 
     def test_body_at_the_cap_is_returned(self):
-        body, ctype, final_url = self.fetch_with(self.Resp(b"%PDF-12345"), 10)
-        self.assertEqual((body, ctype, final_url), (b"%PDF-12345", "application/pdf", "https://www.kyobo.com/x"))
+        pdf = (Path(__file__).resolve().parent / "fixtures/crawler/minimal.pdf").read_bytes()
+        body, ctype, final_url = self.fetch_with(self.Resp(pdf), len(pdf))
+        self.assertEqual((body, ctype, final_url), (pdf, "application/pdf", "https://www.kyobo.com/x"))
 
     def test_streamed_body_over_the_cap_is_refused(self):
         resp = self.Resp(b"x" * 100)
@@ -615,16 +619,6 @@ class FetchSizeCap(unittest.TestCase):
         with self.assertRaises(vs.FetchTooLarge):
             self.fetch_with(resp, 10)
         self.assertEqual(resp.reads, 0)
-
-
-def mock_headers(length):
-    class H(dict):
-        def get_content_type(self):
-            return "application/pdf"
-    h = H()
-    if length is not None:
-        h["Content-Length"] = length
-    return h
 
 
 if __name__ == "__main__":

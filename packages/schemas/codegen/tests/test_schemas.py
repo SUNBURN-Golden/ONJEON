@@ -26,10 +26,12 @@ REQUIRED_TYPES = [
 
 
 def copy_schemas(dst: Path) -> Path:
-    """A scratch copy of the pieces the loader reads."""
+    """A scratch copy of the pieces the loader and the compatibility check read."""
     shutil.copytree(sm.JSON_DIR, dst / "json")
     shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
     shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+    if (sm.SCHEMAS_DIR / "openapi").is_dir():
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
     return dst
 
 
@@ -68,15 +70,34 @@ class Lint(unittest.TestCase):
             self.assertNotIn('"anyOf"', text)
         axes = {a["id"]: [v["code"] for v in a["values"]] for a in vocab["axes"]}
         defs = json.loads((sm.JSON_DIR / sm.VOCAB_FILE).read_text(encoding="utf-8"))["$defs"]
-        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes)
+        subsets = {}
+        for axis in vocab["axes"]:
+            for name, codes in axis.get("subsets", {}).items():
+                self.assertLessEqual(set(codes), set(axes[axis["id"]]))
+                subsets[name] = codes
+        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes | subsets)
 
-    def test_every_vocabulary_reference_points_at_a_live_axis(self):
-        vocab_ids = {a["id"] for a in sm.load_vocab()["axes"]}
+    def test_every_vocabulary_reference_points_at_a_live_enum(self):
+        vocab_ids = set(sm.vocabulary_enums(sm.load_vocab()))
         used = set()
         for path in sm.JSON_DIR.glob("*.schema.json"):
             used |= set(re.findall(r'vocabulary\.schema\.json#/\$defs/([a-z_]+)', path.read_text(encoding="utf-8")))
         self.assertTrue(used)
         self.assertLessEqual(used, vocab_ids)
+
+    def test_enum_subsets_require_unique_existing_codes_and_names(self):
+        for name, codes in (
+            ("for_snapshot", ["invented"]),
+            ("for_snapshot", ["private_policy", "private_policy"]),
+            ("for_snapshot", []),
+            ("sensitivity", ["private_policy"]),
+        ):
+            with self.subTest(name=name, codes=codes):
+                vocab = sm.load_vocab()
+                sensitivity = next(a for a in vocab["axes"] if a["id"] == "sensitivity")
+                sensitivity["subsets"] = {name: codes}
+                with self.assertRaisesRegex(sm.SchemaError, "enum subset"):
+                    sm.vocabulary_schema(vocab)
 
     def test_an_enum_in_a_schema_is_a_lint_error(self):
         def add_enum(d):
@@ -361,6 +382,33 @@ class Fixtures(unittest.TestCase):
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
 
+    def test_contract_snapshot_accepts_only_policy_and_health_sensitivity(self):
+        name = "ContractSnapshot.fixture.json"
+        for value in ("private_policy", "private_health"):
+            with self.subTest(value=value):
+                self.assertEqual(self.broken(name, lambda doc: doc.update(sensitivity=value)), [])
+        for value in ("public_product", "genetic_private", "unknown", None):
+            with self.subTest(value=value):
+                errors = self.broken(name, lambda doc: doc.update(sensitivity=value))
+                self.assertTrue(any(error.startswith("$.sensitivity:") for error in errors), errors)
+        self.assertEqual(self.broken(name, lambda doc: doc.pop("sensitivity")), [
+            "$: missing required 'sensitivity'",
+        ])
+
+    def test_public_view_dependencies_reject_excluded_contracts(self):
+        for name in ("CoverageDetail.fixture.json", "ScenarioResult.blocked.fixture.json",
+                     "NeedResult.fixture.json"):
+            with self.subTest(fixture=name):
+                doc = copy.deepcopy(self.docs[name])
+                container = doc["layers"][0]["lines"][0] if name.startswith("CoverageDetail") else doc
+                container["dependency"] = {"dependency_state": "held", "unknown_overlap": []}
+                root = name.split(".")[0]
+                self.assertEqual(self.v.validate(doc, root), [])
+                container["dependency"]["excluded_contracts"] = [self.docs["ContractSnapshot.fixture.json"]["id"]]
+                errors = self.v.validate(doc, root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertTrue(errors[0].endswith(".dependency: unknown field 'excluded_contracts'"), errors)
+
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"
         line = lambda doc: doc["layers"][0]["lines"][0]
@@ -400,6 +448,35 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(n, lambda d: d.update(price_basis=bad)), bad)
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=51290.5)))
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=-1)))
+
+    def test_premium_derivation_is_structured_and_uses_the_vocabulary(self):
+        n = "PremiumObservation.full.fixture.json"
+        raw = "raw:sha256:" + "a" * 64
+        derivation = {
+            "kind": "period_total_over_count", "result_krw": 51290,
+            "inputs": [{"amount_krw": 153870, "evidence_ref": raw}], "count": 3,
+        }
+        self.assertFalse(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="trust_me", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation="trust me"),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "result_krw": "51290"},
+            ),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "inputs": []},
+            ),
+        ))
 
     def test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text(self):
         n = "PremiumObservation.unavailable.fixture.json"

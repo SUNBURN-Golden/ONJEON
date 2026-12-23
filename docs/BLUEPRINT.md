@@ -466,6 +466,8 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 
 `sources.yml`의 R2 endpoint·검증·원장 자격 증명은 두 보관소 소비 단계의 `env`에만 있다. [Audit 5 단계 범위 재검증](blueprint/audits/2026-11-10_sources_yml_step_scoped_secrets.md)은 실제 파일의 작업 수준 이동 및 설치·액션 등 8개 비소비 단계 노출 변이를 거부한다. P03의 보존 도구 회귀 증거이며 실제 R2 관측 대조·첫 출시 완료 판정은 별도다.
 
+로컬 보관 키와 표본 해시는 각각 경로 경계·64자리 ASCII 16진수 검사를 거친다. [Audit 6 재검증](blueprint/audits/2026-11-15_archive_localstore_key_confinement.md)은 잘못된 키 타입의 명시적 거부, 루트와 접두어가 같은 외부 경로, 실제 CSV의 조작 해시와 해시 검사 우회 시에도 파일 읽기 전 차단을 검증한다. P02·P03의 로컬 도구 finding 완료 증거이며 실제 수집·트윈·화면·첫 출시 완료 판정은 바꾸지 않는다.
+
 [Audit 6 워크플로 검증](blueprint/audits/2026-11-15_sources_workflow_secret_scope.md)은 기존 단계별 시크릿과 CI 읽기 권한을 재검증하고, 버킷 `vars.*`를 작업 `env`로 전달하도록 수정했다. 실제 소비 스크립트의 인자 보존·셸 주입 방지와 직접 삽입 회귀를 로컬에서 검사한 P03 기반 도구 증거이며, P03 전체·첫 출시 완료를 뜻하지 않는다.
 
 `sources.yml`의 두 checkout은 자격 증명을 저장하지 않으며, 두 pip 설치는 전이 의존성까지 버전과 SHA-256이 고정된 wheel을 사용한다. 목록 검사에서 예산 중단으로 종료 코드 4가 반환되면 재현 단계가 건너뛰어지고 생성된 보고서는 업로드 대상으로 남는다. [Audit 7 워크플로 로컬 검증](blueprint/audits/2026-11-20_sources_yml_secret_scope.md).

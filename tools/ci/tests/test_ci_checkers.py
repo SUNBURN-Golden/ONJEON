@@ -239,6 +239,100 @@ class LeakRules(unittest.TestCase):
         self.assertEqual({"services/api/src/x.rs"}, {f.path for f in found})
 
 
+class LeakCommentScan(unittest.TestCase):
+    """Audit 13: a /* inside a line comment or string must not hide following lines,
+    and code sharing a line with a block comment must still be scanned."""
+
+    def test_line_comment_containing_block_open(self):
+        lines = ['let x = 1; // /*', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_multiline_string_containing_block_open(self):
+        lines = ['let s = "text', 'more /* text', '";', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, False, False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_code_after_block_close_on_comment_leading_line(self):
+        self.assertEqual([False], check_leak.comment_lines(['/* c */ eprintln!("{}", family_history);'], ".rs"))
+
+    def test_second_unclosed_block_on_a_code_line(self):
+        lines = ['/* a */ let x = 1; /* b', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, True], check_leak.comment_lines(lines, ".rs"))
+
+    def test_quote_before_real_block_keeps_body_skipped(self):
+        lines = ['let s = "ok"; /* comment', 'private_health', '*/', 'fn f() {}']
+        self.assertEqual([False, True, True, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_nested_rust_blocks(self):
+        lines = ['/* a /* b */ private_health */', 'fn f() {}']
+        self.assertEqual([True, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_python_has_no_block_comments(self):
+        self.assertEqual([False, False], check_leak.comment_lines(['x = 1  # /*', 'print(pdf_password)'], ".py"))
+        self.assertEqual([False, False], check_leak.comment_lines(['s = "/*"', 'print(pdf_password)'], ".py"))
+
+    def test_lifetime_is_not_a_string(self):
+        lines = ["fn f<'a>(x: &'a str) {", '    eprintln!("{}", family_history);', '}']
+        self.assertEqual([False, False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_rust_lifetimes_and_hashes_preserve_leak_lines(self):
+        leak = 'let label = "private_health";'
+        cases = [
+            (["fn f<'a>(x: &str) { // don't /*", leak, "}"], [2]),
+            (['const MSG: &\'static str = "don\'t";', '// private_health', 'let pat = "/*";', leak], [4]),
+            (['let x = r#type; let s = "foo', '/*', '";', leak], [4]),
+            (['let s = cr#"', '/*', '"#;', leak], [4]),
+            (['let s = cr#"embedded " quote', '/*', '"#;', leak], [4]),
+            (['let x = r#type; /* comment', 'private_health', '*/'], []),
+            (['quote! { #ident /* comment', 'private_health', '*/ }'], []),
+        ]
+        for lines, expected in cases:
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as tmp:
+                write(tmp, {"services/api/src/public/a.rs": "\n".join(lines)})
+                found = check_leak.check(Path(tmp), C.load_rules())
+                self.assertEqual([("LEAK-I11-PUBLIC", n) for n in expected], [(f.rule, f.line) for f in found])
+
+    def test_rust_character_literals_preserve_comments(self):
+        for char in ['"', '한', r"\'", r'\"', r"\\", r"\n", r"\r", r"\t", r"\0", r"\x41", r"\u{1_F600}"]:
+            with self.subTest(char=char):
+                self.assertEqual(len(char) + 2, check_leak.rust_char_end(f"'{char}'", 0))
+                lines = [f"let c = '{char}'; /* comment", 'private_health', '*/']
+                self.assertEqual([False, True, True], check_leak.comment_lines(lines, ".rs"))
+
+    def test_rust_non_characters_consume_only_the_apostrophe(self):
+        for char in ["", "ab", r"\q", r"\x80", r"\u{D800}", r"\u{110000}", r"\u{1234567}"]:
+            with self.subTest(char=char):
+                self.assertEqual(1, check_leak.rust_char_end(f"'{char}'", 0))
+
+    def test_comment_only_and_blank_lines_skip(self):
+        self.assertEqual([True, True, True], check_leak.comment_lines(['// note', '', '   /* c */'], ".rs"))
+
+
+class LeakMissingRoot(unittest.TestCase):
+    """Audit 13: --root /nonexistent must fail (exit 2), not scan nothing and exit 0."""
+
+    def run_cli(self, root):
+        return subprocess.run([sys.executable, "-I", str(CI / "check_leak.py"), "--root", str(root)],
+                              capture_output=True, text=True)
+
+    def test_missing_root_fails_with_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_cli(Path(tmp) / "nonexistent")
+        self.assertEqual(2, r.returncode, r.stdout + r.stderr)
+        self.assertIn("root", r.stderr)
+
+    def test_file_root_fails_with_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "file.txt"
+            f.write_text("x", encoding="utf-8")
+            r = self.run_cli(f)
+        self.assertEqual(2, r.returncode, r.stdout + r.stderr)
+
+    def test_empty_root_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_cli(tmp)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     status = 404
 

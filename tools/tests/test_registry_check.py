@@ -302,6 +302,13 @@ class RegistryCheck(unittest.TestCase):
         self.write("access_log.csv", attempts)
         self.assertFinding("access_log.csv:3: duplicate access observation")
 
+    def test_access_record_hashes_cannot_replace_response_body_hashes(self):
+        for digest in rc.LEGACY_ACCESS_RECORD_DIGESTS:
+            with self.subTest(digest=digest):
+                self.change("sources.csv", "source_id", "klia_member", sha256=digest)
+                self.assertFinding("access record hash cannot serve as response SHA-256")
+                self.assertFinding("expected 63 response body digests, got 62")
+
     def test_access_record_digest_applies_only_to_the_original_probes(self):
         self.change("access_log.csv", "purpose", "source:dart_dsae001.html",
                     detail="changed historical request evidence")
@@ -829,6 +836,25 @@ class RegistryCheck(unittest.TestCase):
                 self.change(rc.CROSSCHECK, "registry_id", "life-hanwha", **{column: "", ref: ""})
                 self.assertFinding("insurer 'life-hanwha' requires both FISIS and Fine IDs")
 
+    def test_active_insurer_requires_fisis_reference_from_its_crosscheck(self):
+        for source in ("", "fisis_20261110_life_list", "fss_outage_fisis",
+                       "fine_20261110_nonlife_domestic_p1"):
+            with self.subTest(source=source):
+                refs = ";".join(filter(None, ("knia_partner01", source)))
+                self.change(rc.INSURERS, "insurer_id", "nonlife-mybrown", listed_in=refs)
+                self.assertFinding("listed_in requires supervisory list 'fisis_20261110_nonlife_list'")
+                if source:
+                    self.assertFinding(f"listed_in source {source!r} is not a supported institution list")
+
+    def test_active_insurer_rejects_stale_grade_after_regulator_confirmation(self):
+        self.change(rc.INSURERS, "insurer_id", "nonlife-mybrown", entity_evidence="one_source")
+        self.assertFinding("entity_evidence='one_source', expected 'two_or_more_sources'")
+
+    def test_dart_and_fisis_belong_to_one_publisher(self):
+        self.change(rc.INSURERS, "insurer_id", "life-hanwha",
+                    listed_in="dart_ind_6511;dart_ind_651_p1;fisis_20261110_life_list")
+        self.assertFinding("entity_evidence='two_or_more_sources', expected 'one_source'")
+
     def test_supervisory_rows_reject_broken_registry_joins_and_ids(self):
         snapshot = self.rows(rc.CROSSCHECK)
         cases = (
@@ -930,6 +956,8 @@ class RegistryCheck(unittest.TestCase):
                                      if b",disclosure:life-aia," in row)
         fisis_home_access = next(row for row in baseline["access_log.csv"].splitlines()
                                  if b",probe:fisis_home.html," in row)
+        mybrown_row = next(row for row in baseline["insurers.csv"].splitlines()
+                           if row.startswith(b"nonlife-mybrown,"))
         cases = (
             (None, None, None, "registry check passed"),
             ("insurers.csv", aia_row, aia_row.replace(b",unqueried,", b",archived,", 1),
@@ -967,6 +995,10 @@ class RegistryCheck(unittest.TestCase):
              "missing required columns: in_denominator"),
             (rc.CROSSCHECK, b",life-hanwha,", b",unmatched-hanwha,",
              "no supervisory cross-check for 'life-hanwha'"),
+            ("insurers.csv", mybrown_row, mybrown_row.replace(b";fisis_20261110_nonlife_list", b""),
+             "listed_in requires supervisory list 'fisis_20261110_nonlife_list' for 'nonlife-mybrown'"),
+            ("insurers.csv", mybrown_row, mybrown_row.replace(b",two_or_more_sources,", b",one_source,"),
+             "entity_evidence='one_source', expected 'two_or_more_sources' for 'nonlife-mybrown'"),
         )
         for name, old, new, expected in cases:
             with self.subTest(name=name, expected=expected):

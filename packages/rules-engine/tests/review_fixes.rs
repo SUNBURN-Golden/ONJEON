@@ -68,7 +68,9 @@ fn content_hash_changes_with_content_even_if_version_is_not_bumped() {
 
 #[test]
 fn content_hash_ignores_formatting_and_release_but_not_evidence() {
-    let base = rule(json!({"krw": 1}), json!(true));
+    let mut base = rule(json!({"krw": 1}), json!(true));
+    base["publication_state"] = json!("released");
+    base["release_id"] = json!("rel-a");
     let pretty = serde_json::to_string_pretty(&base).unwrap();
     let compact = serde_json::to_string(&base).unwrap();
     let h1 = Rule::from_json_str(&pretty)

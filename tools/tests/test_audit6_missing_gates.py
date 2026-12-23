@@ -142,13 +142,15 @@ class MissingGateContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             (directory / "sample.log").write_text("synthetic completeness result\n")
-            item = {"tasks": ["T-KN-08"], "acceptance_tests": ["label-kinds-complete"]}
+            item = {"row": "P04", "tasks": ["T-KN-08"], "acceptance_tests": ["label-kinds-complete"]}
             record = {"environment": "release", "evidence": ["sample.log"],
                       "acceptance_tests": [{"name": "label-kinds-complete",
                                             "log": "sample.log", "exit_code": 0}]}
             states = {"T-KN-08": {"state": "done", "merge_sha": "a" * 40, "evidence_path": "sample.log"}}
             problems = task_state_problems([item], states, directory)
-            self.assertEqual(inspect_item(item, record, problems, directory)["status"], "closed")
+            passed_fixture = inspect_item(item, record, problems, directory)
+            self.assertEqual(passed_fixture["status"], "open")
+            self.assertIn("P04 origin: missing/unregistered origin evidence", passed_fixture["reasons"])
             record["acceptance_tests"][0]["exit_code"] = 1
             failed = inspect_item(item, record, problems, directory)
             self.assertEqual(failed["status"], "open")

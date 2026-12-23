@@ -36,20 +36,19 @@ CROSSCHECK_DATE = "2026-11-10"
 CROSSCHECK = f"authority_crosscheck_{CROSSCHECK_DATE}.csv"
 SUPERVISORY_REQUESTS = "tools/evidence/audit5-registry-readme-sync/requests.tsv"
 SHA256 = re.compile(r"[0-9a-f]{64}")
-# Explicit HTTP 200 institution-list sources for `listed_in` and `entity_evidence`.
-# Grouped by source organization (KLIA, KNIA, KIDI, DART); exploratory, failed,
-# company-page, and separate 2026-11-10 FSS cross-check sources are excluded.
-LIST_SOURCE_ORGS = {
+# Listing sources used by the original survey, grouped by publishing institution.
+# DART and the matched FISIS list both count toward the same FSS publisher.
+LIST_SOURCE_PUBLISHERS = {
     "klia_member": "KLIA",
     "klia_pub_mngtdis": "KLIA",
     "knia_partner01": "KNIA",
     "knia_kpub_regular": "KNIA",
     "kidi_sitelink": "KIDI",
-    "dart_ind_6511": "DART",
-    "dart_ind_6512": "DART",
-    "dart_ind_652": "DART",
-    "dart_ind_651_p1": "DART",
-    "dart_ind_651_p2": "DART",
+    "dart_ind_6511": "FSS",
+    "dart_ind_6512": "FSS",
+    "dart_ind_652": "FSS",
+    "dart_ind_651_p1": "FSS",
+    "dart_ind_651_p2": "FSS",
 }
 ENTITY_ROW_COUNTS = {INSURERS: 53, OTHER_INSTITUTIONS: 16, "excluded_or_historical.csv": 49}
 OBSERVATION_ROW_COUNTS = {
@@ -208,6 +207,7 @@ def _inspect(root):
     entities = index(ENTITY_TABLES, "insurer_id")
     sources = index((SOURCES,), "source_id")
     denominator_ids = check_scope(tables, fail)
+    matched = check_authority_crosscheck(tables, entities, sources, fail)
     for name in ENTITY_TABLES:
         for line, row in tables[name]:
             entity_id = row["insurer_id"]
@@ -222,6 +222,7 @@ def _inspect(root):
                     fail(name, line, f"listed_in must be empty for seed {entity_id!r}")
             elif not listed_in:
                 fail(name, line, f"listed_in is empty for non-seed {entity_id!r}")
+            fisis_source = matched.get(entity_id) if name == INSURERS else None
             orgs = set()
             seen_listed = set()
             valid_refs = True
@@ -235,7 +236,7 @@ def _inspect(root):
                     valid_refs = False
                     continue
                 seen_listed.add(source_id)
-                org = list_source_org(sources[source_id][2])
+                org = list_source_org(sources[source_id][2], fisis_source)
                 if org is None:
                     fail(name, line, f"listed_in references non-list source_id {source_id!r} for {entity_id!r}")
                     valid_refs = False
@@ -295,7 +296,6 @@ def _inspect(root):
                    and attempt["result"] == row["http_status"]
                    for _, attempt in tables[ACCESS_LOG]):
             fail(name, line, f"no matching access_log observation for {purpose!r}")
-    check_authority_crosscheck(tables, entities, sources, fail)
     digests = check_access_digests(tables, manifest, fail, problems)
     return problems, denominator_ids, digests
 
@@ -327,10 +327,12 @@ def expected_source_final_url(source):
     return ""
 
 
-def list_source_org(source):
+def list_source_org(source, fisis_source=None):
     if source["http_status"] != "200":
         return None
-    return LIST_SOURCE_ORGS.get(source["source_id"])
+    if source["source_id"] == fisis_source:
+        return "FSS"
+    return LIST_SOURCE_PUBLISHERS.get(source["source_id"])
 
 
 def check_snapshot_counts(tables, fail):
@@ -461,6 +463,9 @@ def check_access_digests(tables, manifest, fail, problems):
             missing_access_records.discard(digest)
             digest_kind = "access_record_only"
             evidence = f"data/registry/{ACCESS_LOG}:{line}"
+        if digest_kind == "response_body" and digest in LEGACY_ACCESS_RECORD_DIGESTS:
+            fail(ACCESS_LOG, line, f"access record hash cannot serve as response SHA-256 in {evidence}")
+            continue
         if not SHA256.fullmatch(digest):
             fail(ACCESS_LOG, line, f"invalid response SHA-256 in {evidence}")
             continue
@@ -476,6 +481,9 @@ def check_access_digests(tables, manifest, fail, problems):
             problems.append(f"{SUPERVISORY_REQUESTS}:{line}: no matching access_log observation for {key!r}")
     if missing_access_records:
         fail(ACCESS_LOG, 1, f"missing {len(missing_access_records)} original reachable HTTP 200 access record(s)")
+    body_count = sum(record["digest_kind"] == "response_body" for record in digests)
+    if body_count != 63:
+        fail(ACCESS_LOG, 1, f"expected 63 response body digests, got {body_count}")
     return digests
 
 
@@ -555,7 +563,7 @@ def check_authority_crosscheck(tables, entities, sources, fail):
             fail(name, line, f"no matching successful access_log observation for {source_id!r}")
 
     seen = {column: set() for column in ("fisis_id", "fine_id", "registry_id")}
-    matched = set()
+    matched = {}
     for line, row in tables[CROSSCHECK]:
         category = row["category"]
         if category not in SUPERVISORY_CATEGORIES:
@@ -590,11 +598,35 @@ def check_authority_crosscheck(tables, entities, sources, fail):
         if table == "insurers.csv":
             if not row["fisis_id"] or not row["fine_id"]:
                 fail(CROSSCHECK, line, f"insurer {key!r} requires both FISIS and Fine IDs")
-            matched.add(key)
+            matched[key] = SUPERVISORY_CATEGORIES[category][0]
 
-    for line, row in tables["insurers.csv"]:
-        if row["insurer_id"] not in matched:
-            fail("insurers.csv", line, f"no supervisory cross-check for {row['insurer_id']!r}")
+    for line, row in tables[INSURERS]:
+        key = row["insurer_id"]
+        fisis_source = matched.get(key)
+        if fisis_source is None:
+            fail(INSURERS, line, f"no supervisory cross-check for {key!r}")
+            continue
+        refs = row["listed_in"].split(";") if row["listed_in"] else []
+        if fisis_source not in refs:
+            fail(INSURERS, line, f"listed_in requires supervisory list {fisis_source!r} for {key!r}")
+        publishers = set()
+        for ref in refs:
+            if ref == fisis_source:
+                publishers.add("FSS")
+            elif ref in LIST_SOURCE_PUBLISHERS:
+                publishers.add(LIST_SOURCE_PUBLISHERS[ref])
+            elif ref in sources:
+                fail(INSURERS, line, f"listed_in source {ref!r} is not a supported institution list for {key!r}")
+        if len(publishers) >= 2:
+            expected = "two_or_more_sources"
+        elif publishers:
+            expected = "one_source"
+        else:
+            expected = "seed"
+        grade = row.get("entity_evidence")  # Vocabulary validation reports a missing column.
+        if grade is not None and grade != expected:
+            fail(INSURERS, line, f"entity_evidence={grade!r}, expected {expected!r} for {key!r}")
+    return matched
 
 
 def access_matches(name, line, column, code, raw, fail):

@@ -14,6 +14,9 @@ TOOL = Path("tools/release_readiness")
 BUNDLE = Path("docs/blueprint/proposals/설계검토_결과")
 EVIDENCE = Path("docs/release-readiness/evidence")
 TASKS_STATE = Path("docs/blueprint/progress/tasks_state.json")
+LISTING = Path("docs/blueprint/validation/source_checks/archive_listing_raw.json")
+RAW_ASSET = next(iter(json.loads((ROOT / LISTING).read_text(encoding="utf-8"))["objects"].values()))
+RELEASE = "rel:20261201-1"
 
 
 class PurposeProgress(unittest.TestCase):
@@ -25,10 +28,21 @@ class PurposeProgress(unittest.TestCase):
         self.tool.mkdir(parents=True)
         for name in ("progress.py", "check.py"):
             shutil.copyfile(ROOT / TOOL / name, self.tool / name)
+        # check.py imports the shared confirmation-round validator from tools/ci
+        # and derives the P10 holdings states from the canonical vocabulary.
+        ci = self.root / "tools/ci"
+        ci.mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/ci/ux_result.py", ci / "ux_result.py")
+        vocabulary = self.root / "packages/schemas/vocabulary.json"
+        vocabulary.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "packages/schemas/vocabulary.json", vocabulary)
         bundle = self.root / BUNDLE
         bundle.mkdir(parents=True)
         self.evidence = self.root / EVIDENCE
         self.evidence.mkdir(parents=True)
+        listing = self.root / LISTING
+        listing.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / LISTING, listing)
         self.registry = bundle / "tasks.json"
         self.purpose = bundle / "09_제품목적_대응표.md"
         self.tasks_state = self.root / TASKS_STATE
@@ -40,9 +54,9 @@ class PurposeProgress(unittest.TestCase):
                                   "acceptance_tests": ["test"], "excluded": False}],
         })
         self.purpose.write_text(
-            "| # | 구현 작업 |\n|---|---|\n"
-            "| P01 | T-AA-01, T-AA-02 |\n"
-            + "".join(f"| P{i:02} | T-AA-03 |\n" for i in range(2, 21)),
+            "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n"
+            "| P01 | T-AA-01, T-AA-02 | E-P01 |\n"
+            + "".join(f"| P{i:02} | T-AA-03 | E-P{i:02} |\n" for i in range(2, 21)),
             encoding="utf-8",
         )
         self.write_states({"T-AA-01": {"merge_sha": "a" * 40, "state": None, "evidence_path": None}})
@@ -74,6 +88,18 @@ class PurposeProgress(unittest.TestCase):
         (self.evidence / "test.log").write_text("synthetic execution")
         data = {
             "version": 1,
+            "evidence_records": {
+                "E-P01-01": {
+                    "path": "artifact.md", "kind": "coverage_report", "release_id": RELEASE,
+                    "raw_asset_sha256": RAW_ASSET, "producing_task": "T-AA-01",
+                    "environment": "release", "origin": "pipeline",
+                },
+                "E-P01-02": {
+                    "path": "test.log", "kind": "acceptance_log", "release_id": RELEASE,
+                    "raw_asset_sha256": RAW_ASSET, "producing_task": "T-AA-01",
+                    "environment": "release", "origin": "pipeline",
+                },
+            },
             "rows": {"P01": {
                 "environment": "release",
                 "evidence": ["artifact.md"],
@@ -149,6 +175,15 @@ class PurposeProgress(unittest.TestCase):
                 self.assertEqual(1, result.returncode, result.stderr)  # The other rows stay open.
                 self.assertEqual(expected.lower(), json.loads(result.stdout)["rows"]["P01"]["status"])
 
+    def test_release_fixture_with_all_task_prerequisites_stays_open_in_progress(self):
+        data = self.write_release_record()
+        self.purpose.write_text(self.purpose.read_text().replace("| P07 | T-AA-03 |", "| P07 | T-AA-01, T-AA-02 |"))
+        record = data["rows"].pop("P01")
+        record["acceptance_tests"][0]["name"] = "partial-hold-independent-contract-kept"
+        data["rows"]["P07"] = record
+        self.write_json(self.manifest, data)
+        self.assertIn("| P07 | 2/2 | — | 2/2 | 1/1 | Open |", self.output())
+
     def test_row_evidence_presence_does_not_close_row_without_release_execution(self):
         data = self.write_release_record()
         record = data["rows"]["P01"]
@@ -189,7 +224,8 @@ class PurposeProgress(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
                 self.assertEqual("", result.stdout)
         self.write_states({})
-        self.purpose.write_text("| # | 구현 작업 |\n| P01 | T-AA-01 |\n", encoding="utf-8")
+        self.purpose.write_text("| # | 구현 작업 | 증거 ID |\n|---|---|---|\n| P01 | T-AA-01 | E-P01 |\n",
+                                encoding="utf-8")
         result = self.run_report()
         self.assertEqual(2, result.returncode)
         self.assertIn("missing purpose rows", result.stderr)

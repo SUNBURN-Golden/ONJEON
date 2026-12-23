@@ -540,4 +540,5 @@ def _landing(core, d, task_id, pr, p):
 
 
 def observe(core, task_id, kind, payload):
-    return core._txn(task_id, lambda d: _observe(core, d, task_id, kind, dict(payload)))
+    scope = None if kind in ("decision_record", "batch_audit_result") else task_id
+    return core._txn(scope, lambda d: _observe(core, d, task_id, kind, dict(payload)))

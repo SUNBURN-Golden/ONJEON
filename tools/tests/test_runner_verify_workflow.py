@@ -1,11 +1,10 @@
-"""Keep the full real-adapter suite wired to changes in its inputs."""
+"""Keep the full real-adapter suite wired to every CI pull request and push."""
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/runner-verify.yml"
-BUNDLE = "docs/blueprint/proposals/설계검토_결과"
 RUN_SUITE = "python3 -m unittest discover -s tools/daemon/runner_verify/tests -v"
 
 
@@ -18,27 +17,23 @@ def block(lines, heading):
     return lines[start:end]
 
 
+def workflow_lines(path):
+    return [line for line in (ROOT / path).read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
 class RunnerVerifyWorkflow(unittest.TestCase):
     def setUp(self):
-        self.lines = [line for line in (ROOT / WORKFLOW).read_text(encoding="utf-8").splitlines()
-                      if line.strip() and not line.lstrip().startswith("#")]
+        self.lines = workflow_lines(WORKFLOW)
 
-    def test_push_and_pull_request_filter_on_runner_inputs(self):
+    def test_triggers_match_ci_without_path_filters(self):
         triggers = block(self.lines, "on:")
-        expected_paths = {
-            WORKFLOW,
-            "tools/daemon/**",  # Shared Ports, real adapters, fixtures and tests.
-            f"{BUNDLE}/daemon_rules.json",
-            f"{BUNDLE}/tasks.json",
-            "docs/vm_check/**",
-        }
-        for event, filters in (("push", ['    branches: [main, "claude/**"]']), ("pull_request", [])):
-            with self.subTest(event=event):
-                event_lines = block(triggers, f"  {event}:")
-                paths = block(event_lines, "    paths:")
-                self.assertEqual({line.strip().removeprefix("- ").strip("'\"") for line in paths},
-                                 expected_paths)
-                self.assertEqual(event_lines, filters + ["    paths:"] + paths)
+        self.assertEqual(triggers, [
+            "  push:",
+            '    branches: [main, "claude/**"]',
+            "  pull_request:",
+        ])
+        self.assertEqual(triggers, block(workflow_lines(".github/workflows/ci.yml"), "on:"))
 
     def test_runner_job_uses_full_discovery_and_blocks_on_failures(self):
         job = block(block(self.lines, "jobs:"), "  runner-verify:")

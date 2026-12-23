@@ -89,8 +89,8 @@ class FencedWriteDedup(unittest.TestCase):
         env = MockEnv(str(RULES), str(TASKS))
         env.bring_to_building(sc.BASIC)
         lease = env.lease(sc.BASIC)
-        request = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token", "branch")}
-        request.update(envelope_id="WRITE-1", via="daemon", sha="a" * 40, pr_number=3)
+        request = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token")}
+        request.update(envelope_id="WRITE-1", sha="a" * 40, pr_number=3)
         return env, request
 
     def send(self, env, event, request):
@@ -175,7 +175,7 @@ class FencedWriteDedup(unittest.TestCase):
         request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         store = mock.Mock()
         store.snapshot.return_value = {"tasks": {sc.BASIC: {"lease_record": {
-            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1"}}}}
+            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1", "status": "active"}}}}
         for entry in (None, {"lease_id": "other", "token": "fixture-other"},
                       {"lease_id": "L1", "token": "fixture-revoked", "revoked_ns": 1}):
             with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
@@ -196,90 +196,51 @@ class FencedWriteDedup(unittest.TestCase):
             remote.execute("push", sc.BASIC, request)
             self.assertEqual(git._git.call_args.kwargs["env"]["RV_PUSH_CREDENTIAL"], "fixture-current")
 
-    def test_dispatch_serializes_lease_replacement_through_remote_execution(self):
+    def test_heartbeats_commit_while_remote_dispatch_is_blocked(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
         from daemon.core import DaemonCore
         from daemon.runner_verify.adapters import FileStore
         from daemon.runner_verify.common import Layout
         for event in self.EVENTS:
-            for backend in ("memory", "file"):
-                with self.subTest(event=event, backend=backend), tempfile.TemporaryDirectory() as tmp:
-                    env, request = self.ready()
-                    if backend == "file":
-                        layout = Layout(tmp).make()
-                        store = FileStore(layout)
-                        with store.transaction() as d:
-                            d.update(env.snap())
-                        env.ports.store = store
-                    ports = copy.copy(env.ports)
-                    if backend == "file":
-                        ports.store = FileStore(layout)  # independent adapter, same flock
-                    other_core = DaemonCore(env.rules, ports)
-                    result = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), "failed_tests")
-                    started, release, attempting, replaced = Event(), Event(), Event(), Event()
-                    execute = env.ports.remote.execute
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                store = FileStore(layout)
+                with store.transaction() as d:
+                    d.update(env.snap())
+                env.ports.store = store
+                ports = copy.copy(env.ports)
+                ports.store = FileStore(layout)  # independent adapter, same flock
+                other_core = DaemonCore(env.rules, ports)
+                started, release = Event(), Event()
+                execute = env.ports.remote.execute
 
-                    def write(*args):
-                        started.set()
-                        self.assertTrue(release.wait(timeout=10))
-                        self.assertEqual(env.lease(sc.BASIC)["lease_generation"], request["lease_generation"])
-                        execute(*args)
+                def write(*args):
+                    started.set()
+                    self.assertTrue(release.wait(timeout=10))
+                    return execute(*args)
 
-                    def replace():
-                        attempting.set()
-                        out = other_core.submit_envelope(sc.BASIC, "result", result)
-                        replaced.set()
-                        return out
+                def heartbeat(n):
+                    inst = env.instr(sc.BASIC)
+                    payload = env.builder_for(sc.BASIC).heartbeat_envelope(inst, envelope_id=f"DURING-WRITE-{n}")
+                    return other_core.submit_envelope(sc.BASIC, "heartbeat", payload)
 
-                    with mock.patch.object(env.ports.remote, "execute", side_effect=write), ThreadPoolExecutor(max_workers=2) as pool:
-                        sending = pool.submit(self.send, env, event, request)
-                        try:
-                            self.assertTrue(started.wait(timeout=10))
-                            replacing = pool.submit(replace)
-                            self.assertTrue(attempting.wait(timeout=10))
-                            self.assertFalse(replaced.wait(timeout=0.1), "lease replaced during remote execution")
-                        finally:
-                            release.set()
-                        self.assertTrue(sending.result(timeout=10)["written"])
-                        self.assertTrue(replacing.result(timeout=10)["accepted"])
-                    self.assertEqual(env.lease(sc.BASIC)["lease_generation"], 2)
-                    self.assertEqual(len(env.ports.remote.writes), 1)
-
-    def test_file_dispatch_guard_blocks_another_process_without_a_transaction(self):
-        import subprocess
-        from daemon.runner_verify.adapters import FileStore
-        from daemon.runner_verify.common import Layout
-        with tempfile.TemporaryDirectory() as tmp:
-            store = FileStore(Layout(tmp).make())
-            with store.transaction() as d:
-                d["tasks"]["probe"] = "before"
-            source = ("import sys\n"
-                      f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
-                      "from daemon.runner_verify.adapters import FileStore\n"
-                      "from daemon.runner_verify.common import Layout\n"
-                      f"store = FileStore(Layout({tmp!r}))\n"
-                      "print('attempting', flush=True)\n"
-                      "with store.transaction() as d: d['tasks']['probe'] = 'after'\n")
-            process = None
-            try:
-                with store.dispatch_guard() as d:
-                    self.assertEqual(d["tasks"]["probe"], "before")
-                    d["tasks"]["probe"] = "snapshot-only"
-                    process = subprocess.Popen([sys.executable, "-I", "-c", source], stdout=subprocess.PIPE,
-                                               stderr=subprocess.PIPE, text=True)
-                    self.assertEqual(process.stdout.readline().strip(), "attempting")
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        process.communicate(timeout=0.1)
-                    self.assertEqual(store.snapshot()["tasks"]["probe"], "before")
-                _, stderr = process.communicate(timeout=10)
-                self.assertEqual(process.returncode, 0, stderr)
-                self.assertEqual(store.snapshot()["tasks"]["probe"], "after")
-            finally:
-                if process is not None:
-                    if process.poll() is None:
-                        process.kill()
-                    process.communicate()
+                with mock.patch.object(env.ports.remote, "execute", side_effect=write), ThreadPoolExecutor(max_workers=2) as pool:
+                    sending = pool.submit(self.send, env, event, request)
+                    try:
+                        self.assertTrue(started.wait(timeout=5))
+                        for n in range(3):
+                            env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                            self.assertTrue(pool.submit(heartbeat, n).result(timeout=3)["accepted"])
+                            self.assertEqual(env.lease(sc.BASIC)["last_heartbeat_at"], env.clock.now())
+                        other_core.tick()
+                        self.assertEqual(env.lease(sc.BASIC)["status"], "active")
+                        self.assertFalse(sending.done())
+                    finally:
+                        release.set()
+                    self.assertTrue(sending.result(timeout=5)["written"])
+                self.assertEqual(len(env.ports.remote.writes), 1)
 
     def test_missing_identity_is_rejected_without_marking_seen(self):
         for event in self.EVENTS:
@@ -305,8 +266,8 @@ class FencedWriteDedup(unittest.TestCase):
                 active = []
 
                 @contextlib.contextmanager
-                def tracked():
-                    with transaction() as d:
+                def tracked(task_id=None):
+                    with transaction(task_id) as d:
                         active.append(True)
                         try:
                             yield d
@@ -316,10 +277,14 @@ class FencedWriteDedup(unittest.TestCase):
                 def execute(kind, task_id, payload):
                     self.assertEqual(active, [])
                     self.assertEqual(task_id, sc.BASIC)
-                    self.assertEqual(payload, dict(request, kind=kind))
+                    expected = dict(request, kind=kind, via="daemon")
+                    if kind == "push":
+                        expected["branch"] = before["lease_record"]["branch"]
+                    self.assertEqual(payload, expected)
                     committed = env.snap()
                     self.assertEqual(len(committed["tasks"][task_id]["inbox_seen"]), len(before["inbox_seen"]) + 1)
                     self.assertEqual(sc.tr(committed["journal"])[-1], ("building", "building", event))
+                    return True
 
                 with mock.patch.object(env.store, "transaction", tracked), mock.patch.object(env.ports.remote, "execute", side_effect=execute) as remote:
                     self.assertTrue(self.send(env, event, request)["written"])
@@ -346,8 +311,8 @@ class FencedWriteDedup(unittest.TestCase):
                 transaction = env.store.transaction
 
                 @contextlib.contextmanager
-                def fail_commit():
-                    with transaction() as d:
+                def fail_commit(task_id=None):
+                    with transaction(task_id) as d:
                         yield d
                         raise OSError("commit failed")
 
@@ -454,18 +419,46 @@ class FencedWriteDedup(unittest.TestCase):
                 execute = env.ports.remote.execute
 
                 def write(*args):
-                    # The committed snapshot is readable, but mutations must wait until dispatch finishes.
                     self.assertEqual(len(store.snapshot()["tasks"][sc.BASIC]["inbox_seen"]), 2)
-                    with self.assertRaises(RuntimeError):
-                        with store.transaction():
-                            pass
-                    execute(*args)
+                    with store.transaction() as d:
+                        d["dispatch_test"] = "committed"
+                    return execute(*args)
 
                 with mock.patch.object(env.ports.remote, "execute", side_effect=write):
                     self.assertTrue(self.send(env, event, request)["written"])
                 env.new_core()
+                self.assertEqual(env.snap()["dispatch_test"], "committed")
                 self.assertEqual(self.send(env, event, request)["noop"], "envelope_duplicate_delivery")
                 self.assertEqual(len(env.ports.remote.writes), 1)
+
+
+    def test_cancelled_pr_update_is_not_recorded_as_written(self):
+        from daemon.runner_verify.adapters import PushRemote
+        from daemon.runner_verify.common import Layout, read_jsonl
+
+        for backend in ("fixture", "bare_remote"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                if backend == "bare_remote":
+                    env.ports.remote = PushRemote(layout, mock.Mock(), mock.Mock(), env.store)
+                    live = self.send(env, "pr_update_requested", dict(request, envelope_id="PR-STUB"))
+                    self.assertEqual((live["accepted"], live["written"]), (True, False))
+                execute = env.ports.remote.execute
+
+                def cancel_during_dispatch(*args):
+                    self.assertTrue(env.event("owner_cancelled", sc.BASIC)["applied"])
+                    return execute(*args)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=cancel_during_dispatch):
+                    out = self.send(env, "pr_update_requested", request)
+                self.assertEqual((out["written"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+                if backend == "fixture":
+                    self.assertEqual(env.ports.remote.writes, [])
+                else:
+                    self.assertFalse(read_jsonl(layout.root / "remote_writes.jsonl")[-1]["executed"])
 
 
 class EnvelopeIdentityTypes(unittest.TestCase):
@@ -635,10 +628,7 @@ class FencedWriteIdentityTypes(unittest.TestCase):
 
 
 class PushRefspecFencing(unittest.TestCase):
-    """audit6-daemon-push-refspec-validation: a push request must carry a full 40-hex lowercase object id and the
-    branch of its own lease. A git option (--receive-pack=...), a +force prefix or a foreign branch is an invalid
-    envelope (R-13): no remote write, no inbox_seen claim, no state change. The check is data (fenced_write.checks)
-    and runs after the existing late/duplicate/expiry/bypass checks, so their precedence is unchanged."""
+    """Fenced pushes bind the destination to the stored lease and validate the SHA before claiming the request."""
 
     BAD_SHA = ["--receive-pack=/bin/sh", "--force", "+" + "a" * 40, "a" * 39, "a" * 41, "g" * 40, "A" * 40,
                "a" * 40 + "\n", " " + "a" * 39, "", None, 40, ["a" * 40], {"sha": "a" * 40}]
@@ -680,15 +670,27 @@ class PushRefspecFencing(unittest.TestCase):
                     request["sha"] = sha
                 self.assert_invalid(env, request, before)
 
-    def test_foreign_or_unsafe_branch_is_rejected_without_write_or_claim(self):
-        for branch in self.BAD_BRANCH + ["absent"]:
+    def test_push_uses_stored_branch_and_core_via_with_or_without_legacy_fields(self):
+        for extra in [{}] + [dict(branch=branch, via="builder", kind="pr_update") for branch in self.BAD_BRANCH]:
+            with self.subTest(extra=extra):
+                env, request = self.ready()
+                branch = env.lease(sc.BASIC)["branch"]
+                wire = {k: v for k, v in request.items() if k not in ("branch", "via")}
+                wire.update(extra)
+                original = copy.deepcopy(wire)
+                with mock.patch.object(env.ports.remote, "execute", wraps=env.ports.remote.execute) as execute:
+                    out = env.core.handle_event({"event": "push_requested", "task_id": sc.BASIC, "payload": wire})
+                self.assertTrue(out["accepted"] and out["written"])
+                execute.assert_called_once_with("push", sc.BASIC, dict(wire, kind="push", via="daemon", branch=branch))
+                self.assertEqual(wire, original)
+
+    def test_missing_or_malformed_stored_branch_is_rejected_without_claim(self):
+        for branch in (None, "", 7):
             with self.subTest(branch=branch):
                 env, request = self.ready()
+                with env.ports.store.transaction() as d:
+                    d["tasks"][sc.BASIC]["lease_record"]["branch"] = branch
                 before = env.task(sc.BASIC)
-                if branch == "absent":
-                    request.pop("branch")
-                else:
-                    request["branch"] = branch
                 self.assert_invalid(env, request, before)
 
     def test_rejected_request_is_not_claimed_and_a_corrected_resend_is_written(self):
@@ -700,18 +702,18 @@ class PushRefspecFencing(unittest.TestCase):
         self.assertTrue(out["accepted"] and out["written"])
         self.assertEqual(len(env.ports.remote.writes), 1)
 
-    def test_valid_push_and_pr_update_without_refspec_still_write(self):
-        env, request = self.ready()
-        self.assertTrue(self.send(env, request)["written"])
-        pr = dict(request, envelope_id="REFSPEC-PR")
-        pr.pop("sha")
-        pr.pop("branch")
-        pr["pr_number"] = 3
-        out = env.event("pr_update_requested", sc.BASIC, **pr)
-        self.assertTrue(out["accepted"] and out["written"])
-        self.assertEqual([w[0] for w in env.ports.remote.writes], ["push", "pr_update"])
+    def test_pr_update_needs_no_refspec_or_via_and_dispatches_with_core_via(self):
+        for extra in ({}, {"via": {"source": "builder"}, "kind": "push"}):
+            with self.subTest(extra=extra):
+                env, request = self.ready()
+                pr = {k: request[k] for k in ("lease_id", "lease_generation", "fencing_token", "envelope_id")}
+                pr.update(pr_number=3, **extra)
+                with mock.patch.object(env.ports.remote, "execute", wraps=env.ports.remote.execute) as execute:
+                    out = env.event("pr_update_requested", sc.BASIC, **pr)
+                self.assertTrue(out["accepted"] and out["written"])
+                execute.assert_called_once_with("pr_update", sc.BASIC, dict(pr, kind="pr_update", via="daemon"))
 
-    def test_late_duplicate_and_bypass_precedence_is_unchanged(self):
+    def test_late_and_duplicate_precedence_is_unchanged(self):
         # a late lease is R-11 even with an invalid refspec
         env, request = self.ready()
         old = copy.deepcopy(request)
@@ -726,24 +728,22 @@ class PushRefspecFencing(unittest.TestCase):
         request["sha"] = "+" + "a" * 40
         out = self.send(env, request)
         self.assertEqual((out["noop"], out["return_code"]), ("envelope_duplicate_delivery", None))
-        # bypassing the daemon is a fence violation even with an invalid refspec
-        env, request = self.ready()
-        request.update(via="builder", sha="--receive-pack=/bin/sh")
-        m = sc.mark(env)
-        out = self.send(env, request)
-        self.assertFalse(out["written"])
-        self.assertEqual(sc.tr(env.journal()[m:]), [("building", "returned", "fence_violation")])
-        self.assertEqual(env.ports.remote.writes, [])
 
     def test_the_dispatch_recheck_evaluates_the_same_check(self):
         from daemon.core import fencing
         env, request = self.ready()
-        with env.ports.store.dispatch_guard() as d:
-            failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
-                                         dict(request, kind="push", sha="--receive-pack=/bin/sh"), claimed=True)
-            self.assertEqual(failed["id"], "push_refspec")
-            ok = fencing.check_write(env.core, d, sc.BASIC, "push_requested", dict(request, kind="push"), claimed=True)
-            self.assertIsNone(ok)
+        d = env.snap()
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", sha="--receive-pack=/bin/sh"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", branch="task/T-MOCK-BASIC-a2"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", via="builder"), claimed=True)
+        self.assertEqual(failed["id"], "via_daemon")
+        ok = fencing.check_write(env.core, d, sc.BASIC, "push_requested", dict(request, kind="push"), claimed=True)
+        self.assertIsNone(ok)
 
     def test_the_check_comes_from_the_rules_data(self):
         def drop(raw):
@@ -756,6 +756,204 @@ class PushRefspecFencing(unittest.TestCase):
         request.update(envelope_id="REFSPEC-MUT", via="daemon", sha="--receive-pack=/bin/sh")
         out = env.event("push_requested", sc.BASIC, **request)
         self.assertTrue(out["written"], "without the data check the malicious refspec reaches the remote adapter")
+
+
+class IsolateFlock(unittest.TestCase):
+    def setUp(self):
+        from daemon.core import DaemonCore, handoff
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+
+        self.env = env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.HANDOFF)
+        env.bring_to_building(sc.OTHER)
+        inst = env.instr(sc.HANDOFF)
+        with mock.patch.object(handoff, "run"):
+            signal = env.builder_for(sc.HANDOFF).signal_envelope(inst)
+            self.assertTrue(env.submit(sc.HANDOFF, "switch_signal", signal)["accepted"])
+        self.layout = Layout(self.enterContext(tempfile.TemporaryDirectory())).make()
+        store = FileStore(self.layout)
+        with store.transaction() as d:
+            d.update(env.snap())
+            d["tasks"][sc.HANDOFF]["handoff_record"]["phase"] = "isolate"
+        env.ports.store = store
+        ports = copy.copy(env.ports)
+        ports.store = FileStore(self.layout)
+        self.other = DaemonCore(env.rules, ports)
+        self.before_restart = env.snap()
+
+    def results(self):
+        return [r for r in self.env.journal() if r["kind"] == "result_record" and r["action"] == "isolate"]
+
+    def test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from daemon.core import handoff
+
+        env = self.env
+        started, release = Event(), Event()
+        readonly = env.ports.worktree.set_readonly
+
+        def block(path):
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            readonly(path)
+
+        with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=block), ThreadPoolExecutor(2) as pool:
+            isolating = pool.submit(handoff.step_isolate, env.core, sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                for _ in range(3):
+                    env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                    heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                    self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                    .result(timeout=3)["accepted"])
+                pool.submit(self.other.tick).result(timeout=3)
+                self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                self.assertEqual(self.results(), [])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+                self.assertFalse(isolating.done())
+            finally:
+                release.set()
+            isolating.result(timeout=5)
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["phase"], "isolate")
+        self.assertEqual(self.results(), [])
+
+    def test_isolation_failure_leaves_the_phase_retryable(self):
+        from daemon.core import handoff
+
+        env = self.env
+        with mock.patch.object(env.ports.credentials, "revoke", side_effect=OSError("isolation interruption")):
+            with self.assertRaisesRegex(OSError, "isolation interruption"):
+                handoff.step_isolate(env.core, sc.HANDOFF)
+        self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "isolate" for r in env.journal()))
+        self.assertEqual(self.results(), [])
+        self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["phase"], "isolate")
+
+        handoff.step_isolate(self.other, sc.HANDOFF)
+        record = env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["phase"], "confirm_quiescent")
+        self.assertTrue(record["worktree_readonly"])
+        self.assertIn("builder_write_credential", record["credentials_revoked"])
+        self.assertEqual([r["outcome"] for r in self.results()], ["isolated"])
+
+    def test_restart_at_isolate_does_not_hold_the_store_during_cleanup(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        revoking, revoked, setting_readonly, readonly_set = (Event() for _ in range(4))
+        revoke = env.ports.credentials.revoke
+        readonly = env.ports.worktree.set_readonly
+
+        def pause_revocation(*args):
+            revoking.set()
+            self.assertTrue(revoked.wait(timeout=10))
+            return revoke(*args)
+
+        def pause_readonly(path):
+            setting_readonly.set()
+            self.assertTrue(readonly_set.wait(timeout=10))
+            return readonly(path)
+
+        with (mock.patch.object(env.ports.credentials, "revoke", side_effect=pause_revocation),
+              mock.patch.object(env.ports.worktree, "set_readonly", side_effect=pause_readonly),
+              ThreadPoolExecutor(2) as pool):
+            restarting = pool.submit(env.core.restart)
+            try:
+                for paused, released in ((revoking, revoked), (setting_readonly, readonly_set)):
+                    self.assertTrue(paused.wait(timeout=5))
+                    for _ in range(3):
+                        env.clock.advance(env.rules.number("concurrency.lease.heartbeat_s"))
+                        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                        self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                        .result(timeout=3)["accepted"])
+                    pool.submit(self.other.tick).result(timeout=3)
+                    self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                    self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "restart_cleanup"
+                                        for r in env.journal()))
+                    self.assertFalse(restarting.done())
+                    if paused is setting_readonly:
+                        cancelled = pool.submit(self.other.handle_event,
+                                                {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                        self.assertTrue(cancelled.result(timeout=3)["applied"])
+                    released.set()
+            finally:
+                revoked.set()
+                readonly_set.set()
+            self.assertTrue(restarting.result(timeout=5)["restart"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "cancelled")
+        self.assertFalse(env.task(sc.HANDOFF)["handoff_record"]["worktree_readonly"])
+        self.assertEqual(self.results(), [])
+
+    def test_interrupted_restart_cleanup_can_retry_before_terminal_transition(self):
+        env = self.env
+        for attempts in (0, 1):
+            with self.subTest(attempts=attempts):
+                with env.store.transaction() as d:
+                    d.update(copy.deepcopy(self.before_restart))
+                    d["tasks"][sc.HANDOFF]["handoff_record"]["restart_count"] = attempts
+                with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=OSError("restart interrupted")):
+                    with self.assertRaisesRegex(OSError, "restart interrupted"):
+                        env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 1)
+                self.assertFalse(task["handoff_record"]["worktree_readonly"])
+                env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff_blocked")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 2)
+                self.assertTrue(task["handoff_record"]["worktree_readonly"])
+
+    def test_heartbeat_keeps_another_tasks_pending_revocation_for_its_own_transaction(self):
+        env = self.env
+        with env.store.transaction() as d:
+            d["secret_hits"] = [{"task_id": sc.HANDOFF, "match_count": 1, "scan_id": "journal_text"}]
+        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+        self.assertTrue(self.other.submit_envelope(sc.OTHER, "heartbeat", heartbeat)["accepted"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "handoff")
+        self.assertEqual([hit["task_id"] for hit in env.snap()["secret_hits"]], [sc.HANDOFF])
+
+        env.core.tick()
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "returned")
+        self.assertEqual(env.snap().get("secret_hits", []), [])
+
+    def test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        with env.store.transaction() as d:
+            record = d["tasks"][sc.HANDOFF]["handoff_record"]
+            record.update(phase="preserve_remote", preservation_state="local_committed", wip_commit_sha="a" * 40)
+        started, release = Event(), Event()
+
+        def probe(branch):
+            self.assertEqual(branch, env.lease(sc.HANDOFF)["branch"])
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            return "a" * 40
+
+        with mock.patch.object(env.ports.git, "remote_ref", side_effect=probe), ThreadPoolExecutor(2) as pool:
+            restarting = pool.submit(env.event, "daemon_restart_during_handoff", sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                .result(timeout=3)["accepted"])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+            finally:
+                release.set()
+            self.assertTrue(restarting.result(timeout=5)["applied"])
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["preservation_state"], "local_committed")
+        self.assertFalse(any(r["kind"] == "transition_record" and r["event"] == "preserve_push_ok" for r in env.journal()))
 
 
 class PushRefspecAdapter(unittest.TestCase):
@@ -773,7 +971,8 @@ class PushRefspecAdapter(unittest.TestCase):
         self.request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         self.store = FileStore(self.layout)
         with self.store.transaction() as d:
-            d["tasks"][sc.BASIC] = {"lease_record": {k: self.request[k] for k in ("lease_id", "branch")}}
+            d["tasks"][sc.BASIC] = {"lease_record": {
+                "lease_id": self.request["lease_id"], "branch": self.request["branch"], "status": "active"}}
         self.remote = PushRemote(self.layout, self.git, self.credentials, self.store)
 
     def tearDown(self):
@@ -803,6 +1002,24 @@ class PushRefspecAdapter(unittest.TestCase):
         args = self.git._git.call_args.args[0]
         self.assertEqual(args, ["push", "remote.invalid", "--", "a" * 40 + ":refs/heads/task/T-MOCK-BASIC-a1"])
         self.assertEqual(self.git._git.call_args.kwargs["env"]["RV_PUSH_CREDENTIAL"], "fixture-current")
+
+    def test_inbox_dispatch_uses_the_current_lease_branch_in_the_git_refspec(self):
+        from daemon.runner_verify.daemon_main import handle_message
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        with self.store.transaction() as d:
+            d.update(env.snap())
+        env.ports.store = self.store
+        env.ports.remote = self.remote
+        self.credentials.entry.return_value["lease_id"] = lease["lease_id"]
+        payload = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token")}
+        payload.update(envelope_id="BOUND-PUSH", sha="b" * 40, branch="task/T-MOCK-BASIC-a2", via="builder")
+        out = handle_message(env.core, {"msg_type": "push_requested", "task_id": sc.BASIC, "payload": payload})
+        self.assertTrue(out["accepted"] and out["written"])
+        self.git._git.assert_called_once()
+        self.assertEqual(self.git._git.call_args.args[0],
+                         ["push", "remote.invalid", "--", f"{payload['sha']}:refs/heads/{lease['branch']}"])
 
     def test_other_attempt_of_same_task_is_rejected_before_credential_and_git(self):
         from daemon.core.ports import PushFailed
@@ -2358,12 +2575,13 @@ class StartGateEnforcement(unittest.TestCase):
 
     def test_spec_tasks_with_a_start_gate_are_held(self):
         """Every task of the spec catalog has a list start gate (none is unevaluable), and the gated ones
-        (T-OP-03 D-02, T-OP-07 D-03, T-UX-01 D-16) would be held by the cond until their decision is recorded.
-        T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
+        (T-OP-03 D-02, T-OP-07 D-03, T-OP-11 D-03, T-UX-01 D-16) would be held by the cond until their
+        decision is recorded. T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         self.assertTrue(all(isinstance(t["decision_gates"]["start"], list) for t in tasks))
         gated = {t["id"]: t["decision_gates"]["start"] for t in tasks if t["decision_gates"]["start"]}
-        self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-07": ["D-03"], "T-UX-01": ["D-16"]})
+        self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-07": ["D-03"],
+                                 "T-OP-11": ["D-03"], "T-UX-01": ["D-16"]})
         for tid, start in sorted(gated.items()):
             env = self.env(list(start))
             env.start_task(fl.GATED)

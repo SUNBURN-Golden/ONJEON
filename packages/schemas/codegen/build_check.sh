@@ -15,9 +15,10 @@ failed=0; skipped=0
 echo "== generated files are up to date"
 python3 -I "$here/gen.py" --check || failed=1
 
-echo "== Rust: cargo build -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
-(cd "$repo" && cargo build -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
-(cd "$repo" && cargo build -p onjeon-api-types --quiet && cargo build -p onjeon-api-types --features skeleton --quiet) \
+echo "== Rust: cargo build --locked -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
+(cd "$repo" && cargo build --locked -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
+(cd "$repo" && cargo build --locked -p onjeon-api-types --quiet \
+  && cargo build --locked -p onjeon-api-types --features skeleton --quiet) \
   && echo "Rust API: built (default and skeleton feature)" || { echo "Rust API: FAILED"; failed=1; }
 
 echo "== TypeScript: tsc + Node fixture decoding"
@@ -46,8 +47,18 @@ else
       echo "TypeScript runtime: FAILED"; failed=1
     fi
   else echo "TypeScript: FAILED"; failed=1; fi
-  python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api"   # API fixtures + release_id, enum and skeleton-export errors
-  if "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+  if python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api" \
+      && "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then
+    echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+    if ! command -v node >/dev/null 2>&1; then
+      echo "TypeScript API runtime: SKIPPED (no node)"; skipped=1
+    elif "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json" --noEmit false \
+        --module Node16 --moduleResolution Node16 --outDir "$ts_scratch/api-runtime" \
+        && node "$here/tests/ts_api_roundtrip.cjs" "$ts_scratch/api-runtime" "$here/tests/api_fixtures"; then
+      echo "TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed"
+    else
+      echo "TypeScript API runtime: FAILED"; failed=1
+    fi
   else echo "TypeScript API: FAILED"; failed=1; fi
   rm -rf "$ts_scratch"
 fi

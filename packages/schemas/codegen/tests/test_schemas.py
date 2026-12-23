@@ -26,10 +26,12 @@ REQUIRED_TYPES = [
 
 
 def copy_schemas(dst: Path) -> Path:
-    """A scratch copy of the pieces the loader reads."""
+    """A scratch copy of the pieces the loader and the compatibility check read."""
     shutil.copytree(sm.JSON_DIR, dst / "json")
     shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
     shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+    if (sm.SCHEMAS_DIR / "openapi").is_dir():
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
     return dst
 
 
@@ -68,15 +70,34 @@ class Lint(unittest.TestCase):
             self.assertNotIn('"anyOf"', text)
         axes = {a["id"]: [v["code"] for v in a["values"]] for a in vocab["axes"]}
         defs = json.loads((sm.JSON_DIR / sm.VOCAB_FILE).read_text(encoding="utf-8"))["$defs"]
-        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes)
+        subsets = {}
+        for axis in vocab["axes"]:
+            for name, codes in axis.get("subsets", {}).items():
+                self.assertLessEqual(set(codes), set(axes[axis["id"]]))
+                subsets[name] = codes
+        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes | subsets)
 
-    def test_every_vocabulary_reference_points_at_a_live_axis(self):
-        vocab_ids = {a["id"] for a in sm.load_vocab()["axes"]}
+    def test_every_vocabulary_reference_points_at_a_live_enum(self):
+        vocab_ids = set(sm.vocabulary_enums(sm.load_vocab()))
         used = set()
         for path in sm.JSON_DIR.glob("*.schema.json"):
             used |= set(re.findall(r'vocabulary\.schema\.json#/\$defs/([a-z_]+)', path.read_text(encoding="utf-8")))
         self.assertTrue(used)
         self.assertLessEqual(used, vocab_ids)
+
+    def test_enum_subsets_require_unique_existing_codes_and_names(self):
+        for name, codes in (
+            ("for_snapshot", ["invented"]),
+            ("for_snapshot", ["private_policy", "private_policy"]),
+            ("for_snapshot", []),
+            ("sensitivity", ["private_policy"]),
+        ):
+            with self.subTest(name=name, codes=codes):
+                vocab = sm.load_vocab()
+                sensitivity = next(a for a in vocab["axes"] if a["id"] == "sensitivity")
+                sensitivity["subsets"] = {name: codes}
+                with self.assertRaisesRegex(sm.SchemaError, "enum subset"):
+                    sm.vocabulary_schema(vocab)
 
     def test_an_enum_in_a_schema_is_a_lint_error(self):
         def add_enum(d):
@@ -151,8 +172,9 @@ class Lint(unittest.TestCase):
 
 class Readme(unittest.TestCase):
     def test_pending_axis_table_matches_the_schemas(self):
+        model = sm.build_model()
         rows = {}
-        for st in sm.build_model().structs.values():
+        for st in model.structs.values():
             for f in st.fields:
                 t = f.type
                 while t.item is not None:
@@ -160,15 +182,63 @@ class Readme(unittest.TestCase):
                 if t.pending_axis:
                     rows.setdefault(t.pending_axis, []).append(f"`{st.name}.{f.name}`")
         text = (sm.SCHEMAS_DIR / "README.md").read_text(encoding="utf-8")
-        table = dict(re.findall(r"^\| `([a-z_]+)` \| (.+) \|$", text, re.M))
+        section = text.split("### 어휘 승격 대기 축", 1)[1].split("\n### ", 1)[0]
+        entries = re.findall(r"^\| `([a-z_]+)` \| ([^|\n]+) \| (T-[A-Z]{2}-\d{2}) \|$", section, re.M)
+        table = {axis: (fields, owner) for axis, fields, owner in entries}
+        self.assertEqual(len(entries), len(table), "README repeats a pending axis")
         self.assertEqual(set(table), set(rows), "README table and schemas disagree on pending axes")
+
+        bundle = sm.SCHEMAS_DIR.parents[1] / "docs/blueprint/proposals/설계검토_결과/tasks.json"
+        owners = {}
+        for task in json.loads(bundle.read_text(encoding="utf-8"))["tasks"]:
+            for axis in task.get("vocabulary_axes", []):
+                if axis not in rows:
+                    continue
+                self.assertNotIn(axis, owners, f"multiple assignments for {axis}")
+                owners[axis] = task["id"]
+
         for axis, fields in rows.items():
-            self.assertEqual(table[axis], ", ".join(sorted(fields)), axis)
+            self.assertIn(axis, owners, f"no task owns pending axis {axis}")
+            self.assertEqual(table[axis], (", ".join(sorted(fields)), owners[axis]), axis)
 
 
 class Generated(unittest.TestCase):
     def test_generated_files_are_up_to_date(self):
         self.assertEqual(gen.stale(gen.expected_outputs()), [])
+
+    def test_metadata_changes_update_every_client_without_changing_wire_schemas(self):
+        original = gen.expected_outputs()
+        vocabulary_outputs = {
+            gen.RUST_DIR / "vocabulary.rs",
+            gen.TS_DIR / "vocabulary.ts",
+            gen.DART_DIR / "lib/src/vocabulary.dart",
+        }
+        changes = (
+            ("display_status", "input_missing", "screen_ko", "입력을 확인해 주세요"),
+            ("display_status", "input_missing", "deprecated_aliases", ["legacy_input"]),
+            ("host_access", "not_checked", "maps_to", "failed"),
+            ("host_access", "not_checked", "maps_to", None),
+            ("diff_type", "gain_coverage", "group", "reduced"),
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "vocabulary.json"
+            for axis_id, code, field, replacement in changes:
+                with self.subTest(axis=axis_id, code=code, field=field, replacement=replacement):
+                    vocabulary = sm.load_vocab()
+                    axis = next(axis for axis in vocabulary["axes"] if axis["id"] == axis_id)
+                    value = next(value for value in axis["values"] if value["code"] == code)
+                    if replacement is None:
+                        del value[field]
+                    else:
+                        value[field] = replacement
+                    path.write_text(json.dumps(vocabulary, ensure_ascii=False), encoding="utf-8")
+
+                    updated = gen.expected_outputs(vocab_path=path)
+                    self.assertEqual(updated.keys(), original.keys())
+                    self.assertEqual(
+                        {output for output in updated if updated[output] != original[output]},
+                        vocabulary_outputs,
+                    )
 
     def test_all_three_languages_carry_every_axis_and_type(self):
         model = sm.build_model()
@@ -190,8 +260,8 @@ class Generated(unittest.TestCase):
 
     def test_dart_reserved_words_and_unknown_values(self):
         dart = (gen.DART_DIR / "lib/src/vocabulary.dart").read_text(encoding="utf-8")
-        self.assertIn("trueValue('true')", dart)
-        self.assertIn("falseValue('false')", dart)
+        self.assertIn("trueValue('true',", dart)
+        self.assertIn("falseValue('false',", dart)
         self.assertIn("throw FormatException('unknown tri: $code')", dart)
         ts = (gen.TS_DIR / "vocabulary.ts").read_text(encoding="utf-8")
         self.assertIn("throw new Error(`unknown tri:", ts)
@@ -268,6 +338,21 @@ class Fixtures(unittest.TestCase):
         for name, doc in self.docs.items():
             self.assertEqual(self.v.validate(doc, name.split(".")[0]), [], name)
 
+    def test_results_for_the_manifest_release_use_its_engine(self):
+        manifest = self.docs["ReleaseManifest.fixture.json"]
+        for name, doc in self.docs.items():
+            if doc.get("release_id") != manifest["release_id"]:
+                continue
+            if name.startswith("EvaluationResult."):
+                result = doc
+            elif name.startswith("ScenarioResult.") and "evaluation" in doc:
+                result = doc["evaluation"]
+            else:
+                continue
+            with self.subTest(fixture=name):
+                self.assertEqual(result["engine_version"], manifest["engine_version"])
+                self.assertIn(result["schema_version"], manifest["rule_schema_versions"])
+
     def test_fixtures_are_marked_test_only(self):
         # Every fixture that carries an origin is origin=fixture and none is accepted, without
         # exception. An accepted (comparison-eligible) observation cannot be origin=fixture
@@ -277,6 +362,7 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(set(with_origin), {
             "Assertion.relation.fixture.json", "Assertion.value.fixture.json",
             "PremiumObservation.full.fixture.json", "PremiumObservation.raw.fixture.json",
+            "PremiumObservation.unavailable.fixture.json",
         })
         for name, doc in with_origin.items():
             self.assertEqual(doc["origin"], "fixture", name)
@@ -285,13 +371,65 @@ class Fixtures(unittest.TestCase):
             self.assertFalse(doc.get("comparison_eligible", False), name)
         full = self.docs["PremiumObservation.full.fixture.json"]
         self.assertTrue(full["comparison_basis_id"].startswith("cb-fixture"))
-        for key in ("conditions", "package_binding", "source_as_of", "payment_cycle"):
+        for key in (
+            "conditions", "package_binding", "source_as_of", "payment_cycle", "product_ref",
+            "sales_config_ref", "components", "effective_from", "effective_to", "source_revision",
+        ):
             self.assertIn(key, full)  # the fully populated shape is what the Dart/TS builds exercise
 
     def broken(self, name, fn):
         doc = copy.deepcopy(self.docs[name])
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
+
+    def test_contract_snapshot_accepts_only_policy_and_health_sensitivity(self):
+        name = "ContractSnapshot.fixture.json"
+        for value in ("private_policy", "private_health"):
+            with self.subTest(value=value):
+                self.assertEqual(self.broken(name, lambda doc: doc.update(sensitivity=value)), [])
+        for value in ("public_product", "genetic_private", "unknown", None):
+            with self.subTest(value=value):
+                errors = self.broken(name, lambda doc: doc.update(sensitivity=value))
+                self.assertTrue(any(error.startswith("$.sensitivity:") for error in errors), errors)
+        self.assertEqual(self.broken(name, lambda doc: doc.pop("sensitivity")), [
+            "$: missing required 'sensitivity'",
+        ])
+
+    def test_public_view_dependencies_reject_excluded_contracts(self):
+        for name in ("CoverageDetail.fixture.json", "ScenarioResult.blocked.fixture.json",
+                     "NeedResult.fixture.json"):
+            with self.subTest(fixture=name):
+                doc = copy.deepcopy(self.docs[name])
+                container = doc["layers"][0]["lines"][0] if name.startswith("CoverageDetail") else doc
+                container["dependency"] = {"dependency_state": "held", "unknown_overlap": []}
+                root = name.split(".")[0]
+                self.assertEqual(self.v.validate(doc, root), [])
+                container["dependency"]["excluded_contracts"] = [self.docs["ContractSnapshot.fixture.json"]["id"]]
+                errors = self.v.validate(doc, root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertTrue(errors[0].endswith(".dependency: unknown field 'excluded_contracts'"), errors)
+
+    def test_view_lines_require_nonempty_evidence_refs(self):
+        name = "CoverageDetail.fixture.json"
+        line = lambda doc: doc["layers"][0]["lines"][0]
+        self.assertEqual(
+            self.broken(name, lambda doc: line(doc).pop("refs")),
+            ["$.layers[0].lines[0]: missing required 'refs'"],
+        )
+        self.assertEqual(
+            self.broken(name, lambda doc: line(doc).update(refs=[])),
+            ["$.layers[0].lines[0].refs: fewer than minItems"],
+        )
+
+    def test_compare_cell_refs_are_nonempty_evidence_refs_when_present(self):
+        name = "CompareView.fixture.json"
+        cell = lambda doc: doc["axes"][0]["per_column"][0]
+        self.assertEqual(
+            self.broken(name, lambda doc: cell(doc).update(refs=[])),
+            ["$.axes[0].per_column[0].refs: fewer than minItems"],
+        )
+        errors = self.broken(name, lambda doc: cell(doc).update(refs=["unresolved"]))
+        self.assertTrue(any("$.axes[0].per_column[0].refs[0]" in error for error in errors), errors)
 
     def test_missing_required_unknown_field_bad_enum_bad_pattern_are_rejected(self):
         n = "Assertion.relation.fixture.json"
@@ -310,6 +448,62 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(n, lambda d: d.update(price_basis=bad)), bad)
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=51290.5)))
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=-1)))
+
+    def test_premium_derivation_is_structured_and_uses_the_vocabulary(self):
+        n = "PremiumObservation.full.fixture.json"
+        raw = "raw:sha256:" + "a" * 64
+        derivation = {
+            "kind": "period_total_over_count", "result_krw": 51290,
+            "inputs": [{"amount_krw": 153870, "evidence_ref": raw}], "count": 3,
+        }
+        self.assertFalse(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="trust_me", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation="trust me"),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "result_krw": "51290"},
+            ),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "inputs": []},
+            ),
+        ))
+
+    def test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text(self):
+        n = "PremiumObservation.unavailable.fixture.json"
+        self.assertNotIn("raw_amount", self.docs[n])
+        self.assertFalse(self.broken(
+            "PremiumObservation.raw.fixture.json", lambda d: d.update(raw_amount=0),
+        ))
+        for bad in ("", " \t\n", 0, None):
+            with self.subTest(reason=bad):
+                errors = self.broken(n, lambda d: d.update(unknown_reason=bad))
+                self.assertTrue(any("unknown_reason" in e for e in errors), errors)
+
+    def test_premium_subject_and_period_field_shapes(self):
+        n = "PremiumObservation.full.fixture.json"
+        for key, bad in (
+            ("product_ref", ""), ("product_ref", "display name"),
+            ("sales_config_ref", "product:other"), ("coverage_ref", "rider label"),
+            ("effective_from", "2026-6-29"), ("effective_to", "2026-09-30T00:00:00Z"),
+            ("effective_open_ended", "true"), ("source_revision", "https://example.invalid/price"),
+            ("components", []), ("components", [{}]),
+        ):
+            with self.subTest(field=key, value=bad):
+                self.assertTrue(any(key in e for e in self.broken(n, lambda d: d.update({key: bad}))))
+        for key, bad in (("cov_ref", "rider label"), ("insured_amount_krw", -1), ("insured_amount_krw", 1.5)):
+            with self.subTest(component_field=key, value=bad):
+                errors = self.broken(n, lambda d: d["components"][0].update({key: bad}))
+                self.assertTrue(any(key in e for e in errors), errors)
 
     def test_money_must_be_integer_krw(self):
         n = "ScenarioResult.evaluated.fixture.json"

@@ -4,14 +4,23 @@
 - `status` -> `entity_evidence` (two_or_more_sources | one_source | seed)
 - raw access results -> `host_access` codes, raw text kept in `*_detail`
 - adds `disclosure_status` (acquisition_status) and `disclosure_gap_reason`
+  Access checks alone never prove archival; reachable URLs remain unqueried
+  for immutable preservation, with their host_access evidence retained.
 - adds `product_list_status` / `product_list_reason` so the lower denominator
   (products and riders per insurer) is tracked even before it is enumerated
+- adds `product_list_reason_codes` (`;`-separated, see PRODUCT_LIST_REASON_CODES)
+  while `product_list_status = unqueried`
 
 Idempotent: running it twice gives the same files.
+Empty files (including header-only CSVs) are left unchanged. Each nonempty CSV
+is replaced atomically after writing and syncing a temporary file beside it.
 """
 import csv
 import json
+import os
 import re
+import stat
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,20 +63,74 @@ def host_code(raw):
     raise SystemExit(f"unmapped access result: {raw!r} -- add it to host_access in vocabulary.json")
 
 
+def disclosure_entry_reachable(row):
+    return bool(row.get("disclosure_url", "").strip()) and row.get("disclosure_access") == "reachable"
+
+
 def disclosure(row):
-    if row.get("disclosure_url", "").strip() and row["disclosure_access"] == "reachable":
-        return "archived", ""
+    if disclosure_entry_reachable(row):
+        # The registry records access observations, not verified immutable assets.
+        # Do not infer archived from host_access.maps_to or a legacy status claim.
+        return "unqueried", "공시 URL 접근 확인(reachable). 원문 무결성 검사·불변 보관 전"
     home = row.get("home_access", "not_checked")
-    maps_to = HOST_CODES[home]["maps_to"]
     if home in ("reachable", "js_shell"):
         return "failed", "홈페이지는 열리나 정적 HTML에서 공시실 진입점을 찾지 못함(JS 메뉴 등)"
+    maps_to = HOST_CODES[home].get("maps_to")
     if maps_to == "unqueried":
         return "unqueried", "아직 홈페이지·공시실을 조회하지 않음"
+    if maps_to not in ("blocked", "failed"):
+        raise SystemExit(f"unsupported acquisition mapping: {home} -> {maps_to}")
     return maps_to, f"홈페이지 접근 결과: {home}"
 
 
+PRODUCT_LIST_REASON_CODES = {
+    "awaiting_T-DT-04": "이 기관의 상품·특약 목록은 아직 조회 전",
+    "awaiting_domestic_env": "실데이터 열거는 국내 IP 수집 실행 환경(O19) 준비 전",
+    "disclosure_entry_missing": "공시 URL이 없거나 disclosure_access가 reachable이 아님",
+    "foreign_sandbox_geo_blocked": "해외 IP 샌드박스에서 홈페이지·공시실이 해외 IP 차단됨",
+    "initial_discovery_partial": "초기 목록에서 상품·특약 후보를 관측했으나 기관 전체 분모는 미확정",
+    "initial_discovery_failed": "초기 목록 조회가 오류로 끝났으며 관측된 후보가 없음",
+    "initial_discovery_blocked": "초기 목록의 모든 조회 범위가 차단됨",
+}
+
+
+def product_list_codes(row):
+    """Reason codes for a product list that has not been enumerated yet ('' once it has a status)."""
+    if row.get("product_list_status") != "unqueried":
+        return row.get("product_list_reason_codes", "")
+    codes = ["awaiting_T-DT-04", "awaiting_domestic_env"]
+    if not disclosure_entry_reachable(row):
+        codes.append("disclosure_entry_missing")
+    if "geo_blocked" in (row.get("home_access"), row.get("disclosure_access")):
+        codes.append("foreign_sandbox_geo_blocked")
+    return ";".join(codes)
+
+
+def atomic_write_csv(path, rows):
+    """Publish a complete CSV, preserving permissions and cleaning up on failure."""
+    mode = stat.S_IMODE(path.stat().st_mode)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as f:
+            temporary = Path(f.name)
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+            os.chmod(temporary, mode)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def normalize(path, has_disclosure=True):
-    rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
     if not rows:
         return 0
     out = []
@@ -91,28 +154,27 @@ def normalize(path, has_disclosure=True):
             r["disclosure_gap_reason"] = why
             r.setdefault("product_list_status", "unqueried")
             r.setdefault("product_list_reason", "상품·특약 목록 열거 전(M3 어댑터 단계). 표본 검증과 무관하게 전 대상을 추적")
+            r["product_list_reason_codes"] = product_list_codes(r)
         out.append(r)
-    order = list(out[0].keys())
-    with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=order)
-        w.writeheader()
-        w.writerows(out)
+    atomic_write_csv(path, out)
     return len(out)
 
 
 def normalize_access_log(path):
-    rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return 0
     for r in rows:
         if "host_access" not in r:
             r["host_access"] = host_code(r.get("result", ""))
-    with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-        w.writeheader()
-        w.writerows(rows)
+    atomic_write_csv(path, rows)
     return len(rows)
 
 
 if __name__ == "__main__":
     print("insurers", normalize(REG / "insurers.csv"))
     print("cooperatives_and_others", normalize(REG / "cooperatives_and_others.csv"))
+    # These rows document exclusions, not an active product-list denominator.
+    print("excluded_or_historical", normalize(REG / "excluded_or_historical.csv", has_disclosure=False))
     print("access_log", normalize_access_log(REG / "access_log.csv"))

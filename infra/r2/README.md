@@ -1,8 +1,10 @@
 # 원본 보관소 (Cloudflare R2)
 
-결정: ADR-0016(사용자 결정, 2026-10-09, D14의 보관소 제공자를 AWS S3에서 R2로 바꿈). 비용 제한: ADR-0017, [BUDGET.md](BUDGET.md). **이 저장소 도구의 R2 요청은 작업 파일(`--job`)과 원장(입장·예약·정산)을 거친다.** 이것은 이 도구로 하는 실행의 폭주 완화 장치이고, 계정 전체의 과금 상한이 아니다(BUDGET.md §0). 초기 운영은 지정 실행 환경 하나, 동시 실행 1개, 수동 실행이다(BUDGET.md §6). 계약: `docs/data/DATA_PIPELINE_CONTRACT.md` §3.1. AWS용 정의(`infra/s3/`)는 쓰지 않지만 대안으로 남긴다.
+결정: ADR-0016(사용자 결정, 2026-10-09, BP-D-14의 보관소 제공자를 AWS S3에서 R2로 바꿈). 비용 제한: ADR-0017, [BUDGET.md](BUDGET.md). **이 저장소 도구의 R2 요청은 명시된 HTTPS R2 엔드포인트, 작업 파일(`--job`), 원장(입장·예약·정산)이 필요하다.** 이것은 이 도구로 하는 실행의 폭주 완화 장치이고, 계정 전체의 과금 상한이 아니다(BUDGET.md §0). 초기 운영은 지정 실행 환경 하나, 동시 실행 1개, 수동 실행이다(BUDGET.md §6). 계약: `docs/data/DATA_PIPELINE_CONTRACT.md` §3.1. AWS 배포 정의와 Python 보관 도구의 기본 AWS 분기는 폐기했다([이력](../s3/README.md)).
 
 비밀키는 이 문서·Git·로그·대화에 쓰지 않는다. 계정 엔드포인트(계정 ID 포함)도 공개 저장소에 쓰지 않고 환경 변수 `ONJEON_S3_ENDPOINT`로만 넘긴다.
+
+로컬 S3 에뮬레이터를 시험할 때는 `source_archive.py`, `verify_sources.py`, `r2_budget.py`의 하위 명령 앞에 `--emulator`를 지정한다. 이 옵션은 HTTP(S) `localhost`, `localhost.`, `127.0.0.1` 주소를 허용한다. HTTPS R2 호스트의 대문자와 DNS 말미 점은 SDK에 전달하기 전에 정규화하며, R2에는 `--job`이 필요하다.
 
 ## 1. 버킷
 
@@ -10,22 +12,22 @@
 |---|---|---|
 | `onjeon-raw-sources` | 공시 PDF·HTML·보험료표 원본(받은 바이트 그대로)과 수집 관측 기록 | `objects/sha256/<aa>/<bb>/<sha256>`, `observations/<source_id>/<시각>_<해시앞16>.json` |
 | `onjeon-derived-sources` | 원본에서 만든 추출·OCR 결과와 파생 명세 | `derived/<원본 sha256>/<종류>/<도구>@<버전>/<파일>`, `derived/<원본 sha256>/manifests/<명세 sha256>.json` |
-| `onjeon-budget-ledger` | 비용 한도 예약·정산 원장(한 번만 쓰는 기록) | `ledger/v1/<순번 10자리>.json` |
+| `onjeon-budget-ledger` | 비용 한도 입장·예약·정산·마감 기록과 체크포인트(한 번만 쓰는 기록) | 예약·정산 `ledger/v1/<순번 10자리>.json`, 입장 `admission/v1/<월>/<작업>/<실행>.json`, 마감 `closed/v1/<월>/<작업 또는 _global>.json`, 새 체크포인트 `checkpoint/v1/<직전 체크포인트 순번 10자리>.next.json` |
 
 개인 계약·건강·가족력·DNA 자료는 이 버킷들에 넣지 않는다.
 
-## 2. D14 규칙별 R2 대응
+## 2. BP-D-14 규칙별 R2 대응
 
 R2 S3 호환 API 문서(developers.cloudflare.com/r2/api/s3/api/, tokens, bucket-locks, data-location, 2026-10-09 확인) 기준이다.
 
-| D14 규칙 | AWS 정의(`infra/s3/`) | R2에서 | 이 저장소의 대응 | 남는 차이 |
+| BP-D-14 규칙 | ADR-0015의 기존 AWS 설계 | R2에서 | 이 저장소의 대응 | 남는 차이 |
 |---|---|---|---|---|
 | 비공개 | 공개 접근 4종 차단 | 버킷은 기본 비공개. 공개는 r2.dev 주소나 사용자 도메인을 켤 때만 | 세 버킷 모두 공개 개발 URL 비활성, 사용자 도메인 없음(검토자가 API로 확인, 2026-10-09). 켜지 않는다 | S3 API로는 공개 설정을 확인할 수 없다(Cloudflare API로 확인) |
-| 서울 리전 | 리전 고정 | 서울 없음. 위치 힌트 `apac`(아시아·태평양)는 최선 노력이고 보장이 아니다. 강제 관할은 EU·FedRAMP·US뿐 | 도구는 region `auto` | **D14의 서울 리전 조건은 R2에서 지킬 수 없다.** ADR-0016에 기록 |
+| 서울 리전 | 리전 고정 | 서울 없음. 위치 힌트 `apac`(아시아·태평양)는 최선 노력이고 보장이 아니다. 강제 관할은 EU·FedRAMP·US뿐 | 도구는 region `auto` | **BP-D-14의 서울 리전 조건은 R2에서 지킬 수 없다.** ADR-0016에 기록 |
 | 원본·파생 분리 | 버킷 2개 | 같음 | 같음 | 없음 |
 | 덮어쓰기 금지 | `If-None-Match` 없는 PutObject를 버킷 정책이 거부 | PutObject `If-None-Match` 지원. 버킷 정책 없음 | 도구의 모든 쓰기가 `If-None-Match: *`. 이미 있으면 바이트를 비교해 같으면 `already_present`, 다르면 `Conflict`로 중단 | 쓰기 권한이 있는 다른 도구는 덮어쓸 수 있다. 막으려면 버킷 잠금(§4) |
 | 버전 관리 | 켬 | **미지원** | 없음 | 덮어쓰거나 지우면 되돌릴 수 없다. 버킷 잠금(§4)과 별도 사본으로 보완 |
-| 저장 시 암호화 | SSE-S3 | 모든 객체를 자동 암호화. `x-amz-server-side-encryption` 헤더는 미지원 | R2에서는 이 헤더를 보내지 않는다(AWS에서는 보냄) | 없음 |
+| 저장 시 암호화 | SSE-S3 | 모든 객체를 자동 암호화. `x-amz-server-side-encryption` 헤더는 미지원 | 도구가 이 헤더를 생략한다 | 없음 |
 | TLS만 | `aws:SecureTransport` 거부 | S3 API 엔드포인트가 HTTPS | 도구가 R2 엔드포인트의 http를 거부 | 없음 |
 | 수집 주체 삭제 권한 없음 | 버킷 정책으로 삭제 거부 | 토큰 권한은 Admin 읽기·쓰기, Admin 읽기, Object 읽기·쓰기, Object 읽기 네 가지. Object 읽기·쓰기에서 삭제를 빼는 선택지가 문서에 없다 | 도구에 삭제 명령 없음 | 삭제 가능으로 간주한다. 막으려면 버킷 잠금(§4) |
 | 검증 주체 읽기만 | 검증 역할 | Object 읽기 토큰, 버킷 지정 가능 | GitHub 재검증은 이 토큰만 쓴다 | 없음 |
@@ -78,6 +80,8 @@ python3 -I tools/source_archive.py --job "$J" verify --raw s3://onjeon-raw-sourc
 python3 -I tools/verify_sources.py --job "$J" reproduce --raw s3://onjeon-raw-sources --derived s3://onjeon-derived-sources --ocr
 python3 -I tools/r2_budget.py status --job "$J"     # 남은 한도
 ```
+
+`checkpoint before running`으로 중단되면 지정 실행 환경에서 `python3 -I tools/r2_budget.py checkpoint --job "$J"`로 원장을 요약한 뒤 작업을 다시 실행한다. 체크포인트도 월별 입장과 비용 한도를 적용받는다. [체크포인트 절차와 O17 관문](checkpoint/README.md).
 
 `verify-copy`는 고정 목록에 없는 키가 버킷에 있으면(유출·잘못 올린 객체) 보고하고 종료 코드 1로 실패한다. 의도적으로 허용할 때만 `--allow-extra`를 붙인다(보고서에는 계속 남는다).
 

@@ -1,0 +1,8 @@
+# Local credentials, Terraform state, and virtual environments.
+.env*
+*.pem
+*.key
+credentials*
+.aws/
+*.tfstate
+.venv/

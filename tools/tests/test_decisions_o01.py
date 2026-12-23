@@ -1,24 +1,8 @@
-"""원장 O01(공제·우체국보험 포함 여부)이 D19·ADR-0018 §4로 이미 결정된 범위를 반영하는지 대조한다.
+"""ADR-0018 §4의 범위를 현행 원장과 Audit 1의 당시 교체안에서 각각 검증한다.
 
-Audit 1 finding: `docs/blueprint/DECISIONS.md:52` O01 행은 아직 열린 질문으로 남아 있지만
-ADR-0018 §4(우체국보험 포함·기관 유형 구분, 공제 제외·확보율 분모 제외)가 결정했고, 같은 ADR의
-"결과" 절이 그 열린 결정을 명시적으로 닫는다. 원장은 이 finding을 낸 작업의 보호 문서라
-고친 행은 docs/review/2026-10-23_audit1_decisions_o01.patch 로 두고 여기서 실제 원장과 대조한다.
-
-시험은 원장의 두 상태에서 모두 통과한다.
-
-* 미수정: 패치 파일이 아직 있고, O01 행이 패치의 `-` 행과 바이트 단위로 같고, 패치의 이전 블록이
-  원장에 그대로 있어 아직 적용 가능하며, 패치의 `+` 행이 아래 "닫힌 행" 검사를 이미 만족한다.
-* 수정됨: O01 행이 O13처럼 질문에 취소선을 넣고 D19·ADR-0018 §4·D11 구분과 확정 범위를 적는다.
-
-그 밖의 상태(다른 문구로 바뀜, 행 중복, 열 수 변경, 패치가 더는 맞지 않음)는 실패한다.
-원장을 닫는 라운드는 패치를 적용한 뒤 패치 파일을 지운다. 패치가 없으면 미수정 상태는 더는
-허용되지 않으므로 원래 열린 질문으로 되돌아가는 회귀도 실패한다. 패치가 없을 때 패치를 읽는
-시험들은 skip 대신 "원장 O01 행이 닫혀 있다"는 검사로 바뀐다.
-
-닫힌 상태의 검사는 실제 원장에만 기대지 않는다. 매 실행마다 패치를 원장 사본에 적용해 그 결과가
-닫힌 행 검사를 만족하는지, 원래 행이 닫힌 행 검사에 실패하는지, 제3의 문구가 두 상태 모두에서
-거부되는지를 CI에서 함께 확인한다.
+현행 원장은 D19를 BP-D-19로 이관했고 결정 상태 열을 추가했다. 패치 유무와
+무관하게 O01은 해결 상태여야 한다. 과거 다섯 열 패치는 감사 당시의 원문에
+적용해 문맥과 한 행 교체, 열린 질문으로의 회귀 거부를 계속 검사한다.
 """
 import functools
 import unittest
@@ -28,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[2]
 LEDGER = ROOT / "docs/blueprint/DECISIONS.md"
 PATCH = ROOT / "docs/review/2026-10-23_audit1_decisions_o01.patch"
 ADR_0018 = ROOT / "docs/decisions/ADR-0018-보험-데이터-지식-기반의-정체성과-범위.md"
+
+# Audit 1 당시 원장 49~55행. 패치 문맥이 변해도 독립적으로 대조한다.
+AUDITED_LINES = """
+| ID | 질문·산출물 | 책임 역할 | 결정 시점 | 그 전 허용 / 차단 |
+|---|---|---|---|---|
+| O01 | 공제·우체국보험의 포함 여부(전체 기관·소스 목록 작성 자체는 구현 작업, D11) | 제품 책임자 | M3 확장 전 | 별도 분모로 조사 / 보험사 확보율에 혼합 금지 |
+| O02 | 소스별 수집·재사용 조건, 공개 조회 한도 | 데이터 운영 책임 | 어댑터 가동 전 | 조사 허용 / 제한 우회·미확인 대량 조회 금지 |
+| O03 | 질병·담보 라벨 사전 v1, 코드 개정판 매핑 | 데이터 정책 책임 | M1 완료 전 | 후보 추출 / 정의 불명확 정규 라벨 승격 금지 |
+| O04 | 예산 비교에서 동일 조건 판정·묶음 규칙 | 가격 데이터 책임 | 가격 기능 활성화 전 | 가격 보존 / 근거 없는 합계·절감액 금지 |
+""".splitlines()
 
 OPEN_QUESTION = "공제·우체국보험의 포함 여부"
 STRUCK_QUESTION = f"~~{OPEN_QUESTION}~~"
@@ -115,13 +109,32 @@ def assert_closed(tc, row, where):
     tc.assertIn("분모 제외", c[4], where)
 
 
+def assert_current_closed(tc, lines):
+    row = only_row(lines, "O01")
+    tc.assertEqual(6, len(cells(row)))
+    _, decision, owner, timing, rule, status = cells(row)
+    tc.assertEqual(
+        f"해결: [ADR-0018](../decisions/{ADR_0018.name})·BP-D-19로 "
+        "우체국보험 포함(기관 유형은 구분), 공제 제외",
+        decision,
+    )
+    tc.assertEqual("제품 책임자(준태님, 사용자 결정)", owner)
+    tc.assertEqual("확정: 2026-10-10", timing)
+    tc.assertEqual(
+        "공제는 확보율 분모에서도 제외. 포함 범위의 전체 기관·상품·특약 목록 작성·분모 검증은 "
+        "구현 작업(BP-D-11·BP-D-19)이며 범위 재결정을 기다리지 않음",
+        rule,
+    )
+    tc.assertEqual("해결(기록 범위)", status)
+
+
 def without_patch_require_closed(test):
     """패치 파일이 없으면(원장을 닫은 뒤) 패치 기반 시험은 원장 O01 행이 닫혔는지만 본다. skip이 아니다."""
     @functools.wraps(test)
     def wrapper(self):
         if PATCH.exists():
             return test(self)
-        assert_closed(self, only_row(read(LEDGER).splitlines(), "O01"), "원장 O01 행(패치 없음)")
+        assert_current_closed(self, read(LEDGER).splitlines())
     return wrapper
 
 
@@ -143,7 +156,9 @@ class Premise(unittest.TestCase):
     """O01이 묻는 것은 ADR-0018에 기록된 사용자 결정이 이미 답했고, 원장 D19가 그대로 옮겼다."""
 
     def test_d19_records_the_decided_scope(self):
-        d19 = only_row(read(LEDGER).splitlines(), "D19")
+        lines = read(LEDGER).splitlines()
+        self.assertEqual(["D19", "BP-D-19"], cells(only_row(lines, "D19")))
+        d19 = only_row(lines, "BP-D-19")
         self.assertIn("우체국보험(기관 유형 구분)", d19)
         self.assertIn("공제(분모에서도 제외)", d19)
         self.assertIn("ADR-0018", d19)
@@ -192,28 +207,28 @@ class LedgerCopyAfterPatch(unittest.TestCase):
     """패치를 원장 사본에 적용한 결과를 매 실행마다 검사한다 (닫힌 상태의 CI 검증)."""
 
     def setUp(self):
-        self.lines = read(LEDGER).splitlines()
+        self.lines = AUDITED_LINES
         if not PATCH.exists():
             return
         self.old, self.new, self.removed, self.added = patch_hunk()
-        self.open = contiguous(self.old, self.lines)
-        self.applied = apply_hunk(self.lines, self.old, self.new) if self.open else list(self.lines)
+        self.applied = apply_hunk(self.lines, self.old, self.new)
 
     @without_patch_require_closed
     def test_applied_copy_is_closed(self):
-        self.assertEqual("closed", check_state(self, self.applied, self.old, self.removed, self.added, patch_present=True))
+        for patch_present in (True, False):
+            with self.subTest(patch_present=patch_present):
+                self.assertEqual("closed", check_state(
+                    self, self.applied, self.old, self.removed, self.added, patch_present
+                ))
         self.assertNotIn(self.removed[0], self.applied)
 
     @without_patch_require_closed
     def test_applied_copy_changes_only_the_o01_row(self):
         self.assertEqual(len(self.lines), len(self.applied), "패치는 행 수를 바꾸지 않는다")
         diffs = [i for i, (a, b) in enumerate(zip(self.lines, self.applied)) if a != b]
-        if self.open:
-            self.assertEqual(1, len(diffs), "패치는 원장에서 정확히 한 행만 바꾼다")
-            self.assertEqual(self.removed[0], self.lines[diffs[0]])
-            self.assertEqual(self.added[0], self.applied[diffs[0]])
-        else:
-            self.assertEqual([], diffs, "원장이 이미 닫혔으면 사본은 원장과 같다")
+        self.assertEqual(1, len(diffs), "패치는 원장에서 정확히 한 행만 바꾼다")
+        self.assertEqual(self.removed[0], self.lines[diffs[0]])
+        self.assertEqual(self.added[0], self.applied[diffs[0]])
 
     @without_patch_require_closed
     def test_stale_row_is_rejected_once_the_patch_is_gone(self):
@@ -244,25 +259,56 @@ class LedgerCopyAfterPatch(unittest.TestCase):
 
 
 class O01Row(unittest.TestCase):
-    """실제 원장의 O01 행은 정확히 하나, 다섯 열이며 미수정 상태 아니면 닫힌 상태다."""
+    """감사 당시 다섯 열 원장과 패치의 호환성을 검사한다."""
 
     def setUp(self):
-        self.lines = read(LEDGER).splitlines()
+        self.lines = AUDITED_LINES
         self.row = only_row(self.lines, "O01")
         self.old, self.new, self.removed, self.added = patch_hunk() if PATCH.exists() else ([], [], [""], [""])
 
+    @without_patch_require_closed
     def test_ledger_row_is_stale_or_closed(self):
         state = check_state(self, self.lines, self.old, self.removed, self.added, PATCH.exists())
-        self.assertIn(state, ("open", "closed"))
+        self.assertEqual("open", state)
 
     def test_ledger_keeps_five_columns(self):
         self.assertEqual(5, len(cells(self.row)))
 
+    @without_patch_require_closed
     def test_closed_ledger_does_not_keep_the_stale_wording(self):
-        """원장이 닫혔으면 오래된 시점·임시 규칙은 사라졌어야 한다. 미수정이면 패치의 + 행에서 같은 것을 확인한다."""
-        target = self.added[0] if (PATCH.exists() and self.row == self.removed[0]) else self.row
+        target = self.added[0]
         self.assertNotIn(STALE_TIMING, target)
         self.assertNotIn(STALE_RULE, target)
+
+
+class CurrentO01Row(unittest.TestCase):
+    def setUp(self):
+        self.lines = read(LEDGER).splitlines()
+        self.row = only_row(self.lines, "O01")
+
+    def test_current_ledger_is_closed(self):
+        assert_current_closed(self, self.lines)
+        self.assertNotIn(STALE_TIMING, self.row)
+        self.assertNotIn(STALE_RULE, self.row)
+        self.assertNotIn("포함 여부", self.row)
+
+    def test_current_ledger_keeps_six_columns(self):
+        header = only_row(self.lines, "ID | 질문·산출물")
+        self.assertEqual(
+            ["ID", "질문·산출물", "책임 역할", "결정 시점", "그 전 허용 / 차단", "결정 상태"],
+            cells(header),
+        )
+        self.assertEqual(6, len(cells(self.row)))
+
+    def test_current_ledger_rejects_reopened_reworded_or_duplicate_rows(self):
+        for replacement in (
+            [only_row(AUDITED_LINES, "O01")],
+            [self.row.replace("해결(기록 범위)", "미정")],
+            [self.row.replace("우체국보험 포함", "우체국보험 포함 여부 재검토")],
+            [self.row, self.row],
+        ):
+            with self.subTest(replacement=replacement), self.assertRaises(self.failureException):
+                assert_current_closed(self, [line for line in self.lines if line != self.row] + replacement)
 
 
 if __name__ == "__main__":

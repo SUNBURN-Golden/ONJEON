@@ -4,6 +4,8 @@
 
 비밀키는 이 문서·Git·로그·대화에 쓰지 않는다. 계정 엔드포인트(계정 ID 포함)도 공개 저장소에 쓰지 않고 환경 변수 `ONJEON_S3_ENDPOINT`로만 넘긴다.
 
+로컬 S3 에뮬레이터를 시험할 때는 `source_archive.py`, `verify_sources.py`, `r2_budget.py`의 하위 명령 앞에 `--emulator`를 지정한다. 이 옵션은 HTTP(S) `localhost`, `localhost.`, `127.0.0.1` 주소를 허용한다. HTTPS R2 호스트의 대문자와 DNS 말미 점은 SDK에 전달하기 전에 정규화하며, R2에는 `--job`이 필요하다.
+
 ## 1. 버킷
 
 | 버킷 | 담는 것 | 키 |
@@ -78,6 +80,8 @@ python3 -I tools/source_archive.py --job "$J" verify --raw s3://onjeon-raw-sourc
 python3 -I tools/verify_sources.py --job "$J" reproduce --raw s3://onjeon-raw-sources --derived s3://onjeon-derived-sources --ocr
 python3 -I tools/r2_budget.py status --job "$J"     # 남은 한도
 ```
+
+`checkpoint before running`으로 중단되면 지정 실행 환경에서 `python3 -I tools/r2_budget.py checkpoint --job "$J"`로 원장을 요약한 뒤 작업을 다시 실행한다. 체크포인트도 월별 입장과 비용 한도를 적용받는다. [체크포인트 절차와 O17 관문](checkpoint/README.md).
 
 `verify-copy`는 고정 목록에 없는 키가 버킷에 있으면(유출·잘못 올린 객체) 보고하고 종료 코드 1로 실패한다. 의도적으로 허용할 때만 `--allow-extra`를 붙인다(보고서에는 계속 남는다).
 

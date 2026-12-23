@@ -73,7 +73,7 @@ class R2Fetch(unittest.TestCase):
         with mock.patch.object(sa, "store", return_value=self.raw) as store, \
                 redirect_stdout(out), redirect_stderr(err):
             code = sa.cmd_fetch(self.args)
-        store.assert_called_once_with(self.args.raw, self.args.endpoint_url)
+        store.assert_called_once_with(self.args.raw, self.args.endpoint_url, emulator=False)
         return code, out.getvalue(), err.getvalue()
 
     def test_matching_bytes_restore_without_server_checksum(self):
@@ -168,8 +168,8 @@ class R2Fetch(unittest.TestCase):
             code = sa.main()
             stub.assert_no_pending_responses()
         self.assertEqual(code, 1)
-        store.assert_called_once_with(self.args.raw, self.args.endpoint_url)
-        start.assert_called_once_with("synthetic-job.json", self.args.endpoint_url)
+        store.assert_called_once_with(self.args.raw, self.args.endpoint_url, emulator=False)
+        start.assert_called_once_with("synthetic-job.json", self.args.endpoint_url, emulator=False)
         finish.assert_called_once_with("exit_1")
         self.assertEqual(out.getvalue(), "")
         self.assertIn("sample: hash_mismatch", err.getvalue())

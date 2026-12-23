@@ -1,0 +1,17 @@
+$ python3 -m unittest -v tools.tests.test_purpose_progress
+test_complete_denominators_partial_merges_and_no_manifest (tools.tests.test_purpose_progress.PurposeProgress.test_complete_denominators_partial_merges_and_no_manifest) ... ok
+test_invalid_inputs_emit_diagnostic_instead_of_counts (tools.tests.test_purpose_progress.PurposeProgress.test_invalid_inputs_emit_diagnostic_instead_of_counts) ... ok
+test_judge_and_report_share_the_default_ledger (tools.tests.test_purpose_progress.PurposeProgress.test_judge_and_report_share_the_default_ledger) ... ok
+test_missing_empty_or_outside_row_evidence_is_not_counted (tools.tests.test_purpose_progress.PurposeProgress.test_missing_empty_or_outside_row_evidence_is_not_counted) ... ok
+test_paths_can_be_supplied_from_another_working_directory (tools.tests.test_purpose_progress.PurposeProgress.test_paths_can_be_supplied_from_another_working_directory) ... ok
+test_release_fixture_with_all_task_prerequisites_stays_open_in_progress (tools.tests.test_purpose_progress.PurposeProgress.test_release_fixture_with_all_task_prerequisites_stays_open_in_progress) ... ok
+test_row_evidence_presence_does_not_close_row_without_release_execution (tools.tests.test_purpose_progress.PurposeProgress.test_row_evidence_presence_does_not_close_row_without_release_execution) ... ok
+test_task_artifacts_are_visible_before_row_evidence_registration (tools.tests.test_purpose_progress.PurposeProgress.test_task_artifacts_are_visible_before_row_evidence_registration) ... ok
+test_verified_row_closes_with_all_merges_and_successful_release_logs (tools.tests.test_purpose_progress.PurposeProgress.test_verified_row_closes_with_all_merges_and_successful_release_logs) ... ok
+test_workflow_writes_summary_and_marks_report_as_advisory (tools.tests.test_purpose_progress.PurposeProgress.test_workflow_writes_summary_and_marks_report_as_advisory) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.316s
+
+OK
+exit 0

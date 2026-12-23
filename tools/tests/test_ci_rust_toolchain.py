@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+ENGINE = ROOT / "packages/rules-engine"
 RUNNER = ROOT / "docs/blueprint/proposals/온톨로지/검증/runner"
 
 
@@ -58,15 +59,26 @@ class CiRustToolchain(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn("--locked", command.split())
 
-    def test_ci_runner_and_local_setup_pin_the_same_toolchain(self):
+    def test_ci_engine_runner_and_local_setup_pin_the_same_toolchain(self):
         expected = ci_toolchain()
-        pin = (RUNNER / "rust-toolchain.toml").read_text(encoding="utf-8")
-        channel, = re.findall(r'(?m)^channel = "([^"]+)"$', pin)
-        self.assertEqual(expected, channel)
+        for directory in (ENGINE, RUNNER):
+            with self.subTest(directory=directory):
+                pin = (directory / "rust-toolchain.toml").read_text(encoding="utf-8")
+                channel, = re.findall(r'(?m)^channel = "([^"]+)"$', pin)
+                self.assertEqual(expected, channel)
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
         self.assertIn(f"rustup toolchain install {expected} --profile minimal", readme)
         self.assertIn(f'rustup override set --path "$PWD" {expected}', readme)
+
+    @unittest.skipUnless(shutil.which("rustup") and shutil.which("cargo"), "Rust tools not installed")
+    def test_engine_cargo_uses_pin_without_global_default(self):
+        channel = ci_toolchain()
+        with isolated_rustup(channel) as (_, env):
+            selected = subprocess.run(["cargo", "--version"], cwd=ENGINE, env=env,
+                                      capture_output=True, text=True, timeout=30)
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            self.assertIn(f"cargo {channel} ", selected.stdout)
 
     @unittest.skipUnless(shutil.which("rustup") and shutil.which("cargo"), "Rust tools not installed")
     def test_root_cargo_with_ci_pin_and_no_global_default(self):

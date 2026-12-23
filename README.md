@@ -18,7 +18,7 @@
 | `docs/masterplan/ONJEON_Masterplan_v0.4_제3부_구현계획.md` | 제3부의 앱·사이트 구현 계획, 일정, 위험. §48.2의 로컬 MinIO는 후보 이력이다. 현행 로컬 SeaweedFS와 공시 보관소는 [BLUEPRINT §7.2](docs/BLUEPRINT.md#72-방식)를 따른다 |
 | `docs/review/2026-10-08_Masterplan_v0.3_평가.md` | v0.3 평가와 보완 권고 |
 | `docs/design/README.md` | 선택된 무드 원본, 네 화면 견본, 상태별 UX/UI 구현 기준 |
-| `docs/design/화면_조작_설계서.md` | 내 설계 탭 화면·조작 상세 부록(시안 실측 치수·색, 조작, 보장·불이익 비교 모델). 상위: CONSUMER_FLOW_SPEC |
+| `docs/design/화면_조작_설계서.md` | 내 설계 탭 화면·조작 상세 부록(시안 실측 치수·색, 조작, 보장·불이익 비교 모델). 화면 동작·문구는 CONSUMER_FLOW_SPEC, 상태 어휘는 [BLUEPRINT §6](docs/BLUEPRINT.md#6-공유-어휘-enum-레지스트리)을 따른다 |
 | `docs/masterplan/가격_수집_명세.md` | 가격 수집 상세 부록(조건·특약 라인·가격 분모·검증·지표). 상위: PREMIUM_DATA_CONTRACT |
 | `docs/data/DATA_PIPELINE_CONTRACT.md` | 수집·분모·라벨·변경 전파·검증·릴리스 실행 계약 |
 | `docs/decisions/` | ADR 0001 스택, 0002 픽스처 우선, 0003 엔진 단일 구현, 0004 대상 범위, 0005 PDF 가져오기, 0006 AI 검수, 0007 단일 완성 출시, 0008 첫 출시 범위, 0009 원구상 복원과 화면·데이터 계약, 0010 선택 화면과 공개 가격, 0011 설계도 채택, 0012 설계도 실행계약과 구현 추적, 0013 전체 대상 목록 우선, 0014 V1 검증 결과의 설계 반영, 0015 원본 보관소 S3, 0016 원본 보관소 R2, 0017 R2 비용 제한, 0018 보험 데이터·지식 기반의 정체성과 범위, 0019 제품 완료와 작업 계약 한정 채택, 0020 작업 단계와 V1 관문 정합화, 0021 첫 출시 최소 접근성, 0022 제품 완료 범위 P20 확장, 0023 제품 완료 증거의 출처. ADR 원문 링크는 [BLUEPRINT §11 색인](docs/BLUEPRINT.md#11-현재-위치)에 있다. `DEC-*.md`의 원문·상태·조건은 [결정 색인](docs/decisions/README.md)에 있다(게이트 `DEC-D-xx`·`DEC-Oxx`, 정본 변경 기록 `DEC-CANON-*`, 묶음 상태 `DEC-BUNDLE-STATUS`) |
@@ -48,15 +48,18 @@
 CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은 셸에서
 실행한다. 전역 Rust 기본값이 없어도 plain `cargo`가 같은 도구 체인을 쓰도록
 작업 트리 경로에만 rustup 재정의를 등록한다. 이 설정은 다른 작업 트리에
-적용되지 않으며, 온톨로지 실행기의 `rust-toolchain.toml`은 해당 디렉터리에만
-적용된다. Cargo 캐시와 Python 가상 환경은 작업 트리의 `target/`에 둔다.
-`cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
+적용되지 않는다. 규칙 엔진과 온톨로지 실행기의 `rust-toolchain.toml`은 각
+디렉터리와 하위 디렉터리에서 실행하는 명령에 적용된다. 저장소 루트에서 실행할
+때는 아래 재정의를 사용한다. `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
+Cargo 캐시와 빌드 산출물, Python 가상 환경은 각 작업 트리의 `target/`에 둔다. `CARGO_TARGET_DIR`를
+명시하면 공용 캐시에서 다른 작업 트리의 경로가 포함된 시험 바이너리를 재사용하는 실패를 피할 수 있다.
 
 ```sh
 rustup toolchain install 1.98.1 --profile minimal
 rustup override set --path "$PWD" 1.98.1
 cargo --version
 export CARGO_HOME="$PWD/target/cargo-home"
+export CARGO_TARGET_DIR="$PWD/target/workspace"
 python3 -m venv target/test-venv
 target/test-venv/bin/python -m pip install boto3==1.43.100
 cargo fetch --locked
@@ -68,7 +71,7 @@ target/test-venv/bin/python -m unittest discover -s tools/daemon/runner_verify/t
 cargo test --all --locked --offline
 cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
-(cd docs/blueprint/proposals/온톨로지/검증/runner && cargo test --locked --offline)
+cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
 ```
 
 Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하며, 첫 실행에
@@ -86,6 +89,8 @@ Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하�
 
 코드 CI는 Docker와 ShellCheck를 사용하는 `bash infra/compose/smoke.sh`, 기관 원장 검사
 `python3 -I tools/registry_check.py`, Rust·TypeScript·Dart 계약 빌드와 태그 호환 검사도 실행한다.
-어휘 검사 `python3 tools/vocab_check.py`는 Git 이력의 고정 기준판을 사용한다. Git 이력 준비와
+`python3 -I tools/ci/check_ci_contract.py`는 PR 트리거, PR 기준 어휘 추가 전용 비교,
+`ONJ_REQUIRE_TOOLCHAINS=1`의 Node·Dart 계약 빌드, `infra/compose/tests`와 실행기 시험 배선을
+검사하고 단계 제거·조건부 실행을 거부한다. 어휘 검사 `python3 tools/vocab_check.py`는 Git 이력의 고정 기준판을 사용한다. Git 이력 준비와
 CI의 변경 전 기준판 비교는 [계약 패키지 안내](packages/schemas/README.md#버전과-호환-검사-02-5)를 따른다.
 계약 검사의 설치 버전과 재현 명령은 [Audit 8 CI 검증 기록](docs/blueprint/audits/2026-11-30_ci_missing_jobs.md)에 있다.

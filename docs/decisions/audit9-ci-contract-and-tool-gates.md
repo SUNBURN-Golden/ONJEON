@@ -1,0 +1,15 @@
+# Audit 9 결정 — CI 계약과 도구 관문을 닫힌 실패로 고정한다
+
+Decided by Claude (ONJEON autoloop, 2026-12-08); reversible.
+
+**Decision:** 코드 CI의 계약·도구 관문을 검사하는 `tools/ci/check_ci_contract.py`를 추가한다. 이 검사기는 (1) `ci.yml`과 `runner-verify.yml`이 `pull_request`에 트리거되는지, (2) `ci.yml`이 `infra/compose/tests`를 조건 없이 실행하는지, (3) `vocab_check.py --additive-since`가 PR 기준 커밋(`github.event.pull_request.base.sha`)의 어휘를 기준판으로 쓰고 새 브랜치에서는 `origin/main` 공통 조상으로 대체하며 잘못된 SHA·누락 기준판에서 닫힌 실패하는지, (4) 계약 빌드 단계가 `ONJ_REQUIRE_TOOLCHAINS=1`로 TypeScript(Node)와 Dart SDK를 설치·검증하고 `build_check.sh`를 실행하는지, (5) `runner-verify.yml`이 전체 `tools/daemon/runner_verify/tests`를 조건 없이 실행하는지, (6) 필수 단계에 `if:`, `continue-on-error:`, `needs:`가 없는지, (7) `ci.yml`이 이 검사기 자체를 실행하는지 확인한다. 같은 결정에서 `ci.yml`의 계약 빌드 단계에 `node --version`·`dart --version`을 추가해 도구 존재를 명시하고, `rules-engine`의 보안 관문 바로 뒤에 검사기 실행 단계를 넣는다. `--selftest`는 규칙마다 변이 하나를 심어 의도한 규칙으로만 실패하는지 확인한다. 어휘 단계의 셸과 `build_check.sh`는 문자열 검사만 하지 않고 임시 Git 저장소와 통제된 PATH에서 실제로 실행하는 회귀 시험을 둔다.
+
+**Why:** Audit 9 finding은 당시 기준(`5e06eb5`)에 PR 기준 어휘 추가 전용 비교, Node·Dart 계약 빌드, Compose 시험, 실행기 시험이 CI에 없다고 지적했다. 현재 기준(`0ef16b28`)에는 이전 감리(Audit 7~8) 작업이 이 단계들을 추가했지만, 단계를 지우거나 `if:`·`continue-on-error:`로 약화해도 이를 잡는 검사가 없었고 Node 요구는 `npm install`에 암묵적으로만 의존했다. finding이 요구한 "생성기 변경이 컴파일되지 않는 TS/Dart를 내보내도 통과" 경로는 `build_check.sh`가 `SKIPPED`로 끝나면 `ONJ_REQUIRE_TOOLCHAINS=1`에서 실패하지만, 그 계약이 실행 증거로 고정돼 있지 않았다. 이 검사와 회귀 시험은 단계의 존재뿐 아니라 실제 실패 방향을 고정한다.
+
+**Options:** ['검사기·`--selftest`·실행 회귀 시험을 추가하고 기존 단계는 유지한다. 채택.', '기존 `tools/tests/test_ci_workflow.py`의 문자열 검사만으로 충분하다고 본다. 기각: 단계 삭제·조건부 실행·도구 누락 시 `SKIPPED` 통과를 잡지 못한다.', 'PR 기준 대신 고정 1.9.0 기준판만 쓴다. 기각: 기준판 이후 추가된 값의 삭제는 `--additive-since`로만 잡힌다.', 'Node를 `actions/setup-node`로 고정한다. 보류: 새 액션 SHA 고정과 러너 이미지 변경을 이 노드에서 검증할 수 없다. 현재는 러너의 `node`를 명시적으로 확인하고, 없거나 낡은 도구는 `build_check.sh`가 닫힌 실패한다.']
+
+**적용 및 검증.** [검사기](../../tools/ci/check_ci_contract.py)는 위 일곱 규칙(`CI-TRIGGER-PR`, `CI-COMPOSE-TESTS`, `CI-VOCAB-ADDITIVE`, `CI-TOOLCHAINS`, `CI-RUNNER-VERIFY`, `CI-GATE-CONDITIONAL`, `CI-CONTRACT-INVOKED`)을 검사한다. [ci.yml](../../.github/workflows/ci.yml)은 `rules-engine`에서 `--selftest`와 본 검사를 실행하고, 계약 빌드 단계에서 Node·Dart 버전을 확인한다. [회귀 시험](../../tools/tests/test_audit9_ci_contract_tool_gates.py)은 (a) 어휘 단계의 실제 셸을 임시 Git 저장소에서 실행해 PR 기준판·`origin/main` 대체·잘못된 SHA·누락 기준판의 실패를 확인하고, (b) 통제된 PATH에서 `build_check.sh`를 실행해 TypeScript/Dart가 없을 때 `ONJ_REQUIRE_TOOLCHAINS=1`이 종료 1, 없을 때 3으로 끝나며, 컴파일되지 않는 TS와 분석되지 않는 Dart가 각각 실패하는지 확인하며, (c) Compose·실행기 시험이 PR에 조건 없이 배선됐는지 확인한다. [Audit 9 감리 기록](../blueprint/audits/2026-12-08_ci_contract_and_tool_gates.md)과 [실행 증거](../../tools/evidence/audit9-ci-contract-and-tool-gates/README.md)에 명령·로그를 남겼다.
+
+이 결정은 CI 배선과 실패 방향만 고정한다. GitHub Actions에서 실제로 워크플로가 실행됐다는 증거, 이 작업 트리 밖 러너에서의 Node·Dart 버전, 생성 계약·실행기 시험의 통과, 09 P행이나 T-OP-08 완료 판정을 대신하지 않는다. PR 기준판 비교는 어휘 변경의 추가 전용성만 보며, 의미 검토·제품 완료 증거는 별도다.
+
+**Revisit if:** CI가 `actions/setup-node` 등으로 Node를 고정하거나 러너 이미지를 바꾸면 이 검사기의 도구 확인 목록을 갱신한다. 계약 빌드가 Node·Dart가 아닌 다른 도구(예: Deno)를 쓰거나, Compose·실행기 시험이 다른 워크플로로 옮겨가면 필수 단계의 위치와 트리거를 다시 고정한다. 어휘 기준판을 PR 기준이 아닌 릴리스 태그로 바꾸면 `CI-VOCAB-ADDITIVE` 규칙도 함께 바꾼다.

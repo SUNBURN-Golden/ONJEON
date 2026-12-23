@@ -11,7 +11,8 @@ const KINDS: [&str; 3] = [
 fn base(version: &str, state: &str) -> J {
     json!({
         "rule_id": "loader-tightening", "rule_version": "1", "schema_version": version,
-        "release_id": "rel-1", "publication_state": state,
+        "release_id": if state == "fixture_only" { J::Null } else { json!("rel-1") },
+        "publication_state": state,
         "inputs": {"ok": "bool"}, "eligibility": {"input": "ok"},
         "amount": {"krw": 1}, "evidence_refs": ["clause-1"],
         "unknown_policy": "use_three_valued_logic_never_default_to_zero"
@@ -162,9 +163,30 @@ fn example_kind_rejects_wrong_types_blank_and_unknown_values() {
 }
 
 #[test]
-fn example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results() {
+fn example_kind_requires_fixture_only() {
+    each_rule(|mut doc| {
+        for kind in KINDS {
+            doc["example_kind"] = json!(kind);
+            for result in load_both(&doc) {
+                if doc["publication_state"] == "fixture_only" {
+                    assert_eq!(result.unwrap().source_json(), &doc);
+                } else {
+                    let error = result.expect_err("validation examples must be fixture_only");
+                    assert_eq!(error.path, "example_kind");
+                    assert!(error.message.contains("fixture_only"), "{error}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn example_kind_is_optional_and_fixture_tags_preserve_source_hash_and_results() {
     each_rule(|base| {
         let untagged = Rule::from_json(&base).unwrap();
+        if base["publication_state"] != "fixture_only" {
+            return;
+        }
         let mut hashes = std::collections::BTreeSet::new();
         hashes.insert(untagged.content_hash().to_owned());
         for kind in KINDS {
@@ -190,9 +212,25 @@ fn example_kind_is_optional_and_valid_tags_preserve_source_hash_and_results() {
 }
 
 #[test]
+fn evaluation_serializes_the_rule_publication_state() {
+    each_rule(|doc| {
+        for result in load_both(&doc) {
+            let rule = result.unwrap();
+            for inputs in [json!({"ok": true}), json!({"ok": false}), json!({})] {
+                let result = serde_json::to_value(rule.evaluate(&inputs).unwrap()).unwrap();
+                assert_eq!(result["publication_state"], doc["publication_state"]);
+                assert_eq!(result["release_id"], doc["release_id"]);
+            }
+        }
+    });
+}
+
+#[test]
 fn duplicate_top_level_members_fail_even_when_identical_or_last_value_is_valid() {
     each_rule(|mut doc| {
-        doc["example_kind"] = json!(KINDS[0]);
+        if doc["publication_state"] == "fixture_only" {
+            doc["example_kind"] = json!(KINDS[0]);
+        }
         doc["calendar"] = json!("Asia/Seoul");
         if doc["schema_version"] == "rule-0.2" {
             doc["contract_effect"] = json!("none");

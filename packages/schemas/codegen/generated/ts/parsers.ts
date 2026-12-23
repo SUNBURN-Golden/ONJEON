@@ -50,6 +50,9 @@ import type {
   PlanGroup,
   PlanView,
   PremiumComponent,
+  PremiumDerivation,
+  PremiumDerivationInput,
+  PremiumDerivationRounding,
   PremiumObservation,
   PriceCaption,
   PriceLine,
@@ -79,6 +82,7 @@ import {
   parseContractVersionMatch,
   parseCorrectionReason,
   parseCriticality,
+  parseDerivationKind,
   parseDiffGroup,
   parseDiffType,
   parseDisplayStatus,
@@ -95,6 +99,7 @@ import {
   parsePriceUnavailableReason,
   parsePublicationState,
   parseReviewStatus,
+  parseRounding,
   parseRowLabel,
   parseScopeRelation,
   parseSensitivity,
@@ -919,6 +924,47 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
   return result;
 }
 
+/** Decode a JSON value as PremiumDerivationInput. Throws on invalid field types or enum values. */
+export function parsePremiumDerivationInput(value: unknown, path = "PremiumDerivationInput"): PremiumDerivationInput {
+  const fields = readers.readObject(value, path);
+  return {
+    amount_krw: readers.readField(fields, "amount_krw", path, readers.readInteger),
+    evidence_ref: readers.readField(fields, "evidence_ref", path, readers.readString),
+  };
+}
+
+/** Decode a JSON value as PremiumDerivationRounding. Throws on invalid field types or enum values. */
+export function parsePremiumDerivationRounding(value: unknown, path = "PremiumDerivationRounding"): PremiumDerivationRounding {
+  const fields = readers.readObject(value, path);
+  return {
+    mode: readers.readField(fields, "mode", path, readers.vocabulary(parseRounding)),
+    unit_krw: readers.readField(fields, "unit_krw", path, readers.readInteger),
+  };
+}
+
+/** Decode a JSON value as PremiumDerivation. Throws on invalid field types or enum values. */
+export function parsePremiumDerivation(value: unknown, path = "PremiumDerivation"): PremiumDerivation {
+  const fields = readers.readObject(value, path);
+  const result: PremiumDerivation = {
+    kind: readers.readField(fields, "kind", path, readers.vocabulary(parseDerivationKind)),
+    result_krw: readers.readField(fields, "result_krw", path, readers.readInteger),
+    inputs: readers.readField(fields, "inputs", path, readers.arrayOf(parsePremiumDerivationInput)),
+  };
+  if (readers.hasField(fields, "count")) {
+    result.count = readers.readInteger(fields.count, `${path}.count`);
+  }
+  if (readers.hasField(fields, "rounding")) {
+    result.rounding = parsePremiumDerivationRounding(fields.rounding, `${path}.rounding`);
+  }
+  if (readers.hasField(fields, "rate_artifact_ref")) {
+    result.rate_artifact_ref = readers.readString(fields.rate_artifact_ref, `${path}.rate_artifact_ref`);
+  }
+  if (readers.hasField(fields, "reproduction_record_ref")) {
+    result.reproduction_record_ref = readers.readString(fields.reproduction_record_ref, `${path}.reproduction_record_ref`);
+  }
+  return result;
+}
+
 /** Decode a JSON value as PremiumObservation. Throws on invalid field types or enum values. */
 export function parsePremiumObservation(value: unknown, path = "PremiumObservation"): PremiumObservation {
   const fields = readers.readObject(value, path);
@@ -950,6 +996,12 @@ export function parsePremiumObservation(value: unknown, path = "PremiumObservati
   }
   if (readers.hasField(fields, "raw_amount")) {
     result.raw_amount = readers.readInteger(fields.raw_amount, `${path}.raw_amount`);
+  }
+  if (readers.hasField(fields, "derivation_kind")) {
+    result.derivation_kind = readers.vocabulary(parseDerivationKind)(fields.derivation_kind, `${path}.derivation_kind`);
+  }
+  if (readers.hasField(fields, "derivation")) {
+    result.derivation = parsePremiumDerivation(fields.derivation, `${path}.derivation`);
   }
   if (readers.hasField(fields, "source_published_at")) {
     result.source_published_at = readers.readString(fields.source_published_at, `${path}.source_published_at`);

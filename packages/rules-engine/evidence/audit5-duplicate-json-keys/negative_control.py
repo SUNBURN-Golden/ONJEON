@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="control-", dir=HERE) as temporary:
     (HERE / "control-fixed.log").write_text(baseline.stdout, encoding="utf-8")
     assert baseline.returncode == 0, baseline.stdout
     source = crate / "src/strict_json.rs"
-    fixed = "serde_json::from_slice::<UniqueValue>(bytes).map(|v| v.0)"
+    fixed = "serde_json::from_slice::<StrictValue>(bytes).map(|value| value.0)"
     text = source.read_text(encoding="utf-8")
     assert text.count(fixed) == 1
     source.write_text(text.replace(fixed, "serde_json::from_slice::<Value>(bytes)"), encoding="utf-8")

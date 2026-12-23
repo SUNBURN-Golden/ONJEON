@@ -1,24 +1,26 @@
 {
-  "_status": "설계 담당 검토용 묶음(수정판 2026-10-12, ffbcaf6 사용자 검토와 9554c96 독립 재검토 R01~R06 반영). 과제 실행·완료 기준으로 채택(사용자 결정 2026-10-13, docs/decisions/DEC-BUNDLE-STATUS.md). 09·tasks.json은 BLUEPRINT 하위 계약으로 한정 채택(ADR-0019). 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준이다. 상위 계약을 우선한다. 묶음 전체·온톨로지·daemon_rules.json·common_done_criteria는 이번 정본 채택 대상이 아니다. 나머지 정본 반영은 D-21 경로(새 ADR)와 PR별 작성 계열 밖 독립 리뷰를 따른다(docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md). 데몬이 읽는 작업 명세",
+  "_status": "설계 담당 검토용 묶음(수정판 2026-10-12, ffbcaf6 사용자 검토와 9554c96 독립 재검토 R01~R06 반영). 과제 실행·완료 기준으로 채택(사용자 결정 2026-10-13, docs/decisions/DEC-BUNDLE-STATUS.md). 09·tasks.json은 BLUEPRINT 하위 계약으로 한정 채택(ADR-0019). 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준이다. 상위 계약을 우선한다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 나머지 정본 반영은 D-21 경로(새 ADR)와 PR별 작성 계열 밖 독립 리뷰를 따른다(docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md). 데몬이 읽는 작업 명세",
   "_common_done_criteria_status": "non_binding_until_adopted",
   "_common_done_criteria_note": "common_done_criteria는 채택 전 모든 PR에 구속력을 갖지 않는다. 현행 PR 기준은 docs/BLUEPRINT.md와 .github/pull_request_template.md다. 채택 시 과제 ID, 작성 모델 역할·실행 경로, 대상 SHA, 테스트 로그 필드를 PR 템플릿에 반영하고 이 적용 상태와 README §0.1·03 §2를 함께 갱신한다. 사용자 지시·개별 과제의 시험 의무와 09_제품목적_대응표의 완료 증거 기준은 유지한다. Audit 4(2026-11-04)의 추적 요구는 PR 본문의 과제 ID·노드 ID·09 P행을 `tools/ci/check_pr_body_traceability.py`로 확인하는 방식으로 적용했다. PR 템플릿은 이 노드의 허용 경로 밖이라 변경하지 않았으며, 이는 common_done_criteria 전체의 채택이 아니고 이 상태를 바꾸지 않는다.",
   "_author": "설계 담당 역할(Fable)로 지정된 하위 에이전트. 자기 보고 모델명은 증명이 아니다",
-  "_target_sha": "ffbcaf6(사용자 검토 대상) → 2cdd663 → 9554c96(독립 재검토 대상) → 이 판(R01~R06 대조)",
+  "_target_sha": "ffbcaf6(사용자 검토 대상) → 2cdd663 → 9554c96(독립 재검토 대상) → 이 판(R01~R06 대조) + Audit 9 실제 빌드·리허설 환경 보강",
   "schema": "onjeon-tasks-0.3",
   "field_definitions": {
     "id": "T-<구역2자>-<번호>. CT contracts, DT data, KN knowledge, TW twin, PS personal, AP app·api, MB mobile, WB web·console, OP infra·ops, UX",
-    "stage": "S0~S5 내부 단계. 납품 단위가 아니다",
+    "stage": "S0~S5 내부 단계. 납품 단위가 아니다. ADR-0020·BLUEPRINT §9.6: S0→M0·M1, S1→M2, S2→M2·M4·M6, S3→M3·M4, S4→M3·M4·M5·M6, S5→M6. 다대다 작업 대응이며 단계 완료가 마일스톤 통과를 뜻하지 않는다",
     "twin_axis": "U-02 디지털 트윈 축(★)",
-    "final_gate": "최종 관문 과제. 정확히 하나. 다른 모든 과제가 전이적 선행이어야 한다",
+    "final_gate": "최종 관문 과제. 정확히 하나. 개발 도구 T-OP-00·T-OP-09를 제외한 다른 모든 과제가 전이적 선행이어야 한다",
     "replaces_wp": "구현계획 §14의 WP 중 이 과제가 대체·분할한 것",
     "inputs": "읽어야 하는 문서·산출물",
     "prereq_tasks": "먼저 끝나야 하는 과제. 충족 판정은 daemon_rules.post_merge_states(merged·audit_queued·done)로 한다",
     "decision_gates": "네 키. start: 시작(임대) 전 결정. real_data: 실제 데이터(실제 제공자 검수·R2·실제 민감자료·대량 조회)에 접근하기 전 결정 — 지시 봉투의 real_data_allowed 로 전달되고 모의·로컬 작업은 막지 않는다. merge: 병합 대기(ready) 전 결정. release: 릴리스·서비스 모드 활성화 전 결정(릴리스 빌더·기능 플래그가 검사). 시작 전이는 start만, 병합 대기 전이는 merge만 본다",
+    "decision_index": "결정 원장 §3.1의 status(문서상의 결정 상태)·decided_by(결정자)·record_ref(저장소 루트 기준 원문 경로)와 decision_gates의 네 단계별 과제 역색인. 결정자·원문이 없으면 null. 색인은 decisions_recorded 등록과 별개다",
     "canon_change": "정본 변경이 필요한 과제의 조건(ADR 절차·사용자 지시 후 병합). 경로 권한과 별개다",
-    "allowed_paths": "수정 허용 glob. 밖의 파일을 바꾸면 반송(R-01)",
+    "allowed_paths": "수정 허용 glob. 밖의 파일을 바꾸면 반송(R-01). 제품 과제는 docs/release-readiness/evidence/<과제 ID>/**에 자기 완료 증거·수락 실행 로그를 쓴다. 개발 도구 과제 T-OP-00·T-OP-09의 검증 기록 경로는 tools/evidence/<과제 ID>/**다. 공용 readiness.json 집계는 T-OP-08만 수행한다",
     "forbidden_paths": "수정 금지. 정본·토의 자료·비밀값·고정 작업 파일. 허용 경로와 겹치지 않는다(T-CT-02는 어휘 정본이 허용에 있고 금지에 없다)",
-    "produces": "이 과제가 만드는 산출물. crate:<이름> | path:<glob> | <종류>:<이름>",
+    "produces": "이 과제가 만드는 산출물. crate:<이름> | path:<glob> | <종류>:<이름>. 모든 과제는 자기 증거 경로(제품 과제 docs/release-readiness/evidence/<과제 ID>/**, 개발 도구 과제 tools/evidence/<과제 ID>/**)를 산출물로 명시하고 allowed_paths·conflict_paths에 등록한다",
     "consumes": "이 과제의 입력·시험이 쓰는 산출물. 저장소에 이미 있거나 선행 과제가 만들어야 한다",
+    "axis5_record_sources": "최종 감리 축 5에서 확인할 저장소 경로. 있는 검증 기록을 인용하고 누락·미검증은 공백으로 기록한다. 필수 입력이나 선행 과제가 아니다",
     "outputs": "산출물 설명",
     "tests": "실행 명령과 필수 시험의 내용",
     "done_criteria": "고유 완료 기준. 공통 기준(03 §2)과 함께",
@@ -29,7 +31,8 @@
     "conflict_paths": "동시 실행 시 충돌하는 경로. 겹치는 과제는 직렬화",
     "immediate_audit": "운영 규칙 5 즉시 감리(◆)",
     "blocked_by": "무엇에만 막히는지 좁게 적은 설명",
-    "notes": "비고"
+    "notes": "비고",
+    "vocabulary_axes": "선택 필드. 어휘에 추가·보강할 축 ID 목록이다. 대기 축마다 담당 과제는 하나다. 편집 권한·정본 변경 승인은 별도로 판정한다"
   },
   "common_done_criteria": [
     "PR 템플릿의 A·Q·L·I·M과 R 요구 ID를 적었다",
@@ -77,10 +80,11 @@
         "T-MB-01",
         "T-MB-03"
       ],
-      "evidence": "실제 앱 빌드에서 세 진입점 → 익명 탐색 → 계정 전환 E2E 기록(민감정보 전환 전 미전송 로그)",
+      "evidence": "실제 `flutter build` 앱 번들에서 세 진입점 → 익명 탐색 → 계정 전환 E2E 기록(민감정보 전환 전 미전송 로그)",
       "acceptance_tests": [
         "flutter integration_test entry_points",
-        "누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음"
+        "누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음",
+        "cd apps/mobile && flutter build apk --debug"
       ],
       "excluded": false,
       "scope_decision": null
@@ -95,9 +99,9 @@
         "T-MB-03",
         "T-AP-05"
       ],
-      "evidence": "실제 릴리스·실제 개인 영역에서 가입내역 상태 네 가지별 화면 캡처와 응답 기록",
+      "evidence": "실제 릴리스·실제 개인 영역에서 가입내역 상태 다섯 가지별 화면 캡처와 응답 기록",
       "acceptance_tests": [
-        "integration_test home_states_4",
+        "integration_test home_states_5",
         "미제출을 0원·무보험으로 표시하지 않음(계약 시험)"
       ],
       "excluded": false,
@@ -189,7 +193,7 @@
       "evidence": "실제 가격 관측·실제 기준 릴리스로 내 설계 E2E(예산 필터, 필요 담보 이유)",
       "acceptance_tests": [
         "integration_test my_design",
-        "need-flow-keep-addnone-hold-unknown"
+        "need-flow-keep-addnone-hold-reviewadd"
       ],
       "excluded": false,
       "scope_decision": null
@@ -244,7 +248,9 @@
       ],
       "evidence": "동의·가족력·삭제·내보내기 E2E(합성 자료, D-17 전)",
       "acceptance_tests": [
-        "cargo test -p onjeon-personal consent deletion export",
+        "cargo test -p onjeon-personal consent",
+        "cargo test -p onjeon-personal deletion",
+        "cargo test -p onjeon-personal export",
         "integration_test me_tab"
       ],
       "excluded": false,
@@ -329,9 +335,10 @@
         "T-MB-01",
         "T-MB-03"
       ],
-      "evidence": "전 화면 × 상태 7종 카탈로그 캡처 1:1",
+      "evidence": "실제 `flutter build` 앱 번들에서 전 화면 × 상태 7종 카탈로그 캡처 1:1",
       "acceptance_tests": [
-        "integration_test state_catalog"
+        "integration_test state_catalog",
+        "cd apps/mobile && flutter build apk --debug"
       ],
       "excluded": false,
       "scope_decision": null
@@ -345,10 +352,11 @@
       "tasks": [
         "T-WB-01"
       ],
-      "evidence": "배포 가능한 빌드의 경로별 렌더링 기록, 문구 린트",
+      "evidence": "실제 `next build` 산출물의 경로별 렌더링 기록, 문구 린트",
       "acceptance_tests": [
         "npm test",
-        "npm run lint:phrases"
+        "npm run lint:phrases",
+        "cd apps/web && npx next build"
       ],
       "excluded": false,
       "scope_decision": null
@@ -363,10 +371,13 @@
         "T-AP-04",
         "T-WB-01"
       ],
-      "evidence": "실제 분모·층별 확보율 집계로 렌더링된 기록",
+      "evidence": "실제 `next build` 산출물에서 `/coverage`가 독립 경로 분모 근거(자기 참조 아님)·층별 확보율·일일 확인 달성률 집계로 렌더링된 기록",
       "acceptance_tests": [
         "cargo test -p onjeon-api coverage_status",
-        "python3 -I tools/ci/check_i17.py"
+        "python3 -I tools/ci/check_i17.py",
+        "coverage-denominator-basis-independent",
+        "cd apps/web && npx next build",
+        "cd apps/web && npm test -- coverage"
       ],
       "excluded": false,
       "scope_decision": null
@@ -381,9 +392,10 @@
         "T-WB-01",
         "T-KN-07"
       ],
-      "evidence": "실제 릴리스 이력·정정 이력 렌더링",
+      "evidence": "실제 `next build` 산출물의 릴리스 이력·정정 이력 렌더링",
       "acceptance_tests": [
-        "npm test -- releases"
+        "npm test -- releases",
+        "cd apps/web && npx next build"
       ],
       "excluded": false,
       "scope_decision": null
@@ -397,9 +409,10 @@
       "tasks": [
         "T-WB-01"
       ],
-      "evidence": "경로 렌더링·문의·삭제 요청 접수 기록",
+      "evidence": "실제 `next build` 산출물의 경로 렌더링·문의·삭제 요청 접수 기록",
       "acceptance_tests": [
-        "npm test -- legal support status"
+        "npm test -- legal support status",
+        "cd apps/web && npx next build"
       ],
       "excluded": false,
       "scope_decision": null
@@ -428,9 +441,10 @@
       "tasks": [
         "T-DT-04"
       ],
-      "evidence": "포함 범위 기관 전부의 진행표(ADR-0018 범위)",
+      "evidence": "포함 범위 기관 전부의 진행표(ADR-0018 범위)와 판매 중지·과거 판본·개정 이력 열거 기록",
       "acceptance_tests": [
-        "cargo test -p onjeon-collect adapters"
+        "cargo test -p onjeon-collect adapters",
+        "history-editions-enumerated"
       ],
       "excluded": false,
       "scope_decision": null
@@ -443,12 +457,15 @@
       ],
       "tasks": [
         "T-DT-04",
+        "T-DT-07",
         "T-AP-04"
       ],
-      "evidence": "기관→상품→판매본→문서 분모 기록과 미확보 사유 분포",
+      "evidence": "기관→상품→판매본→문서 분모 기록, 판매 중지·개정 이력 포함, 두 조사 경로의 DiscoveryManifest와 미탐색·차단 사유 분포",
       "acceptance_tests": [
         "cargo test -p onjeon-collect adapters",
-        "coverage_status I17 린트"
+        "cargo test -p onjeon-collect discovery",
+        "coverage_status I17 린트",
+        "coverage-denominator-basis-independent"
       ],
       "excluded": false,
       "scope_decision": null
@@ -464,9 +481,11 @@
         "T-DT-04",
         "T-DT-05"
       ],
-      "evidence": "일일 확인 실행 기록, 200 로그인 HTML 미성공 처리 기록",
+      "evidence": "일일 확인 실행 기록과 일일 확인 달성률(성공/대상·실패·미시도 분리), 200 로그인 HTML 미성공 처리 기록",
       "acceptance_tests": [
-        "cargo test -p onjeon-collect archive schedule"
+        "cargo test -p onjeon-collect archive",
+        "cargo test -p onjeon-collect schedule",
+        "daily-check-achievement-rate"
       ],
       "excluded": false,
       "scope_decision": null
@@ -521,7 +540,8 @@
       "evidence": "실제 원문에서 추출된 pending 주장과 코드 검사 로그",
       "acceptance_tests": [
         "cargo test -p onjeon-ai-review extraction",
-        "cargo test -p onjeon-knowledge store structures"
+        "cargo test -p onjeon-knowledge store",
+        "cargo test -p onjeon-knowledge structures"
       ],
       "excluded": false,
       "scope_decision": null
@@ -730,7 +750,8 @@
       ],
       "evidence": "여러 계약 합산 금지·부분 보류 시험 로그",
       "acceptance_tests": [
-        "cargo test -p onjeon-twin-runtime multi dependency",
+        "cargo test -p onjeon-twin-runtime multi",
+        "cargo test -p onjeon-twin-runtime dependency",
         "partial-hold-independent-contract-kept"
       ],
       "excluded": false,
@@ -833,7 +854,8 @@
       ],
       "evidence": "삭제 순서·늦은 쓰기 거부·백업 재적용 시험 로그",
       "acceptance_tests": [
-        "cargo test -p onjeon-personal consent deletion"
+        "cargo test -p onjeon-personal consent",
+        "cargo test -p onjeon-personal deletion"
       ],
       "excluded": false,
       "scope_decision": null
@@ -867,7 +889,8 @@
       ],
       "evidence": "개인 문서 유래 상품 후보가 수집 큐에 없음을 확인한 누출 시험",
       "acceptance_tests": [
-        "cargo test -p onjeon-personal leak denominator_signal"
+        "cargo test -p onjeon-personal leak",
+        "cargo test -p onjeon-personal denominator_signal"
       ],
       "excluded": false,
       "scope_decision": null
@@ -881,9 +904,10 @@
       "tasks": [
         "T-DT-05"
       ],
-      "evidence": "일일 실행 기록, 장애 주입 시 최신성 경고 기록",
+      "evidence": "일일 확인 실행 기록과 일일 확인 달성률(성공/대상·실패·미시도 분리), 장애 주입 시 최신성 경고 기록",
       "acceptance_tests": [
-        "cargo test -p onjeon-collect schedule"
+        "cargo test -p onjeon-collect schedule",
+        "daily-check-achievement-rate"
       ],
       "excluded": false,
       "scope_decision": null
@@ -982,11 +1006,13 @@
         "2.7 출시 리허설"
       ],
       "tasks": [
+        "T-OP-11",
         "T-OP-07"
       ],
-      "evidence": "4주 리허설 기록(중요 오류 0건)",
+      "evidence": "T-OP-11이 실제 `next build`·`flutter build` 산출물로 배포한 리허설 환경에서의 4주 리허설 기록(중요 오류 0건)",
       "acceptance_tests": [
-        "(운영 기록)"
+        "bash tools/rehearsal/deploy.sh --environment rehearsal --release-candidate HEAD",
+        "bash tools/rehearsal/verify_rehearsal.sh --environment rehearsal --weeks 4"
       ],
       "excluded": false,
       "scope_decision": null
@@ -1119,7 +1145,8 @@
       ],
       "evidence": "정액 중복·실손 비례분담·부분 보류 기록",
       "acceptance_tests": [
-        "cargo test -p onjeon-twin-runtime multi dependency"
+        "cargo test -p onjeon-twin-runtime multi",
+        "cargo test -p onjeon-twin-runtime dependency"
       ],
       "excluded": false,
       "scope_decision": null
@@ -1169,29 +1196,38 @@
         "T-AP-09",
         "T-MB-04"
       ],
-      "evidence": "실제 흐름에서 네 결과(유지·추가 없음·보류·미확인) 기록",
+      "evidence": "실제 흐름에서 네 결과(유지·추가 없음·보류·추가 검토) 기록",
       "acceptance_tests": [
         "need-result-reasons",
-        "need-flow-keep-addnone-hold-unknown"
+        "need-flow-keep-addnone-hold-reviewadd"
       ],
       "excluded": false,
       "scope_decision": null
     }
   ],
   "decision_index": {
-    "D-04": {
-      "start": [
-        "T-OP-04"
-      ],
-      "real_data": [
-        "T-DT-01",
-        "T-OP-02",
-        "T-DT-04"
-      ],
+    "BUNDLE-STATUS": {
+      "status": "partially_superseded",
+      "decided_by": "사용자(실행 기준)·어시스턴트(ONJEON, 정본 지위 구분)",
+      "record_ref": "docs/decisions/DEC-BUNDLE-STATUS.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": []
+    },
+    "CANON-T-CT-02": {
+      "status": "conditional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-CANON-T-CT-02.md",
+      "start": [],
+      "real_data": [],
       "merge": [],
       "release": []
     },
     "D-02": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-02.md",
       "start": [
         "T-OP-03"
       ],
@@ -1199,10 +1235,91 @@
         "T-KN-06",
         "T-OP-02"
       ],
+      "merge": [
+        "T-OP-02"
+      ],
+      "release": []
+    },
+    "D-03": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-03.md",
+      "start": [
+        "T-OP-11",
+        "T-OP-07"
+      ],
+      "real_data": [],
       "merge": [],
       "release": []
     },
+    "D-04": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-04.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": []
+    },
+    "D-06": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-06.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-AP-08"
+      ],
+      "release": []
+    },
+    "D-07": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-07.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-AP-08"
+      ],
+      "release": []
+    },
+    "D-08": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop), 2026-10-12 소유자 결정 범위 확인",
+      "record_ref": "docs/decisions/DEC-D-08.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-14"
+      ]
+    },
+    "D-09": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-09.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-CT-05"
+      ],
+      "release": []
+    },
+    "D-10": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-10.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-CT-05"
+      ],
+      "release": []
+    },
     "D-12": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-12.md",
       "start": [],
       "real_data": [],
       "merge": [],
@@ -1211,56 +1328,45 @@
         "T-OP-07"
       ]
     },
-    "O12": {
-      "start": [],
-      "real_data": [],
-      "merge": [],
-      "release": [
-        "T-TW-04",
-        "T-TW-05"
-      ]
-    },
-    "O04": {
-      "start": [],
-      "real_data": [],
-      "merge": [],
-      "release": [
-        "T-KN-09"
-      ]
-    },
-    "D-08": {
-      "start": [],
-      "real_data": [],
-      "merge": [],
-      "release": [
-        "T-KN-14"
-      ]
-    },
-    "O17": {
-      "start": [],
-      "real_data": [],
-      "merge": [],
-      "release": [
-        "T-DT-05"
-      ]
-    },
-    "O14": {
+    "D-14": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-14.md",
       "start": [],
       "real_data": [],
       "merge": [
-        "T-OP-04"
+        "T-KN-11"
       ],
       "release": []
     },
-    "O02": {
+    "D-15": {
+      "status": "awaiting_audit",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-D-15.md",
       "start": [],
-      "real_data": [
-        "T-DT-06"
+      "real_data": [],
+      "merge": [
+        "T-CT-03",
+        "T-CT-08",
+        "T-MB-01"
       ],
+      "release": []
+    },
+    "D-16": {
+      "status": "provisional",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-D-16.md",
+      "start": [
+        "T-UX-01"
+      ],
+      "real_data": [],
       "merge": [],
       "release": []
     },
     "D-17": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-17.md",
       "start": [],
       "real_data": [
         "T-PS-01",
@@ -1272,53 +1378,105 @@
         "T-OP-07"
       ]
     },
-    "D-14": {
-      "start": [],
-      "real_data": [],
-      "merge": [
-        "T-KN-11"
-      ],
-      "release": []
-    },
-    "D-06": {
-      "start": [],
-      "real_data": [],
-      "merge": [
-        "T-AP-08"
-      ],
-      "release": []
-    },
-    "D-07": {
-      "start": [],
-      "real_data": [],
-      "merge": [
-        "T-AP-08"
-      ],
-      "release": []
-    },
-    "D-16": {
-      "start": [
-        "T-UX-01"
-      ],
-      "real_data": [],
-      "merge": [],
-      "release": []
-    },
-    "D-03": {
-      "start": [
-        "T-OP-07"
-      ],
-      "real_data": [],
-      "merge": [],
-      "release": []
-    },
     "D-18": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-D-18.md",
       "start": [],
       "real_data": [],
       "merge": [],
       "release": [
         "T-OP-07"
       ]
+    },
+    "O02": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O02.md",
+      "start": [],
+      "real_data": [
+        "T-DT-06"
+      ],
+      "merge": [],
+      "release": []
+    },
+    "O03": {
+      "status": "scope_only",
+      "decided_by": null,
+      "record_ref": "docs/decisions/DEC-O03.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-05",
+        "T-KN-08"
+      ]
+    },
+    "O04": {
+      "status": "provisional_scope_resolved",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-O04.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-KN-09"
+      ]
+    },
+    "O12": {
+      "status": "provisional_scope_resolved",
+      "decided_by": "Fable 5.1 (ONJEON autoloop)",
+      "record_ref": "docs/decisions/DEC-O12.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-TW-04",
+        "T-TW-05"
+      ]
+    },
+    "O14": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O14.md",
+      "start": [],
+      "real_data": [],
+      "merge": [
+        "T-OP-04"
+      ],
+      "release": []
+    },
+    "O16": {
+      "status": "scope_resolved",
+      "decided_by": "준태님(소유자)",
+      "record_ref": "docs/decisions/DEC-D-12.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": []
+    },
+    "O17": {
+      "status": "delegated",
+      "decided_by": "어시스턴트(ONJEON)",
+      "record_ref": "docs/decisions/DEC-O17.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": [
+        "T-DT-05"
+      ]
+    },
+    "O19": {
+      "status": "open",
+      "decided_by": null,
+      "record_ref": null,
+      "start": [],
+      "real_data": [
+        "T-DT-04",
+        "T-DT-07"
+      ],
+      "merge": [],
+      "release": []
     }
   },
   "tasks": [
@@ -1351,7 +1509,8 @@
       "canon_change": null,
       "allowed_paths": [
         "tools/daemon/**",
-        "tools/tests/test_daemon_dry_run.py"
+        "tools/tests/test_daemon_dry_run.py",
+        "tools/evidence/T-OP-00/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1372,7 +1531,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:tools/daemon/**"
+        "path:tools/daemon/**",
+        "path:tools/evidence/T-OP-00/**"
       ],
       "consumes": [
         "path:docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
@@ -1467,7 +1627,8 @@
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
-        "tools/daemon/**"
+        "tools/daemon/**",
+        "tools/evidence/T-OP-00/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. 규칙 검증용이며 가동이 아니다",
@@ -1504,7 +1665,8 @@
       "canon_change": null,
       "allowed_paths": [
         "tools/daemon/runner_verify/**",
-        "docs/vm_check/**"
+        "docs/vm_check/**",
+        "tools/evidence/T-OP-09/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1526,7 +1688,8 @@
       ],
       "produces": [
         "path:tools/daemon/runner_verify/**",
-        "path:docs/vm_check/**"
+        "path:docs/vm_check/**",
+        "path:tools/evidence/T-OP-09/**"
       ],
       "consumes": [
         "path:tools/daemon/**"
@@ -1537,7 +1700,7 @@
         "R1~R22 결과 기록, §1b 확인표 채움(미확인은 미확인)"
       ],
       "tests": [
-        "bash tools/daemon/runner_verify/run.sh --remote <시험용 원격> --report docs/vm_check/<날짜>/runner_verify.json",
+        "bash tools/daemon/runner_verify/run.sh --remote \"$TEST_REMOTE\" --report \"docs/vm_check/$RUN_DATE/runner_verify.json\"",
         "시험 late-write-fenced(R1·R3, 실제 실행기): 만료된 임대 A의 실제 푸시가 보호 브랜치·회수 자격으로 원격에서 거부되고 R-11이 기록된다. A 전환 중 B 시작 시 두 프로세스가 동시에 쓰기 자격을 가진 시각 구간이 자격 발급·회수 로그상 없다",
         "시험 late-result-rejected(R2): 만료된 임대 A의 결과 봉투가 lease_id·토큰 불일치로 거부되고(late_envelope_rejected) 현재 임대의 상태 전이가 없다. 인계 순서(stop → isolate → confirm_quiescent → preserve → revoke_token → issue_next_lease)가 실제 프로세스·원격 로그에서 그 순서로 나타난다",
         "시험 resume-after-interrupt(R4): 데몬 강제 종료 뒤 재시작이 외부 상태로 복원하거나 R-08. WIP 커밋 보존",
@@ -1588,7 +1751,8 @@
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
-        "tools/daemon/**"
+        "tools/daemon/**",
+        "tools/evidence/T-OP-09/**"
       ],
       "immediate_audit": true,
       "blocked_by": "VM의 CLI·원격·자격 설정은 사람이 준비한다(05 §7). 결정 ID로 막히지는 않는다",
@@ -1640,7 +1804,8 @@
         "packages/schemas/README.md",
         "packages/schemas/evidence_ref.md",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1663,7 +1828,8 @@
       "produces": [
         "crate:onjeon-contracts",
         "path:packages/schemas/json/**",
-        "path:packages/schemas/codegen/**"
+        "path:packages/schemas/codegen/**",
+        "path:docs/release-readiness/evidence/T-CT-01/**"
       ],
       "consumes": [
         "path:packages/schemas/vocabulary.json"
@@ -1677,7 +1843,7 @@
       "tests": [
         "cargo test -p onjeon-contracts",
         "python3 tools/vocab_check.py",
-        "bash packages/schemas/codegen/check_compat.sh <prev_tag>"
+        "bash packages/schemas/codegen/check_compat.sh \"$PREV_TAG\""
       ],
       "done_criteria": [
         "세 언어 생성물이 빌드된다",
@@ -1690,7 +1856,8 @@
       "conflict_paths": [
         "packages/schemas/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-01/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -1720,7 +1887,16 @@
       "path_policy": {
         "precedence": "forbidden_first",
         "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
-        "exceptions": []
+        "exceptions": [
+          {
+            "path": "Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          },
+          {
+            "path": "services/scenario-api/Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          }
+        ]
       },
       "canon_change": {
         "required": true,
@@ -1739,7 +1915,19 @@
       "allowed_paths": [
         "packages/schemas/vocabulary.json",
         "docs/blueprint/VOCABULARY.md",
-        "tools/vocab_check.py"
+        "tools/vocab_check.py",
+        "packages/schemas/json/**",
+        "packages/schemas/src/generated/**",
+        "packages/schemas/src/checks.rs",
+        "packages/schemas/src/tests.rs",
+        "packages/schemas/codegen/generated/**",
+        "packages/schemas/codegen/tests/**",
+        "packages/api-types/src/generated/**",
+        "packages/schemas/README.md",
+        "packages/schemas/Cargo.toml",
+        "Cargo.lock",
+        "services/scenario-api/Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1759,22 +1947,35 @@
       ],
       "produces": [
         "path:packages/schemas/vocabulary.json",
-        "path:docs/blueprint/VOCABULARY.md"
+        "path:docs/blueprint/VOCABULARY.md",
+        "path:packages/schemas/json/vocabulary.schema.json",
+        "path:packages/schemas/src/generated/**",
+        "path:packages/schemas/codegen/generated/**",
+        "path:packages/api-types/src/generated/**",
+        "path:packages/schemas/README.md",
+        "path:docs/release-readiness/evidence/T-CT-02/**"
       ],
       "consumes": [],
       "test_outputs_within_allowed": true,
       "outputs": [
         "어휘 1.6.0(제안): 새 축과 값, screen_ko, 정의",
-        "VOCABULARY.md 재생성(--write)"
+        "VOCABULARY.md 재생성(--write)",
+        "승격 필드를 어휘 스키마 참조로 교체하고 gen.py --write로 Rust·Dart·TS 계약과 어휘 JSON Schema를 함께 재생성",
+        "계약 판·호환성 변경에 맞춰 필요한 생성 API·픽스처·검사를 갱신하고 README 대기 축 표를 스키마에 맞춤"
       ],
       "tests": [
         "python3 tools/vocab_check.py",
-        "cargo test -p onjeon-rules-engine --test vocabulary"
+        "cargo test -p onjeon-rules-engine --test vocabulary",
+        "python3 -I packages/schemas/codegen/gen.py --check",
+        "cargo test --all --locked",
+        "cargo test --manifest-path services/scenario-api/Cargo.toml --locked",
+        "bash packages/schemas/codegen/check_compat.sh --latest"
       ],
       "done_criteria": [
         "기존 값은 삭제·개명하지 않았다",
         "새 값마다 정의·화면 문구가 있다",
         "생성 문서가 최신이다",
+        "어휘 JSON Schema와 세 언어 생성물이 최신이고 README 대기 축 표가 스키마와 일치한다. 승격으로 타입을 바꾸면 호환성 규칙에 따라 계약 판을 갱신한다",
         "이 과제의 지시 봉투는 canon_change_approval{decision_ref, scope_paths=[packages/schemas/vocabulary.json, docs/blueprint/VOCABULARY.md]}를 가진다. 승인 참조가 없거나 decision_record에 없으면 봉투가 나가지 않는다(R-13). 허용 경로에 두 파일이 있다는 사실은 승인이 아니다"
       ],
       "required_test_ids": [],
@@ -1783,12 +1984,32 @@
       ],
       "parallel_ok": false,
       "conflict_paths": [
-        "packages/schemas/vocabulary.json",
-        "docs/blueprint/VOCABULARY.md"
+        "packages/schemas/**",
+        "packages/api-types/src/generated/**",
+        "docs/blueprint/VOCABULARY.md",
+        "tools/vocab_check.py",
+        "Cargo.lock",
+        "services/scenario-api/Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-02/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음. 정본 절차 안의 변경(canon_change 참조). 임대 발급은 canon_change_approval 검증을 통과해야 한다",
-      "notes": "정본 변경 과제. 병합은 사용자 지시 후"
+      "notes": "정본 변경 과제. 병합은 사용자 지시 후",
+      "vocabulary_axes": [
+        "evidence_role",
+        "scope_relation",
+        "correction_reason",
+        "assertion_origin",
+        "fact_source",
+        "fact_kind",
+        "confirm_party",
+        "error_class",
+        "usage_restriction",
+        "knowledge_freshness",
+        "need_verdict",
+        "criterion_source_kind",
+        "doc_role"
+      ]
     },
     {
       "id": "T-CT-03",
@@ -1804,7 +2025,8 @@
       "inputs": [
         "02_구현계약 §2",
         "SYSTEM_CONTRACT §10 경로 제안",
-        "제3부 §46.4"
+        "제3부 §46.4",
+        "docs/decisions/DEC-D-15.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-CT-01"
@@ -1812,7 +2034,9 @@
       "decision_gates": {
         "start": [],
         "real_data": [],
-        "merge": [],
+        "merge": [
+          "D-15"
+        ],
         "release": []
       },
       "path_policy": {
@@ -1835,7 +2059,8 @@
         "packages/schemas/codegen/**",
         "packages/api-types/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1857,7 +2082,8 @@
       ],
       "produces": [
         "path:packages/schemas/openapi/**",
-        "crate:onjeon-api-types"
+        "crate:onjeon-api-types",
+        "path:docs/release-readiness/evidence/T-CT-03/**"
       ],
       "consumes": [
         "crate:onjeon-contracts"
@@ -1882,10 +2108,12 @@
         "packages/schemas/openapi/**",
         "packages/schemas/codegen/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-03/**",
+        "packages/api-types/Cargo.toml"
       ],
       "immediate_audit": true,
-      "blocked_by": "D-11은 비회원 ephemeral 모드 한 항목만 보류 표시",
+      "blocked_by": "D-11은 비회원 ephemeral 모드 한 항목만 보류 표시; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
       "notes": ""
     },
     {
@@ -1920,7 +2148,8 @@
         "packages/schemas/analytics-events.json",
         "packages/schemas/events/**",
         "packages/schemas/evidence_ref.md",
-        "packages/schemas/src/**"
+        "packages/schemas/src/**",
+        "docs/release-readiness/evidence/T-CT-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -1943,7 +2172,8 @@
       "produces": [
         "path:packages/schemas/errors.json",
         "path:packages/schemas/analytics-events.json",
-        "path:packages/schemas/events/**"
+        "path:packages/schemas/events/**",
+        "path:docs/release-readiness/evidence/T-CT-04/**"
       ],
       "consumes": [
         "crate:onjeon-contracts"
@@ -1968,7 +2198,8 @@
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
-        "packages/schemas/**"
+        "packages/schemas/**",
+        "docs/release-readiness/evidence/T-CT-04/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -1988,7 +2219,9 @@
       "inputs": [
         "02_구현계약 §1.2~§1.6·§8.2",
         "06_검토사항_점검 D-09·D-10 선택안",
-        "온톨로지 tbox.json onto-0.2"
+        "온톨로지 tbox.json onto-0.2",
+        "docs/decisions/DEC-D-09.md (선택안·감리 대기, 승인 아님)",
+        "docs/decisions/DEC-D-10.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-CT-01",
@@ -1997,7 +2230,10 @@
       "decision_gates": {
         "start": [],
         "real_data": [],
-        "merge": [],
+        "merge": [
+          "D-09",
+          "D-10"
+        ],
         "release": []
       },
       "path_policy": {
@@ -2010,7 +2246,8 @@
         "infra/db/public/**",
         "infra/db/personal/**",
         "infra/db/criteria/**",
-        "infra/db/README.md"
+        "infra/db/README.md",
+        "docs/release-readiness/evidence/T-CT-05/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2033,7 +2270,8 @@
       "produces": [
         "path:infra/db/public/**",
         "path:infra/db/personal/**",
-        "path:infra/db/criteria/**"
+        "path:infra/db/criteria/**",
+        "path:docs/release-readiness/evidence/T-CT-05/**"
       ],
       "consumes": [
         "crate:onjeon-contracts",
@@ -2047,7 +2285,7 @@
         "DB 역할 4종(data_writer, knowledge_writer, criteria_writer, personal) 권한 스크립트"
       ],
       "tests": [
-        "bash infra/db/test.sh (Compose Postgres에서 제약 시험)"
+        "bash infra/db/public/test.sh"
       ],
       "done_criteria": [
         "조건 없는 가격 행 삽입이 거부된다(I7)",
@@ -2064,10 +2302,11 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "infra/db/**"
+        "infra/db/**",
+        "docs/release-readiness/evidence/T-CT-05/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "D-09·D-10은 설계 담당 선택(06 문서). 감리 통과 전 병합 대기(결정 ID 없음)",
+      "blocked_by": "병합하려면 감리 통과 근거와 decisions_recorded의 실행 게이트 ID D-09·D-10 두 건이 필요하다. BP-D-09·BP-D-10은 원장 확정 방향이다. 선행 과제 충족 후 작성·로컬 시험 허용",
       "notes": ""
     },
     {
@@ -2104,7 +2343,8 @@
       "allowed_paths": [
         "infra/ci/**",
         "packages/schemas/feature_flags.json",
-        "tools/ci/**"
+        "tools/ci/**",
+        "docs/release-readiness/evidence/T-CT-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2127,7 +2367,8 @@
       "produces": [
         "path:infra/ci/**",
         "path:tools/ci/**",
-        "path:packages/schemas/feature_flags.json"
+        "path:packages/schemas/feature_flags.json",
+        "path:docs/release-readiness/evidence/T-CT-06/**"
       ],
       "consumes": [
         "crate:onjeon-contracts"
@@ -2143,7 +2384,9 @@
         "python3 -I tools/ci/check_deps.py",
         "python3 -I tools/ci/check_leak.py",
         "python3 -I tools/ci/check_leak.py --selftest",
-        "시험 bootstrap-clean-main: tools/ci/check_bootstrap.py — tasks.json만 입력으로, 과제마다 tests 명령이 참조하는 crate·path와 done_criteria가 언급하는 과제 ID·크레이트가 자신 또는 선행 과제의 produces에 있는지 정적으로 검사한다(spec_check G2·G31과 같은 규칙). 빌드·실행은 하지 않는다. 실제 표본 빌드는 후속 통합 시험 과제(bootstrap-sample-build)로 분리"
+        "python3 -I tools/ci/check_bootstrap.py --selftest",
+        "python3 -I tools/ci/check_bootstrap.py --strict-paths",
+        "시험 bootstrap-clean-main: tasks.json의 입력과 시험 명령이 쓰는 crate·path가 저장소에 있거나 자신 또는 선행 과제의 산출물로 준비되는지 정적으로 검사한다. 미존재 시험 경로는 자신의 수정 허용 경로에서 만들 수 있거나 선행 과제가 공급해야 한다. done_criteria의 과제 ID·크레이트도 검사한다. 실제 표본 빌드는 후속 통합 시험 bootstrap-sample-build에서 실행한다"
       ],
       "done_criteria": [
         "금지 패턴을 넣은 자체 시험이 각각 의도한 이유로 실패한다",
@@ -2162,7 +2405,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "infra/ci/**",
-        "tools/ci/**"
+        "tools/ci/**",
+        "docs/release-readiness/evidence/T-CT-06/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -2198,7 +2442,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "tools/ci/bootstrap_sample/**"
+        "tools/ci/bootstrap_sample/**",
+        "docs/release-readiness/evidence/T-CT-07/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2219,7 +2464,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:tools/ci/bootstrap_sample/**"
+        "path:tools/ci/bootstrap_sample/**",
+        "path:docs/release-readiness/evidence/T-CT-07/**"
       ],
       "consumes": [
         "path:tools/ci/**",
@@ -2243,7 +2489,8 @@
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
-        "tools/ci/bootstrap_sample/**"
+        "tools/ci/bootstrap_sample/**",
+        "docs/release-readiness/evidence/T-CT-07/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -2262,7 +2509,8 @@
         "02_구현계약 §2.4(금액 출처·근거 종류·적용 여부)",
         "화면 설계서 §11 뷰모델",
         "packages/schemas/README.md '어휘 승격 대기 축' 표",
-        "docs/decisions/audit1-ux-layer-zero-code.md"
+        "docs/decisions/audit1-ux-layer-zero-code.md",
+        "docs/decisions/DEC-D-15.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-CT-01",
@@ -2272,7 +2520,9 @@
       "decision_gates": {
         "start": [],
         "real_data": [],
-        "merge": [],
+        "merge": [
+          "D-15"
+        ],
         "release": []
       },
       "path_policy": {
@@ -2308,7 +2558,8 @@
         "packages/schemas/src/**",
         "packages/schemas/Cargo.toml",
         "packages/schemas/README.md",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-08/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2328,7 +2579,8 @@
       ],
       "produces": [
         "schema:Amount.evidence_kind",
-        "schema:Amount.applicability"
+        "schema:Amount.applicability",
+        "path:docs/release-readiness/evidence/T-CT-08/**"
       ],
       "consumes": [
         "path:packages/schemas/vocabulary.json",
@@ -2364,11 +2616,299 @@
       "conflict_paths": [
         "packages/schemas/**",
         "docs/blueprint/VOCABULARY.md",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-08/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "정본 절차 안의 변경(canon_change 참조). 임대 발급은 canon_change_approval 검증을 통과해야 한다",
-      "notes": "audit1-ux-layer-zero-code 결정의 후속. T-AP-02 완료 기준(amounts[].source·evidence_kind·applicability)이 계약에서 강제되도록 T-AP-02의 선행에 넣었다. T-AP-02는 스키마·어휘를 고칠 수 없다"
+      "blocked_by": "정본 절차 안의 변경(canon_change 참조). 임대 발급은 canon_change_approval 검증을 통과해야 한다; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
+      "notes": "audit1-ux-layer-zero-code 결정의 후속. T-AP-02 완료 기준(amounts[].source·evidence_kind·applicability)이 계약에서 강제되도록 T-AP-02의 선행에 넣었다. T-AP-02는 스키마·어휘를 고칠 수 없다",
+      "vocabulary_axes": [
+        "applicability",
+        "evidence_kind"
+      ]
+    },
+    {
+      "id": "T-CT-09",
+      "name": "잔여 계약 어휘 축의 값 출처 확정과 승격",
+      "zone": "contracts",
+      "stage": "S2",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "vocabulary_axes": [
+        "blocked_reason",
+        "chain_level",
+        "contract_effect",
+        "contract_effect_kind",
+        "dependency_producer",
+        "dependency_state",
+        "detail_layer",
+        "judged_by",
+        "line_kind",
+        "not_comparable_reason",
+        "overlap_state",
+        "package_binding",
+        "payment_cycle",
+        "plan_tab",
+        "statement_kind",
+        "value_kind"
+      ],
+      "inputs": [
+        "packages/schemas/README.md 어휘 승격 대기 축 표와 각 JSON Schema",
+        "02_구현계약 §1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1",
+        "PREMIUM_DATA_CONTRACT, DATA_PIPELINE_CONTRACT, DEC-O04, 규칙 엔진 결과 계약",
+        "BLUEPRINT §6·§10.2 절차"
+      ],
+      "prereq_tasks": [
+        "T-CT-01",
+        "T-CT-02",
+        "T-CT-03"
+      ],
+      "decision_gates": {
+        "start": [],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": [
+          {
+            "path": "Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          },
+          {
+            "path": "services/scenario-api/Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          }
+        ]
+      },
+      "canon_change": {
+        "required": true,
+        "what": "vocabulary_axes에 열거한 축과 생성 문서 VOCABULARY.md",
+        "procedure": "BLUEPRINT §10.2: 새 값은 정본에 먼저 추가하는 단독 PR, 즉시 감리. 사용자 지시 뒤 병합",
+        "approval": {
+          "envelope_field": "canon_change_approval{decision_ref, scope_paths}",
+          "scope_paths": [
+            "packages/schemas/vocabulary.json",
+            "docs/blueprint/VOCABULARY.md"
+          ],
+          "decision_ref": "사용자 지시의 decision_record ID(기록 전에는 봉투 미발송, R-13)"
+        },
+        "note": "승인 기록은 이 과제의 축과 값 근거를 명시한다. 미확정 값 집합은 근거를 검토해 별도 정본 변경 승인을 받는다"
+      },
+      "allowed_paths": [
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md",
+        "tools/vocab_check.py",
+        "packages/schemas/json/**",
+        "packages/schemas/src/generated/**",
+        "packages/schemas/src/checks.rs",
+        "packages/schemas/src/tests.rs",
+        "packages/schemas/codegen/generated/**",
+        "packages/schemas/codegen/tests/**",
+        "packages/api-types/src/generated/**",
+        "packages/schemas/README.md",
+        "packages/schemas/Cargo.toml",
+        "Cargo.lock",
+        "services/scenario-api/src/**",
+        "services/scenario-api/tests/**",
+        "services/scenario-api/Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-09/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv"
+      ],
+      "produces": [
+        "path:packages/schemas/vocabulary.json",
+        "path:docs/blueprint/VOCABULARY.md",
+        "path:packages/schemas/json/vocabulary.schema.json",
+        "path:packages/schemas/src/generated/**",
+        "path:packages/schemas/codegen/generated/**",
+        "path:packages/api-types/src/generated/**",
+        "path:packages/schemas/README.md",
+        "path:docs/release-readiness/evidence/T-CT-09/**"
+      ],
+      "consumes": [
+        "crate:onjeon-contracts",
+        "crate:onjeon-api-types"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "대기 축별 근거·기존 코드·필수성 검토표와 정본의 정의·화면 문구",
+        "승격한 필드의 어휘 스키마 참조, 계약 판, 재생성한 클라이언트와 README 대기 축 표",
+        "유효값·어휘 밖 값·기존 선택 필드 누락을 검증하는 계약 시험과 시나리오 API 변환 검증"
+      ],
+      "tests": [
+        "python3 tools/vocab_check.py",
+        "python3 -I packages/schemas/codegen/gen.py --check",
+        "cargo test --all --locked",
+        "cargo test --manifest-path services/scenario-api/Cargo.toml --locked",
+        "bash packages/schemas/codegen/check_compat.sh --latest"
+      ],
+      "done_criteria": [
+        "담당 축마다 값의 공식 근거와 기존 전송값 매핑을 기록하고, 값 집합이 열린 축은 근거 확정·정본 변경 승인 뒤 승격한다",
+        "담당 축 전체가 어휘 스키마 참조로 전환됐다. 미확인 상태와 필드 선택성을 유지하고 어휘 밖 값을 거부한다",
+        "payment_cycle과 package_binding의 원시 가격·누락 조건 보존, 비교 자격 및 묶음 금액 비배분 규칙(K13·I8)을 회귀 시험했다",
+        "계약 판과 생성물·README가 일치하고 호환성 판정 및 시나리오 API 시험을 기록했다",
+        "과제 지시 봉투가 해당 축에 대한 canon_change_approval을 갖고 §10.2의 즉시 감리·독립 리뷰·사용자 병합 지시를 충족했다"
+      ],
+      "required_test_ids": [],
+      "features": [],
+      "parallel_ok": false,
+      "conflict_paths": [
+        "packages/schemas/**",
+        "packages/api-types/src/generated/**",
+        "docs/blueprint/VOCABULARY.md",
+        "tools/vocab_check.py",
+        "Cargo.lock",
+        "services/scenario-api/**",
+        "docs/release-readiness/evidence/T-CT-09/**"
+      ],
+      "immediate_audit": true,
+      "blocked_by": "해당 축·값 범위의 정본 변경 승인 기록 전 임대 보류(R-13). 병합은 즉시 감리·독립 리뷰·사용자 지시 후",
+      "notes": "Audit 8 후속. S1 관통 검증의 선행은 추가하지 않는다. 공개 가격 수락과 출시 증거는 09 P09를 따른다"
+    },
+    {
+      "id": "T-CT-10",
+      "name": "M1 공유 계약 5종의 JSON Schema와 생성 타입",
+      "zone": "contracts",
+      "stage": "S0",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "inputs": [
+        "BLUEPRINT §5.1·§9.2·§9.3",
+        "DATA_PIPELINE_CONTRACT §3·§3.1·§4, V1 GAP_REPORT G07·G08",
+        "packages/schemas/evidence_ref.md 및 기존 원본 보관·관측·docproc·온톨로지의 식별자와 출력 형식"
+      ],
+      "prereq_tasks": [
+        "T-CT-04"
+      ],
+      "decision_gates": {
+        "start": [],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선하며 공용 잠금 파일의 허용 범위는 아래 예외에 한정한다",
+        "exceptions": [
+          {
+            "path": "Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          },
+          {
+            "path": "services/scenario-api/Cargo.lock",
+            "only": "계약 판 변경에 따른 cargo 재생성 결과만. 손으로 고치지 않음"
+          }
+        ]
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "packages/schemas/json/raw_asset.schema.json",
+        "packages/schemas/json/source_observation.schema.json",
+        "packages/schemas/json/clause_occurrence.schema.json",
+        "packages/schemas/json/code_set.schema.json",
+        "packages/schemas/json/parameter_table.schema.json",
+        "packages/schemas/json/common.schema.json",
+        "packages/schemas/codegen/generated/**",
+        "packages/schemas/codegen/tests/**",
+        "packages/schemas/src/generated/**",
+        "packages/schemas/src/checks.rs",
+        "packages/schemas/src/tests.rs",
+        "packages/schemas/Cargo.toml",
+        "packages/schemas/README.md",
+        "packages/api-types/src/generated/**",
+        "Cargo.lock",
+        "services/scenario-api/Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-10/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/**",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "packages/schemas/vocabulary.json",
+        "packages/schemas/json/vocabulary.schema.json"
+      ],
+      "produces": [
+        "path:packages/schemas/json/raw_asset.schema.json",
+        "path:packages/schemas/json/source_observation.schema.json",
+        "path:packages/schemas/json/clause_occurrence.schema.json",
+        "path:packages/schemas/json/code_set.schema.json",
+        "path:packages/schemas/json/parameter_table.schema.json",
+        "path:packages/schemas/codegen/generated/**",
+        "path:packages/schemas/src/generated/**",
+        "path:docs/release-readiness/evidence/T-CT-10/**"
+      ],
+      "consumes": [
+        "crate:onjeon-contracts",
+        "path:packages/schemas/evidence_ref.md",
+        "path:packages/schemas/vocabulary.json"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable의 개별 JSON Schema와 Rust·Dart·TypeScript 생성 타입",
+        "계약 판 상향과 두 Cargo.lock 재생성, 3개 언어의 합성 픽스처 검증·호환 검사 기록, 스키마 README의 객체 목록 갱신"
+      ],
+      "tests": [
+        "python3 -I packages/schemas/codegen/gen.py --check",
+        "python3 -I -m unittest discover -s packages/schemas/codegen/tests",
+        "env ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh",
+        "cargo test --all --locked",
+        "cargo test --manifest-path services/scenario-api/Cargo.toml --locked",
+        "env ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest",
+        "시험 raw-asset-content-addressed: 원본 ID와 바이트 해시가 일치하는 합성 레코드가 통과하고 잘못된 형식과 해시 불일치는 거부된다",
+        "시험 source-observation-preserves-history: 같은 원본의 서로 다른 관측 시각을 각각 보존하며 URL·시각·해시·크기·형식·변경 결과를 잃지 않는다. 관측 ID와 시각 또는 해시가 다르면 거부한다",
+        "시험 clause-occurrence-provenance: 구획·조항 경로·물리 쪽·추출 판으로 ID를 재현하고 좌표·정확 인용·표 셀 근거를 왕복한다. ID와 위치·추출 판의 불일치를 거부하며 추출 판이 바뀌면 ID도 바뀐다",
+        "시험 code-set-edition-as-of: 코드 체계·개정차수·고시일·시행일·판정 시점 규칙과 출처를 보존한다. 다른 개정판의 같은 코드를 구별하고 필수 판정 정보 누락을 검출한다",
+        "시험 parameter-table-observed-open-range: 가입일 또는 갱신일과 경과기간 키, 구간의 포함 경계, 원문 해시와 값 단위를 보존한다. 열린 구간의 관측 시각 누락과 뒤집힌 구간을 거부한다"
+      ],
+      "done_criteria": [
+        "다섯 객체가 독립 JSON Schema로 등록되고 합성 픽스처가 생성 클라이언트의 빌드·검증을 통과한다. 기존 식별자 문법과 승인된 어휘를 재사용한다",
+        "원본·관측·조항의 참조와 추출 판을 검증한다(raw-asset-content-addressed, source-observation-preserves-history, clause-occurrence-provenance)",
+        "코드 개정차수와 판정 시점, 공시 표의 원문·관측 시각·키 구간을 필드로 보존한다(code-set-edition-as-of, parameter-table-observed-open-range). 기존 parameter_from 관계로 표를 참조할 수 있다",
+        "계약 판 및 잠금 파일을 갱신하고 기존 계약과의 추가 호환성을 확인한다. 이전 출시 태그가 없으면 합성 기준으로 검사하고 실제 태그 비교 여부를 기록한다"
+      ],
+      "required_test_ids": [
+        "raw-asset-content-addressed",
+        "source-observation-preserves-history",
+        "clause-occurrence-provenance",
+        "code-set-edition-as-of",
+        "parameter-table-observed-open-range"
+      ],
+      "features": [],
+      "parallel_ok": false,
+      "conflict_paths": [
+        "packages/schemas/**",
+        "packages/api-types/src/generated/**",
+        "Cargo.lock",
+        "services/scenario-api/Cargo.lock",
+        "docs/release-readiness/evidence/T-CT-10/**"
+      ],
+      "immediate_audit": true,
+      "blocked_by": "없음",
+      "notes": "Audit 8 후속. 수집·복원 생산물은 이미 병합된 T-DT-01·T-DT-02에서 재사용한다. 이 과제는 공유 형식과 합성 검증을 맡는다. 실제 공시 표 적재·코드 판정 및 서비스 관통은 후속 작업과 09의 완료 증거로 검증한다"
     },
     {
       "id": "T-OP-01",
@@ -2399,7 +2939,8 @@
       "canon_change": null,
       "allowed_paths": [
         "infra/compose/**",
-        "infra/README.md"
+        "infra/README.md",
+        "docs/release-readiness/evidence/T-OP-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2420,7 +2961,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:infra/compose/**"
+        "path:infra/compose/**",
+        "path:docs/release-readiness/evidence/T-OP-01/**"
       ],
       "consumes": [],
       "test_outputs_within_allowed": true,
@@ -2438,7 +2980,8 @@
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
-        "infra/compose/**"
+        "infra/compose/**",
+        "docs/release-readiness/evidence/T-OP-01/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. D-03은 로컬을 막지 않는다",
@@ -2489,7 +3032,8 @@
         "packages/ontology/**",
         "packages/schemas/ontology/tbox.json",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2512,7 +3056,8 @@
       "produces": [
         "crate:onjeon-ontology",
         "path:packages/schemas/ontology/tbox.json",
-        "path:packages/ontology/tests/golden/**"
+        "path:packages/ontology/tests/golden/**",
+        "path:docs/release-readiness/evidence/T-KN-01/**"
       ],
       "consumes": [
         "crate:onjeon-contracts",
@@ -2575,7 +3120,8 @@
         "packages/ontology/**",
         "packages/schemas/ontology/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-01/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -2613,7 +3159,8 @@
       "canon_change": null,
       "allowed_paths": [
         "packages/fixtures/ontology/**",
-        "packages/ontology/tests/fixture_origin/**"
+        "packages/ontology/tests/fixture_origin/**",
+        "docs/release-readiness/evidence/T-KN-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2634,7 +3181,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:packages/fixtures/ontology/**"
+        "path:packages/fixtures/ontology/**",
+        "path:docs/release-readiness/evidence/T-KN-02/**"
       ],
       "consumes": [
         "crate:onjeon-ontology",
@@ -2660,7 +3208,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "packages/fixtures/ontology/**"
+        "packages/fixtures/ontology/**",
+        "docs/release-readiness/evidence/T-KN-02/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -2709,7 +3258,8 @@
       "allowed_paths": [
         "services/ai-gateway/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2730,7 +3280,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-ai-gateway"
+        "crate:onjeon-ai-gateway",
+        "path:docs/release-readiness/evidence/T-KN-03/**"
       ],
       "consumes": [
         "crate:onjeon-contracts"
@@ -2758,7 +3309,8 @@
       "conflict_paths": [
         "services/ai-gateway/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-03/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02는 ReviewDecision 생성(이종 계열 2개)만 막는다",
@@ -2806,7 +3358,8 @@
       "allowed_paths": [
         "packages/twin-runtime/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-TW-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2827,7 +3380,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-twin-runtime"
+        "crate:onjeon-twin-runtime",
+        "path:docs/release-readiness/evidence/T-TW-01/**"
       ],
       "consumes": [
         "crate:onjeon-ontology",
@@ -2881,7 +3435,8 @@
       "conflict_paths": [
         "packages/twin-runtime/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-TW-01/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -2901,7 +3456,8 @@
       "inputs": [
         "GAP_REPORT §5",
         "ADR-0014 §6",
-        "packages/rules-engine README"
+        "packages/rules-engine README",
+        "docs/decisions/ADR-0020-작업-단계와-V1-관문-정합화.md"
       ],
       "prereq_tasks": [],
       "decision_gates": {
@@ -2918,7 +3474,8 @@
       "canon_change": null,
       "allowed_paths": [
         "packages/rules-engine/**",
-        "packages/fixtures/rules/**"
+        "packages/fixtures/rules/**",
+        "docs/release-readiness/evidence/T-TW-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2939,7 +3496,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:packages/rules-engine/src/**"
+        "path:packages/rules-engine/src/**",
+        "path:docs/release-readiness/evidence/T-TW-02/**"
       ],
       "consumes": [
         "crate:onjeon-rules-engine"
@@ -2958,7 +3516,8 @@
         "연산마다 골든·경계·변이·건전성 시험",
         "미확인이 0으로 바뀌지 않는다(I1)",
         "pro_rata whole=0은 unknown",
-        "rule-0.1 시험이 그대로 통과한다"
+        "rule-0.1 시험이 그대로 통과한다",
+        "ADR-0020: 로컬 엔진·픽스처 검증(fixture_only) 결과로 범위를 명시하고 서비스 상품군 적용·V1·마일스톤 관문 통과로 표시하지 않는다"
       ],
       "required_test_ids": [],
       "features": [
@@ -2967,11 +3526,15 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "packages/rules-engine/src/**"
+        "packages/rules-engine/src/**",
+        "docs/release-readiness/evidence/T-TW-02/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
-      "notes": ""
+      "notes": "ADR-0020: T-TW-02 조기 rule-0.2는 로컬 엔진·픽스처 검증(fixture_only)에 한해 허용. 서비스 상품군 적용은 M5·M6에서 실제 사례와 검수·릴리스 증거를 갖춘 뒤이며 V1·서비스 적재·출시 관문은 유지한다. 엔진의 자동 차단 기능을 뜻하지 않는다."
     },
     {
       "id": "T-DT-01",
@@ -2995,9 +3558,7 @@
       ],
       "decision_gates": {
         "start": [],
-        "real_data": [
-          "D-04"
-        ],
+        "real_data": [],
         "merge": [],
         "release": []
       },
@@ -3019,7 +3580,8 @@
       "allowed_paths": [
         "services/collect/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-DT-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3040,7 +3602,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-collect"
+        "crate:onjeon-collect",
+        "path:docs/release-readiness/evidence/T-DT-01/**"
       ],
       "consumes": [
         "path:tools/source_archive.py",
@@ -3072,11 +3635,12 @@
       "conflict_paths": [
         "services/collect/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-DT-01/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "실데이터: R2 실제 쓰기는 기존 D-04 관문에 막힌다. DEC-D-04의 미폐기 결정은 접근 승인이 아니며, 노출 토큰 재사용·출력 금지. 로컬 경로·병합은 막히지 않는다",
-      "notes": ""
+      "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 작업 파일·원장·ADR-0017 및 별도 운영 관문은 유지",
+      "notes": "D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-02",
@@ -3112,7 +3676,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/docproc/**",
-        "infra/compose/**"
+        "infra/compose/**",
+        "docs/release-readiness/evidence/T-DT-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3133,7 +3698,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:docs/release-readiness/evidence/T-DT-02/**"
       ],
       "consumes": [
         "path:infra/compose/**",
@@ -3162,7 +3728,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/docproc/**"
+        "services/docproc/**",
+        "docs/release-readiness/evidence/T-DT-02/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -3211,7 +3778,8 @@
       "allowed_paths": [
         "services/knowledge/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3232,7 +3800,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-knowledge"
+        "crate:onjeon-knowledge",
+        "path:docs/release-readiness/evidence/T-KN-04/**"
       ],
       "consumes": [
         "crate:onjeon-ontology",
@@ -3248,8 +3817,8 @@
       ],
       "tests": [
         "cargo test -p onjeon-knowledge store",
-        "cargo test -p onjeon-knowledge fixture_rejection(service_conformance 프로필: 픽스처 A-box 적재 시 fixture_assumption·origin=fixture accepted 전부 거부)",
-        "cargo test -p onjeon-knowledge edition_conflict(통합약관 구획과 개별 특약 파일이 같은 판을 담을 때 Conflict가 생기지 않고, 동일 적용 범위에서 양립 불가한 주장만 Conflict가 된다)",
+        "cargo test -p onjeon-knowledge fixture_rejection",
+        "cargo test -p onjeon-knowledge edition_conflict",
         "시험 profile-historical-vs-service: 같은 사례 A-box를 (a) historical_fixture 프로필로 읽으면 r26 위반 0·질문 11/11(decision.by=fixture_assumption 허용), (b) service_conformance 프로필로 이 과제의 서비스 적재기에 넣으면 origin=fixture·fixture_assumption 때문에 accepted 전부 거부된다(B1~B3). 두 기대값을 한 시험 안에서 따로 보고한다. 릴리스 미생성은 릴리스 빌더 과제의 시험",
         "시험 price-raw-kept-comparison-gated(골든 P1, 재검토 R06①): 조건·구성·기준일이 빈 원시 가격 관측이 저장되고(evidence·raw_amount·observed_at만 필수, missing_dimensions 기록) comparison_eligible=false다. comparison_eligible=true로 바꾸려면 조건·구성·기준일 전부와 review accepted가 필요하고(K13) 없으면 거부된다. 자격 없는 관측은 compare_price·정렬·예산 필터 후보에 들지 않는다"
       ],
@@ -3274,7 +3843,8 @@
       "conflict_paths": [
         "services/knowledge/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-04/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -3294,18 +3864,22 @@
       "inputs": [
         "DATA_PIPELINE_CONTRACT §5·§7.2",
         "T-DT-02 ClauseOccurrence",
-        "02_구현계약 §8.3 P3"
+        "02_구현계약 §8.3 P3",
+        "docs/decisions/DEC-O03.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-KN-04",
         "T-DT-02",
-        "T-KN-03"
+        "T-KN-03",
+        "T-CT-10"
       ],
       "decision_gates": {
         "start": [],
         "real_data": [],
         "merge": [],
-        "release": []
+        "release": [
+          "O03"
+        ]
       },
       "path_policy": {
         "precedence": "forbidden_first",
@@ -3325,7 +3899,9 @@
       "allowed_paths": [
         "services/ai-review/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-05/**",
+        "data/label-dictionary/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3346,27 +3922,35 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-ai-review"
+        "crate:onjeon-ai-review",
+        "path:docs/release-readiness/evidence/T-KN-05/**",
+        "path:data/label-dictionary/**"
       ],
       "consumes": [
         "crate:onjeon-knowledge",
         "crate:onjeon-ai-gateway",
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:packages/schemas/json/raw_asset.schema.json",
+        "path:packages/schemas/json/source_observation.schema.json",
+        "path:packages/schemas/json/clause_occurrence.schema.json"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
         "추출 오케스트레이션(단일 계열로도 pending 생성 가능)",
         "코드 검사 5종",
-        "원문 속 지시문 미실행 시험"
+        "원문 속 지시문 미실행 시험",
+        "M1 완료 전 라벨 사전 v1 후보: 10종 정의·포함/제외 예·질병 코드 체계/개정차수/시행일/공식 출처·개정판 매핑과 미확정 공백. DEC-O03에 데이터 정책 책임의 검토 증거를 연결"
       ],
       "tests": [
-        "cargo test -p onjeon-ai-review extraction"
+        "cargo test -p onjeon-ai-review extraction",
+        "시험 O03-label-promotion: 미승인 사전·미등록 O03·개정판 불명확 코드의 정규 라벨 승격은 거부, 후보 추출은 허용. 승인된 사전 판과 매핑에 한해 승격하며 D-02 검수 조건을 대체하지 않는다"
       ],
       "done_criteria": [
         "근거 없는 필드 후보가 거절된다",
         "지시문이 든 합성 PDF가 데이터로만 처리된다(I13)",
         "요약서만 근거인 C0 후보가 basis로 저장되지 않는다(K1)",
-        "생성된 주장은 모두 pending·origin=pipeline이다"
+        "생성된 주장은 모두 pending·origin=pipeline이다",
+        "O03 미등록·사전 미승인·개정판 매핑 미확정이면 정규 라벨 승격을 거부한다. 후보 추출·형식 정의·로컬 시험·병합은 허용한다. 사전의 실제 승인과 승격 경로의 거부 시험은 M1 완료 전 필수"
       ],
       "required_test_ids": [],
       "features": [
@@ -3376,10 +3960,12 @@
       "conflict_paths": [
         "services/ai-review/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-05/**",
+        "data/label-dictionary/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "없음(D-02는 승인 단계만)",
+      "blocked_by": "없음(D-02는 승인 단계만); O03 release는 정규 라벨 승격만 차단. M1 완료 전 사전 검토·승격 거부 시험 필요",
       "notes": ""
     },
     {
@@ -3417,7 +4003,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/ai-review/src/review/**",
-        "services/ai-review/tests/**"
+        "services/ai-review/tests/**",
+        "docs/release-readiness/evidence/T-KN-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3438,7 +4025,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/ai-review/src/review/**"
+        "path:services/ai-review/src/review/**",
+        "path:docs/release-readiness/evidence/T-KN-06/**"
       ],
       "consumes": [
         "crate:onjeon-ai-review"
@@ -3450,8 +4038,8 @@
         "hold 경로 실행 기록"
       ],
       "tests": [
-        "cargo test -p onjeon-ai-review review (모의 제공자 2계열)",
-        "실제 제공자 2계열 실행 기록(D-02 후)"
+        "cargo test -p onjeon-ai-review review",
+        "시험 실제 제공자 2계열 실행 기록(D-02 후)"
       ],
       "done_criteria": [
         "다수결 코드 경로가 없다(I14, 정적 검사)",
@@ -3464,7 +4052,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/ai-review/src/review/**"
+        "services/ai-review/src/review/**",
+        "docs/release-readiness/evidence/T-KN-06/**"
       ],
       "immediate_audit": true,
       "blocked_by": "실데이터: D-02(검수 모델 계열 2개 이상·정책 소유자)가 실제 제공자 ReviewDecision 생성만 막는다. 시작·모의 제공자(environment=test) 시험·병합은 막히지 않는다",
@@ -3506,7 +4095,8 @@
       "allowed_paths": [
         "packages/twin-runtime/src/compiler/**",
         "packages/twin-runtime/tests/**",
-        "services/knowledge/explain_templates/**"
+        "services/knowledge/explain_templates/**",
+        "docs/release-readiness/evidence/T-TW-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3528,7 +4118,8 @@
       ],
       "produces": [
         "path:packages/twin-runtime/src/compiler/**",
-        "path:services/knowledge/explain_templates/**"
+        "path:services/knowledge/explain_templates/**",
+        "path:docs/release-readiness/evidence/T-TW-03/**"
       ],
       "consumes": [
         "crate:onjeon-twin-runtime",
@@ -3556,7 +4147,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "packages/twin-runtime/src/compiler/**"
+        "packages/twin-runtime/src/compiler/**",
+        "docs/release-readiness/evidence/T-TW-03/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -3597,7 +4189,8 @@
       "allowed_paths": [
         "services/knowledge/release/**",
         "services/knowledge/tests/**",
-        "packages/twin-runtime/src/shadow/**"
+        "packages/twin-runtime/src/shadow/**",
+        "docs/release-readiness/evidence/T-KN-07/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3619,7 +4212,8 @@
       ],
       "produces": [
         "path:services/knowledge/release/**",
-        "path:packages/twin-runtime/src/shadow/**"
+        "path:packages/twin-runtime/src/shadow/**",
+        "path:docs/release-readiness/evidence/T-KN-07/**"
       ],
       "consumes": [
         "crate:onjeon-knowledge",
@@ -3663,7 +4257,8 @@
       ],
       "parallel_ok": false,
       "conflict_paths": [
-        "services/knowledge/release/**"
+        "services/knowledge/release/**",
+        "docs/release-readiness/evidence/T-KN-07/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -3711,7 +4306,8 @@
       "allowed_paths": [
         "services/api/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-AP-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3732,7 +4328,9 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-api"
+        "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
+        "path:docs/release-readiness/evidence/T-AP-01/**"
       ],
       "consumes": [
         "crate:onjeon-api-types",
@@ -3744,7 +4342,7 @@
       "outputs": [
         "api 바이너리(public·personal·console 모듈, personal 기본 비활성)",
         "capability resolver",
-        "display_status 매핑과 계약 시험"
+        "display_status 매핑과 공용 계약 시험 실행기(services/api/contract_test.sh)"
       ],
       "tests": [
         "cargo test -p onjeon-api",
@@ -3762,10 +4360,12 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
+        "services/api/contract_test.sh",
         "services/api/src/main.rs",
         "services/api/src/capability/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-AP-01/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -3807,7 +4407,8 @@
       "allowed_paths": [
         "services/api/src/public/coverages/**",
         "services/api/src/public/evidence/**",
-        "services/api/src/viewmodel/**"
+        "services/api/src/viewmodel/**",
+        "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3829,7 +4430,8 @@
       ],
       "produces": [
         "path:services/api/src/public/coverages/**",
-        "path:services/api/src/public/evidence/**"
+        "path:services/api/src/public/evidence/**",
+        "path:docs/release-readiness/evidence/T-AP-02/**"
       ],
       "consumes": [
         "crate:onjeon-api"
@@ -3840,7 +4442,8 @@
         "I6 계약 시험"
       ],
       "tests": [
-        "cargo test -p onjeon-api coverage evidence",
+        "cargo test -p onjeon-api coverage",
+        "cargo test -p onjeon-api evidence",
         "시험 decisive-conditions-not-hidden(09 P16): CoverageDetail 응답의 layers[1] 면책·제외·감액·한도와 missing_inputs·unresolved·decisive_inputs를 포함한 결과를 바꾸는 조건이 생략되지 않는다. 해당 조건을 제거한 변이 응답을 넣으면 계약 시험이 실패한다"
       ],
       "done_criteria": [
@@ -3861,7 +4464,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/coverages/**",
-        "services/api/src/public/evidence/**"
+        "services/api/src/public/evidence/**",
+        "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-12는 인용·페이지 이미지 플래그만 막는다",
@@ -3901,7 +4505,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/api/src/public/scenarios/**",
-        "services/api/src/explain_render/**"
+        "services/api/src/explain_render/**",
+        "docs/release-readiness/evidence/T-AP-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -3923,10 +4528,12 @@
       ],
       "produces": [
         "path:services/api/src/public/scenarios/**",
-        "path:services/api/src/explain_render/**"
+        "path:services/api/src/explain_render/**",
+        "path:docs/release-readiness/evidence/T-AP-03/**"
       ],
       "consumes": [
         "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
         "crate:onjeon-twin-runtime"
       ],
       "test_outputs_within_allowed": true,
@@ -3952,7 +4559,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/api/src/public/scenarios/**"
+        "services/api/src/public/scenarios/**",
+        "docs/release-readiness/evidence/T-AP-03/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -3971,7 +4579,8 @@
         "CONSUMER_FLOW_SPEC",
         "화면 설계서 §1~§3·§9",
         "제3부 §44.1·§44.2",
-        "T-CT-03 생성 클라이언트"
+        "T-CT-03 생성 클라이언트",
+        "docs/decisions/DEC-D-15.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-CT-03",
@@ -3980,7 +4589,9 @@
       "decision_gates": {
         "start": [],
         "real_data": [],
-        "merge": [],
+        "merge": [
+          "D-15"
+        ],
         "release": []
       },
       "path_policy": {
@@ -3991,7 +4602,8 @@
       "canon_change": null,
       "allowed_paths": [
         "apps/mobile/**",
-        "packages/design-tokens/**"
+        "packages/design-tokens/**",
+        "docs/release-readiness/evidence/T-MB-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4013,7 +4625,8 @@
       ],
       "produces": [
         "path:apps/mobile/**",
-        "path:packages/design-tokens/**"
+        "path:packages/design-tokens/**",
+        "path:docs/release-readiness/evidence/T-MB-01/**"
       ],
       "consumes": [
         "path:packages/schemas/openapi/**",
@@ -4043,10 +4656,12 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/mobile/lib/app/**",
-        "apps/mobile/pubspec.yaml"
+        "apps/mobile/pubspec.yaml",
+        "docs/release-readiness/evidence/T-MB-01/**",
+        "apps/mobile/pubspec.lock"
       ],
       "immediate_audit": false,
-      "blocked_by": "D-05는 설계 담당 선택이며 06의 선택안을 입력으로 쓴다. 감리 전 라우팅 PR 병합 대기",
+      "blocked_by": "D-05는 설계 담당 선택이며 06의 선택안을 입력으로 쓴다. 감리 전 라우팅 PR 병합 대기; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
       "notes": ""
     },
     {
@@ -4084,7 +4699,8 @@
       "allowed_paths": [
         "apps/mobile/lib/features/coverage_detail/**",
         "apps/mobile/lib/features/evidence/**",
-        "apps/mobile/integration_test/**"
+        "apps/mobile/integration_test/**",
+        "docs/release-readiness/evidence/T-MB-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4106,7 +4722,8 @@
       ],
       "produces": [
         "path:apps/mobile/lib/features/coverage_detail/**",
-        "path:apps/mobile/lib/features/evidence/**"
+        "path:apps/mobile/lib/features/evidence/**",
+        "path:docs/release-readiness/evidence/T-MB-02/**"
       ],
       "consumes": [
         "path:apps/mobile/**",
@@ -4142,15 +4759,16 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/mobile/lib/features/coverage_detail/**",
-        "apps/mobile/lib/features/evidence/**"
+        "apps/mobile/lib/features/evidence/**",
+        "docs/release-readiness/evidence/T-MB-02/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
       "notes": ""
     },
     {
-      "id": "T-OP-02",
-      "name": "S1 관문 증거 묶음: 실제 상품 하나 관통 기록(원문→구획·본문 판→주장→(검수)→규칙→릴리스→API→화면), 보류 경로 실행, 그림자 비교 1회",
+      "id": "T-OP-10",
+      "name": "S1 (a) 모의 관통 검증: 모의 2계열 검수부터 화면의 원문 좌표까지",
       "zone": "infra·ops",
       "stage": "S1",
       "twin_axis": false,
@@ -4158,32 +4776,32 @@
       "verification_kind": null,
       "replaces_wp": [],
       "inputs": [
-        "구현계획 §4 S1",
         "BLUEPRINT §9.3",
-        "T-DT-01~T-MB-02 산출물"
+        "T-KN-06 모의 제공자",
+        "T-KN-07 테스트 릴리스 빌더",
+        "T-MB-02 화면"
       ],
       "prereq_tasks": [
         "T-MB-02",
-        "T-KN-07"
+        "T-KN-07",
+        "T-KN-06"
       ],
       "decision_gates": {
         "start": [],
-        "real_data": [
-          "D-02",
-          "D-04"
-        ],
+        "real_data": [],
         "merge": [],
         "release": []
       },
       "path_policy": {
         "precedence": "forbidden_first",
-        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "note": "금지가 허용에 우선한다",
         "exceptions": []
       },
       "canon_change": null,
       "allowed_paths": [
-        "docs/gates/s1/**",
-        "tools/gate/**"
+        "docs/gates/s1/mock/**",
+        "tools/gate/s1_mock.sh",
+        "docs/release-readiness/evidence/T-OP-10/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4204,35 +4822,138 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:docs/gates/s1/**",
-        "path:tools/gate/**"
+        "path:docs/gates/s1/mock/**",
+        "path:tools/gate/s1_mock.sh",
+        "path:docs/release-readiness/evidence/T-OP-10/**"
       ],
       "consumes": [
         "path:apps/mobile/lib/features/coverage_detail/**",
-        "path:services/knowledge/release/**"
+        "path:services/knowledge/release/**",
+        "path:services/ai-review/src/review/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "관문 기록(명령·로그·해시). AI 검수 칸은 D-02 전이면 '비어 있음'"
+        "합성·모의 경로 실행 기록(명령·로그·해시, environment=test)"
       ],
       "tests": [
-        "bash tools/gate/s1.sh"
+        "bash tools/gate/s1_mock.sh"
       ],
       "done_criteria": [
-        "관문 기록을 두 층으로 나눈다: (a) 코드 경로 관통 — 모의 제공자 2계열(environment=test)의 ReviewDecision으로 accepted된 주장 → 규칙 → test 릴리스 → API → 화면 숫자 → 원문 좌표(I6). D-02·D-04 없이 가능. (b) 실제 데이터 관문 통과 — 실제 제공자 ReviewDecision(D-02)과 R2 보존(D-04)이 있는 릴리스로 같은 경로. 둘 다 기록하되 (b) 없이 S1 관문을 통과로 적지 않는다",
-        "보류 경로가 엔진을 부르지 않은 기록",
-        "그림자 비교 보고 1건",
-        "test 환경 ReviewDecision으로 만든 릴리스는 environment=test 표시가 있어 서비스 릴리스 빌더가 거부한다(service_conformance)"
+        "합성 입력과 모의 제공자 2계열(environment=test)만 사용한다. accepted ReviewDecision → 규칙 → test 릴리스 → API → 화면 숫자 → 합성 원문 좌표(I6)를 추적한다",
+        "보류 시 엔진 호출 0회를 기록하고 그림자 비교 보고 1건을 남긴다",
+        "environment=test ReviewDecision 또는 릴리스를 서비스 릴리스 빌더가 거부한다(service_conformance)"
       ],
       "required_test_ids": [],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
-        "docs/gates/s1/**"
+        "docs/gates/s1/mock/**",
+        "tools/gate/s1_mock.sh",
+        "docs/release-readiness/evidence/T-OP-10/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "실데이터: D-02(실제 검수 결정)·D-04(R2 보존). 둘 다 '코드 경로 관통' 기록은 막지 않고 '실제 데이터 관문 통과' 판정만 막는다",
-      "notes": "수정 권한 충돌 수정: 관문 기록 폴더를 토의 자료 폴더(docs/blueprint/proposals) 밖 docs/gates/로 옮겼다"
+      "blocked_by": "선행 과제 병합. 모의 시험과 병합에는 D-02 등록이 필요 없다",
+      "notes": "S1 (a) 모의 실행 기록은 T-OP-02가 참조한다. 실제 공급자·R2·서비스 데이터는 이 작업 범위 밖이다"
+    },
+    {
+      "id": "T-OP-02",
+      "name": "S1 (b) 실제 데이터 관문: 실제 상품 하나를 원본 보존부터 화면의 원문 좌표까지 관통 검증",
+      "zone": "infra·ops",
+      "stage": "S1",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "inputs": [
+        "구현계획 §4 S1",
+        "BLUEPRINT §9.3",
+        "T-DT-01 원본 보존, T-DT-02 추출·좌표, T-KN-03 게이트웨이, T-KN-05 주장 추출, T-KN-06 검수 산출물",
+        "T-OP-10 모의 관통 기록",
+        "docs/decisions/ADR-0020-작업-단계와-V1-관문-정합화.md"
+      ],
+      "prereq_tasks": [
+        "T-MB-02",
+        "T-KN-07",
+        "T-KN-06",
+        "T-OP-10"
+      ],
+      "decision_gates": {
+        "start": [],
+        "real_data": [
+          "D-02"
+        ],
+        "merge": [
+          "D-02"
+        ],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": []
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "docs/gates/s1/real/**",
+        "tools/gate/s1.sh",
+        "docs/release-readiness/evidence/T-OP-02/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv",
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md"
+      ],
+      "produces": [
+        "path:docs/gates/s1/real/**",
+        "path:tools/gate/s1.sh",
+        "path:docs/release-readiness/evidence/T-OP-02/**"
+      ],
+      "consumes": [
+        "path:apps/mobile/lib/features/coverage_detail/**",
+        "path:services/knowledge/release/**",
+        "path:services/docproc/**",
+        "path:services/ai-review/src/review/**",
+        "path:docs/gates/s1/mock/**"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "실제 상품의 관문 기록(명령·로그·원본 해시·검수 대상 해시·릴리스 해시)과 T-OP-10 모의 실행 기록 참조"
+      ],
+      "tests": [
+        "bash tools/gate/s1.sh"
+      ],
+      "done_criteria": [
+        "관문 기록을 두 층으로 나눈다. (a) 코드 경로 관통은 T-OP-10의 environment=test 실행 기록을 참조하며 D-02 없이 가능하다. (b) 실제 데이터 관문 통과는 같은 실제 상품의 R2 원본 보존·해시 → 구획·조항 좌표 → 추출 주장 → 이종 계열 실제 제공자 ReviewDecision(D-02) → 규칙 → 릴리스 → API → 화면 숫자 → 원문 좌표(I6) 실행 기록을 요구한다. (b) 없이 S1 관문을 통과로 적지 않는다",
+        "보류 경로가 엔진을 부르지 않은 기록",
+        "그림자 비교 보고 1건",
+        "test 환경 ReviewDecision으로 만든 릴리스는 environment=test 표시가 있어 서비스 릴리스 빌더가 거부한다(service_conformance)",
+        "즉시 감리에서 (b) 실행 기록과 참조 해시를 대조한 뒤에만 병합한다. 모의 기록만 있거나 실제 ReviewDecision·R2 보존·I6 근거가 누락되면 tools/gate/s1.sh는 실패한다",
+        "ADR-0020: T-OP-02는 V1을 대체하지 않는다. 전체 14/14 파생 재현·실제 이종 계열 검수·화면 S1·S6 해결을 별도로 대조한다. 실제 관통 증거는 충족한 조건에만 재사용하며 모의 경로만으로 S1·M2를 통과시키지 않는다"
+      ],
+      "required_test_ids": [],
+      "features": [],
+      "parallel_ok": false,
+      "conflict_paths": [
+        "docs/gates/s1/real/**",
+        "tools/gate/s1.sh",
+        "docs/release-readiness/evidence/T-OP-02/**"
+      ],
+      "immediate_audit": true,
+      "blocked_by": "실데이터·병합: D-02 등록과 실제 관통 수락 증거. D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지",
+      "notes": "수정 권한 충돌 수정: 관문 기록 폴더를 토의 자료 폴더(docs/blueprint/proposals) 밖 docs/gates/로 옮겼다. D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-03",
@@ -4266,7 +4987,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "services/docproc/**"
+        "services/docproc/**",
+        "docs/release-readiness/evidence/T-DT-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4287,7 +5009,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:docs/release-readiness/evidence/T-DT-03/**"
       ],
       "consumes": [
         "path:services/docproc/**"
@@ -4311,7 +5034,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/docproc/**"
+        "services/docproc/**",
+        "docs/release-readiness/evidence/T-DT-03/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -4330,7 +5054,8 @@
       ],
       "inputs": [
         "docs/blueprint/validation/encoded/*(형식 참고, 적재 금지)",
-        "SYSTEM_CONTRACT §14"
+        "SYSTEM_CONTRACT §14",
+        "docs/decisions/DEC-O03.md (선택안·감리 대기, 승인 아님)"
       ],
       "prereq_tasks": [
         "T-KN-05",
@@ -4341,7 +5066,9 @@
         "start": [],
         "real_data": [],
         "merge": [],
-        "release": []
+        "release": [
+          "O03"
+        ]
       },
       "path_policy": {
         "precedence": "forbidden_first",
@@ -4353,7 +5080,8 @@
         "services/ai-review/**",
         "services/knowledge/**",
         "data/label-dictionary/**",
-        "packages/fixtures/structures/**"
+        "packages/fixtures/structures/**",
+        "docs/release-readiness/evidence/T-KN-08/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4375,12 +5103,16 @@
       ],
       "produces": [
         "path:data/label-dictionary/**",
-        "path:packages/fixtures/structures/**"
+        "path:packages/fixtures/structures/**",
+        "path:docs/release-readiness/evidence/T-KN-08/**"
       ],
       "consumes": [
         "crate:onjeon-knowledge",
         "crate:onjeon-ai-review",
-        "path:services/docproc/**"
+        "path:services/docproc/**",
+        "path:data/label-dictionary/**",
+        "path:packages/schemas/json/code_set.schema.json",
+        "path:packages/schemas/json/parameter_table.schema.json"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
@@ -4388,12 +5120,13 @@
       ],
       "tests": [
         "cargo test -p onjeon-knowledge structures",
-        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 basis 근거가 있는 accepted 주장이 하나 이상 있고, 빠진 종류는 공백(KnowledgeGap)으로 기록된다. 종류 하나를 지우면 시험이 실패한다"
+        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 원문 조항 basis와 production ReviewDecision이 연결된 accepted 주장이 하나 이상 있어야 한다. 승인 기록의 주장 ID·종류·원문 조항을 시험 출력과 대조하고 같은 주장을 중복 집계하지 않는다. C0 basis는 구획을 확정(confirmed) 본문 판으로 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes 주장을 검수 감사와 본문 판 기록에서 확인해야 한다(K1·K14·K16). 가입 제약의 요약서는 cross_check로만 쓴다. fixture_assumption·origin=fixture·모의 검수는 집계에서 제외하고, 빠진 종류는 공백(KnowledgeGap)으로 기록한다. 종류 하나를 지우면 시험이 실패한다"
       ],
       "done_criteria": [
         "구조마다 관통하거나 '미지원'으로 기록된다",
         "표현하지 못한 구조는 capability에서 빠진다(ONJ-TW-U-010)",
-        "라벨 종류 전부가 실제 표본에 근거와 함께 구조화된다(label-kinds-complete)"
+        "라벨 종류 전부가 실제 표본에 근거와 함께 구조화된다(label-kinds-complete)",
+        "T-KN-05가 M1 전에 만든 승인된 라벨 사전 v1·코드 개정판 매핑을 사용한다. O03 등록은 정규 라벨 승격만 허용하며 D-02와 label-kinds-complete의 실제 accepted·basis 증거를 대신하지 않는다"
       ],
       "required_test_ids": [
         "label-kinds-complete"
@@ -4403,7 +5136,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "data/label-dictionary/**"
+        "data/label-dictionary/**",
+        "docs/release-readiness/evidence/T-KN-08/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02는 accepted 전환만 막는다. O03은 정규 라벨 승격만 막는다",
@@ -4448,7 +5182,8 @@
       "allowed_paths": [
         "packages/rules-engine/**",
         "packages/twin-runtime/**",
-        "packages/fixtures/rules/**"
+        "packages/fixtures/rules/**",
+        "docs/release-readiness/evidence/T-TW-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4470,7 +5205,8 @@
       ],
       "produces": [
         "path:packages/rules-engine/src/**",
-        "path:packages/twin-runtime/**"
+        "path:packages/twin-runtime/**",
+        "path:docs/release-readiness/evidence/T-TW-04/**"
       ],
       "consumes": [
         "crate:onjeon-rules-engine",
@@ -4496,7 +5232,12 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "packages/rules-engine/src/**"
+        "packages/rules-engine/src/**",
+        "docs/release-readiness/evidence/T-TW-04/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml",
+        "packages/twin-runtime/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -4537,7 +5278,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/knowledge/premium/**",
-        "services/knowledge/tests/**"
+        "services/knowledge/tests/**",
+        "docs/release-readiness/evidence/T-KN-09/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4558,7 +5300,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/knowledge/premium/**"
+        "path:services/knowledge/premium/**",
+        "path:docs/release-readiness/evidence/T-KN-09/**"
       ],
       "consumes": [
         "crate:onjeon-knowledge"
@@ -4583,7 +5326,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/knowledge/premium/**"
+        "services/knowledge/premium/**",
+        "docs/release-readiness/evidence/T-KN-09/**"
       ],
       "immediate_audit": false,
       "blocked_by": "O04는 compare_price enabled 전환만 막는다",
@@ -4633,7 +5377,8 @@
         "services/criteria/**",
         "data/criteria/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-12/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4655,7 +5400,8 @@
       ],
       "produces": [
         "crate:onjeon-criteria",
-        "path:data/criteria/**"
+        "path:data/criteria/**",
+        "path:docs/release-readiness/evidence/T-KN-12/**"
       ],
       "consumes": [
         "path:infra/db/**",
@@ -4688,7 +5434,8 @@
         "services/criteria/**",
         "data/criteria/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-KN-12/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음. D-08은 서비스 적용 승인 관문(T-KN-14)만 막는다",
@@ -4725,7 +5472,8 @@
       "canon_change": null,
       "allowed_paths": [
         "data/criteria/defaults/**",
-        "services/criteria/src/defaults/**"
+        "services/criteria/src/defaults/**",
+        "docs/release-readiness/evidence/T-KN-13/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4746,7 +5494,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:data/criteria/defaults/**"
+        "path:data/criteria/defaults/**",
+        "path:docs/release-readiness/evidence/T-KN-13/**"
       ],
       "consumes": [
         "crate:onjeon-criteria"
@@ -4769,7 +5518,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "data/criteria/defaults/**"
+        "data/criteria/defaults/**",
+        "docs/release-readiness/evidence/T-KN-13/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음. 후보 적재만 한다. 사용자에게 보이는 것은 T-KN-14의 적용 승인(D-08) 뒤",
@@ -4809,7 +5559,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/criteria/src/application/**",
-        "data/criteria/applications/**"
+        "data/criteria/applications/**",
+        "docs/release-readiness/evidence/T-KN-14/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4831,7 +5582,8 @@
       ],
       "produces": [
         "path:services/criteria/src/application/**",
-        "path:data/criteria/applications/**"
+        "path:data/criteria/applications/**",
+        "path:docs/release-readiness/evidence/T-KN-14/**"
       ],
       "consumes": [
         "crate:onjeon-criteria",
@@ -4859,7 +5611,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/criteria/src/application/**"
+        "services/criteria/src/application/**",
+        "docs/release-readiness/evidence/T-KN-14/**"
       ],
       "immediate_audit": true,
       "blocked_by": "출시(서비스 적용): D-08(어떤 기준을 실제 사용자에게 적용할지, 기본 필요액 제공 여부와 산출 근거)이 criteria_application 기록 생성과 서비스 모드 활성화만 막는다. 관문 코드의 작성·병합, 구조·판·출처·정정 이력·의존 기록(T-KN-12), 사용자 가정 경로(T-AP-09)는 막지 않는다",
@@ -4898,7 +5651,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "docs/measurements/ai-review/**"
+        "docs/measurements/ai-review/**",
+        "docs/release-readiness/evidence/T-OP-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4919,7 +5673,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:docs/measurements/ai-review/**"
+        "path:docs/measurements/ai-review/**",
+        "path:docs/release-readiness/evidence/T-OP-03/**"
       ],
       "consumes": [
         "path:services/ai-review/src/review/**"
@@ -4929,7 +5684,7 @@
         "실측 보고서(수치는 측정값만)"
       ],
       "tests": [
-        "(측정 작업. 자동 시험 없음)"
+        "시험 (측정 작업. 자동 시험 없음)"
       ],
       "done_criteria": [
         "수치 기준을 쓰지 않고 측정값만 기록한다",
@@ -4938,14 +5693,16 @@
       "required_test_ids": [],
       "features": [],
       "parallel_ok": false,
-      "conflict_paths": [],
+      "conflict_paths": [
+        "docs/release-readiness/evidence/T-OP-03/**"
+      ],
       "immediate_audit": false,
       "blocked_by": "시작: D-02(실제 이종 계열 없이는 측정 불가)",
       "notes": "수정 권한 충돌 수정: 실측 기록 폴더를 토의 자료 폴더 밖 docs/measurements/로 옮겼다"
     },
     {
       "id": "T-DT-04",
-      "name": "분모 열거 어댑터(협회·보험사별: 목록 열거·종료 증거·미탐색·차단 기록), 기관 분모 적재",
+      "name": "분모 열거 어댑터(협회·보험사별: 판매 중 목록·판매 중지·과거 판본·개정 이력 열거, 종료 증거·미탐색·차단 기록), 기관 분모 적재",
       "zone": "data",
       "stage": "S3",
       "twin_axis": false,
@@ -4956,8 +5713,9 @@
       ],
       "inputs": [
         "data/registry/*.csv(V0)",
+        "BLUEPRINT §7.1: insurers.csv와 cooperatives_and_others.csv의 in_denominator=true 행을 합친 ADR-0018 기관 분모",
         "DATA_PIPELINE_CONTRACT §1·§2",
-        "ADR-0018 §3·§4",
+        "ADR-0018 §3·§4(판매 중지·개정 이력 포함)",
         "조사 H1~H14"
       ],
       "prereq_tasks": [
@@ -4966,7 +5724,6 @@
       "decision_gates": {
         "start": [],
         "real_data": [
-          "D-04",
           "O19"
         ],
         "merge": [],
@@ -4980,7 +5737,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/collect/**",
-        "data/registry/README.md"
+        "data/registry/README.md",
+        "docs/release-readiness/evidence/T-DT-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5001,29 +5759,36 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/collect/src/adapters/**"
+        "path:services/collect/src/adapters/**",
+        "path:docs/release-readiness/evidence/T-DT-04/**"
       ],
       "consumes": [
         "crate:onjeon-collect",
-        "path:data/registry/insurers.csv"
+        "path:data/registry/insurers.csv",
+        "path:data/registry/cooperatives_and_others.csv"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표"
+        "어댑터 트레이트와 기관별 구현, DiscoveryManifest 기록, 기관 진행표",
+        "판매 중 목록·판매 중지 목록·과거 판본·개정 이력의 분모 열거 기록"
       ],
       "tests": [
         "cargo test -p onjeon-collect adapters",
-        "시험 acquisition-reason-not-counted(09 P02): 분모의 각 문서 항목에서 '확보'는 원본 보존(RawAsset) + 구획 추출(DocumentSegment) + 판 연결(accepted realizes)이 모두 있을 때만 센다. 미확보 사유(차단·미탐색·형식 실패·robots 보류)만 기록된 항목은 '미확보(사유)'로 분모에 남고 확보율 분자에 들어가지 않는다. 사유만 있는 항목 10개를 넣어도 확보율이 오르지 않는다"
+        "시험 acquisition-reason-not-counted(09 P02): 분모의 각 문서 항목에서 '확보'는 원본 보존(RawAsset) + 구획 추출(DocumentSegment) + 판 연결(accepted realizes)이 모두 있을 때만 센다. 미확보 사유(차단·미탐색·형식 실패·robots 보류)만 기록된 항목은 '미확보(사유)'로 분모에 남고 확보율 분자에 들어가지 않는다. 사유만 있는 항목 10개를 넣어도 확보율이 오르지 않는다",
+        "시험 history-editions-enumerated: 판매 중 목록과 판매 중지·과거 판본 목록을 각각 조회해 상품 버전과 개정 이력을 분모에 넣는다. 한 목록에 있다/없다는 판매 상태의 증거가 아니며, 종료일 99999999·표시값 불일치는 conflicting으로 남긴다. 과거 판본만 있는 상품도 최신 상품 목록에서 빠졌다는 이유로 제외하지 않는다"
       ],
       "done_criteria": [
         "기관마다 진행표가 있고 미확보 사유를 확보로 세지 않는다",
         "robots 확인 불가 호스트는 보류",
         "200 로그인 HTML을 성공으로 세지 않는다",
-        "공제는 분모에서 제외하고 사유를 남긴다(ADR-0018)",
-        "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다"
+        "두 기관 원장의 in_denominator=true 행을 적재해 우체국보험을 포함한다. 공제는 분모에서 제외하고 사유를 남긴다(ADR-0018)",
+        "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다",
+        "판매 중·판매 중지·과거 판본·개정 이력을 각각 열거해 상품 버전 분모에 넣는다. 한 목록에 있다/없다는 판매 상태의 증거로 쓰지 않고, 종료일 99999999·표시값 불일치는 conflicting 상태로 남긴다",
+        "과거 판본은 최신 상품 목록에 없다는 이유로 분모에서 빠지지 않는다. 상품 계보·개정판·적용 기간을 이름만으로 병합하지 않는다"
       ],
       "required_test_ids": [
-        "acquisition-reason-not-counted"
+        "acquisition-reason-not-counted",
+        "history-editions-enumerated"
       ],
       "features": [
         "scope",
@@ -5032,11 +5797,13 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/collect/src/adapters/**"
+        "services/collect/src/adapters/**",
+        "docs/release-readiness/evidence/T-DT-04/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
-      "blocked_by": "실제 R2 보존은 D-04. 실데이터 열거(보험사·협회 공시실의 상품·문서 분모)는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",
-      "notes": "audit1-product-list-denominator-start: 해외 IP 샌드박스에서 공시 진입점 53곳 중 45곳 미확보(data/registry/README.md 알려진 공백 7). O19 전에는 픽스처와 확보한 8곳으로 어댑터 코드·시험만 하고, 그 결과를 09 P01·P02 분모 증거로 주장하지 않는다. 차단·미조회는 미확보(사유)로 남긴다"
+      "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",
+      "notes": "audit1-product-list-denominator-start: 해외 IP 샌드박스에서 공시 진입점 53곳 중 45곳 미확보(data/registry/README.md 알려진 공백 7). O19 전에는 픽스처와 확보한 8곳으로 어댑터 코드·시험만 하고, 그 결과를 09 P01·P02 분모 증거로 주장하지 않는다. 차단·미조회는 미확보(사유)로 남긴다. D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-05",
@@ -5075,7 +5842,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/collect/**",
-        "infra/compose/**"
+        "infra/compose/**",
+        "docs/release-readiness/evidence/T-DT-05/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5096,7 +5864,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/collect/src/schedule/**"
+        "path:services/collect/src/schedule/**",
+        "path:docs/release-readiness/evidence/T-DT-05/**"
       ],
       "consumes": [
         "crate:onjeon-collect",
@@ -5106,18 +5875,23 @@
       "test_outputs_within_allowed": true,
       "outputs": [
         "스케줄러(수동 트리거 모드 기본), 변경 감지, 영향 집합 계산 호출",
-        "data 구역 단독 빌드 스크립트"
+        "data 구역 단독 빌드 스크립트",
+        "일일 확인 달성률(성공/대상)과 실패·미시도·차단 분리 기록"
       ],
       "tests": [
         "cargo test -p onjeon-collect schedule",
-        "bash services/collect/build_standalone.sh"
+        "bash services/collect/build_standalone.sh",
+        "시험 daily-check-achievement-rate: 등록 소스별 일일 확인 실행에서 달성률 = 그날 성공 확인 소스 수 / 그날 확인 대상 등록 소스 수로 계산한다. 실패·미시도·차단은 분자에서 제외해 별도로 집계하고, 하나의 퍼센트로 감추지 않는다. O17 전 예약 실행이 off여도 수동 실행 기록으로 측정한다"
       ],
       "done_criteria": [
         "장애 주입 시 최신성 경고와 마지막 검증 데이터가 유지된다",
         "본문 해시 일치는 bytes_changed_content_same",
-        "예약 실행은 O17 통과 전 기본 off"
+        "예약 실행은 O17 통과 전 기본 off",
+        "일일 확인 달성률을 성공 확인 소스 수 / 확인 대상 등록 소스 수로 측정한다. 실패·미시도·차단은 분리해 공개하고 하나의 퍼센트로 합치지 않는다"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "daily-check-achievement-rate"
+      ],
       "features": [
         "collect",
         "change-impact",
@@ -5126,7 +5900,9 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/collect/src/schedule/**"
+        "services/collect/src/schedule/**",
+        "docs/release-readiness/evidence/T-DT-05/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "O17은 예약 실행 on 전환만 막는다",
@@ -5134,7 +5910,7 @@
     },
     {
       "id": "T-OP-04",
-      "name": "O17 관문 작업: 원장 체크포인트, 버킷 잠금(O14), 토큰 재발급, 동시성 통제, 실제 R2 검증 기록",
+      "name": "O17 관문 작업: 원장 체크포인트, 버킷 잠금(O14), 기존 토큰 접근 정책(D-04 해결), 동시성 통제, 실제 R2 검증 기록",
       "zone": "infra·ops",
       "stage": "S3",
       "twin_axis": false,
@@ -5150,9 +5926,7 @@
       ],
       "prereq_tasks": [],
       "decision_gates": {
-        "start": [
-          "D-04"
-        ],
+        "start": [],
         "real_data": [],
         "merge": [
           "O14"
@@ -5168,7 +5942,8 @@
       "allowed_paths": [
         "infra/r2/**",
         "tools/r2_budget.py",
-        "tools/tests/**"
+        "tools/tests/**",
+        "docs/release-readiness/evidence/T-OP-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5189,7 +5964,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:infra/r2/checkpoint/**"
+        "path:infra/r2/checkpoint/**",
+        "path:docs/release-readiness/evidence/T-OP-04/**"
       ],
       "consumes": [
         "path:tools/r2_budget.py"
@@ -5213,11 +5989,12 @@
       "parallel_ok": false,
       "conflict_paths": [
         "infra/r2/**",
-        "tools/r2_budget.py"
+        "tools/r2_budget.py",
+        "docs/release-readiness/evidence/T-OP-04/**"
       ],
       "immediate_audit": true,
-      "blocked_by": "시작: 기존 D-04 관문 유지. DEC-D-04에 따라 노출 R2 토큰은 폐기하지 않으며, 미폐기 결정만으로 R2 접근은 승인되지 않는다. 노출 토큰 재사용·출력 금지. 병합: O14(잠금 승인)",
-      "notes": ""
+      "blocked_by": "시작: D-04 해결(DEC-D-04), 기존 R2 토큰 사용에 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 병합: O14(잠금 승인). O17 대량 자동 수집 관문은 유지",
+      "notes": "D-04 해결(DEC-D-04, 2026-11-10 소유자 위험 수용): 기존 R2 토큰을 폐기·재발급 없이 사용한다. ONJEON box secrets env에서만 읽고 값 출력·로그·저장소·봉투 기록 금지. ADR-0017 작업 파일·원장·비용 제한과 O14·O17 등 별도 관문 유지."
     },
     {
       "id": "T-DT-06",
@@ -5255,7 +6032,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/collect/src/adapters/price/**",
-        "docs/research/price-grid/**"
+        "docs/research/price-grid/**",
+        "docs/release-readiness/evidence/T-DT-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5276,7 +6054,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/collect/src/adapters/price/**"
+        "path:services/collect/src/adapters/price/**",
+        "path:docs/release-readiness/evidence/T-DT-06/**"
       ],
       "consumes": [
         "path:services/collect/src/adapters/**",
@@ -5299,34 +6078,38 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/collect/src/adapters/price/**"
+        "services/collect/src/adapters/price/**",
+        "docs/release-readiness/evidence/T-DT-06/**"
       ],
       "immediate_audit": false,
       "blocked_by": "O02는 대량 조회만 막는다",
       "notes": ""
     },
     {
-      "id": "T-AP-04",
-      "name": "GET /v1/coverage-status 집계(분모·층별 확보율·최신성 넷), I17 린트",
-      "zone": "app·api",
+      "id": "T-DT-07",
+      "name": "AI 분모 조사: 서로 다른 경로의 조사 에이전트 둘·대조 에이전트, 경로별 DiscoveryManifest 보존, 포획 추정은 누락 신호일 뿐 완전성·전수 입증 아님",
+      "zone": "data",
       "stage": "S3",
       "twin_axis": false,
       "final_gate": false,
       "verification_kind": null,
-      "replaces_wp": [
-        "WP34"
-      ],
+      "replaces_wp": [],
       "inputs": [
-        "ADR-0018 §5",
-        "02_구현계약 §2.1"
+        "ADR-0006 §1·§2·§6",
+        "ADR-0012",
+        "SYSTEM_CONTRACT §6.1",
+        "T-DT-04의 기관·판매본 열거 어댑터와 DiscoveryManifest",
+        "T-KN-03 AI 게이트웨이(HTTP 경계, 제공자 어댑터 직접 사용 없음)"
       ],
       "prereq_tasks": [
         "T-DT-04",
-        "T-AP-01"
+        "T-KN-03"
       ],
       "decision_gates": {
         "start": [],
-        "real_data": [],
+        "real_data": [
+          "O19"
+        ],
         "merge": [],
         "release": []
       },
@@ -5337,8 +6120,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "services/api/src/public/coverage_status/**",
-        "tools/ci/check_i17.py"
+        "services/collect/src/discovery/**",
+        "docs/release-readiness/evidence/T-DT-07/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5359,29 +6142,136 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/api/src/public/coverage_status/**"
+        "path:services/collect/src/discovery/**",
+        "path:docs/release-readiness/evidence/T-DT-07/**"
       ],
       "consumes": [
-        "crate:onjeon-api",
-        "path:services/collect/src/adapters/**"
+        "crate:onjeon-collect",
+        "path:services/collect/src/adapters/**",
+        "path:services/ai-gateway/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "집계 쿼리, 응답, '전수' 문자열 린트"
+        "경로별 DiscoveryManifest(감독기관·협회 목록 경로, 보험사 공시실 목록 경로)",
+        "대조 에이전트의 불일치·신규 발견·미탐색 기록",
+        "포획 추정은 누락 신호로만 기록하고 완전성·전수 판정에 쓰지 않음"
+      ],
+      "tests": [
+        "cargo test -p onjeon-collect discovery",
+        "시험 denominator-two-path-survey: 서로 다른 두 경로의 조사 에이전트가 각각 DiscoveryManifest를 만들고 대조 에이전트가 불일치·신규 발견·미탐색을 기록한다. 두 경로 중 하나만 실행했거나 두 에이전트가 같은 입력·경로를 쓰면 실패한다",
+        "시험 denominator-agreement-not-completeness: 두 경로의 일치, 신규 발견 0건, 포획 추정으로 누락 없음·완전성·전수를 선언하지 않는다. 추정치는 미탐색·차단·미공개와 별도로 공개한다"
+      ],
+      "done_criteria": [
+        "조사 에이전트 둘이 서로 다른 경로(감독기관·협회 목록 경로, 보험사 공시실 목록 경로)를 사용하고, 대조 에이전트가 불일치·신규 발견·미탐색을 기록한다",
+        "경로마다 DiscoveryManifest가 보존되고, 기대 항목·미탐색·차단이 분리된다",
+        "두 경로의 일치·신규 발견 0건·포획 추정으로 누락 없음·완전성·전수를 판정하지 않는다. 추정치는 누락 신호로만 쓰고 미탐색·차단·미공개와 함께 공개한다",
+        "한 경로만으로 만든 분모나 탐색 결과를 그대로 쓰는 자기 참조 분모를 coverage-status의 분모 근거로 넘기지 않는다"
+      ],
+      "required_test_ids": [
+        "denominator-two-path-survey",
+        "denominator-agreement-not-completeness"
+      ],
+      "features": [
+        "denominator"
+      ],
+      "parallel_ok": true,
+      "conflict_paths": [
+        "services/collect/src/discovery/**",
+        "docs/release-readiness/evidence/T-DT-07/**"
+      ],
+      "immediate_audit": false,
+      "blocked_by": "O19 국내 IP 수집 실행 환경(준비·비용은 준태님) 전에는 픽스처·확보한 공시 진입점으로 에이전트 경로·대조 시험만 하고, 그 결과를 실제 분모·I17 증거로 주장하지 않는다. 대량 자동 수집은 O17",
+      "notes": "ADR-0006 §6의 두 조사 에이전트·대조 에이전트를 작업 계약에 등록한다. ADR-0006의 포획 추정 방법은 ADR-0012·SYSTEM_CONTRACT §6.1로 대체됐으므로 추정은 누락 신호일 뿐 완전성 입증이 아니다. Audit 9 finding: 과거 판본·두 경로 분모 조사·일일 확인 달성률이 작업 계약에 없었다."
+    },
+    {
+      "id": "T-AP-04",
+      "name": "GET /v1/coverage-status 집계(분모·층별 확보율·최신성 넷), I17 린트",
+      "zone": "app·api",
+      "stage": "S3",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [
+        "WP34"
+      ],
+      "inputs": [
+        "ADR-0018 §5",
+        "ADR-0006 §6(서로 다른 두 조사 경로·대조 에이전트)",
+        "02_구현계약 §2.1",
+        "T-DT-07의 경로별 DiscoveryManifest"
+      ],
+      "prereq_tasks": [
+        "T-DT-04",
+        "T-DT-07",
+        "T-AP-01"
+      ],
+      "decision_gates": {
+        "start": [],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": []
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "services/api/src/public/coverage_status/**",
+        "tools/ci/check_i17.py",
+        "docs/release-readiness/evidence/T-AP-04/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv",
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md"
+      ],
+      "produces": [
+        "path:services/api/src/public/coverage_status/**",
+        "path:docs/release-readiness/evidence/T-AP-04/**"
+      ],
+      "consumes": [
+        "crate:onjeon-api",
+        "path:services/collect/src/adapters/**",
+        "path:services/collect/src/discovery/**"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "집계 쿼리, 응답, '전수' 문자열 린트",
+        "분모 근거(독립 경로별 DiscoveryManifest ID·열거 표면·미탐색)와 자기 참조 분모 아님 확인",
+        "일일 확인 달성률(성공/대상·실패·미시도 분리)"
       ],
       "tests": [
         "cargo test -p onjeon-api coverage_status",
         "python3 -I tools/ci/check_i17.py",
-        "시험 coverage-status-counts-acquired-only(09 P02): /v1/coverage-status의 층별 확보율 분자는 확보(원본+구획+판 연결) 항목만이고, 사유만 기록된 항목은 '미확보 사유 분포'에만 집계된다. 응답에 문서 종류별 확보율과 미확보 사유 분포가 함께 있다"
+        "시험 coverage-status-counts-acquired-only(09 P02): /v1/coverage-status의 층별 확보율 분자는 확보(원본+구획+판 연결) 항목만이고, 사유만 기록된 항목은 '미확보 사유 분포'에만 집계된다. 응답에 문서 종류별 확보율과 미확보 사유 분포가 함께 있다",
+        "시험 coverage-denominator-basis-independent: /v1/coverage-status의 분모 근거는 서로 다른 두 조사 경로(감독기관·협회 목록, 보험사 공시실 목록)의 DiscoveryManifest를 포함한다. 탐색 결과만으로 만든 자기 참조 분모이거나 독립 경로가 둘 미만이면 '전수'·'모든 상품' 문구는 I17 린트에서 실패한다. 미탐색·차단 표면은 별도로 공개한다"
       ],
       "done_criteria": [
         "분모 근거 없이 '전수'·'모든 상품' 문구가 나가지 않는다",
         "미확보 사유만 있는 항목은 확보로 세지 않는다",
         "퍼센트 하나로 합친 지표가 없다",
-        "확보율 분자에 미확보 사유 기록 항목이 들어가지 않는다(09 P02)"
+        "확보율 분자에 미확보 사유 기록 항목이 들어가지 않는다(09 P02)",
+        "분모 근거는 서로 다른 두 조사 경로의 DiscoveryManifest를 포함한다. 한 경로만 쓰거나 탐색 결과를 그대로 분모로 쓰는 자기 참조 분모를 분모 근거로 인정하지 않는다",
+        "독립 경로가 둘 미만이거나 자기 참조 분모이면 분모 근거 없이 '전수'·'모든 상품' 문구가 나가지 않는다(I17)"
       ],
       "required_test_ids": [
-        "coverage-status-counts-acquired-only"
+        "coverage-status-counts-acquired-only",
+        "coverage-denominator-basis-independent"
       ],
       "features": [
         "web-coverage",
@@ -5389,7 +6279,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/api/src/public/coverage_status/**"
+        "services/api/src/public/coverage_status/**",
+        "docs/release-readiness/evidence/T-AP-04/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -5443,7 +6334,8 @@
         "services/personal/**",
         "infra/compose/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-PS-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5464,7 +6356,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "crate:onjeon-personal"
+        "crate:onjeon-personal",
+        "path:docs/release-readiness/evidence/T-PS-01/**"
       ],
       "consumes": [
         "path:infra/db/**",
@@ -5494,7 +6387,8 @@
       "conflict_paths": [
         "services/personal/**",
         "Cargo.toml",
-        "Cargo.lock"
+        "Cargo.lock",
+        "docs/release-readiness/evidence/T-PS-01/**"
       ],
       "immediate_audit": true,
       "blocked_by": "D-17은 실제 민감자료의 외부 AI 처리만 막는다",
@@ -5538,7 +6432,8 @@
       "allowed_paths": [
         "services/personal/src/mapping/**",
         "services/personal/tests/**",
-        "packages/twin-runtime/src/contract_twin/**"
+        "packages/twin-runtime/src/contract_twin/**",
+        "docs/release-readiness/evidence/T-PS-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5560,7 +6455,8 @@
       ],
       "produces": [
         "path:services/personal/src/mapping/**",
-        "path:packages/twin-runtime/src/contract_twin/**"
+        "path:packages/twin-runtime/src/contract_twin/**",
+        "path:docs/release-readiness/evidence/T-PS-02/**"
       ],
       "consumes": [
         "crate:onjeon-personal",
@@ -5589,7 +6485,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/personal/src/mapping/**",
-        "packages/twin-runtime/src/contract_twin/**"
+        "packages/twin-runtime/src/contract_twin/**",
+        "docs/release-readiness/evidence/T-PS-02/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -5633,7 +6530,8 @@
         "services/personal/src/deletion/**",
         "services/personal/src/export/**",
         "services/personal/src/family_history/**",
-        "services/personal/tests/**"
+        "services/personal/tests/**",
+        "docs/release-readiness/evidence/T-PS-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5656,7 +6554,8 @@
       "produces": [
         "path:services/personal/src/consent/**",
         "path:services/personal/src/deletion/**",
-        "path:services/personal/src/export/**"
+        "path:services/personal/src/export/**",
+        "path:docs/release-readiness/evidence/T-PS-03/**"
       ],
       "consumes": [
         "crate:onjeon-personal"
@@ -5666,7 +6565,9 @@
         "consent API, family-history API(본인만), deletion_job, export(JSON·PDF)"
       ],
       "tests": [
-        "cargo test -p onjeon-personal consent deletion export"
+        "cargo test -p onjeon-personal consent",
+        "cargo test -p onjeon-personal deletion",
+        "cargo test -p onjeon-personal export"
       ],
       "done_criteria": [
         "삭제 뒤 진행 중 작업이 데이터를 되살리지 않는다(ONJ-PS-S-031)",
@@ -5684,7 +6585,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/personal/src/consent/**",
-        "services/personal/src/deletion/**"
+        "services/personal/src/deletion/**",
+        "docs/release-readiness/evidence/T-PS-03/**"
       ],
       "immediate_audit": true,
       "blocked_by": "D-17은 백업 보존 기한 문구·외부 AI 처리만 막는다",
@@ -5726,7 +6628,8 @@
       "canon_change": null,
       "allowed_paths": [
         "packages/rules-engine/**",
-        "packages/twin-runtime/**"
+        "packages/twin-runtime/**",
+        "docs/release-readiness/evidence/T-TW-05/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5748,7 +6651,8 @@
       ],
       "produces": [
         "path:packages/twin-runtime/src/multi_contract/**",
-        "path:packages/twin-runtime/src/plan_diff/**"
+        "path:packages/twin-runtime/src/plan_diff/**",
+        "path:docs/release-readiness/evidence/T-TW-05/**"
       ],
       "consumes": [
         "crate:onjeon-rules-engine",
@@ -5760,7 +6664,8 @@
       ],
       "tests": [
         "cargo test -p onjeon-rules-engine",
-        "cargo test -p onjeon-twin-runtime multi plan_diff",
+        "cargo test -p onjeon-twin-runtime multi",
+        "cargo test -p onjeon-twin-runtime plan_diff",
         "시험 switch-diff-evidence-trace(09 P12 갈아타기): 현재 계약 트윈과 보완안 트윈의 두 안 차이(diff_type별 항목: 면책 재시작·감액·해지 손실·줄어드는 보장)마다 trace[].evidence_ref로 입력·조건·규칙·약관 조항까지 추적되고, 근거가 끊긴 항목은 사실로 표시되지 않는다(I6)",
         "시험 multi-contract-relation-trace(09 P13): 정액 중복·실손 비례분담 결과의 각 계약 몫이 어느 계약의 어느 규칙·조항·입력에서 왔는지 추적되고, 합산이 금지된 경우 그 사유(규칙·조항)가 근거로 보인다"
       ],
@@ -5786,7 +6691,11 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
-        "packages/twin-runtime/**"
+        "packages/twin-runtime/**",
+        "docs/release-readiness/evidence/T-TW-05/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -5826,7 +6735,8 @@
       "allowed_paths": [
         "packages/twin-runtime/src/dependency/**",
         "packages/twin-runtime/tests/**",
-        "services/api/src/compose/**"
+        "services/api/src/compose/**",
+        "docs/release-readiness/evidence/T-TW-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5848,7 +6758,8 @@
       ],
       "produces": [
         "path:packages/twin-runtime/src/dependency/**",
-        "path:services/api/src/compose/**"
+        "path:services/api/src/compose/**",
+        "path:docs/release-readiness/evidence/T-TW-06/**"
       ],
       "consumes": [
         "crate:onjeon-twin-runtime",
@@ -5885,7 +6796,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/twin-runtime/src/dependency/**",
-        "services/api/src/compose/**"
+        "services/api/src/compose/**",
+        "docs/release-readiness/evidence/T-TW-06/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -5923,7 +6835,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "services/api/src/personal/**"
+        "services/api/src/personal/**",
+        "docs/release-readiness/evidence/T-AP-05/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5944,10 +6857,12 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/api/src/personal/**"
+        "path:services/api/src/personal/**",
+        "path:docs/release-readiness/evidence/T-AP-05/**"
       ],
       "consumes": [
         "crate:onjeon-api",
+        "path:services/api/contract_test.sh",
         "crate:onjeon-personal",
         "path:packages/twin-runtime/src/dependency/**"
       ],
@@ -5977,7 +6892,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/api/src/personal/**"
+        "services/api/src/personal/**",
+        "docs/release-readiness/evidence/T-AP-05/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-11은 ephemeral 모드만 막는다",
@@ -6017,7 +6933,8 @@
       "allowed_paths": [
         "services/api/src/public/need/**",
         "services/api/src/personal/need/**",
-        "services/personal/src/assumptions/**"
+        "services/personal/src/assumptions/**",
+        "docs/release-readiness/evidence/T-AP-09/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6040,7 +6957,8 @@
       "produces": [
         "path:services/api/src/public/need/**",
         "path:services/api/src/personal/need/**",
-        "path:services/personal/src/assumptions/**"
+        "path:services/personal/src/assumptions/**",
+        "path:docs/release-readiness/evidence/T-AP-09/**"
       ],
       "consumes": [
         "crate:onjeon-api",
@@ -6055,20 +6973,23 @@
       "tests": [
         "cargo test -p onjeon-api need",
         "cargo test -p onjeon-criteria eval",
-        "시험 need-flow-keep-addnone-hold-unknown: 실제 흐름(화면→API→기준 릴리스)에서 네 결과가 각각 나오는 입력 사례: (keep) 확인된 계약이 관심 상황을 이미 덮음, (no_add) 사용자 가정상 스스로 감당 가능하다고 입력, (hold) 결론을 바꾸는 입력이 비어 있음 → decisive_inputs 질문 1개, (unknown) 계약 판 미확인 → 그 계약에 기대는 이유만 unknown 표시. 네 경우 모두 점수·순위 없이 이유가 보이고 '추가 가입'이 기본 결론이 아니다",
+        "시험 need-flow-keep-addnone-hold-reviewadd: 실제 흐름(화면→API→기준 릴리스)에서 네 결과(need_verdict: keep·no_add·hold·review_add)가 각각 나오는 입력 사례: (keep) 확인된 계약이 관심 상황을 이미 덮음, (no_add) 사용자 가정상 스스로 감당 가능하다고 입력, (hold) 결론을 바꾸는 입력이 비어 있음 → decisive_inputs 질문 1개, (review_add) 기준 적용 범위를 사용자가 확인해야 해 추가 검토가 필요함(가족력만으로는 review_add가 나오지 않음). 네 경우 모두 점수·순위 없이 이유가 보이고 '추가 가입'이 기본 결론이 아니다. 계약 판 미확인은 verdict가 아니라 이유의 statement_kind=unknown으로 표시한다",
         "시험 reason-evidence-by-kind(재검토 R06③): 이유 종류별 근거를 검사한다. 사실 이유(statement_kind=fact) → assertion_refs가 릴리스 안 accepted 주장이어야 한다. 가정 이유(user_assumption) → user_assumption_ref가 개인 영역의 사용자 가정 판이어야 한다. 기준 평가 이유(criteria_eval) → criterion_version_ref가 기준 릴리스에 있고 criteria_application 승인분이어야 한다. 계산 결과 이유(calc_result) → eval_ref. 미확인 이유(unknown) → unknown_overlap 참조. 종류에 맞는 근거가 없는 이유는 응답에 실리지 않는다. 적용 승인 전(criteria_application 없음)에는 기준 평가 이유가 0건이고 사실·가정 이유만 실린다",
-        "시험 need-result-reasons: (1) 모든 결과에 verdict와 이유 1개 이상. (2) 이유마다 statement_kind에 맞는 근거가 있다(reason-evidence-by-kind: 사실 이유→주장, 가정 이유→사용자 가정, 기준 평가 이유→기준 릴리스의 기준 판). (3) 'no_add(추가 없음)'와 'keep(유지)'가 실제로 나오는 입력 사례가 있다. (4) 기준 판을 정정하면 지난 결과가 영향 목록에 잡힌다. (5) 종합 점수·순위가 응답에 없다. (6) 가족력만으로 review_add가 나오지 않는다"
+        "시험 need-result-reasons: (1) 모든 결과에 verdict와 이유 1개 이상. (2) 이유마다 statement_kind에 맞는 근거가 있다(reason-evidence-by-kind: 사실 이유→주장, 가정 이유→사용자 가정, 기준 평가 이유→기준 릴리스의 기준 판). (3) 'no_add(추가 없음)'와 'keep(유지)'가 실제로 나오는 입력 사례가 있다. (4) 기준 판을 정정하면 지난 결과가 영향 목록에 잡힌다. (5) 종합 점수·순위가 응답에 없다. (6) 가족력만으로 review_add가 나오지 않는다",
+        "시험 no-composite-score(09 P17): 공개·개인 필요성 판단의 모든 응답과 스키마에 종합 점수·순위·추천 정답이 없고, keep·no_add·hold·review_add 결과마다 statement_kind별 이유와 근거 연결이 있다. score/rank 또는 추천 정답을 추가하거나 이유·근거를 제거한 변이는 실패한다"
       ],
       "done_criteria": [
         "need-result-reasons (1)~(6)·reason-evidence-by-kind 통과",
         "약관 사실·기준 평가·사용자 가정·계산 결과·미확인이 statement_kind로 구분되고 종류별 근거(사실 이유→주장, 가정 이유→사용자 가정 판, 기준 평가 이유→기준 판)가 검사된다",
         "기준 평가 이유·기본값은 criteria_application(서비스 적용 승인 관문) 승인분만 쓰고 없으면 사실·사용자 가정 이유만",
-        "결론을 바꾸는 입력만 추가 질문으로 나간다"
+        "결론을 바꾸는 입력만 추가 질문으로 나간다",
+        "no-composite-score 통과: 공개·개인 필요성 판단 응답에 종합 점수·순위·추천 정답 없이 종류별 이유와 근거가 제공된다(09 P17)"
       ],
       "required_test_ids": [
         "need-result-reasons",
-        "need-flow-keep-addnone-hold-unknown",
-        "reason-evidence-by-kind"
+        "need-flow-keep-addnone-hold-reviewadd",
+        "reason-evidence-by-kind",
+        "no-composite-score"
       ],
       "features": [
         "my-design",
@@ -6077,7 +6998,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/need/**",
-        "services/api/src/personal/need/**"
+        "services/api/src/personal/need/**",
+        "docs/release-readiness/evidence/T-AP-09/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. D-08은 서비스 적용 승인 관문(T-KN-14)만 막는다. 적용 기록 전에는 사용자 가정 기반 결과만",
@@ -6097,7 +7019,8 @@
       "inputs": [
         "통합안 §2.2",
         "제3부 §45.1",
-        "I15·I17"
+        "I15·I17",
+        "docs/decisions/ADR-0021-첫-출시-최소-접근성.md"
       ],
       "prereq_tasks": [
         "T-AP-04",
@@ -6119,7 +7042,14 @@
       "allowed_paths": [
         "apps/web/app/(public)/**",
         "apps/web/package.json",
-        "apps/web/lib/**"
+        "apps/web/lib/**",
+        "docs/release-readiness/evidence/T-WB-01/**",
+        "apps/web/app/layout.tsx",
+        "apps/web/app/globals.css",
+        "apps/web/package-lock.json",
+        "apps/web/next.config.*",
+        "apps/web/tsconfig.json",
+        "apps/web/next-env.d.ts"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6141,7 +7071,9 @@
       ],
       "produces": [
         "path:apps/web/app/(public)/**",
-        "path:apps/web/lib/**"
+        "path:apps/web/lib/**",
+        "path:docs/release-readiness/evidence/T-WB-01/**",
+        "path:apps/web/package.json"
       ],
       "consumes": [
         "path:services/api/src/public/coverage_status/**",
@@ -6149,17 +7081,25 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "Next.js 공개 경로, 실제 집계 렌더링, 릴리스 이력·정정 이력, 문구 린트"
+        "Next.js 공개 경로, 실제 `next build` 산출물과 경로별 렌더링 기록, 릴리스 이력·정정 이력, 문구 린트"
       ],
       "tests": [
-        "cd apps/web && npm test && npm run lint:phrases"
+        "cd apps/web && npm test && npm run lint:phrases",
+        "cd apps/web && npx next build",
+        "cd apps/web && npm test -- coverage",
+        "시험 public-web-accessibility(09 P19): 공개 웹 실제 경로에서 브라우저 200% 확대, 일반 텍스트 4.5:1·큰 텍스트와 필수 비텍스트 3:1, 제목·이름·역할·상태·읽기 순서·활성화 시맨틱 회귀 시험과 웹 스크린 리더 실행 기록"
       ],
       "done_criteria": [
         "'전문가 검수'·'검수 완료' 문구가 없다(I15)",
         "분모 근거 없이 '전수'가 없다(I17)",
-        "실제 집계로 렌더링된다"
+        "실제 집계로 렌더링된다",
+        "`npx next build`가 성공하고 실제 빌드 산출물을 만든다(개발 서버·모의 렌더링만으로 대체하지 않는다)",
+        "빌드 산출물에서 `/coverage`가 실제 분모·층별 확보율 집계로 렌더링된다(`npm test -- coverage`)",
+        "공개 웹의 09 P19 접근성 회귀 시험과 웹 스크린 리더 실행 기록을 등록한다"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "public-web-accessibility"
+      ],
       "features": [
         "web-static",
         "web-coverage",
@@ -6168,7 +7108,10 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "apps/web/app/(public)/**"
+        "apps/web/app/(public)/**",
+        "docs/release-readiness/evidence/T-WB-01/**",
+        "apps/web/package-lock.json",
+        "apps/web/package.json"
       ],
       "immediate_audit": false,
       "blocked_by": "D-20은 배포만 막는다",
@@ -6210,7 +7153,8 @@
       "canon_change": null,
       "allowed_paths": [
         "apps/web/app/console/**",
-        "services/api/src/console/**"
+        "services/api/src/console/**",
+        "docs/release-readiness/evidence/T-WB-02/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6232,7 +7176,8 @@
       ],
       "produces": [
         "path:apps/web/app/console/**",
-        "path:services/api/src/console/**"
+        "path:services/api/src/console/**",
+        "path:docs/release-readiness/evidence/T-WB-02/**"
       ],
       "consumes": [
         "crate:onjeon-api",
@@ -6260,7 +7205,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/web/app/console/**",
-        "services/api/src/console/**"
+        "services/api/src/console/**",
+        "docs/release-readiness/evidence/T-WB-02/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02 전에는 검수 감사 화면이 pending만 보인다",
@@ -6301,7 +7247,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/api/src/public/error_reports/**",
-        "services/knowledge/isolation/**"
+        "services/knowledge/isolation/**",
+        "docs/release-readiness/evidence/T-AP-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6323,7 +7270,8 @@
       ],
       "produces": [
         "path:services/api/src/public/error_reports/**",
-        "path:services/knowledge/isolation/**"
+        "path:services/knowledge/isolation/**",
+        "path:docs/release-readiness/evidence/T-AP-06/**"
       ],
       "consumes": [
         "crate:onjeon-api",
@@ -6352,7 +7300,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/api/src/public/error_reports/**"
+        "services/api/src/public/error_reports/**",
+        "docs/release-readiness/evidence/T-AP-06/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -6392,7 +7341,8 @@
       "allowed_paths": [
         "services/knowledge/gaps/**",
         "services/api/src/public/gaps/**",
-        "apps/web/app/console/gaps/**"
+        "apps/web/app/console/gaps/**",
+        "docs/release-readiness/evidence/T-KN-10/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6414,7 +7364,8 @@
       ],
       "produces": [
         "path:services/knowledge/gaps/**",
-        "path:services/api/src/public/gaps/**"
+        "path:services/api/src/public/gaps/**",
+        "path:docs/release-readiness/evidence/T-KN-10/**"
       ],
       "consumes": [
         "crate:onjeon-knowledge",
@@ -6438,7 +7389,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/knowledge/gaps/**"
+        "services/knowledge/gaps/**",
+        "docs/release-readiness/evidence/T-KN-10/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음(초안 생성은 T-KN-11)",
@@ -6478,7 +7430,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/knowledge/gaps/inquiry/**",
-        "apps/web/app/console/gaps/inquiry/**"
+        "apps/web/app/console/gaps/inquiry/**",
+        "docs/release-readiness/evidence/T-KN-11/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6499,7 +7452,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:services/knowledge/gaps/inquiry/**"
+        "path:services/knowledge/gaps/inquiry/**",
+        "path:docs/release-readiness/evidence/T-KN-11/**"
       ],
       "consumes": [
         "path:services/knowledge/gaps/**"
@@ -6521,7 +7475,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/knowledge/gaps/inquiry/**"
+        "services/knowledge/gaps/inquiry/**",
+        "docs/release-readiness/evidence/T-KN-11/**"
       ],
       "immediate_audit": false,
       "blocked_by": "병합: D-14(포함 여부·명의·승인자·자동화 범위). 부결 시 취소되고 선행 목록에서 제거된다(설계 변경 감리)",
@@ -6563,7 +7518,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/api/src/public/comparisons/**",
-        "apps/mobile/lib/features/compare/**"
+        "apps/mobile/lib/features/compare/**",
+        "docs/release-readiness/evidence/T-AP-07/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6585,7 +7541,8 @@
       ],
       "produces": [
         "path:services/api/src/public/comparisons/**",
-        "path:apps/mobile/lib/features/compare/**"
+        "path:apps/mobile/lib/features/compare/**",
+        "path:docs/release-readiness/evidence/T-AP-07/**"
       ],
       "consumes": [
         "path:services/api/src/public/scenarios/**",
@@ -6624,7 +7581,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/comparisons/**",
-        "apps/mobile/lib/features/compare/**"
+        "apps/mobile/lib/features/compare/**",
+        "docs/release-readiness/evidence/T-AP-07/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -6667,7 +7625,8 @@
       "canon_change": null,
       "allowed_paths": [
         "services/api/src/personal/events/**",
-        "apps/mobile/lib/features/actual_event/**"
+        "apps/mobile/lib/features/actual_event/**",
+        "docs/release-readiness/evidence/T-AP-08/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6689,7 +7648,8 @@
       ],
       "produces": [
         "path:services/api/src/personal/events/**",
-        "path:apps/mobile/lib/features/actual_event/**"
+        "path:apps/mobile/lib/features/actual_event/**",
+        "path:docs/release-readiness/evidence/T-AP-08/**"
       ],
       "consumes": [
         "path:services/api/src/personal/**",
@@ -6719,7 +7679,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/api/src/personal/events/**"
+        "services/api/src/personal/events/**",
+        "docs/release-readiness/evidence/T-AP-08/**"
       ],
       "immediate_audit": false,
       "blocked_by": "병합: D-06(사건 사실 입력 범위·진단서)·D-07(청구 안내 범위). 진술 입력·조건부 계산 골격은 ADR-0005 안에서 시작 가능",
@@ -6763,7 +7724,8 @@
         "apps/mobile/lib/features/my_design/**",
         "apps/mobile/lib/features/what_if/**",
         "apps/mobile/lib/features/me/**",
-        "apps/mobile/lib/features/import/**"
+        "apps/mobile/lib/features/import/**",
+        "docs/release-readiness/evidence/T-MB-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6787,7 +7749,8 @@
         "path:apps/mobile/lib/features/my_design/**",
         "path:apps/mobile/lib/features/what_if/**",
         "path:apps/mobile/lib/features/me/**",
-        "path:apps/mobile/lib/features/import/**"
+        "path:apps/mobile/lib/features/import/**",
+        "path:docs/release-readiness/evidence/T-MB-04/**"
       ],
       "consumes": [
         "path:apps/mobile/**",
@@ -6831,7 +7794,8 @@
         "apps/mobile/lib/features/my_design/**",
         "apps/mobile/lib/features/what_if/**",
         "apps/mobile/lib/features/me/**",
-        "apps/mobile/lib/features/import/**"
+        "apps/mobile/lib/features/import/**",
+        "docs/release-readiness/evidence/T-MB-04/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. D-08(적용 승인 관문) 전에는 기준 평가 이유·기본값 없이 사용자 가정 기반 결과만 표시",
@@ -6851,7 +7815,8 @@
       "inputs": [
         "통합안 §2.1",
         "화면 설계서 §9·§12",
-        "06 D-05 선택안"
+        "06 D-05 선택안",
+        "docs/decisions/ADR-0021-첫-출시-최소-접근성.md"
       ],
       "prereq_tasks": [
         "T-MB-02",
@@ -6872,7 +7837,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "apps/mobile/**"
+        "apps/mobile/**",
+        "docs/release-readiness/evidence/T-MB-03/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6893,32 +7859,38 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:apps/mobile/lib/features/**"
+        "path:apps/mobile/lib/features/**",
+        "path:docs/release-readiness/evidence/T-MB-03/**"
       ],
       "consumes": [
         "path:apps/mobile/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "화면 전부, 상태 카탈로그 1:1 시험, 기준 화면 대조 시험"
+        "화면 전부, 실제 `flutter build` 앱 번들, 상태 카탈로그 1:1 시험, 기준 화면 대조 시험"
       ],
       "tests": [
         "cd apps/mobile && flutter test && flutter test integration_test",
+        "cd apps/mobile && flutter build apk --debug",
         "시험 first-view-priority(09 P15): 기준 화면(홈·담보 상세·같은 담보 비교·만약에·실제 사건·내 설계·두 안 비교)마다 첫 뷰(스크롤·탭 없이 보이는 영역)에 상황, 금액과 보장, 중요한 차이, 필요한 질문(decisive_inputs·unresolved)이 있는지 캡처를 기준 화면과 대조한다",
         "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
-        "시험 no-composite-score(09 P17): 모든 응답·화면에 종합 점수·순위·추천 정답·'최선' 표시가 없고, 결과마다 이유(사실/기준 평가/사용자 가정)와 근거 연결이 보인다. 뷰모델·OpenAPI 스키마에 score/rank 필드가 없다(정적 검사)"
+        "시험 no-composite-score(09 P17): 모든 응답·화면에 종합 점수·순위·추천 정답·'최선' 표시가 없고, 결과마다 이유(사실/기준 평가/사용자 가정)와 근거 연결이 보인다. 뷰모델·OpenAPI 스키마에 score/rank 필드가 없다(정적 검사)",
+        "시험 mobile-screen-accessibility(09 P19): 실제 앱 화면에서 시스템 글자 200% 확대, 일반 텍스트 4.5:1·큰 텍스트와 필수 비텍스트 3:1, 제목·이름·역할·상태·읽기 순서·활성화 시맨틱 회귀 시험과 TalkBack·VoiceOver 실행 기록"
       ],
       "done_criteria": [
         "상태 카탈로그 1:1",
-        "기준 화면 ±2dp·ΔE 3",
+        "기준 화면 ±2dp·ΔE 3, BLUEPRINT §7.3에서 허용한 접근성 변경은 작업 증거에 기록",
         "실제 API E2E",
         "가격 미확인 상품이 목록에서 빠지지 않고 0원으로 합산되지 않는다",
-        "첫 뷰 우선순위·결과를 바꾸는 조건 비은닉·종합점수 없음이 전 화면에서 확인된다(09 P15~P17)"
+        "첫 뷰 우선순위·결과를 바꾸는 조건 비은닉·종합점수 없음이 전 화면에서 확인된다(09 P15~P17)",
+        "실제 앱 화면의 09 P19 접근성 회귀 시험과 TalkBack·VoiceOver 실행 기록을 등록한다",
+        "`flutter build apk --debug`가 성공하고 실제 앱 번들을 만든다(위젯 시험만으로 대체하지 않는다)"
       ],
       "required_test_ids": [
         "first-view-priority",
         "decisive-conditions-not-hidden",
-        "no-composite-score"
+        "no-composite-score",
+        "mobile-screen-accessibility"
       ],
       "features": [
         "entry-points",
@@ -6928,7 +7900,10 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "apps/mobile/lib/features/**"
+        "apps/mobile/lib/features/**",
+        "docs/release-readiness/evidence/T-MB-03/**",
+        "apps/mobile/pubspec.lock",
+        "apps/mobile/pubspec.yaml"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -6971,7 +7946,8 @@
       "allowed_paths": [
         "services/personal/tests/leak/**",
         "services/api/tests/leak/**",
-        "tools/ci/**"
+        "tools/ci/**",
+        "docs/release-readiness/evidence/T-PS-04/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6993,7 +7969,8 @@
       ],
       "produces": [
         "path:services/personal/tests/leak/**",
-        "path:services/api/tests/leak/**"
+        "path:services/api/tests/leak/**",
+        "path:docs/release-readiness/evidence/T-PS-04/**"
       ],
       "consumes": [
         "crate:onjeon-personal",
@@ -7021,7 +7998,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "services/personal/tests/leak/**"
+        "services/personal/tests/leak/**",
+        "docs/release-readiness/evidence/T-PS-04/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -7064,7 +8042,10 @@
       "allowed_paths": [
         "infra/observability/**",
         "docs/runbooks/**",
-        "services/api/src/ops/**"
+        "services/api/src/ops/**",
+        "tools/drills/circuit_breaker.sh",
+        "tools/drills/rollback.sh",
+        "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7086,7 +8067,10 @@
       ],
       "produces": [
         "path:infra/observability/**",
-        "path:docs/runbooks/**"
+        "path:docs/runbooks/**",
+        "path:tools/drills/circuit_breaker.sh",
+        "path:tools/drills/rollback.sh",
+        "path:docs/release-readiness/evidence/T-OP-05/**"
       ],
       "consumes": [
         "path:apps/web/app/console/**",
@@ -7095,7 +8079,7 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 기록"
+        "OTel 설정(마스킹 포함), 런북 4종, 서킷 브레이커 발동·롤백 연습 스크립트와 기록"
       ],
       "tests": [
         "bash tools/drills/circuit_breaker.sh",
@@ -7113,7 +8097,10 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "docs/runbooks/**"
+        "docs/runbooks/**",
+        "tools/drills/circuit_breaker.sh",
+        "tools/drills/rollback.sh",
+        "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,
       "blocked_by": "D-19는 수치 확정만 막는다",
@@ -7150,7 +8137,8 @@
       "canon_change": null,
       "allowed_paths": [
         "docs/security/**",
-        "infra/**"
+        "infra/**",
+        "docs/release-readiness/evidence/T-OP-06/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7171,7 +8159,8 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:docs/security/**"
+        "path:docs/security/**",
+        "path:docs/release-readiness/evidence/T-OP-06/**"
       ],
       "consumes": [
         "path:services/personal/tests/leak/**"
@@ -7181,10 +8170,11 @@
         "항목별 결과 기록"
       ],
       "tests": [
-        "(점검 작업)"
+        "시험 (점검 작업)"
       ],
       "done_criteria": [
-        "항목별 결과가 있고 미해결은 미해결로 적혀 있다"
+        "항목별 결과가 있고 미해결은 미해결로 적혀 있다",
+        "미해결로 기록한 점검 항목은 다른 목적 행의 완료 근거가 아니다. 미해결 상태를 '완료'로 바꾸지 않는다."
       ],
       "required_test_ids": [],
       "features": [
@@ -7192,7 +8182,8 @@
       ],
       "parallel_ok": true,
       "conflict_paths": [
-        "docs/security/**"
+        "docs/security/**",
+        "docs/release-readiness/evidence/T-OP-06/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -7213,7 +8204,8 @@
         "CONSUMER_FLOW_SPEC §7",
         "화면 설계서 §12-6",
         "통합안 D-16 권고",
-        "docs/decisions/DEC-D-16.md(U1~U7·표본·수락 수치)"
+        "docs/decisions/DEC-D-16.md(U1~U7·표본·수락 수치)",
+        "docs/decisions/ADR-0021-첫-출시-최소-접근성.md"
       ],
       "prereq_tasks": [
         "T-MB-03"
@@ -7233,7 +8225,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "docs/ux-tests/**"
+        "docs/ux-tests/**",
+        "docs/release-readiness/evidence/T-UX-01/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7254,33 +8247,154 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:docs/ux-tests/**"
+        "path:docs/ux-tests/**",
+        "path:docs/release-readiness/evidence/T-UX-01/**"
       ],
       "consumes": [
         "path:apps/mobile/lib/features/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "시험 계획(사전 고정), 실행 기록, 결과"
+        "시험 계획(사전 고정), 실행 기록, 결과",
+        "첫 세션 전 커밋한 PREREG와 확인 회차 결과(과제별 k/n·동일 오해 수), DEC-D-16 수치 판정 기록",
+        "확인 회차 결과 레코드(docs/release-readiness/evidence/T-UX-01/confirmation-round.json)의 PREREG 해시·새 참가자 수·과제별 통과 수치·U7 결과"
       ],
       "tests": [
-        "(사용자 시험)"
+        "시험 (사용자 시험)",
+        "python3 -I tools/ci/check_ux_test_result.py --contract",
+        "python3 -I tools/ci/check_ux_test_result.py --result docs/release-readiness/evidence/T-UX-01/confirmation-round.json",
+        "시험 ux-prereg-frozen: 첫 세션 전 커밋한 PREREG 사본이 DEC-D-16 U1~U7 과제·수치·표본 기준과 소유자 확인을 기록하고, 시험 시작 전 고정 해시가 일치해야 한다. 시작 뒤 기준 변경은 그 회차를 무효로 한다",
+        "시험 ux-confirmation-round-passed: 새 비전문가 참가자 12명 이상 확인 회차에서 U1~U7을 과제별로 판정해 U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제 동일 오해 3명 이상 없음. 1회차(8~12명) 결과만으로는 통과가 아니다",
+        "시험 ux-u7-explanation-vs-source: 확인 회차의 U7 '설명과 원문 대조' 결과를 k/n과 동일 오해 수로 기록하고 DEC-D-16 90% 기준으로 판정한다(09 P18)"
       ],
       "done_criteria": [
         "수락 수치가 시험 전에 고정되어 있다",
         "실패 원인이 기록된다",
         "구현자 읽기 점검을 사용자 검증으로 쓰지 않는다",
-        "사전 고정 과제에 DEC-D-16 U7 '설명과 원문 대조'(09 P18)가 있고, 확인 회차의 U7 결과가 DEC-D-16 수락 수치로 판정된다"
+        "사전 고정 과제에 DEC-D-16 U7 '설명과 원문 대조'(09 P18)가 있고, 확인 회차의 U7 결과가 DEC-D-16 수락 수치로 판정된다",
+        "PREREG에 고령 참가자 모집·과제 계획을 고정하고 U7 설명·원문 대조 결과를 기록한다(09 P18)",
+        "첫 세션 전 커밋된 PREREG에 소유자 확인 또는 변경이 기록되어 있고, U1~U7 과제 문구·가상 계약·채점표·DEC-D-16 수치·참가자 기준이 고정되어 있다(DEC-D-16 §2·§4).",
+        "확인 회차는 1회차와 별도로 새 비전문가 참가자 12명 이상에게 가상 계약만 사용해 수행하고, 개인 계약·건강·가족 데이터를 쓰지 않는다(DEC-D-16 §2).",
+        "확인 회차 결과가 DEC-D-16 §3 수락 수치를 과제별로 충족한다: U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제에서 동일 오해 3명 이상 없음. 평균으로 판정하지 않는다.",
+        "실패한 과제는 원인을 기록하고 새 참가자로 재시험한다. 결과는 k/n으로 기록하고 작은 표본·가상 계약 한계를 명시한다(DEC-D-16 §3·§5).",
+        "수치를 기록만 했거나 PREREG만 있거나 1회차 결과만 있는 상태는 T-UX-01 완료가 아니며 09 P18·P19를 닫지 않는다. 확인 회차 통과 기록이 판정기 ux_confirmation 레코드로 검증되어야 한다."
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "ux-prereg-frozen",
+        "ux-confirmation-round-passed",
+        "ux-u7-explanation-vs-source"
+      ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
-        "docs/ux-tests/**"
+        "docs/ux-tests/**",
+        "docs/release-readiness/evidence/T-UX-01/**"
       ],
       "immediate_audit": false,
       "blocked_by": "시작: D-16(과제·표본·수락 수치가 고정되어야 실행)",
-      "notes": ""
+      "notes": "확인 회차 통과 결과가 없으면 완료가 아니다. 09 P18·P19는 판정기의 ux_confirmation 레코드가 DEC-D-16 수치를 충족할 때만 닫힌다."
+    },
+    {
+      "id": "T-OP-11",
+      "name": "리허설 환경 구성·배포: 같은 커밋의 실제 `next build`·`flutter build` 산출물을 리허설(스테이징) 환경에 배포하고 스모크·롤백 연습",
+      "zone": "infra·ops",
+      "stage": "S5",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "inputs": [
+        "제3부 §54.1 P4",
+        "DEC-D-03",
+        "T-WB-01 `next build` 산출물",
+        "T-MB-03 `flutter build` 산출물"
+      ],
+      "prereq_tasks": [
+        "T-OP-04",
+        "T-OP-05",
+        "T-OP-06",
+        "T-WB-01",
+        "T-MB-03"
+      ],
+      "decision_gates": {
+        "start": [
+          "D-03"
+        ],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": []
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "infra/rehearsal/**",
+        "tools/rehearsal/**",
+        "docs/release-readiness/evidence/T-OP-11/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv",
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md"
+      ],
+      "produces": [
+        "path:infra/rehearsal/**",
+        "path:tools/rehearsal/**",
+        "path:docs/release-readiness/evidence/T-OP-11/**"
+      ],
+      "consumes": [
+        "path:apps/web/package.json",
+        "path:apps/mobile/pubspec.yaml",
+        "path:infra/compose/**",
+        "path:docs/runbooks/**"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "리허설 환경 정의(공급자·지역·DB 값은 D-03 이후), 배포·스모크·롤백 스크립트, 실제 빌드 산출물 배포 실행 기록"
+      ],
+      "tests": [
+        "bash tools/rehearsal/provision.sh --environment rehearsal",
+        "bash tools/rehearsal/deploy.sh --environment rehearsal --release-candidate HEAD",
+        "bash tools/rehearsal/smoke.sh --environment rehearsal --routes /,/coverage",
+        "시험 rehearsal-environment-deploy: 같은 커밋의 `next build`·`flutter build` 산출물이 리허설 환경에 배포되고 공개 웹 `/`·`/coverage`와 앱 진입점이 응답하며, 롤백 연습 뒤 이전 릴리스로 복구된다. 모의 서버·정적 파일만으로는 통과하지 않는다"
+      ],
+      "done_criteria": [
+        "리허설 환경은 실제 `next build`·`flutter build` 산출물로 배포된다(개발 서버·위젯 시험·모의 배포 기록으로 대체하지 않는다)",
+        "배포 기록에 소스 커밋과 웹·앱 산출물의 해시가 있다",
+        "스모크 시험이 공개 웹 `/`·`/coverage`와 앱 진입점을 실제 리허설 환경에서 통과한다",
+        "롤백 연습 뒤 환경이 이전 릴리스로 복구되고 현재 릴리스로 오인되지 않는다"
+      ],
+      "required_test_ids": [
+        "rehearsal-environment-deploy"
+      ],
+      "features": [
+        "rehearsal"
+      ],
+      "parallel_ok": false,
+      "conflict_paths": [
+        "infra/rehearsal/**",
+        "tools/rehearsal/**",
+        "docs/release-readiness/evidence/T-OP-11/**"
+      ],
+      "immediate_audit": false,
+      "blocked_by": "시작: D-03(운영 환경). D-20(도메인·스토어 계정)은 공개 배포만 막고 리허설 환경 배포는 막지 않는다",
+      "notes": "T-OP-07의 4주 리허설은 이 과제가 실제 빌드 산출물로 배포한 환경에서 수행한다. 모의 환경·로컬 픽스처만으로 대체하지 않는다"
     },
     {
       "id": "T-OP-07",
@@ -7304,7 +8418,8 @@
         "T-KN-10",
         "T-KN-11",
         "T-OP-04",
-        "T-DT-05"
+        "T-DT-05",
+        "T-OP-11"
       ],
       "decision_gates": {
         "start": [
@@ -7325,7 +8440,8 @@
       },
       "canon_change": null,
       "allowed_paths": [
-        "docs/rehearsal/**"
+        "docs/rehearsal/**",
+        "docs/release-readiness/evidence/T-OP-07/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7346,29 +8462,37 @@
         "docs/blueprint/VOCABULARY.md"
       ],
       "produces": [
-        "path:docs/rehearsal/**"
+        "path:docs/rehearsal/**",
+        "path:docs/release-readiness/evidence/T-OP-07/**"
       ],
       "consumes": [
         "path:docs/runbooks/**",
-        "path:docs/ux-tests/**"
+        "path:docs/ux-tests/**",
+        "path:tools/rehearsal/**",
+        "path:infra/rehearsal/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "리허설 기록"
+        "실제 리허설 환경의 4주 운영 기록, 배포 산출물 해시, 중요 오류 0건 기록"
       ],
       "tests": [
-        "(운영 기록)"
+        "bash tools/rehearsal/verify_rehearsal.sh --environment rehearsal --weeks 4",
+        "시험 (운영 기록)"
       ],
       "done_criteria": [
         "4주 동안 중요 오류 0건 기록",
-        "다섯 축 중간 평가 공개"
+        "다섯 축 중간 평가 공개",
+        "리허설은 T-OP-11이 실제 `next build`·`flutter build` 산출물로 배포한 리허설 환경에서 수행된다(모의 환경·로컬 픽스처만으로 대체하지 않는다)",
+        "4주 기록에 배포된 릴리스 후보의 소스 커밋과 웹·앱 산출물 해시가 있다"
       ],
       "required_test_ids": [],
       "features": [
         "rehearsal"
       ],
       "parallel_ok": false,
-      "conflict_paths": [],
+      "conflict_paths": [
+        "docs/release-readiness/evidence/T-OP-07/**"
+      ],
       "immediate_audit": false,
       "blocked_by": "시작: D-03(운영 환경). 출시: D-12·D-17·D-18(해당 기능 켜기). 리허설 기록의 병합은 막히지 않는다",
       "notes": ""
@@ -7385,14 +8509,14 @@
         "WP54"
       ],
       "inputs": [
-        "구현계획 §2·§6"
+        "구현계획 §2·§6",
+        "09 §5와 이 과제의 axis5_record_sources 목록. 각 경로에서 확인한 보고서와 공백을 축 5에 적는다"
       ],
       "prereq_tasks": [
         "T-OP-07",
-        "T-OP-00",
-        "T-OP-09",
         "T-KN-14",
-        "T-CT-07"
+        "T-CT-07",
+        "T-CT-09"
       ],
       "decision_gates": {
         "start": [],
@@ -7408,7 +8532,8 @@
       "canon_change": null,
       "allowed_paths": [
         "docs/release-readiness/**",
-        "tools/release_readiness/**"
+        "tools/release_readiness/**",
+        "docs/release-readiness/evidence/T-OP-08/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7430,33 +8555,44 @@
       ],
       "produces": [
         "path:docs/release-readiness/**",
-        "path:tools/release_readiness/**"
+        "path:tools/release_readiness/**",
+        "path:docs/release-readiness/evidence/T-OP-08/**"
       ],
       "consumes": [
         "path:docs/rehearsal/**",
-        "path:tools/daemon/**",
-        "path:docs/vm_check/**",
-        "path:data/criteria/applications/**"
+        "path:data/criteria/applications/**",
+        "path:docs/blueprint/progress/tasks_state.json"
+      ],
+      "axis5_record_sources": [
+        "tools/daemon/reports/dry_run.log",
+        "docs/vm_check/**",
+        "tools/evidence/T-OP-00/**",
+        "tools/evidence/T-OP-09/**"
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "감리 보고서, 다섯 축 보고",
-        "출시 준비 판정기 tools/release_readiness/check.py: feature_registry의 비제외 항목 전부가 tasks(post_merge 상태)·evidence(실제 데이터 증거 기록 참조)·acceptance_tests(실행 로그) 를 갖는지 검사"
+        "evidence/T-OP-08/에 감리·다섯 축 보고서와 수락 실행 로그",
+        "출시 준비 판정기 tools/release_readiness/check.py는 docs/blueprint/progress/tasks_state.json의 과제별 post_merge 상태·병합 SHA·증거 파일과 feature_registry의 비제외 항목 전부의 tasks(post_merge 상태)·evidence(실제 데이터 증거 기록 참조)·acceptance_tests(실행 로그)를 대조한다",
+        "선행 제품 과제의 evidence/<과제 ID>/ 증거를 검토하고 readiness.json에 행·기능별 상대 경로와 수락 실행 결과를 집계한다. 과제 상태·병합 SHA는 통합 담당자가 tasks_state.json에 기록하며 판정기는 원장만 상태 근거로 읽는다. 개발 도구 회귀 로그만으로 제품 행을 닫지 않는다",
+        "readiness.json의 evidence_records는 증거 경로마다 kind·비시험 release_id·고정 R2 원본 해시(archive_listing_raw.json)·producing_task·environment·origin을 기록하고, 판정기는 environment=test·origin=fixture·목록 밖 원본 해시·행에 연결되지 않은 producing_task를 거부한다. 09의 증거 ID 열이 행과 레코드 ID 접두를 고정한다"
       ],
       "tests": [
         "python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
         "시험 release-readiness-rejects-incomplete: 등록부 항목 하나의 evidence 또는 acceptance_tests 로그를 지우거나 과제 하나를 미완료로 바꾸면 판정기가 종료 코드 1을 내고 그 항목을 지목한다. 제외 항목은 scope_decision(승인된 범위 결정 ID)이 있을 때만 제외로 인정한다",
         "python3 -I tools/release_readiness/check.py --purpose docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
-        "시험 purpose-rows-all-closed(09 §6): 09 제품목적 대응표의 P01~P19 행마다 구현 작업 과제가 post_merge 상태이고 완료 증거 로그가 등록부에 있으면 통과. 행 하나의 증거를 지우거나 과제 하나를 미완료로 바꾸면 종료 코드 1과 그 행 번호. 축소·후속 칸이 있는 행은 근거(결정 ID·정본)가 있을 때만 제외로 인정"
+        "시험 evidence-provenance-recorded: 행·기능이 참조하는 모든 증거와 수락 로그에 kind·비시험 release_id·고정 R2 목록 원본 해시·producing_task 레코드가 있어야 하며, environment=test·origin=fixture·행 밖 증거 ID는 그 항목을 연다. 09의 증거 ID 열과 레코드 ID 접두가 일치해야 한다",
+        "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다",
+        "시험 ux-confirmation-round-passed(09 P18·P19): P18·P19 행은 ux_confirmation 레코드의 PREREG 해시·새 참가자 12명 이상·과제별 DEC-D-16 수치·U7 결과가 통과할 때만 닫힌다. 기록만 있고 결과가 없거나 미달이면 두 행은 열린다"
       ],
       "done_criteria": [
         "확인하지 못한 구간을 '완료'로 포장하지 않는다",
         "출시 판정은 사용자 결정으로 넘긴다",
-        "자동 개발 운영 기록(모의·실제 실행기 검증 보고서)이 축 5에 들어 있다",
+        "축 5 자동 개발 운영 기록에 모의·실제 실행기의 기존 검증 보고서를 인용하고, 보고서 누락과 미검증 항목을 명시한다",
         "release-readiness-rejects-incomplete 통과. 판정기가 등록부의 명시적 집합을 검사하며 사람의 발견에 기대지 않는다",
+        "행·기능의 모든 증거와 수락 로그가 출처 레코드를 갖는다. 판정기는 09 증거 ID 열의 행 네임스페이스, 비시험 release_id, 고정 R2 원본 해시, 행에 연결된 producing_task를 확인하고 environment=test·origin=fixture 기록을 열린 항목으로 남긴다",
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
-        "데몬 과제(T-OP-00·T-OP-09)는 개발 도구이며 출시 완성품의 축이 아니다. 축 5 운영 기록에만 들어간다",
-        "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다"
+        "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다",
+        "P18·P19는 T-UX-01 확인 회차 결과의 ux_confirmation 레코드가 DEC-D-16 수락 수치를 충족할 때만 닫는다. PREREG·수치 기록만으로는 두 행을 닫지 않는다."
       ],
       "required_test_ids": [
         "release-readiness-rejects-incomplete",
@@ -7464,10 +8600,13 @@
       ],
       "features": [],
       "parallel_ok": false,
-      "conflict_paths": [],
+      "conflict_paths": [
+        "docs/release-readiness/**",
+        "docs/release-readiness/evidence/T-OP-08/**"
+      ],
       "immediate_audit": true,
       "blocked_by": "출시 판정(L1)은 사용자 결정",
-      "notes": "최종 관문(final_gate). 다른 모든 과제가 전이적 선행이다. 취소된 과제(D-14 부결 등)는 설계 변경 감리로 선행 목록에서 제거한다"
+      "notes": "최종 관문(final_gate). T-OP-00·T-OP-09는 축 5 운영 기록 대상이며, 두 과제의 병합이나 재실행을 기다리지 않는다. 취소된 과제(D-14 부결 등)는 설계 변경 감리로 선행 목록에서 제거한다"
     }
   ]
 }

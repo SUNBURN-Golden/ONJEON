@@ -1,0 +1,52 @@
+Audit 9 R2 ledger rotation, fix round 1
+2026-12-03 | Python 3.13.5 | boto3 1.43.100 | Rust 1.98.1
+Local synthetic ledgers and loopback S3. The 31-day workload uses fixture budgets.
+
+$ python3 -I tools/r2_budget.py daily-admissions --job infra/r2/jobs/initial-119.json --runs-per-day 3
+{"workload_runs": 93, "checkpoint_runs": 3, "required_admissions": 96, "job_admissions_per_month": 20, "global_admissions_per_month": 100}
+exit 4 (insufficient monthly admissions)
+
+$ python3 -m unittest discover -s tools/tests -p 'test_r2*.py' -v
+Selected regressions
+test_31_days_of_three_verifications_use_96_admissions_and_preserve_job_totals (test_r2_archive_preflight.ArchivePreflight.test_31_days_of_three_verifications_use_96_admissions_and_preserve_job_totals) ... ok
+test_archive_exception_survives_failed_settlement (test_r2_archive_preflight.ArchivePreflight.test_archive_exception_survives_failed_settlement) ... ok
+test_audit_failure_survives_failed_settlement (test_r2_archive_preflight.ArchivePreflight.test_audit_failure_survives_failed_settlement) ... ok
+test_checkpoint_saved_but_not_confirmed_is_settled_on_retry (test_r2_archive_preflight.ArchivePreflight.test_checkpoint_saved_but_not_confirmed_is_settled_on_retry) ... ok
+test_control_clis_exit_four_after_successful_work_with_failed_settlement (test_r2_archive_preflight.ArchivePreflight.test_control_clis_exit_four_after_successful_work_with_failed_settlement) ... ok
+test_exact_threshold_uses_one_admission_then_rotates_before_next_verify (test_r2_archive_preflight.ArchivePreflight.test_exact_threshold_uses_one_admission_then_rotates_before_next_verify) ... ok
+test_failed_checkpoint_save_stops_before_verification_at_full_segment (test_r2_archive_preflight.ArchivePreflight.test_failed_checkpoint_save_stops_before_verification_at_full_segment) ... ok
+test_final_monthly_admission_may_rotate_but_cannot_start_work (test_r2_archive_preflight.ArchivePreflight.test_final_monthly_admission_may_rotate_but_cannot_start_work) ... ok
+test_successful_verify_exits_four_when_both_settlement_attempts_lose (test_r2_archive_preflight.ArchivePreflight.test_successful_verify_exits_four_when_both_settlement_attempts_lose) ... ok
+test_successful_verify_recovers_from_one_collision (test_r2_archive_preflight.ArchivePreflight.test_successful_verify_recovers_from_one_collision) ... ok
+test_unsettled_checkpoint_stops_work_and_a_new_invocation_settles_before_verifying (test_r2_archive_preflight.ArchivePreflight.test_unsettled_checkpoint_stops_work_and_a_new_invocation_settles_before_verifying) ... ok
+test_verify_mismatch_preserves_exit_one_when_settlement_fails (test_r2_archive_preflight.ArchivePreflight.test_verify_mismatch_preserves_exit_one_when_settlement_fails) ... ok
+test_exact_capacity_and_global_shortfall (test_r2_archive_preflight.DailyAdmissions.test_exact_capacity_and_global_shortfall) ... ok
+test_initial_job_rejects_daily_capacity_offline (test_r2_archive_preflight.DailyAdmissions.test_initial_job_rejects_daily_capacity_offline) ... ok
+test_invalid_daily_rate_is_rejected (test_r2_archive_preflight.DailyAdmissions.test_invalid_daily_rate_is_rejected) ... ok
+test_verify_copy_cli_sends_first_archive_request_after_checkpoint_settlement (test_r2_checkpoint.EndToEnd.test_verify_copy_cli_sends_first_archive_request_after_checkpoint_settlement) ... ok
+Ran 181 tests in 183.987s
+OK
+
+$ cargo test --all --locked --offline
+568 passed, 0 failed, 1 ignored (all suites combined)
+
+$ cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+2 passed, 0 failed, 0 ignored (all suites combined)
+
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+4 passed, 0 failed, 0 ignored (all suites combined)
+
+$ cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
+4 passed, 0 failed, 0 ignored (all suites combined)
+
+$ python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
+Ran 84 tests in 289.938s
+OK
+
+$ python3 -I -m unittest discover -s infra/compose/tests -v
+Ran 41 tests in 2.967s
+OK (skipped=1)
+
+$ CARGO_NET_OFFLINE=true python3 -m unittest discover -s tools/tests -v
+Ran 1918 tests in 312.873s
+OK (skipped=6)

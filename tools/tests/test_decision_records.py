@@ -4,10 +4,16 @@ import re
 import unittest
 from pathlib import Path
 
+from tools.decision_status import PHASES
+
 ROOT = Path(__file__).resolve().parents[2]
 RECORDS = tuple(sorted(p.stem for p in (ROOT / "docs/decisions").glob("DEC-*.md")))
 
 LEDGER = ROOT / "docs/blueprint/DECISIONS.md"
+BUNDLE = ROOT / "docs/blueprint/proposals/설계검토_결과"
+PROPOSAL = BUNDLE.parent / "설계통합안_검토본.md"
+NAMESPACE_ANCHOR = "decision-id-namespaces"
+PROPOSAL_ANCHOR = "bundle-design-decisions"
 MAPPING_START = "<!-- blueprint-decision-id-mapping:start -->"
 MAPPING_END = "<!-- blueprint-decision-id-mapping:end -->"
 # ASCII boundaries also catch IDs directly followed by Korean particles.
@@ -17,9 +23,9 @@ LEGACY_ID = re.compile(r"(?<![A-Za-z0-9_-])D(?:0[1-9]|1[0-9]|20)(?![A-Za-z0-9_])
 class BlueprintDecisionIds(unittest.TestCase):
     def setUp(self):
         self.ledger = LEDGER.read_text(encoding="utf-8")
-        self.ids = [f"BP-D-{i:02}" for i in range(1, 21)]
+        self.ids = [f"BP-D-{i:02}" for i in range(1, 25)]
 
-    def test_all_twenty_directions_have_unique_namespaced_ids(self):
+    def test_all_directions_have_unique_namespaced_ids(self):
         section = self.ledger.split("## 1. ", 1)[1].split("### 1.1 ", 1)[0].split("## 2. ", 1)[0]
         ids = re.findall(r"^\| (BP-D-\d+|D\d+|D-\d+) \|", section, re.M)
         self.assertEqual(ids, self.ids)
@@ -29,6 +35,7 @@ class BlueprintDecisionIds(unittest.TestCase):
         self.assertEqual(self.ledger.count(MAPPING_END), 1)
         mapping = self.ledger.split(MAPPING_START)[1].split(MAPPING_END)[0]
         pairs = re.findall(r"^\| (D\d+) \| (BP-D-\d+) \|", mapping, re.M)
+        # The historical unprefixed IDs end at D20.
         self.assertEqual(pairs, [(f"D{i:02}", self.ids[i - 1]) for i in range(1, 21)])
 
     def test_current_document_references_use_only_known_namespaced_ids(self):
@@ -58,36 +65,130 @@ class BlueprintDecisionIds(unittest.TestCase):
     def test_reported_collisions_keep_their_ledger_meaning(self):
         for number, meaning in ((2, "Rust/Flutter"), (4, "PDF 선택 입력"),
                                 (7, "예산·두 안 비교"), (12, "V1 설계 확정"),
-                                (16, "Cloudflare R2")):
+                                (16, "Cloudflare R2"), (17, "R2 비용 제한"),
+                                (18, "R2 초기 운영")):
             with self.subTest(number=number):
                 row = next((line for line in self.ledger.splitlines()
                             if line.startswith(f"| BP-D-{number:02} |")), "")
                 self.assertIn(meaning, row)
 
+    def test_namespace_table_covers_each_bundle_id_and_links_its_source(self):
+        anchor = f'<a id="{NAMESPACE_ANCHOR}"></a>'
+        self.assertEqual(self.ledger.count(anchor), 1)
+        table = self.ledger.split(anchor, 1)[1].split("## 2. ", 1)[0]
+        rows = re.findall(r"^\| (\d{2}) \| ([^|]+) \| ([^|]+) \|$", table, re.M)
+        self.assertEqual([number for number, _, _ in rows], [f"{i:02}" for i in range(2, 19)])
+
+        task_contract = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))
+        index = task_contract["decision_index"]
+        proposal_anchor = f'<a id="{PROPOSAL_ANCHOR}"></a>'
+        proposal = PROPOSAL.read_text(encoding="utf-8")
+        self.assertEqual(proposal.count(proposal_anchor), 1)
+        proposal_section = proposal.split(proposal_anchor, 1)[1].split("## 9. ", 1)[0]
+        proposal_ids = set(re.findall(r"^\| (D-\d{2})[ (|]", proposal_section, re.M))
+        proposal_only = set()
+        meanings = {
+            "04": ("PDF 선택 입력", "기존 R2 토큰", "차단 해제", "ADR-0005"),
+            "16": ("보관소 제공자", "사용자 이해 시험", "O07", "ADR-0016"),
+            "17": ("비용 제한", "외부 AI 전송·보존·삭제", "O08·O09", "ADR-0017"),
+            "18": ("초기 운영", "외부 검토 담당 지정", "O10", "ADR-0017"),
+        }
+        for number, direction, bundle in rows:
+            with self.subTest(number=number):
+                gate = f"D-{number}"
+                self.assertIn(gate, proposal_ids)
+                self.assertIn(f"`BP-D-{number}`", direction)
+                self.assertNotIn(f"DEC-{gate}", direction)
+                self.assertIn(f"`{gate}`", bundle)
+                self.assertNotIn(f"BP-D-{number}", bundle)
+                if gate in index:
+                    target = f"../decisions/DEC-{gate}.md"
+                    self.assertIn(f"[DEC-{gate}]({target})", bundle)
+                    self.assertEqual((LEDGER.parent / target).resolve(), ROOT / index[gate]["record_ref"])
+                else:
+                    proposal_only.add(gate)
+                    self.assertIn("검토 항목", bundle)
+                    self.assertIn(f"](proposals/{PROPOSAL.name}#{PROPOSAL_ANCHOR})", bundle)
+                    self.assertFalse((ROOT / f"docs/decisions/DEC-{gate}.md").exists())
+                    self.assertFalse(any(gate in gates for task in task_contract["tasks"]
+                                         for gates in task["decision_gates"].values()))
+                if number in meanings:
+                    direction_meaning, gate_meaning, tracking, adr = meanings[number]
+                    self.assertIn(direction_meaning, direction)
+                    self.assertIn(f"[{adr}](../decisions/{adr}-", direction)
+                    self.assertIn(gate_meaning, bundle)
+                    self.assertIn(tracking, bundle)
+                for target in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", f"{direction} {bundle}"):
+                    self.assertTrue((LEDGER.parent / target).is_file(), target)
+        self.assertEqual(proposal_only, {"D-05", "D-11", "D-13"})
+
+    def test_namespace_table_is_usable_from_current_references(self):
+        references = {
+            ROOT / "docs/BLUEPRINT.md": "blueprint/DECISIONS.md",
+            ROOT / "docs/decisions/DEC-D-04.md": "../blueprint/DECISIONS.md",
+            BUNDLE / "README.md": "../../DECISIONS.md",
+            BUNDLE / "09_제품목적_대응표.md": "../../DECISIONS.md",
+            PROPOSAL: "../DECISIONS.md",
+        }
+        for path, target in references.items():
+            with self.subTest(path=path.relative_to(ROOT)):
+                document = path.read_text(encoding="utf-8")
+                fragment_link = f"]({target}#{NAMESPACE_ANCHOR})"
+                self.assertTrue(fragment_link in document, f"missing link {fragment_link}")
+                self.assertEqual((path.parent / target).resolve(), LEDGER)
+
+        record = (ROOT / "docs/decisions/DEC-D-04.md").read_text(encoding="utf-8")
+        current = record.split("## 현행 결정", 1)[1].split("## 당시 기록 항목", 1)[0]
+        for phrase in ("R2 토큰 처리", "R2 제공자·비용·초기 운영", "`BP-D-16`·`BP-D-17`·`BP-D-18`"):
+            self.assertTrue(phrase in current, f"missing DEC-D-04 scope phrase: {phrase}")
+
     def test_twentieth_direction_preserves_limited_contract_adoption(self):
         row = next(line for line in self.ledger.splitlines()
                    if line.startswith("| BP-D-20 |"))
         for phrase in ("09_제품목적_대응표", "tasks.json", "BLUEPRINT 하위에 한정 채택",
-                       "common_done_criteria의 정본 채택은 제외", "purpose-rows-all-closed",
+                       "common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다", "purpose-rows-all-closed",
                        "실증 증거 의무 유지", "ADR-0019", "새로운 사용자 직접 결정 아님"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, row)
 
     def test_execution_gate_ids_and_record_filenames_are_preserved(self):
-        tasks = json.loads((ROOT / "docs/blueprint/proposals/설계검토_결과/tasks.json")
-                           .read_text(encoding="utf-8"))
+        tasks = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))
         used = {gate for task in tasks["tasks"]
                 for values in task.get("decision_gates", {}).values() for gate in values}
         self.assertFalse(set(self.ids) & used)
         self.assertFalse(set(self.ids) & set(tasks["decision_index"]))
-        for number in (2, 4, 7, 12, 16):
+        for number in (2, 4, 7, 12, 16, 17, 18):
             gate = f"D-{number:02}"
             with self.subTest(gate=gate):
-                self.assertIn(gate, used)
+                if gate == "D-04":
+                    # Owner acceptance resolved this gate; preserve its ID and record.
+                    self.assertNotIn(gate, used)
+                    self.assertFalse(any(tasks["decision_index"][gate][phase] for phase in PHASES))
+                else:
+                    self.assertIn(gate, used)
                 self.assertIn(gate, tasks["decision_index"])
                 record = ROOT / f"docs/decisions/DEC-{gate}.md"
                 self.assertTrue(record.is_file())
                 self.assertIn(gate, record.read_text(encoding="utf-8"))
+
+    def test_audit7_gate_ids_keep_their_task_assignments(self):
+        tasks = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))
+        expected = {
+            "D-16": {"start": {"T-UX-01"}},
+            "D-17": {"real_data": {"T-PS-01", "T-PS-02", "T-PS-03"}, "release": {"T-OP-07"}},
+            "D-18": {"release": {"T-OP-07"}},
+        }
+        for gate, assignments in expected.items():
+            with self.subTest(gate=gate):
+                entry = tasks["decision_index"][gate]
+                indexed = {phase: set(entry[phase]) for phase in PHASES if entry[phase]}
+                self.assertEqual(indexed, assignments)
+                actual = {}
+                for task in tasks["tasks"]:
+                    for kind, gates in task["decision_gates"].items():
+                        if gate in gates:
+                            actual.setdefault(kind, set()).add(task["id"])
+                self.assertEqual(actual, assignments)
 
 
 class DecisionRecords(unittest.TestCase):
@@ -186,6 +287,7 @@ class DecisionRecords(unittest.TestCase):
                 "DEC-O02", "DEC-O14", "DEC-O17", "DEC-BUNDLE-STATUS",
             },
         }
+        expected["Audit 6 관문 복원 기록(2026-11-18)"] = {"DEC-D-09", "DEC-D-10", "DEC-D-15", "DEC-O03"}
         for prefix, records in expected.items():
             with self.subTest(category=prefix):
                 self.assertEqual(records, self.classification_row(prefix))
@@ -280,7 +382,7 @@ class DecisionRecords(unittest.TestCase):
         for record_id in RECORDS:
             with self.subTest(record=record_id):
                 cells = self.row(record_id)
-                self.assertEqual(len(cells), 4)
+                self.assertEqual(len(cells), 6)
                 link = re.fullmatch(r"\[([^]]+)\]\(([^)]+)\)", cells[0])
                 self.assertIsNotNone(link)
                 target = (ROOT / "docs/blueprint" / link.group(2)).resolve()
@@ -294,7 +396,7 @@ class DecisionRecords(unittest.TestCase):
         dec_paragraph = next(paragraph for paragraph in self.hierarchy.split("\n\n")
                              if "DEC-*.md" in paragraph)
         self.assertRegex(dec_paragraph, r"§3\.1.*전체 기록.*색인")
-        index_intro = self.section.split("### 3.1 ", 1)[1].split("| 기록 |", 1)[0]
+        index_intro = self.section.split("### 3.1 ", 1)[1].split("| 기록 (record_ref) |", 1)[0]
         self.assertIn("전체 DEC 기록", index_intro)
         self.assertNotIn("전체 DEC 기록 목록은 아니다", index_intro)
         indexed = re.findall(r"^\| \[(DEC-[^]]+)\]", self.section, re.M)
@@ -362,7 +464,7 @@ class DecisionRecords(unittest.TestCase):
     def test_blueprint_d02_rows_distinguish_decided_setup_from_pending_conditions(self):
         for decision, note, gate in (
             ("AI 제공자 구성(서로 다른 모델 계열 2개 이상)", "ADR-0006 이행 조건",
-             "T-OP-03 start·T-KN-06/T-OP-02 real_data"),
+             "T-OP-03 start·T-KN-06/T-OP-02 real_data·T-OP-02 merge"),
             ("정책 소유자 지정(AI 승인 임계값·사고 시 중단)", "사람의 유일한 역할",
              "O06·D-19 임계값 확정"),
         ):
@@ -383,7 +485,8 @@ class DecisionRecords(unittest.TestCase):
         for phrase in ("[DEC-D-02](decisions/DEC-D-02.md)", "작성=claude",
                        "승인=비-claude X", "레드팀=별도 비-claude Y",
                        "degraded", "업체·모델 ID는 미고정", "접근 확인",
-                       "월 한도", "게이트 등록", "모의 시험·병합은 허용"):
+                       "월 한도", "게이트 등록", "T-KN-06·T-OP-10의 모의 시험·병합",
+                       "T-OP-02 병합에는 D-02 등록과 실제 관통 증거 감리"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, row)
 
@@ -414,7 +517,7 @@ class DecisionRecords(unittest.TestCase):
 
     def test_d12_app_display_is_allowed_but_repo_redistribution_stays_pending(self):
         blueprint_row = next(line for line in self.open_decisions.splitlines()
-                             if line.startswith("| 저장소 공개 범위"))
+                             if line.startswith("| 소비자 앱 원문 이미지·발췌 표시(D-12·O16) |"))
         ledger_row = next(line for line in self.section.splitlines() if line.startswith("| O16 |"))
         index = self.row("DEC-D-12")
         for row in (blueprint_row, ledger_row, " ".join(index)):
@@ -439,12 +542,15 @@ class DecisionRecords(unittest.TestCase):
         self.assertIn("원장 §3의 전체 O 항목", section)
         self.assertIn("해결된 범위와 남은 차단 조건", section)
 
-    def test_d04_records_owner_ruling_without_reuse_approval(self):
+    def test_d04_records_latest_owner_risk_acceptance(self):
         cells = self.row("DEC-D-04")
-        self.assertIn("소유자 직접 결정", cells[1])
+        self.assertIn("소유자 직접 위험 수용", cells[1])
+        self.assertIn("해결", cells[1])
+        self.assertIn("2026-11-10", cells[1])
         self.assertIn("폐기하지 않는다", cells[2])
-        self.assertIn("O13", cells[2])
-        for phrase in ("재사용", "승인하지 않음", "BP-D-16~BP-D-18", "접근 자격"):
+        self.assertIn("재발급 없이 사용", cells[2])
+        for phrase in ("D-04 start·real_data 차단 제거", "ONJEON box secrets env",
+                       "값 출력·로그 금지", "BP-D-16~BP-D-18", "O14", "O17", "D-02", "O19", "ADR-0017"):
             self.assertIn(phrase, cells[3])
 
     def test_canon_record_preserves_conditional_scope_and_merge_gate(self):

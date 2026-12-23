@@ -3,10 +3,15 @@ use onjeon_rules_engine::{parse_rule_json, Rule};
 use serde_json::{json, Value};
 
 fn document(version: &str, state: &str, inputs: &str, eligibility: &str, amount: &str) -> String {
+    let provenance = if state == "fixture_only" {
+        r#""example_kind":"synthetic_not_a_real_product""#
+    } else {
+        r#""release_id":"synthetic-release""#
+    };
     format!(
         r#"{{"schema_version":"{version}","rule_id":"duplicate-audit","rule_version":"1",
-        "release_id":"synthetic-release","publication_state":"{state}",
-        "calendar":"Asia/Seoul","example_kind":"synthetic",
+        {provenance},"publication_state":"{state}",
+        "calendar":"Asia/Seoul",
         "unknown_policy":"use_three_valued_logic_never_default_to_zero",
         "evidence_refs":["synthetic-clause"],"inputs":{inputs},
         "eligibility":{eligibility},"amount":{amount}}}"#
@@ -44,6 +49,17 @@ fn every_top_level_key_is_unique_in_both_versions_and_all_publication_states() {
                 let duplicate = format!("{},{}:{value}}}", &text[..text.len() - 1], json!(key));
                 rejects(&duplicate, key);
             }
+            // Duplicates must also fail before validation of forbidden metadata.
+            let forbidden = if state == "fixture_only" {
+                "release_id"
+            } else {
+                "example_kind"
+            };
+            let duplicate = format!(
+                r#"{},"{forbidden}":"a","{forbidden}":"b"}}"#,
+                &text[..text.len() - 1]
+            );
+            rejects(&duplicate, forbidden);
             // Audit 5's conflicting top-level amount: last-wins used to pay 999.
             let conflicting = format!(r#"{},"amount":{{"krw":999}}}}"#, &text[..text.len() - 1]);
             rejects(&conflicting, "amount");
@@ -113,8 +129,10 @@ fn arrays_unselected_branches_and_operator_parameters_are_checked_recursively() 
             "value",
         );
         // Even metadata that does not affect evaluation must have one interpretation.
-        let text = document(version, "fixture_only", "{}", "true", r#"{"krw":1}"#)
-            .replace(r#""synthetic""#, r#"[{"x":{"a":1,"a":2}}]"#);
+        let text = document(version, "fixture_only", "{}", "true", r#"{"krw":1}"#).replace(
+            r#""synthetic_not_a_real_product""#,
+            r#"[{"x":{"a":1,"a":2}}]"#,
+        );
         rejects(&text, "a");
     }
 }

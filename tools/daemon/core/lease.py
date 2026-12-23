@@ -2,7 +2,7 @@
 from . import usage
 from .envelope_validator import build_instruction, validate_instruction
 from .gate_evaluator import Clockview, Ctx, GuardResult
-from .ports import PreconditionFailed
+from .ports import PreconditionFailed, SpecGap
 
 
 def branch_name(core, task_id, attempt):
@@ -20,7 +20,7 @@ def _candidate_lease(core, d, task_id, reason, lease_id="(new)"):
         "fencing_token": t["lease_generation"] + 1,
         "builder": builder["name"] if builder else None, "runner": builder["runner"] if builder else None,
         "branch": branch_name(core, task_id, ts["attempt"]),
-        "base_sha": core.ports.git.base_sha(task_id), "issued_at": now,
+        "base_sha": core.lease_base_sha(task_id), "issued_at": now,
         "expires_at": now + core.rules.number("concurrency.lease.ttl_s"),
         "last_heartbeat_at": None, "status": "active",
     }
@@ -35,7 +35,7 @@ def acquire_lock(core, task_id):
     """acquire: before the first lease guard is evaluated, in its own committed write. A row held by another
     instance is left alone (lock_acquired then fails and the evaluator waits)."""
     spec = _lock_spec(core)["acquire"]["writes"]
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id) or {"task_id": task_id, "holder": None, "acquired_at": None}
         if row["holder"] is None:
             ctx = core.ctx(d, task_id) if task_id in d["tasks"] else None
@@ -47,7 +47,7 @@ def acquire_lock(core, task_id):
 
 def release_lock(core, task_id):
     """release: after the issue_lease transaction, on a failed guard or precondition, on error. Only our own row."""
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id)
         if row and row["holder"] == core.instance_id:
             d["lease_lock"][task_id] = {"task_id": task_id, "holder": None, "acquired_at": None}
@@ -200,6 +200,54 @@ def void_pending(core, d, task_id, reason, only_envelope=None):
             core.rec.side_effect(d, task_id, "void_outbox", envelope_id=row["envelope_id"], reason=reason)
 
 
+def check_mark_sent(rules):
+    """At core start: resend_outbox.mark_sent.compare_and_set names exactly one of resend_outbox.checks, `set` writes
+    the status, and on_conflict writes nothing (a conflicting row is never overwritten)."""
+    spec = rules.get("core_contract.operations.resend_outbox")
+    mark = spec.get("mark_sent") or {}
+    ids = [c["id"] for c in spec["checks"]]
+    conflict = mark.get("on_conflict") or {}
+    if (ids.count(mark.get("compare_and_set")) != 1 or "status" not in (mark.get("set") or {})
+            or conflict.get("writes") != [] or not conflict.get("diagnostic") or not conflict.get("result")):
+        raise SpecGap("operations.resend_outbox.mark_sent: compare_and_set must name one of checks[].id, set must "
+                      "write status, on_conflict must have writes [] and a diagnostic and a result")
+
+
+def check_guard_wait(rules):
+    """At core start: issue_lease.on_guard_wait rolls the transaction back (a commit is the partial write of
+    audit2-daemon-guard-fail-partial-commit), names the diagnostics it keeps, its own diagnostic and the result."""
+    spec = rules.get("core_contract.operations.issue_lease").get("on_guard_wait") or {}
+    keep = spec.get("keep_diagnostics")
+    if (spec.get("transaction") != "rollback" or not isinstance(keep, list) or not all(isinstance(k, str) for k in keep)
+            or not spec.get("diagnostic") or not spec.get("result")):
+        raise SpecGap("operations.issue_lease.on_guard_wait: transaction must be rollback, keep_diagnostics a list of "
+                      "diagnostic names, and diagnostic and result must be named")
+    return spec
+
+
+def _mark_sent(core, d, task_id, row, spec, trigger):
+    """resend_outbox.mark_sent: compare-and-set. The send ran outside any transaction, so an expiry, cancel or
+    corruption (void) or another send (sent) may have changed the row since the checks passed. The check named by
+    compare_and_set is evaluated again in this transaction; if it fails the row is left as it is."""
+    mark = spec["mark_sent"]
+    cas, = [c for c in spec["checks"] if c["id"] == mark["compare_and_set"]]
+    ctx = core.ctx(d, task_id, row=row)
+    ok, rec = ctx.predicate(cas["pred"])
+    env_id = row["envelope_id"]
+    if not ok:
+        conflict = mark["on_conflict"]
+        core.rec.diagnostic(d, task_id, conflict["diagnostic"], envelope_id=env_id, status=row["status"],
+                            void_reason=row["void_reason"], trigger=trigger, check=rec)
+        core.rec.result(d, task_id, "send_envelope", conflict["result"], envelope_id=env_id)
+        return False
+    for key, expr in mark["set"].items():
+        row[key] = ctx.value(expr)
+    core.rec.side_effect(d, task_id, "send_envelope", envelope_id=env_id,
+                         lease_generation=row["lease_generation"], kind="instruction", trigger=trigger)
+    core.rec.result(d, task_id, "send_envelope", row["status"], envelope_id=env_id)
+    return True
+
+
 def resend_outbox(core, task_id, trigger):
     """core_contract.operations.resend_outbox. Same envelope_id, only if every check passes."""
     from . import effects, recovery
@@ -209,7 +257,7 @@ def resend_outbox(core, task_id, trigger):
     for env_id in pending:
         action = None
         follow = []
-        with core.ports.store.transaction() as d:
+        with core._transaction(task_id) as d:
             t = d["tasks"][task_id]
             row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
             if row["status"] != "pending":
@@ -235,16 +283,13 @@ def resend_outbox(core, task_id, trigger):
         if action[0] == "send":
             core.ports.sender.send(task_id, action[1])
             core.ports.faults.check("resend:after_send")
-            with core.ports.store.transaction() as d:
+            with core.ports.store.transaction(task_id) as d:
                 t = d["tasks"][task_id]
                 row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
-                row["status"] = "sent"
-                row["sent_at"] = core.clock.now()
-                core.rec.side_effect(d, task_id, "send_envelope", envelope_id=env_id,
-                                     lease_generation=row["lease_generation"], kind="instruction", trigger=trigger)
-                core.rec.result(d, task_id, "send_envelope", "sent", envelope_id=env_id)
+                if not _mark_sent(core, d, task_id, row, spec, trigger):
+                    action = ("not_marked", None)
         elif follow:
-            with core.ports.store.transaction() as d:
+            with core._transaction(task_id) as d:
                 recovery.follow_up(core, d, task_id, follow, {"detect_id": recovery.detect_id(core, d, task_id)})
         results.append((env_id, action[0]))
     return results

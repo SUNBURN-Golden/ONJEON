@@ -4,7 +4,7 @@
 //! `tests/fixtures/cases/real` add boundary cases without editing the shared fixtures.
 mod common;
 use common::*;
-use onjeon_rules_engine::Rule;
+use onjeon_rules_engine::{EvalError, Rule};
 use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -93,19 +93,90 @@ fn unexercised(exercised: &BTreeSet<String>, rules: &BTreeMap<String, Rule>) -> 
         .collect()
 }
 
+fn assert_case_coverage(exercised: &BTreeSet<String>, n: usize, rules: &BTreeMap<String, Rule>) {
+    assert_eq!(
+        n, REAL_CASE_COUNT,
+        "expected the full real-clause case set, ran {n}"
+    );
+    assert_eq!(
+        exercised,
+        &rules.keys().cloned().collect::<BTreeSet<_>>(),
+        "rules without any case: {:?}",
+        unexercised(exercised, rules)
+    );
+}
+
 #[test]
 fn every_real_clause_case_matches() {
     let rules = rules();
     let (exercised, n, problems) = run_cases(&case_files(), &rules);
-    assert!(n >= 40, "expected the full real-clause case set, ran {n}");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    // Each loaded rule is exercised, and each case's `rule` resolved to a loaded file (above).
-    assert_eq!(
-        exercised,
-        rules.keys().cloned().collect::<BTreeSet<_>>(),
-        "rules without any case: {:?}",
-        unexercised(&exercised, &rules)
+    assert_case_coverage(&exercised, n, &rules);
+}
+
+#[test]
+fn exact_case_count_check_catches_each_missing_file() {
+    let rules = rules();
+    let files = case_files();
+    for (missing, _) in &files {
+        let without: Vec<_> = files
+            .iter()
+            .filter(|(name, _)| name != missing)
+            .cloned()
+            .collect();
+        let (exercised, n, problems) = run_cases(&without, &rules);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(n < REAL_CASE_COUNT);
+        let failure = std::panic::catch_unwind(|| assert_case_coverage(&exercised, n, &rules))
+            .expect_err("a missing cases file must fail the coverage check");
+        let message = failure.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("expected the full real-clause case set"),
+            "{missing}: expected a count failure, got {message}"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "expected the full real-clause case set")]
+fn exact_case_count_check_catches_one_missing_case_with_all_rules_still_covered() {
+    let rules = rules();
+    let mut files = case_files();
+    files[0].1["cases"].as_array_mut().unwrap().pop().unwrap();
+    let (exercised, n, problems) = run_cases(&files, &rules);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(n, REAL_CASE_COUNT - 1);
+    assert!(unexercised(&exercised, &rules).is_empty());
+    assert_case_coverage(&exercised, n, &rules);
+}
+
+#[test]
+#[should_panic(expected = "expected the full real-clause case set")]
+fn exact_case_count_check_catches_an_unexpected_extra_case() {
+    let rules = rules();
+    let mut files = case_files();
+    let cases = files[0].1["cases"].as_array_mut().unwrap();
+    cases.push(cases[0].clone());
+    let (exercised, n, problems) = run_cases(&files, &rules);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(n, REAL_CASE_COUNT + 1);
+    assert_case_coverage(&exercised, n, &rules);
+}
+
+#[test]
+#[should_panic(expected = "rules without any case: [\"rule-without-cases\"]")]
+fn rule_coverage_check_catches_an_unexercised_rule_with_the_exact_case_count() {
+    let mut rules = rules();
+    let mut orphan = rules.values().next().unwrap().source_json().clone();
+    orphan["rule_id"] = json!("rule-without-cases");
+    rules.insert(
+        "rule-without-cases".into(),
+        Rule::from_json(&orphan).unwrap(),
     );
+    let (exercised, n, problems) = run_cases(&case_files(), &rules);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(n, REAL_CASE_COUNT);
+    assert_case_coverage(&exercised, n, &rules);
 }
 
 #[test]
@@ -182,6 +253,93 @@ fn case_coverage_check_catches_orphans_and_unknown_rules() {
 }
 
 #[test]
+fn whole_life_leap_day_self_harm_boundary_is_g13_pending() {
+    let (case, rule_id, inputs) = real_cases()
+        .into_iter()
+        .find(|(case, ..)| case["id"] == "w34_g13_pending_leap_day_self_harm_two_years")
+        .expect("G13 leap-day self-harm case must remain in the executed case set");
+    assert_eq!(rule_id, "kyobo-wholelife-disease-death");
+    assert!(
+        case["note"].as_str().unwrap().contains("G13-pending"),
+        "the unverified date convention must remain explicitly G13-pending"
+    );
+    assert_eq!(
+        case["set"],
+        json!({
+            "contract_date": "2028-02-29",
+            "coverage_start_date": "2028-02-29",
+            "self_harm": true,
+            "death_date": "2030-02-28"
+        })
+    );
+    assert_eq!(inputs["is_revived"], false);
+    assert_eq!(inputs["self_harm_without_free_will"], false);
+    let rules = rules();
+    let rule = &rules[&rule_id];
+    assert_eq!(rule.publication_state(), "fixture_only");
+    let clamp_expectation = json!({
+        "eligibility": "true",
+        "payout": {"kind": "payable", "amount": {"kind": "exact", "krw": 70000000}},
+        "missing_inputs": []
+    });
+    assert_eq!(case["expect"], clamp_expectation);
+    assert_eq!(observe(rule, &inputs), clamp_expectation);
+
+    // These pin the current clamp/inclusive assumption, not the policy's legal meaning.
+    let mut adjacent = inputs.clone();
+    adjacent["death_date"] = json!("2030-02-27");
+    assert_eq!(
+        observe(rule, &adjacent),
+        json!({
+            "eligibility": "false",
+            "payout": {"kind": "not_payable"},
+            "missing_inputs": []
+        })
+    );
+    adjacent["death_date"] = json!("2030-03-01");
+    assert_eq!(observe(rule, &adjacent), clamp_expectation);
+}
+
+#[test]
+fn partial_beneficiary_harm_keeps_omission_unknown_and_rejects_the_combined_flag() {
+    let rules = rules();
+    let cases = real_cases();
+    for case_id in [
+        "k19_partial_beneficiary_harm",
+        "w35_partial_beneficiary_harm",
+        "w39_partial_beneficiary_harm",
+    ] {
+        let (case, rule_id, mut inputs) = cases
+            .iter()
+            .find(|(case, ..)| case["id"] == case_id)
+            .cloned()
+            .expect(case_id);
+        let rule = &rules[&rule_id];
+        let unknown = rule.evaluate(&inputs).unwrap();
+        assert_eq!(observe(rule, &inputs), case["expect"], "{case_id}");
+
+        let inputs_map = inputs.as_object_mut().unwrap();
+        assert_eq!(
+            inputs_map.remove("beneficiary_harm_excludes_payout"),
+            Some(J::Null)
+        );
+        assert_eq!(
+            serde_json::to_vec(&rule.evaluate(&inputs).unwrap()).unwrap(),
+            serde_json::to_vec(&unknown).unwrap(),
+            "{case_id}: omitting the fact must preserve the undetermined result"
+        );
+
+        let legacy = "harmed_by_beneficiary_or_contractor";
+        for flag in [false, true] {
+            inputs[legacy] = json!(flag);
+            assert!(
+                matches!(rule.evaluate(&inputs), Err(EvalError::UnknownInput(key)) if key == legacy)
+            );
+        }
+    }
+}
+
+#[test]
 fn whole_life_accident_and_disease_death_never_both_pay() {
     // routes_to: the exclusion exceptions in art. 8 send one death to exactly one benefit.
     let rules = rules();
@@ -198,7 +356,7 @@ fn whole_life_accident_and_disease_death_never_both_pay() {
                         "is_revived": false, "revival_application_date": null, "death_date": death,
                         "cause_in_accident_table": cause, "self_harm": harm,
                         "self_harm_without_free_will": no_will,
-                        "harmed_by_beneficiary_or_contractor": false,
+                        "intentional_contractor_harm": false, "beneficiary_harm_excludes_payout": false,
                         "basic_amount_krw": 100000000, "insured_amount_krw": 100000000,
                         "additional_reserve_krw": 0
                     });
@@ -226,7 +384,8 @@ fn waiting_period_units_are_not_interchangeable() {
             "contract_date": "2026-06-01", "is_revived": false, "revival_date": null,
             "diagnosis_date": "2026-08-31", "policy_end_date": "2086-01-01",
             "dx_in_cancer_annex_at_dx": true, "already_paid": false, "self_harm": false,
-            "self_harm_without_free_will": false, "harmed_by_beneficiary_or_contractor": false,
+            "self_harm_without_free_will": false, "intentional_contractor_harm": false,
+            "beneficiary_harm_excludes_payout": false,
             "insured_amount_krw": 30000000
         }))
         .unwrap();
@@ -382,7 +541,7 @@ fn screen_payout_text_and_amounts_come_from_the_engine() {
     // V1-c: payout lines start with text generated from the engine result, and every amount
     // the screen attributes to a scenario equals what the engine computes for it.
     let screen = detail_screen();
-    assert!(screen["scenarios"].as_array().unwrap().len() >= 7);
+    assert_eq!(screen["scenarios"].as_array().unwrap().len(), 8);
     let errors = screen_errors(&screen, &rules());
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
@@ -393,7 +552,7 @@ fn screen_check_catches_tampered_numbers() {
     let rules = rules();
     let base = detail_screen();
     type Tamper = fn(&mut J);
-    let tampers: [(&str, Tamper, &str); 5] = [
+    let tampers: [(&str, Tamper, &str); 6] = [
         (
             "display line 1,500만원 -> 9,999만원",
             |s| s["scenarios"][1]["display"]["line"] = json!("9,999만원 · 첫 1년 50%"),
@@ -421,6 +580,11 @@ fn screen_check_catches_tampered_numbers() {
             "scenario points at the wrong rule",
             |s| s["scenarios"][1]["rule_id"] = json!("kyobo-small-cancer-skin"),
             "sc2: evaluation error",
+        ),
+        (
+            "partial beneficiary harm displayed as zero",
+            |s| s["scenarios"][7]["display"]["line"] = json!("0원"),
+            "sc8: line `0원` must start with engine text `계산 불가`",
         ),
     ];
     for (name, tamper, expected) in tampers {

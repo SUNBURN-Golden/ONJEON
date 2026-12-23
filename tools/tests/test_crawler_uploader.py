@@ -8,6 +8,7 @@ import hashlib
 import io
 import itertools
 import json
+import subprocess
 import sys
 import tempfile
 import tracemalloc
@@ -71,9 +72,10 @@ class UploaderTest(unittest.TestCase):
     def expected(self, entry, target):
         rec = entry.observation
         digest, _ = archive.put_raw(target, BODY, rec["content_type"])
+        extra = {key: value for key, value in META.items() if key != "content_type"}
         return archive.put_observation(target, rec["source_id"], rec["url"],
                                        rec["observed_at"], digest, len(BODY),
-                                       rec["content_type"], META)[0]
+                                       rec["content_type"], extra)[0]
 
     def test_default_cli_and_api_write_nothing_and_report_new_key_estimate(self):
         self.write()
@@ -289,15 +291,15 @@ class UploaderTest(unittest.TestCase):
         entry = self.write()
         before = snapshot(self.target_dir)
         with mock.patch.dict("os.environ", {"ONJEON_CRAWLER_ALLOW_R2": "1"}), \
-                mock.patch.object(budget, "start", side_effect=budget.BudgetError("fixture stop")) as start, \
+                mock.patch.object(budget, "start_archive", side_effect=budget.BudgetError("fixture stop")) as start, \
                 mock.patch.object(budget, "finish", return_value=None) as finish, \
                 mock.patch.object(archive, "store") as factory, redirect_stderr(self.err):
             code = uploader.upload(self.spool, "s3://fixture", "apply", allow_real_r2=True,
                                    job="fixture-job", endpoint_url="http://127.0.0.1:1",
                                    clock=lambda: NOW, output=self.out)
         self.assertEqual(code, 4)
-        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1")
-        finish.assert_called_once_with("budget_stop")
+        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1", emulator=False)
+        finish.assert_not_called()
         factory.assert_not_called()
         self.assertEqual(snapshot(self.target_dir), before)
         self.assertEqual(self.marks(), [])
@@ -307,6 +309,21 @@ class UploaderTest(unittest.TestCase):
         self.assertTrue(flag["upload_failed"])
         self.assertTrue(upload_failed(flag))
         self.assertEqual(self.rows()[-1], {"exit_code": 4, "upload_failed": True})
+
+    def test_budget_stop_after_preflight_settles_the_open_session(self):
+        self.write()
+        with mock.patch.dict("os.environ", {"ONJEON_CRAWLER_ALLOW_R2": "1"}), \
+                mock.patch.object(budget, "start_archive") as start, \
+                mock.patch.object(budget, "finish", return_value={"settlement": 2}) as finish, \
+                mock.patch.object(archive, "store", side_effect=budget.BudgetError("fixture stop")), \
+                redirect_stderr(self.err):
+            code = uploader.upload(self.spool, "s3://fixture", "apply", allow_real_r2=True,
+                                   job="fixture-job", endpoint_url="http://127.0.0.1:1",
+                                   clock=lambda: NOW, output=self.out)
+        self.assertEqual(code, 4)
+        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1", emulator=False)
+        finish.assert_called_once_with("budget_stop")
+        self.assertEqual(self.marks(), [])
 
     def test_budget_stop_after_documents_preserves_every_entry_and_recovery_clears_alert(self):
         entry = self.write()
@@ -361,7 +378,7 @@ class UploaderTest(unittest.TestCase):
                         archive.put_raw(store, BODY, "application/pdf")
             self.assertEqual(path.read_bytes(), winner)
 
-    def test_duplicate_local_upload_memory_is_one_object_plus_bounded_metadata(self):
+    def _check_duplicate_local_upload_memory(self):
         size = 2 * 1024 * 1024
         body = BODY + b"x" * (size - len(BODY))
         self.write(body)
@@ -457,5 +474,22 @@ class UploaderTest(unittest.TestCase):
                     self.assertEqual(ast.literal_eval(node.args[0]), "source_archive")
 
 
+class UploaderMemoryTest(unittest.TestCase):
+    def test_duplicate_local_upload_memory_is_one_object_plus_bounded_metadata(self):
+        # Python 3.13 pathlib interns path components. In a shared test process,
+        # resizing the global intern table can add megabytes to tracemalloc's
+        # peak, depending on earlier tests. Measure in a fresh interpreter;
+        # the probe still uses UploaderTest's offline guards and original cap.
+        probe = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).resolve()), "--memory-probe"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--memory-probe"]:
+        suite = unittest.TestSuite([UploaderTest("_check_duplicate_local_upload_memory")])
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        sys.exit(not result.wasSuccessful())
     unittest.main()

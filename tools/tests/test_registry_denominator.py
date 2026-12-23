@@ -36,16 +36,33 @@ class RegistryCounts(unittest.TestCase):
     def test_insurer_and_disclosure_entry_counts(self):
         self.assertEqual(len(self.insurers), 53)
         status = Counter(r["disclosure_status"] for r in self.insurers)
-        self.assertEqual(status, Counter(archived=8, failed=31, blocked=3, unqueried=11))
-        self.assertEqual(sum(n for s, n in status.items() if s != "archived"), 45)
+        self.assertEqual(status, Counter(failed=31, blocked=3, unqueried=19))
+        reachable = [r for r in self.insurers if r["disclosure_url"].strip()
+                     and r["disclosure_access"] == "reachable"]
+        self.assertEqual(len(reachable), 8)
+        self.assertEqual(sum(not r["disclosure_url"].strip() for r in self.insurers), 45)
+        self.assertTrue(all(r["disclosure_status"] == "unqueried" for r in reachable))
+
+    def test_initial_discovery_updates_only_the_eight_verified_entries(self):
+        self.assertEqual(Counter(r["product_list_status"] for r in self.insurers),
+                         Counter(unqueried=45, failed=7, blocked=1))
+        self.assertEqual({r["insurer_id"] for r in self.insurers if r["product_list_status"] != "unqueried"},
+                         {r["insurer_id"] for r in self.insurers if rn.disclosure_entry_reachable(r)})
 
     def test_no_product_list_is_enumerated_yet(self):
-        self.assertEqual(Counter(r["product_list_status"] for r in self.insurers), Counter(unqueried=53))
+        included = [row for row in self.insurers + rows("cooperatives_and_others")
+                    if row["in_denominator"] == "true"]
+        self.assertEqual(Counter(r["product_list_status"] for r in included), Counter(unqueried=46, failed=7, blocked=1))
+        epost = next(row for row in included if row["insurer_id"] == "public-epost")
+        self.assertEqual(epost["product_list_status"], "unqueried")
+        self.assertIn("disclosure_entry_missing", codes(epost))
 
     def test_reason_code_counts(self):
         per_code = Counter(c for r in self.insurers for c in codes(r))
-        self.assertEqual(per_code, Counter({"awaiting_T-DT-04": 53, "awaiting_domestic_env": 53,
-                                            "disclosure_entry_missing": 45, "foreign_sandbox_geo_blocked": 3}))
+        self.assertEqual(per_code, Counter({"awaiting_T-DT-04": 45, "awaiting_domestic_env": 45,
+                                           "disclosure_entry_missing": 45, "foreign_sandbox_geo_blocked": 3,
+                                           "initial_discovery_partial": 4, "initial_discovery_failed": 3,
+                                           "initial_discovery_blocked": 1}))
 
 
 class RegistryConsistency(unittest.TestCase):
@@ -71,7 +88,8 @@ class RegistryConsistency(unittest.TestCase):
                 got = codes(r)
                 self.assertTrue(set(got) <= set(rn.PRODUCT_LIST_REASON_CODES), got)
                 self.assertEqual(got[:2], ["awaiting_T-DT-04", "awaiting_domestic_env"])
-                self.assertEqual("disclosure_entry_missing" in got, r["disclosure_status"] != "archived")
+                reachable = bool(r["disclosure_url"].strip()) and r["disclosure_access"] == "reachable"
+                self.assertEqual("disclosure_entry_missing" in got, not reachable)
                 geo = "geo_blocked" in (r["home_access"], r["disclosure_access"])
                 self.assertEqual("foreign_sandbox_geo_blocked" in got, geo)
 
@@ -79,12 +97,11 @@ class RegistryConsistency(unittest.TestCase):
         for name, r in self.each():
             with self.subTest(table=name, row=r["name_ko"]):
                 self.assertNotEqual(r["disclosure_status"], "not_disclosed")
-                if r["disclosure_status"] == "archived":
-                    self.assertTrue(r["disclosure_url"].strip())
-                    self.assertEqual(r["disclosure_access"], "reachable")
-                    self.assertEqual(r["disclosure_gap_reason"], "")
-                else:
-                    self.assertTrue(r["disclosure_gap_reason"].strip())
+                self.assertNotEqual(r["disclosure_status"], "archived")
+                self.assertTrue(r["disclosure_gap_reason"].strip())
+                if r["disclosure_url"].strip() and r["disclosure_access"] == "reachable":
+                    self.assertEqual(r["disclosure_status"], "unqueried")
+                    self.assertIn("불변 보관 전", r["disclosure_gap_reason"])
 
     def test_committed_csvs_are_a_fixed_point_of_the_normalizer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,12 +112,60 @@ class RegistryConsistency(unittest.TestCase):
                     rn.normalize(copy)
                     self.assertEqual(copy.read_bytes(), (REG / f"{name}.csv").read_bytes())
 
+    def test_repairs_exactly_eight_legacy_archived_rows_without_changing_evidence(self):
+        # Recreate the audit finding on the actual 53-row registry, in isolation.
+        affected_ids = {
+            "life-aia", "life-bnpcardif", "life-chubb", "life-kyobo-lifeplanet",
+            "nonlife-heungkuk", "nonlife-db", "nonlife-ace-chubb", "nonlife-mitsuisumitomo-kr",
+        }
+        legacy = rows("insurers")
+        self.assertEqual(len(legacy), 53)
+        reachable_ids = {r["insurer_id"] for r in legacy if rn.disclosure_entry_reachable(r)}
+        self.assertEqual(reachable_ids, affected_ids)
+        for r in legacy:
+            if r["insurer_id"] in affected_ids:
+                r["disclosure_status"] = "archived"
+                r["disclosure_gap_reason"] = ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "insurers.csv"
+            with copy.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=list(legacy[0]))
+                writer.writeheader()
+                writer.writerows(legacy)
+            self.assertEqual(rn.normalize(copy), 53)
+            with copy.open(encoding="utf-8", newline="") as f:
+                repaired = list(csv.DictReader(f))
+            self.assertEqual(len(repaired), len(legacy))
+            changed = {}
+            for before, after in zip(legacy, repaired):
+                fields = {key for key in before if before[key] != after[key]}
+                if fields:
+                    changed[before["insurer_id"]] = fields
+                if before["insurer_id"] in affected_ids:
+                    self.assertEqual(after["disclosure_status"], "unqueried")
+                    self.assertIn("불변 보관 전", after["disclosure_gap_reason"])
+            self.assertEqual(changed, {key: {"disclosure_status", "disclosure_gap_reason"}
+                                       for key in affected_ids})
+            canonical = (REG / "insurers.csv").read_bytes()
+            self.assertEqual(copy.read_bytes(), canonical)
+            rn.normalize(copy)
+            self.assertEqual(copy.read_bytes(), canonical)
+
 
 class ReasonCodeRule(unittest.TestCase):
     def test_codes_follow_disclosure_and_geo_state(self):
         base = dict(product_list_status="unqueried", home_access="reachable", disclosure_access="reachable")
         cases = [
-            (dict(disclosure_status="archived"), "awaiting_T-DT-04;awaiting_domestic_env"),
+            (dict(disclosure_status="unqueried", disclosure_url="https://example.invalid"),
+             "awaiting_T-DT-04;awaiting_domestic_env"),
+            (dict(disclosure_status="archived", disclosure_url=""),
+             "awaiting_T-DT-04;awaiting_domestic_env;disclosure_entry_missing"),
+            (dict(disclosure_status="unqueried", disclosure_url="  "),
+             "awaiting_T-DT-04;awaiting_domestic_env;disclosure_entry_missing"),
+            (dict(disclosure_status="blocked", disclosure_url="https://example.invalid",
+                  disclosure_access="origin_denied"),
+             "awaiting_T-DT-04;awaiting_domestic_env;disclosure_entry_missing"),
             (dict(disclosure_status="failed"), "awaiting_T-DT-04;awaiting_domestic_env;disclosure_entry_missing"),
             (dict(disclosure_status="blocked", home_access="geo_blocked"),
              "awaiting_T-DT-04;awaiting_domestic_env;disclosure_entry_missing;foreign_sandbox_geo_blocked"),
@@ -123,16 +188,25 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.task = next(t for t in tasks if t["id"] == "T-DT-04")
         self.tasks = tasks
 
-    def test_t_dt_04_real_data_waits_for_d04_and_o19(self):
-        self.assertEqual(self.task["decision_gates"]["real_data"], ["D-04", "O19"])
+    def test_t_dt_04_real_data_still_waits_for_o19_after_d04_resolution(self):
+        self.assertEqual(self.task["decision_gates"]["real_data"], ["O19"])
         self.assertEqual(self.task["decision_gates"]["start"], [])
         self.assertIn("O19", self.task["blocked_by"])
         self.assertIn("국내 IP", self.task["blocked_by"])
         self.assertIn("P01·P02", self.task["notes"])
 
-    def test_o19_is_gated_only_on_t_dt_04_real_data(self):
+    def test_t_dt_04_consumes_both_registry_inputs_and_keeps_epost(self):
+        registry_inputs = {path for path in self.task["consumes"] if path.startswith("path:data/registry/")}
+        self.assertEqual(registry_inputs, {"path:data/registry/insurers.csv",
+                                           "path:data/registry/cooperatives_and_others.csv"})
+        criteria = "\n".join(self.task["done_criteria"])
+        self.assertIn("in_denominator=true", criteria)
+        self.assertIn("우체국보험을 포함", criteria)
+        self.assertIn("공제는 분모에서 제외", criteria)
+
+    def test_o19_gates_the_enumeration_and_the_two_path_survey_real_data(self):
         users = {(t["id"], k) for t in self.tasks for k, v in t["decision_gates"].items() if "O19" in (v or [])}
-        self.assertEqual(users, {("T-DT-04", "real_data")})
+        self.assertEqual(users, {("T-DT-04", "real_data"), ("T-DT-07", "real_data")})
 
     def test_o19_is_an_open_ledger_item_without_a_decision_record(self):
         ledger = (ROOT / "docs/blueprint/DECISIONS.md").read_text(encoding="utf-8")
@@ -159,14 +233,16 @@ class DomesticEnvironmentGate(unittest.TestCase):
                 rows = [line for line in text.splitlines() if line.startswith("| O19 ")]
                 self.assertEqual(len(rows), 1)
                 cells = [c.strip() for c in rows[0].strip("|").split("|")]
-                self.assertEqual(cells[1:5], ["—", "T-DT-04", "—", "—"])
+                self.assertEqual(cells[1:3], ["미정", "—"])
+                self.assertEqual(cells[3:], ["—", "T-DT-04, T-DT-07", "—", "—"])
         spec = (BUNDLE / "03_작업명세.md").read_text(encoding="utf-8")
         self.assertIn("| T-DT-04 | 분모 열거 어댑터", spec)
-        self.assertIn("| T-DT-01 | — / D-04, O19 / — / — |", spec)
+        self.assertIn("| T-DT-01 | — / O19 / — / — |", spec)
 
     def test_registry_readme_states_counts_and_codes(self):
         text = (REG / "README.md").read_text(encoding="utf-8")
-        self.assertIn("`archived` 8, `failed` 31, `blocked` 3, `unqueried` 11", text)
+        self.assertIn("`archived` 0, `failed` 31, `blocked` 3, `unqueried` 19", text)
+        self.assertIn("`reachable` 8", text)
         for code in rn.PRODUCT_LIST_REASON_CODES:
             self.assertIn(f"`{code}`", text)
 

@@ -7,21 +7,23 @@ core_contract.reads (post_merge_states, audit_triggers, record_separation). This
 of those rules. It is shared by every executor (it is core, not adapter), reads the structured values it needs
 only through Rules.outside(), and every rule it applies in code is listed in spec gaps G51-G54.
 
-It never decides what a row does: it picks the event (and, for the two rows that share (from, event) without a
-cond, the destination), then the transition engine applies the row from the data.
+It never decides what a row does: it picks the event and the payload facts the rows' cond read (docs_only for
+merged -> audit_queued / done), then the transition engine applies the row from the data.
 """
 import json
 
 from . import transition_engine
-from .gate_evaluator import patterns_overlap
+from .gate_evaluator import normalize_path, paths_within_scope, patterns_overlap
+from .ports import QueryUnavailable
 
 # ---- rules written in code (spec gaps)
 # G51: merge_wait.reason after each event that enters or stays in merge_wait (states.merge_wait is prose)
 REASON_AFTER = {"audit_not_required": "ready", "audit_pass": "ready", "decision_recorded": "ready",
                 "decision_pending": "decision_pending", "reviewer_unavailable": "reviewer_unavailable",
                 "auditor_unavailable": "auditor_unavailable"}
-# G51: docs-only PR (04 §2.2 row merged -> done: 'docs/** 뿐 또는 label docs-only')
-DOCS_ONLY_PATTERN, DOCS_ONLY_LABEL = "docs/**", "docs-only"
+# G51: docs-only PR (04 §2.2 row merged -> done). audit6-daemon-scope-from-real-diff: the scope is the Git
+# adapter's real diff, never the builder's touched_paths or its docs-only label; the label is recorded only.
+DOCS_ONLY_PATTERN = "docs/**"
 # G52: the noop each duplicated observation leaves (noop_events has the names, no noop_rules map them)
 DUPLICATE_NOOP = {"ci_passed": "ci_passed_duplicate", "pr_merged_observed": "pr_merged_observed_duplicate",
                   "merged_without_valid_approval": "pr_merged_observed_duplicate",
@@ -94,44 +96,20 @@ def _sync_decisions(d):
 
 # ---------------------------------------------------------------- results of the builder
 def result_event(core, task_id, envelope):
-    """The event of an accepted result envelope: result_<status>, or result_out_of_scope when touched_paths leave
-    the task's scope (04 §1 (c), R-01; G54). Scope: inside allowed_paths ∪ approval scope, and not inside
-    forbidden_paths unless the approved canon_change scope names the path."""
+    """Status event after accept_envelope's structured scope and PR body checks."""
     name = "result_" + str(envelope.get("status"))
     if name not in core.rules.transition_events:
         return "unmapped_condition"
-    if not out_of_scope(core, task_id, envelope.get("touched_paths") or []):
-        return name
-    return "result_out_of_scope"
+    return name
 
 
 def _inside(path, patterns):
     return any(patterns_overlap(path, p) and (p == path or p.endswith("/**")) for p in patterns or [])
 
 
-def _touches_forbidden(path, patterns):
-    """forbidden_first fails closed: any other glob (e.g. <dir>/*.csv) is read by its literal prefix, as
-    patterns_overlap reads it (G29), so a forbidden pattern is never skipped because its glob form is unknown."""
-    return any(patterns_overlap(path, p) for p in patterns or [])
-
-
-def normalize_path(path):
-    """A touched path as a repository-relative file path, or None when it cannot be compared safely (R-01 fails
-    closed): not a string, empty, absolute (/, \\, drive letter), a '..' segment, a NUL, or a glob character.
-    '.' segments and repeated slashes are dropped; nothing is resolved against the file system."""
-    if not isinstance(path, str) or not path or "\0" in path or any(ch in path for ch in "*?[\\"):
-        return None
-    if path.startswith("/") or (len(path) > 1 and path[1] == ":"):
-        return None
-    parts = [seg for seg in path.split("/") if seg not in ("", ".")]
-    if not parts or ".." in parts:
-        return None
-    return "/".join(parts)
-
-
 def _clean_paths(paths):
-    """The normalized form of the touched paths that the PR record keeps (docs-only and immediate-audit checks
-    read it); result_event has already sent any path that does not normalize to result_out_of_scope."""
+    """The normalized, deduplicated form of a path list (the builder's claimed touched_paths, kept for the
+    claim-vs-diff diagnostic only; the PR record's scope comes from _diff_paths)."""
     out = []
     for raw in paths or []:
         path = normalize_path(raw)
@@ -140,46 +118,66 @@ def _clean_paths(paths):
     return out
 
 
+def _diff_paths(core, d, task_id, pr):
+    """audit6-daemon-scope-from-real-diff: the PR record's changed_paths is the Git adapter's real diff
+    (base...head), never the builder's reported touched_paths. A diff that cannot be computed (QueryUnavailable,
+    a malformed answer, an unsafe path) leaves the scope unknown: diff_unavailable closes the audit checks
+    (immediate audit required, never docs-only) instead of guessing an empty change."""
+    try:
+        raw = core.ports.git.changed_paths(task_id, pr["base_sha"], pr["head_sha"])
+    except QueryUnavailable:
+        raw = None
+    paths = [normalize_path(p) for p in raw] if isinstance(raw, list) else []
+    if not isinstance(raw, list) or any(p is None for p in paths):
+        pr["changed_paths"], pr["diff_unavailable"] = [], True
+        core.rec.diagnostic(d, task_id, "pr_diff_unavailable", base_sha=pr["base_sha"], head_sha=pr["head_sha"])
+        return
+    pr["changed_paths"] = list(dict.fromkeys(paths))
+    pr["diff_unavailable"] = False
+
+
+def _note_claimed_paths(core, d, task_id, pr, envelope):
+    """The builder's claim is recorded, not trusted: when it differs from the real diff the journal names both."""
+    if pr["diff_unavailable"]:
+        return
+    claimed = _clean_paths(envelope.get("touched_paths"))
+    if sorted(claimed) != sorted(pr["changed_paths"]):
+        core.rec.diagnostic(d, task_id, "pr_claimed_paths_differ", claimed_paths=claimed, diff_paths=pr["changed_paths"])
+
+
 def out_of_scope(core, task_id, touched):
-    task = core.ports.catalog.task(task_id)
-    approved = {normalize_path(a) for a in ((task.get("canon_change") or {}).get("approval") or {}).get("scope_paths") or []}
-    approved.discard(None)
-    for raw in touched:
-        path = normalize_path(raw)
-        if path is None:
-            return True
-        if path in approved:
-            continue
-        if not _inside(path, task.get("allowed_paths")) or _touches_forbidden(path, task.get("forbidden_paths")):
-            return True
-    return False
+    """Compatibility helper; shared predicate semantics live in gate_evaluator."""
+    return not paths_within_scope(touched, core.ports.catalog.task(task_id))
 
 
 def on_pr_opened(core, d, task_id, envelope):
-    """The pull request record. concurrency.pr_dedup: an open pull request of the task is reused."""
+    """The pull request record. concurrency.pr_dedup: an open pull request of the task is reused. The scope
+    (changed_paths) is the Git adapter's real diff of the current head, not the envelope's touched_paths
+    (audit6-daemon-scope-from-real-diff); the claim is only compared against it for the journal."""
     lease = d["tasks"][task_id]["lease_record"] or {}
     pr = _pr(d, task_id)
     if pr is None:
         pr = {"pr_number": envelope.get("pr_number"), "head_sha": envelope.get("head_sha"), "base_sha": lease.get("base_sha"),
-              "changed_paths": _clean_paths(envelope.get("touched_paths")), "labels": list(envelope.get("labels") or []),
+              "changed_paths": [], "diff_unavailable": False, "labels": list(envelope.get("labels") or []),
               "review_results": [], "audit_results": [], "reviewer": None, "merge_wait_reason": None,
               "approved_head_sha": None, "approved_base_sha": None, "auditor_available": True}
         d["pr"][task_id] = pr
+        _diff_paths(core, d, task_id, pr)
+        _note_claimed_paths(core, d, task_id, pr, envelope)
         core.rec.diagnostic(d, task_id, "pr_record_created", pr_number=pr["pr_number"])
         return
-    for p in _clean_paths(envelope.get("touched_paths")):
-        if p not in pr["changed_paths"]:
-            pr["changed_paths"].append(p)
     if envelope.get("head_sha") and envelope["head_sha"] != pr["head_sha"]:
         _invalidate(core, d, task_id, pr)
         pr["head_sha"] = envelope["head_sha"]
+    _diff_paths(core, d, task_id, pr)
+    _note_claimed_paths(core, d, task_id, pr, envelope)
     core.rec.diagnostic(d, task_id, "pr_record_reused", pr_number=pr["pr_number"],
                         claimed_pr_number=envelope.get("pr_number"))
 
 
 # ---------------------------------------------------------------- applying events
-def _apply(core, d, task_id, event, payload=None, to=None):
-    out = transition_engine.apply_event(core, d, task_id, event, payload or {}, to=to)
+def _apply(core, d, task_id, event, payload=None):
+    out = transition_engine.apply_event(core, d, task_id, event, payload or {})
     pr = _pr(d, task_id)
     if out.get("applied") and pr is not None and event in REASON_AFTER and _state(d, task_id) == "merge_wait":
         pr["merge_wait_reason"] = REASON_AFTER[event]
@@ -245,25 +243,41 @@ def _on_result_applied(core, d, task_id, event, payload):
 
 # ---------------------------------------------------------------- the steps the daemon takes by itself
 def _landing_gates_recorded(core, d, task_id):
+    """Picks audit_not_required / audit_pass vs decision_pending; the rows' cond (task.decision_gates.merge subset_of /
+    not_subset_of task_state.decisions_recorded) checks the same gate again (audit2-spec-check-reads-prose-when)."""
     gates = (core.ports.catalog.task(task_id).get("decision_gates") or {}).get("merge") or []
     return set(gates) <= set(d["tasks"][task_id]["task_state"]["decisions_recorded"])
 
 
-def immediate_audit_required(core, d, task_id):
-    """audit_triggers.immediate_rules: changed paths ∩ immediate_audit_paths, or task.immediate_audit. The label
-    and body rules are prose and are not applied (G51)."""
-    pr = _pr(d, task_id)
+def _immediate_path_hit(core, pr):
     paths = core.rules.outside("audit_triggers.immediate_audit_paths")
-    if any(patterns_overlap(c, p) for c in pr["changed_paths"] for p in paths):
+    return any(patterns_overlap(c, p) for c in pr["changed_paths"] for p in paths)
+
+
+def immediate_audit_required(core, d, task_id):
+    """audit_triggers.immediate_rules: the real diff's paths ∩ immediate_audit_paths, or task.immediate_audit.
+    The label and body rules are prose and are not applied (G51). An unknown diff (diff_unavailable) fails
+    closed: a scope that cannot be computed is audited, never skipped (audit6-daemon-scope-from-real-diff)."""
+    pr = _pr(d, task_id)
+    if pr["diff_unavailable"]:
+        return True
+    if _immediate_path_hit(core, pr):
         return True
     return bool(core.ports.catalog.task(task_id).get("immediate_audit"))
 
 
-def docs_only(d, task_id):
+def docs_only(core, d, task_id):
+    """G51 (audit6-daemon-scope-from-real-diff): docs-only is computed from the real diff alone — every changed
+    path under docs/** and no immediate-audit path among them (a rules change under docs/** is still a contract
+    change). The builder's docs-only label is recorded in pr.labels but never trusted, and an unknown or empty
+    diff is never docs-only. The observation layer only passes this verdict as event.docs_only; the merged rows'
+    cond picks the destination."""
     pr = _pr(d, task_id)
-    if DOCS_ONLY_LABEL in pr["labels"]:
-        return True
-    return bool(pr["changed_paths"]) and all(patterns_overlap(c, DOCS_ONLY_PATTERN) for c in pr["changed_paths"])
+    if pr["diff_unavailable"] or not pr["changed_paths"]:
+        return False
+    if _immediate_path_hit(core, pr):
+        return False
+    return all(patterns_overlap(c, DOCS_ONLY_PATTERN) for c in pr["changed_paths"])
 
 
 def _eligible_reviewer(core, d, task_id):
@@ -277,21 +291,21 @@ def _eligible_reviewer(core, d, task_id):
 
 
 def _count_landing(core, d, task_id):
-    """merged -> audit_queued (implementation PR, counter +1, periodic batch) or done (docs-only, no count)."""
-    if docs_only(d, task_id):
-        return _apply(core, d, task_id, "impl_counter_incremented", {}, to="done")
+    """merged -> audit_queued (implementation PR, counter +1, periodic batch) or done (docs-only, no count). The
+    event carries docs_only and the rows' cond on event.docs_only pick the destination; the count follows the row."""
+    out = _apply(core, d, task_id, "impl_counter_incremented", {"docs_only": docs_only(core, d, task_id)})
+    if out.get("transition") != ("merged", "audit_queued", "impl_counter_incremented"):
+        return out
     audit = _audit(d)
     every = core.rules.outside("audit_triggers.periodic.every")
     if not audit["batches"] or audit["batches"][-1]["closed"]:
         audit["batches"].append({"batch_id": f"B{len(audit['batches']) + 1}", "tasks": [], "closed": False})
     batch = audit["batches"][-1]
-    out = _apply(core, d, task_id, "impl_counter_incremented", {}, to="audit_queued")
-    if out.get("applied"):
-        audit["merged_impl_counter"] += 1
-        batch["tasks"].append(task_id)
-        batch["closed"] = audit["merged_impl_counter"] % every == 0
-        core.rec.side_effect(d, task_id, "increment_counter", field="merged_impl_counter",
-                             value=audit["merged_impl_counter"], batch_id=batch["batch_id"], batch_closed=batch["closed"])
+    audit["merged_impl_counter"] += 1
+    batch["tasks"].append(task_id)
+    batch["closed"] = audit["merged_impl_counter"] % every == 0
+    core.rec.side_effect(d, task_id, "increment_counter", field="merged_impl_counter",
+                         value=audit["merged_impl_counter"], batch_id=batch["batch_id"], batch_closed=batch["closed"])
     return out
 
 
@@ -345,24 +359,34 @@ def settle(core, d, task_id):
 
 
 # ---------------------------------------------------------------- prerequisites and start gates
+def prereq_tasks_in(core, d, task_id, path):
+    """Every prereq_tasks entry of the task is a registered task whose state is in the rules list `path`: the
+    blocked -> queued cond prereq_tasks_in(post_merge_states) (audit2-spec-check-reads-prose-when). The list is read
+    through Rules.outside(), so only an OUTSIDE_READS path can be named."""
+    states = core.rules.outside(path)
+    for pre in core.ports.catalog.task(task_id).get("prereq_tasks") or []:
+        if pre not in d["tasks"] or _state(d, pre) not in states:
+            return False
+    return True
+
+
 def _prereqs(core, d, task_id):
     """blocked -> queued: every prerequisite task in post_merge_states and decision_gates.start recorded (04 §2.2).
-    The prerequisites are checked here; the start gate is the row's cond (task.decision_gates.start subset_of
-    task_state.decisions_recorded), so an unrecorded or missing start list keeps the task blocked and leaves a
-    cond_not_met diagnostic that names the gate (audit1-start-gates-enforcement)."""
+    Both are the row's cond: prereq_tasks_in(post_merge_states) (audit2-spec-check-reads-prose-when) and
+    task.decision_gates.start subset_of task_state.decisions_recorded, so an unrecorded or missing start list keeps
+    the task blocked and leaves a cond_not_met diagnostic that names the gate (audit1-start-gates-enforcement).
+    The event is raised only once the prerequisites hold (same function as the cond), so a task that still waits
+    for a prerequisite leaves no diagnostic."""
     _sync_decisions(d)
     if _state(d, task_id) != "blocked":
         return None
-    task = core.ports.catalog.task(task_id)
-    post = core.rules.outside("post_merge_states")
-    for pre in task.get("prereq_tasks") or []:
-        if pre not in d["tasks"] or _state(d, pre) not in post:
-            return None
+    if not prereq_tasks_in(core, d, task_id, "post_merge_states"):
+        return None
     return _apply(core, d, task_id, "prereqs_satisfied", {})
 
 
 def evaluate_prereqs(core, task_id):
-    return core._txn(lambda d: _prereqs(core, d, task_id))
+    return core._txn(task_id, lambda d: _prereqs(core, d, task_id))
 
 
 # ---------------------------------------------------------------- entry point
@@ -463,6 +487,7 @@ def _observe(core, d, task_id, kind, p):
             return _duplicate(core, d, task_id, "head_sha_changed")
         _invalidate(core, d, task_id, pr)
         pr["head_sha"] = p["sha"]
+        _diff_paths(core, d, task_id, pr)  # the scope follows the head: re-read the real diff (audit6)
         if _has_row(core, _state(d, task_id), "head_sha_changed"):
             out = _apply(core, d, task_id, "head_sha_changed", {"sha": p["sha"]})
         else:
@@ -515,4 +540,5 @@ def _landing(core, d, task_id, pr, p):
 
 
 def observe(core, task_id, kind, payload):
-    return core._txn(lambda d: _observe(core, d, task_id, kind, dict(payload)))
+    scope = None if kind in ("decision_record", "batch_audit_result") else task_id
+    return core._txn(scope, lambda d: _observe(core, d, task_id, kind, dict(payload)))

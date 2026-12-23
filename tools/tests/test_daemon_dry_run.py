@@ -2,7 +2,7 @@
 
 What must hold:
 - every scenario M1-M44 (05 §5, with M10a·M10b·M18a·M18b) ends with expected == actual on every check, and every
-  required test id of T-OP-00 is run; checks marked GAP would be specification gaps and are listed, not hidden;
+  required test id of T-OP-00 is run and no other id is (both directions, `dry_run.coverage`); checks marked GAP would be specification gaps and are listed, not hidden;
 - the G29-G50 fields are read by the core (t_op_00_followups): the structure checks of tests_to_add hold on the file
   and the behavior checks hold on the core;
 - the core reads only the fields of core_contract.reads: its view of the file has no prose `when`, `note` or `_`
@@ -22,6 +22,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,16 +82,1010 @@ for _mid, _tid, *_ in sc.SCENARIOS:
     setattr(ScenarioResults, f"test_{_mid}_{_tid.replace('-', '_')}", _make(_mid))
 
 
+class FencedWriteDedup(unittest.TestCase):
+    EVENTS = ("push_requested", "pr_update_requested")
+
+    def ready(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        request = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token")}
+        request.update(envelope_id="WRITE-1", sha="a" * 40, pr_number=3)
+        return env, request
+
+    def send(self, env, event, request):
+        return env.event(event, sc.BASIC, **copy.deepcopy(request))
+
+    def test_replay_is_a_noop_even_after_core_restart(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                before = env.task(sc.BASIC)
+                first = self.send(env, event, request)
+                self.assertTrue(first["accepted"] and first["written"])
+                seen = env.task(sc.BASIC)["inbox_seen"]
+                self.assertEqual(len(seen), len(before["inbox_seen"]) + 1)
+                env.new_core()
+                m = sc.mark(env)
+                again = self.send(env, event, request)
+                self.assertEqual((again["accepted"], again["written"], again["noop"], again["reason"]),
+                                 (False, False, "envelope_duplicate_delivery", "duplicate"))
+                self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
+                self.assertEqual(len(env.ports.remote.writes), 1)
+                self.assertEqual(sc.tr(env.journal()[m:]), [])
+                self.assertEqual(sc.se(env.journal(), "execute_write"), ["execute_write"])
+
+    def test_distinct_ids_are_independent_writes(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                self.assertTrue(self.send(env, event, request)["written"])
+                request["envelope_id"] = "WRITE-2"
+                self.assertTrue(self.send(env, event, request)["written"])
+                self.assertEqual(len(env.ports.remote.writes), 2)
+
+    def test_dispatch_rejects_lease_replaced_ended_or_expired_after_commit(self):
+        from daemon.runner_verify.adapters import FileStore, PushRemote
+        from daemon.runner_verify.common import Layout
+        for event in self.EVENTS:
+            for backend in ("memory", "file"):
+                for change in ("replace", "end", "expire"):
+                    with self.subTest(event=event, backend=backend, change=change), tempfile.TemporaryDirectory() as tmp:
+                        env, request = self.ready()
+                        layout = Layout(tmp).make()
+                        if backend == "file":
+                            store = FileStore(layout)
+                            with store.transaction() as d:
+                                d.update(env.snap())
+                            env.ports.store = store
+                        # Exercise the real push adapter with a Git spy, never a Git/network write.
+                        git, credentials = mock.Mock(), mock.Mock()
+                        git._git.return_value.returncode = 0
+                        env.ports.remote = PushRemote(layout, git, credentials, env.ports.store)
+                        after_commit = env.core._after_commit
+
+                        def interleave(out):
+                            if out.get("writes"):
+                                if change == "replace":
+                                    env.builder_for(sc.BASIC).send_result(env.instr(sc.BASIC), "failed_tests")
+                                    self.assertEqual(env.lease(sc.BASIC)["lease_generation"], 2)
+                                elif change == "end":
+                                    env.event("owner_cancelled", sc.BASIC)
+                                    self.assertNotEqual(env.lease(sc.BASIC)["status"], "active")
+                                else:
+                                    env.clock.set(env.lease(sc.BASIC)["expires_at"] + 1)
+                                credentials.entry.return_value = {
+                                    "lease_id": env.lease(sc.BASIC)["lease_id"], "token": "fixture-credential"}
+                            after_commit(out)
+
+                        with mock.patch.object(env.core, "_after_commit", side_effect=interleave):
+                            out = self.send(env, event, request)
+                        self.assertEqual((out["accepted"], out["written"], out["noop"], out["return_code"]),
+                                         (False, False, "late_envelope_rejected", "R-11"))
+                        git._git.assert_not_called()
+                        credentials.entry.assert_not_called()
+                        self.assertFalse((layout.root / "remote_writes.jsonl").exists())
+                        self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+                        self.assertFalse(self.send(env, event, request)["written"])
+
+    def test_push_adapter_requires_the_requests_lease_credential(self):
+        from daemon.core.ports import PushFailed
+        from daemon.runner_verify.adapters import PushRemote
+        from daemon.runner_verify.common import Layout
+        request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
+        store = mock.Mock()
+        store.snapshot.return_value = {"tasks": {sc.BASIC: {"lease_record": {
+            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1", "status": "active"}}}}
+        for entry in (None, {"lease_id": "other", "token": "fixture-other"},
+                      {"lease_id": "L1", "token": "fixture-revoked", "revoked_ns": 1}):
+            with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
+                git, credentials = mock.Mock(), mock.Mock()
+                git._git.return_value.returncode = 0
+                credentials.entry.return_value = entry
+                remote = PushRemote(Layout(tmp).make(), git, credentials, store)
+                with self.assertRaisesRegex(PushFailed, "permission_denied"):
+                    remote.execute("push", sc.BASIC, request)
+                credentials.entry.assert_called_once_with("builder_write_credential", sc.BASIC)
+                git._git.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            git, credentials = mock.Mock(), mock.Mock()
+            git._git.return_value.returncode = 0
+            credentials.entry.return_value = {"lease_id": "L1", "token": "fixture-current"}
+            remote = PushRemote(Layout(tmp).make(), git, credentials, store)
+            remote.execute("push", sc.BASIC, request)
+            self.assertEqual(git._git.call_args.kwargs["env"]["RV_PUSH_CREDENTIAL"], "fixture-current")
+
+    def test_heartbeats_commit_while_remote_dispatch_is_blocked(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from daemon.core import DaemonCore
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+        for event in self.EVENTS:
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                store = FileStore(layout)
+                with store.transaction() as d:
+                    d.update(env.snap())
+                env.ports.store = store
+                ports = copy.copy(env.ports)
+                ports.store = FileStore(layout)  # independent adapter, same flock
+                other_core = DaemonCore(env.rules, ports)
+                started, release = Event(), Event()
+                execute = env.ports.remote.execute
+
+                def write(*args):
+                    started.set()
+                    self.assertTrue(release.wait(timeout=10))
+                    return execute(*args)
+
+                def heartbeat(n):
+                    inst = env.instr(sc.BASIC)
+                    payload = env.builder_for(sc.BASIC).heartbeat_envelope(inst, envelope_id=f"DURING-WRITE-{n}")
+                    return other_core.submit_envelope(sc.BASIC, "heartbeat", payload)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=write), ThreadPoolExecutor(max_workers=2) as pool:
+                    sending = pool.submit(self.send, env, event, request)
+                    try:
+                        self.assertTrue(started.wait(timeout=5))
+                        for n in range(3):
+                            env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                            self.assertTrue(pool.submit(heartbeat, n).result(timeout=3)["accepted"])
+                            self.assertEqual(env.lease(sc.BASIC)["last_heartbeat_at"], env.clock.now())
+                        other_core.tick()
+                        self.assertEqual(env.lease(sc.BASIC)["status"], "active")
+                        self.assertFalse(sending.done())
+                    finally:
+                        release.set()
+                    self.assertTrue(sending.result(timeout=5)["written"])
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_missing_identity_is_rejected_without_marking_seen(self):
+        for event in self.EVENTS:
+            for field in ("envelope_id", "lease_id", "lease_generation", "fencing_token"):
+                for value in (None, "absent"):
+                    with self.subTest(event=event, field=field, value=value):
+                        env, request = self.ready()
+                        before = env.task(sc.BASIC)
+                        request.pop(field)
+                        if value is None:
+                            request[field] = None
+                        out = self.send(env, event, request)
+                        self.assertEqual((out["accepted"], out["written"], out["return_code"]), (False, False, "R-13"))
+                        self.assertEqual(env.task(sc.BASIC), before)
+                        self.assertEqual(env.ports.remote.writes, [])
+
+    def test_remote_observes_committed_identity_and_transition_outside_transaction(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                before = env.task(sc.BASIC)
+                transaction = env.store.transaction
+                active = []
+
+                @contextlib.contextmanager
+                def tracked(task_id=None):
+                    with transaction(task_id) as d:
+                        active.append(True)
+                        try:
+                            yield d
+                        finally:
+                            active.pop()
+
+                def execute(kind, task_id, payload):
+                    self.assertEqual(active, [])
+                    self.assertEqual(task_id, sc.BASIC)
+                    expected = dict(request, kind=kind, via="daemon")
+                    if kind == "push":
+                        expected["branch"] = before["lease_record"]["branch"]
+                    self.assertEqual(payload, expected)
+                    committed = env.snap()
+                    self.assertEqual(len(committed["tasks"][task_id]["inbox_seen"]), len(before["inbox_seen"]) + 1)
+                    self.assertEqual(sc.tr(committed["journal"])[-1], ("building", "building", event))
+                    return True
+
+                with mock.patch.object(env.store, "transaction", tracked), mock.patch.object(env.ports.remote, "execute", side_effect=execute) as remote:
+                    self.assertTrue(self.send(env, event, request)["written"])
+                    remote.assert_called_once()
+
+    def test_effect_failure_rolls_back_without_remote_write_and_allows_retry(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                before = env.snap()
+                with mock.patch.object(env.core.rec, "transition", side_effect=RuntimeError("effect failed")):
+                    with self.assertRaisesRegex(RuntimeError, "effect failed"):
+                        self.send(env, event, request)
+                self.assertEqual(env.snap(), before)
+                self.assertEqual(env.ports.remote.writes, [])
+                self.assertTrue(self.send(env, event, request)["written"])
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_commit_failure_never_writes_remote_and_allows_retry(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                before = env.snap()
+                transaction = env.store.transaction
+
+                @contextlib.contextmanager
+                def fail_commit(task_id=None):
+                    with transaction(task_id) as d:
+                        yield d
+                        raise OSError("commit failed")
+
+                with mock.patch.object(env.store, "transaction", fail_commit):
+                    with self.assertRaisesRegex(OSError, "commit failed"):
+                        self.send(env, event, request)
+                self.assertEqual(env.snap(), before)
+                self.assertEqual(env.ports.remote.writes, [])
+                self.assertTrue(self.send(env, event, request)["written"])
+
+    def test_concurrent_replay_dispatches_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                barrier = Barrier(8)
+
+                def send(_):
+                    barrier.wait(timeout=10)
+                    return self.send(env, event, request)
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    outs = list(pool.map(send, range(8)))
+                self.assertEqual(sum(o["written"] for o in outs), 1)
+                self.assertEqual(sum(o["noop"] == "envelope_duplicate_delivery" for o in outs), 7)
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_late_precedes_duplicate_but_duplicate_precedes_expiry(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                self.send(env, event, request)
+                env.clock.set(env.lease(sc.BASIC)["expires_at"] + 1)
+                out = self.send(env, event, request)
+                self.assertEqual(out["noop"], "envelope_duplicate_delivery")
+                request["envelope_id"] = "WRITE-NEW"
+                out = self.send(env, event, request)
+                self.assertEqual((out["noop"], out["return_code"]), ("late_envelope_rejected", "R-11"))
+                env, request = self.ready()
+                self.send(env, event, request)
+                env.builder_for(sc.BASIC).send_result(env.instr(sc.BASIC), "failed_tests")
+                out = self.send(env, event, request)
+                self.assertEqual((out["noop"], out["return_code"]), ("late_envelope_rejected", "R-11"))
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_remote_error_keeps_committed_identity_and_does_not_repeat_ambiguous_write(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                execute = env.ports.remote.execute
+
+                def uncertain_write(*args):
+                    execute(*args)
+                    raise OSError("remote outcome unknown")
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=uncertain_write) as remote:
+                    with self.assertRaisesRegex(OSError, "remote outcome unknown"):
+                        self.send(env, event, request)
+                    env.new_core()
+                    again = self.send(env, event, request)
+                    self.assertEqual((again["written"], again["noop"]), (False, "envelope_duplicate_delivery"))
+                    remote.assert_called_once()
+                self.assertEqual(len(env.ports.remote.writes), 1)
+                self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+
+    def test_crash_after_commit_before_dispatch_keeps_intent_without_automatic_resend(self):
+        from daemon.core.ports import SimulatedCrash
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                with mock.patch.object(env.core, "_after_commit", side_effect=SimulatedCrash("committed")):
+                    with self.assertRaises(SimulatedCrash):
+                        self.send(env, event, request)
+                self.assertEqual(env.ports.remote.writes, [])
+                intents = [r for r in env.journal() if r["kind"] == "intent_record" and r["action"] == "execute_write"]
+                self.assertEqual([r["args"]["envelope_id"] for r in intents], [request["envelope_id"]])
+                env.new_core()
+                self.assertEqual(self.send(env, event, request)["noop"], "envelope_duplicate_delivery")
+                self.assertEqual(env.ports.remote.writes, [])
+
+    def test_completion_record_failure_does_not_unclaim_successful_remote_write(self):
+        for event in self.EVENTS:
+            with self.subTest(event=event):
+                env, request = self.ready()
+                with mock.patch.object(env.core.rec, "side_effect", side_effect=OSError("completion record failed")):
+                    with self.assertRaisesRegex(OSError, "completion record failed"):
+                        self.send(env, event, request)
+                self.assertEqual(len(env.ports.remote.writes), 1)
+                env.new_core()
+                self.assertEqual(self.send(env, event, request)["noop"], "envelope_duplicate_delivery")
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_file_store_releases_transaction_before_dispatch_and_persists_dedup(self):
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+        for event in self.EVENTS:
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                store = FileStore(Layout(tmp).make())
+                with store.transaction() as d:
+                    d.update(env.snap())
+                env.ports.store = store
+                execute = env.ports.remote.execute
+
+                def write(*args):
+                    self.assertEqual(len(store.snapshot()["tasks"][sc.BASIC]["inbox_seen"]), 2)
+                    with store.transaction() as d:
+                        d["dispatch_test"] = "committed"
+                    return execute(*args)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=write):
+                    self.assertTrue(self.send(env, event, request)["written"])
+                env.new_core()
+                self.assertEqual(env.snap()["dispatch_test"], "committed")
+                self.assertEqual(self.send(env, event, request)["noop"], "envelope_duplicate_delivery")
+                self.assertEqual(len(env.ports.remote.writes), 1)
+
+
+    def test_cancelled_pr_update_is_not_recorded_as_written(self):
+        from daemon.runner_verify.adapters import PushRemote
+        from daemon.runner_verify.common import Layout, read_jsonl
+
+        for backend in ("fixture", "bare_remote"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                if backend == "bare_remote":
+                    env.ports.remote = PushRemote(layout, mock.Mock(), mock.Mock(), env.store)
+                    live = self.send(env, "pr_update_requested", dict(request, envelope_id="PR-STUB"))
+                    self.assertEqual((live["accepted"], live["written"]), (True, False))
+                execute = env.ports.remote.execute
+
+                def cancel_during_dispatch(*args):
+                    self.assertTrue(env.event("owner_cancelled", sc.BASIC)["applied"])
+                    return execute(*args)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=cancel_during_dispatch):
+                    out = self.send(env, "pr_update_requested", request)
+                self.assertEqual((out["written"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+                if backend == "fixture":
+                    self.assertEqual(env.ports.remote.writes, [])
+                else:
+                    self.assertFalse(read_jsonl(layout.root / "remote_writes.jsonl")[-1]["executed"])
+
+
+class EnvelopeIdentityTypes(unittest.TestCase):
+    """Audit 6: wire identity types cannot create a second spelling of an accepted envelope."""
+
+    def ready(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        return env
+
+    def messages(self, env):
+        builder, instr = env.builder_for(sc.BASIC), env.instr(sc.BASIC)
+        return {
+            "heartbeat": builder.heartbeat_envelope(instr),
+            "first_heartbeat": builder.heartbeat_envelope(instr),
+            "result": builder.result_envelope(instr, "lease_invalid"),
+            "switch_signal": builder.signal_envelope(instr),
+            "fence_violation": dict(builder.heartbeat_envelope(instr), kind="direct_push", observed_at=env.clock.now()),
+        }
+
+    def test_identity_fields_reject_wrong_types_without_consuming_the_id(self):
+        cases = {
+            "lease_generation": (True, False, 1.0, "1", [], {}),
+            "fencing_token": (True, False, 1.0, "1", [], {}),
+            "envelope_id": (True, 1, 1.0, [], {}, "", " "),
+            "lease_id": (True, 1, 1.0, [], {}, "", " "),
+            "task_id": (True, 1, 1.0, [], {}, "", " "),
+        }
+        for msg_type in self.messages(self.ready()):
+            for field, values in cases.items():
+                for value in values:
+                    with self.subTest(msg_type=msg_type, field=field, value=value):
+                        env = self.ready()
+                        valid = self.messages(env)[msg_type]
+                        before = env.task(sc.BASIC)
+                        out = env.submit(sc.BASIC, msg_type, dict(valid, **{field: value}))
+                        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                                         (False, "envelope_rejected_invalid", "R-13"))
+                        self.assertEqual(env.task(sc.BASIC), before)
+                        corrected = env.submit(sc.BASIC, msg_type, valid)
+                        if msg_type == "fence_violation":
+                            self.assertEqual(corrected["reason"], "current_lease_violation")
+                            self.assertEqual(corrected["return_code"], "R-11")
+                        else:
+                            self.assertTrue(corrected["accepted"])
+
+    def test_bool_and_float_replay_cannot_be_accepted_twice(self):
+        for msg_type in ("heartbeat", "result"):
+            for value in (True, 1.0):
+                for malformed_first in (False, True):
+                    with self.subTest(msg_type=msg_type, value=value, malformed_first=malformed_first):
+                        env = self.ready()
+                        valid = self.messages(env)[msg_type]
+                        malformed = dict(valid, lease_generation=value, fencing_token=value)
+                        ordered = (malformed, valid) if malformed_first else (valid, malformed)
+                        outs = [env.submit(sc.BASIC, msg_type, e) for e in ordered]
+                        self.assertEqual(sum(o["accepted"] for o in outs), 1)
+                        seen = env.task(sc.BASIC)["inbox_seen"]
+                        env.new_core()
+                        self.assertEqual(env.submit(sc.BASIC, msg_type, valid)["noop"], "envelope_duplicate_delivery")
+                        self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
+
+    def test_receiver_does_not_start_for_bool_or_float_fencing_fields(self):
+        from daemon.core.envelope_validator import receiver_validation
+        for field in ("lease_generation", "fencing_token"):
+            for value in (True, 1.0, "1"):
+                with self.subTest(field=field, value=value):
+                    env = self.ready()
+                    instr = dict(env.instr(sc.BASIC), **{field: value})
+                    self.assertFalse(receiver_validation(env.rules, instr, env.core, env.clock)[0])
+
+    def test_result_and_signal_attempt_is_an_int(self):
+        for msg_type in ("result", "switch_signal"):
+            for value in (True, 1.0, "1", [], {}):
+                with self.subTest(msg_type=msg_type, value=value):
+                    env = self.ready()
+                    valid = self.messages(env)[msg_type]
+                    before = env.task(sc.BASIC)
+                    out = env.submit(sc.BASIC, msg_type, dict(valid, attempt=value))
+                    self.assertEqual((out["accepted"], out["return_code"]), (False, "R-13"))
+                    self.assertEqual(env.task(sc.BASIC), before)
+
+    def test_predicate_equality_is_type_strict_including_nested_values(self):
+        from daemon.core.gate_evaluator import Ctx
+        for left, right in ((True, 1), (False, 0), (1, 1.0), ("1", 1),
+                            ([True], [1]), ({"generation": True}, {"generation": 1})):
+            with self.subTest(left=left, right=right):
+                self.assertFalse(Ctx._compare(left, "==", right))
+                self.assertTrue(Ctx._compare(left, "!=", right))
+        for value in (True, False, 1, 1.0, "1", None, [1], {"generation": 1}):
+            self.assertTrue(Ctx._compare(value, "==", copy.deepcopy(value)))
+            self.assertFalse(Ctx._compare(value, "!=", copy.deepcopy(value)))
+
+    def test_invalid_identity_has_no_dedup_key_and_valid_keys_stay_compatible(self):
+        from daemon.core.envelope_validator import dedup_key
+        env = self.ready()
+        envelope = self.messages(env)["heartbeat"]
+        self.assertEqual(dedup_key(env.rules, sc.BASIC, "heartbeat", envelope),
+                         f"{sc.BASIC}|1|signal|{envelope['envelope_id']}")
+        for field, value in (("lease_generation", True), ("lease_generation", 1.0),
+                             ("envelope_id", 1), ("envelope_id", [])):
+            with self.subTest(field=field, value=value):
+                self.assertIsNone(dedup_key(env.rules, sc.BASIC, "heartbeat", dict(envelope, **{field: value})))
+
+    def test_text_envelope_ids_remain_opaque_and_distinct(self):
+        env = self.ready()
+        envelope = self.messages(env)["heartbeat"]
+        for envelope_id in ("1", "True", "a|b", "a", "a|b|c"):
+            with self.subTest(envelope_id=envelope_id):
+                request = dict(envelope, envelope_id=envelope_id)
+                self.assertTrue(env.submit(sc.BASIC, "heartbeat", request)["accepted"])
+                self.assertEqual(env.submit(sc.BASIC, "heartbeat", request)["noop"], "envelope_duplicate_delivery")
+
+
+class FencedWriteIdentityTypes(unittest.TestCase):
+    EVENTS = FencedWriteDedup.EVENTS
+    ready = FencedWriteDedup.ready
+    send = FencedWriteDedup.send
+
+    def test_invalid_identity_never_writes_or_claims_the_request(self):
+        for event in self.EVENTS:
+            for field, values in {
+                "lease_generation": (True, False, 1.0, "1", [], {}),
+                "fencing_token": (True, False, 1.0, "1", [], {}),
+                "envelope_id": (True, 1, 1.0, [], {}, "", " "),
+                "lease_id": (True, 1, 1.0, [], {}, "", " "),
+            }.items():
+                for value in values:
+                    with self.subTest(event=event, field=field, value=value):
+                        env, valid = self.ready()
+                        before = env.task(sc.BASIC)
+                        out = self.send(env, event, dict(valid, **{field: value}))
+                        self.assertEqual((out["accepted"], out["written"], out["return_code"]), (False, False, "R-13"))
+                        self.assertEqual(env.task(sc.BASIC), before)
+                        self.assertEqual(env.ports.remote.writes, [])
+                        self.assertTrue(self.send(env, event, valid)["written"])
+
+    def test_replay_deduplicates_by_envelope_id_with_changed_payload_and_event(self):
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+        for file_store in (False, True):
+            for event in self.EVENTS:
+                with self.subTest(file_store=file_store, event=event), tempfile.TemporaryDirectory() as tmp:
+                    env, request = self.ready()
+                    if file_store:
+                        layout = Layout(tmp).make()
+                        store = FileStore(layout)
+                        with store.transaction() as d:
+                            d.update(env.snap())
+                        env.ports.store = store
+                        env.new_core()
+                    self.assertTrue(self.send(env, event, request)["written"])
+                    seen = env.task(sc.BASIC)["inbox_seen"]
+                    if file_store:
+                        env.ports.store = FileStore(layout)
+                    env.new_core()
+                    replay = dict(request, sha="b" * 40, pr_number=7)
+                    for replay_event in self.EVENTS:
+                        out = self.send(env, replay_event, replay)
+                        self.assertEqual((out["written"], out["noop"]), (False, "envelope_duplicate_delivery"))
+                    for value in (True, 1.0, "1"):
+                        out = self.send(env, event, dict(replay, lease_generation=value))
+                        self.assertFalse(out["written"])
+                    self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
+                    self.assertEqual(len(env.ports.remote.writes), 1)
+                    self.assertTrue(self.send(env, event, dict(request, envelope_id="WRITE-2"))["written"])
+
+
+class PushRefspecFencing(unittest.TestCase):
+    """Fenced pushes bind the destination to the stored lease and validate the SHA before claiming the request."""
+
+    BAD_SHA = ["--receive-pack=/bin/sh", "--force", "+" + "a" * 40, "a" * 39, "a" * 41, "g" * 40, "A" * 40,
+               "a" * 40 + "\n", " " + "a" * 39, "", None, 40, ["a" * 40], {"sha": "a" * 40}]
+    BAD_BRANCH = ["main", "release/1", "task/T-MOCK-OTHER-a1", "task/T-MOCK-BASIC-a2", "--receive-pack=/bin/sh",
+                  "+task/T-MOCK-BASIC-a1", "task/T-MOCK-BASIC-a1:refs/heads/main", "task/T-MOCK-BASIC-a1 --force",
+                  "task/../main", "", None, 7, ["task/T-MOCK-BASIC-a1"]]
+
+    def ready(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        request = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token", "branch")}
+        request.update(envelope_id="REFSPEC-1", via="daemon", sha="a" * 40)
+        return env, request
+
+    def send(self, env, request):
+        return env.event("push_requested", sc.BASIC, **copy.deepcopy(request))
+
+    def assert_invalid(self, env, request, before):
+        m = sc.mark(env)
+        out = self.send(env, request)
+        self.assertEqual((out["accepted"], out["written"], out["noop"], out["return_code"]),
+                         (False, False, "envelope_rejected_invalid", "R-13"))
+        self.assertEqual(env.task(sc.BASIC), before)
+        self.assertEqual(env.ports.remote.writes, [])
+        noops = [r for r in env.journal()[m:] if r["kind"] == "noop_record"]
+        self.assertEqual([(r["noop_event"], r["return_code"], r.get("failed_check")) for r in noops],
+                         [("envelope_rejected_invalid", "R-13", "push_refspec")])
+        self.assertEqual(sc.tr(env.journal()[m:]), [])
+
+    def test_invalid_sha_is_rejected_without_write_or_claim(self):
+        for sha in self.BAD_SHA + ["absent"]:
+            with self.subTest(sha=sha):
+                env, request = self.ready()
+                before = env.task(sc.BASIC)
+                if sha == "absent":
+                    request.pop("sha")
+                else:
+                    request["sha"] = sha
+                self.assert_invalid(env, request, before)
+
+    def test_push_uses_stored_branch_and_core_via_with_or_without_legacy_fields(self):
+        for extra in [{}] + [dict(branch=branch, via="builder", kind="pr_update") for branch in self.BAD_BRANCH]:
+            with self.subTest(extra=extra):
+                env, request = self.ready()
+                branch = env.lease(sc.BASIC)["branch"]
+                wire = {k: v for k, v in request.items() if k not in ("branch", "via")}
+                wire.update(extra)
+                original = copy.deepcopy(wire)
+                with mock.patch.object(env.ports.remote, "execute", wraps=env.ports.remote.execute) as execute:
+                    out = env.core.handle_event({"event": "push_requested", "task_id": sc.BASIC, "payload": wire})
+                self.assertTrue(out["accepted"] and out["written"])
+                execute.assert_called_once_with("push", sc.BASIC, dict(wire, kind="push", via="daemon", branch=branch))
+                self.assertEqual(wire, original)
+
+    def test_missing_or_malformed_stored_branch_is_rejected_without_claim(self):
+        for branch in (None, "", 7):
+            with self.subTest(branch=branch):
+                env, request = self.ready()
+                with env.ports.store.transaction() as d:
+                    d["tasks"][sc.BASIC]["lease_record"]["branch"] = branch
+                before = env.task(sc.BASIC)
+                self.assert_invalid(env, request, before)
+
+    def test_rejected_request_is_not_claimed_and_a_corrected_resend_is_written(self):
+        env, request = self.ready()
+        request["sha"] = "--receive-pack=/bin/sh"
+        self.assertFalse(self.send(env, request)["written"])
+        request["sha"] = "a" * 40  # same envelope_id: the rejection did not claim it
+        out = self.send(env, request)
+        self.assertTrue(out["accepted"] and out["written"])
+        self.assertEqual(len(env.ports.remote.writes), 1)
+
+    def test_pr_update_needs_no_refspec_or_via_and_dispatches_with_core_via(self):
+        for extra in ({}, {"via": {"source": "builder"}, "kind": "push"}):
+            with self.subTest(extra=extra):
+                env, request = self.ready()
+                pr = {k: request[k] for k in ("lease_id", "lease_generation", "fencing_token", "envelope_id")}
+                pr.update(pr_number=3, **extra)
+                with mock.patch.object(env.ports.remote, "execute", wraps=env.ports.remote.execute) as execute:
+                    out = env.event("pr_update_requested", sc.BASIC, **pr)
+                self.assertTrue(out["accepted"] and out["written"])
+                execute.assert_called_once_with("pr_update", sc.BASIC, dict(pr, kind="pr_update", via="daemon"))
+
+    def test_late_and_duplicate_precedence_is_unchanged(self):
+        # a late lease is R-11 even with an invalid refspec
+        env, request = self.ready()
+        old = copy.deepcopy(request)
+        env.builder_for(sc.BASIC).send_result(env.instr(sc.BASIC), "failed_tests")
+        env.run_builders("first_heartbeat")
+        old["sha"] = "--receive-pack=/bin/sh"
+        out = self.send(env, old)
+        self.assertEqual((out["noop"], out["return_code"]), ("late_envelope_rejected", "R-11"))
+        # a claimed envelope stays a duplicate even when the redelivery carries an invalid refspec
+        env, request = self.ready()
+        self.assertTrue(self.send(env, request)["written"])
+        request["sha"] = "+" + "a" * 40
+        out = self.send(env, request)
+        self.assertEqual((out["noop"], out["return_code"]), ("envelope_duplicate_delivery", None))
+
+    def test_the_dispatch_recheck_evaluates_the_same_check(self):
+        from daemon.core import fencing
+        env, request = self.ready()
+        d = env.snap()
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", sha="--receive-pack=/bin/sh"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", branch="task/T-MOCK-BASIC-a2"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", via="builder"), claimed=True)
+        self.assertEqual(failed["id"], "via_daemon")
+        ok = fencing.check_write(env.core, d, sc.BASIC, "push_requested", dict(request, kind="push"), claimed=True)
+        self.assertIsNone(ok)
+
+    def test_the_check_comes_from_the_rules_data(self):
+        def drop(raw):
+            checks = raw["core_contract"]["operations"]["fenced_write"]["checks"]
+            checks[:] = [c for c in checks if c["id"] != "push_refspec"]
+        env = MockEnv(_mutated(drop), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        request = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token", "branch")}
+        request.update(envelope_id="REFSPEC-MUT", via="daemon", sha="--receive-pack=/bin/sh")
+        out = env.event("push_requested", sc.BASIC, **request)
+        self.assertTrue(out["written"], "without the data check the malicious refspec reaches the remote adapter")
+
+
+class IsolateFlock(unittest.TestCase):
+    def setUp(self):
+        from daemon.core import DaemonCore, handoff
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+
+        self.env = env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.HANDOFF)
+        env.bring_to_building(sc.OTHER)
+        inst = env.instr(sc.HANDOFF)
+        with mock.patch.object(handoff, "run"):
+            signal = env.builder_for(sc.HANDOFF).signal_envelope(inst)
+            self.assertTrue(env.submit(sc.HANDOFF, "switch_signal", signal)["accepted"])
+        self.layout = Layout(self.enterContext(tempfile.TemporaryDirectory())).make()
+        store = FileStore(self.layout)
+        with store.transaction() as d:
+            d.update(env.snap())
+            d["tasks"][sc.HANDOFF]["handoff_record"]["phase"] = "isolate"
+        env.ports.store = store
+        ports = copy.copy(env.ports)
+        ports.store = FileStore(self.layout)
+        self.other = DaemonCore(env.rules, ports)
+        self.before_restart = env.snap()
+
+    def results(self):
+        return [r for r in self.env.journal() if r["kind"] == "result_record" and r["action"] == "isolate"]
+
+    def test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from daemon.core import handoff
+
+        env = self.env
+        started, release = Event(), Event()
+        readonly = env.ports.worktree.set_readonly
+
+        def block(path):
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            readonly(path)
+
+        with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=block), ThreadPoolExecutor(2) as pool:
+            isolating = pool.submit(handoff.step_isolate, env.core, sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                for _ in range(3):
+                    env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                    heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                    self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                    .result(timeout=3)["accepted"])
+                pool.submit(self.other.tick).result(timeout=3)
+                self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                self.assertEqual(self.results(), [])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+                self.assertFalse(isolating.done())
+            finally:
+                release.set()
+            isolating.result(timeout=5)
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["phase"], "isolate")
+        self.assertEqual(self.results(), [])
+
+    def test_isolation_failure_leaves_the_phase_retryable(self):
+        from daemon.core import handoff
+
+        env = self.env
+        with mock.patch.object(env.ports.credentials, "revoke", side_effect=OSError("isolation interruption")):
+            with self.assertRaisesRegex(OSError, "isolation interruption"):
+                handoff.step_isolate(env.core, sc.HANDOFF)
+        self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "isolate" for r in env.journal()))
+        self.assertEqual(self.results(), [])
+        self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["phase"], "isolate")
+
+        handoff.step_isolate(self.other, sc.HANDOFF)
+        record = env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["phase"], "confirm_quiescent")
+        self.assertTrue(record["worktree_readonly"])
+        self.assertIn("builder_write_credential", record["credentials_revoked"])
+        self.assertEqual([r["outcome"] for r in self.results()], ["isolated"])
+
+    def test_restart_at_isolate_does_not_hold_the_store_during_cleanup(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        revoking, revoked, setting_readonly, readonly_set = (Event() for _ in range(4))
+        revoke = env.ports.credentials.revoke
+        readonly = env.ports.worktree.set_readonly
+
+        def pause_revocation(*args):
+            revoking.set()
+            self.assertTrue(revoked.wait(timeout=10))
+            return revoke(*args)
+
+        def pause_readonly(path):
+            setting_readonly.set()
+            self.assertTrue(readonly_set.wait(timeout=10))
+            return readonly(path)
+
+        with (mock.patch.object(env.ports.credentials, "revoke", side_effect=pause_revocation),
+              mock.patch.object(env.ports.worktree, "set_readonly", side_effect=pause_readonly),
+              ThreadPoolExecutor(2) as pool):
+            restarting = pool.submit(env.core.restart)
+            try:
+                for paused, released in ((revoking, revoked), (setting_readonly, readonly_set)):
+                    self.assertTrue(paused.wait(timeout=5))
+                    for _ in range(3):
+                        env.clock.advance(env.rules.number("concurrency.lease.heartbeat_s"))
+                        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                        self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                        .result(timeout=3)["accepted"])
+                    pool.submit(self.other.tick).result(timeout=3)
+                    self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                    self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "restart_cleanup"
+                                        for r in env.journal()))
+                    self.assertFalse(restarting.done())
+                    if paused is setting_readonly:
+                        cancelled = pool.submit(self.other.handle_event,
+                                                {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                        self.assertTrue(cancelled.result(timeout=3)["applied"])
+                    released.set()
+            finally:
+                revoked.set()
+                readonly_set.set()
+            self.assertTrue(restarting.result(timeout=5)["restart"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "cancelled")
+        self.assertFalse(env.task(sc.HANDOFF)["handoff_record"]["worktree_readonly"])
+        self.assertEqual(self.results(), [])
+
+    def test_interrupted_restart_cleanup_can_retry_before_terminal_transition(self):
+        env = self.env
+        for attempts in (0, 1):
+            with self.subTest(attempts=attempts):
+                with env.store.transaction() as d:
+                    d.update(copy.deepcopy(self.before_restart))
+                    d["tasks"][sc.HANDOFF]["handoff_record"]["restart_count"] = attempts
+                with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=OSError("restart interrupted")):
+                    with self.assertRaisesRegex(OSError, "restart interrupted"):
+                        env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 1)
+                self.assertFalse(task["handoff_record"]["worktree_readonly"])
+                env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff_blocked")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 2)
+                self.assertTrue(task["handoff_record"]["worktree_readonly"])
+
+    def test_heartbeat_keeps_another_tasks_pending_revocation_for_its_own_transaction(self):
+        env = self.env
+        with env.store.transaction() as d:
+            d["secret_hits"] = [{"task_id": sc.HANDOFF, "match_count": 1, "scan_id": "journal_text"}]
+        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+        self.assertTrue(self.other.submit_envelope(sc.OTHER, "heartbeat", heartbeat)["accepted"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "handoff")
+        self.assertEqual([hit["task_id"] for hit in env.snap()["secret_hits"]], [sc.HANDOFF])
+
+        env.core.tick()
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "returned")
+        self.assertEqual(env.snap().get("secret_hits", []), [])
+
+    def test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        with env.store.transaction() as d:
+            record = d["tasks"][sc.HANDOFF]["handoff_record"]
+            record.update(phase="preserve_remote", preservation_state="local_committed", wip_commit_sha="a" * 40)
+        started, release = Event(), Event()
+
+        def probe(branch):
+            self.assertEqual(branch, env.lease(sc.HANDOFF)["branch"])
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            return "a" * 40
+
+        with mock.patch.object(env.ports.git, "remote_ref", side_effect=probe), ThreadPoolExecutor(2) as pool:
+            restarting = pool.submit(env.event, "daemon_restart_during_handoff", sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                .result(timeout=3)["accepted"])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+            finally:
+                release.set()
+            self.assertTrue(restarting.result(timeout=5)["applied"])
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["preservation_state"], "local_committed")
+        self.assertFalse(any(r["kind"] == "transition_record" and r["event"] == "preserve_push_ok" for r in env.journal()))
+
+
+class PushRefspecAdapter(unittest.TestCase):
+    """The push adapter validates the refspec and exact lease branch before using credentials or Git."""
+
+    def setUp(self):
+        from daemon.runner_verify.adapters import FileStore, PushRemote
+        from daemon.runner_verify.common import Layout
+        self.tmp = tempfile.TemporaryDirectory()
+        self.layout = Layout(self.tmp.name).make()
+        self.git, self.credentials = mock.Mock(), mock.Mock()
+        self.git._git.return_value.returncode = 0
+        self.git.url = "remote.invalid"
+        self.credentials.entry.return_value = {"lease_id": "L1", "token": "fixture-current"}
+        self.request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
+        self.store = FileStore(self.layout)
+        with self.store.transaction() as d:
+            d["tasks"][sc.BASIC] = {"lease_record": {
+                "lease_id": self.request["lease_id"], "branch": self.request["branch"], "status": "active"}}
+        self.remote = PushRemote(self.layout, self.git, self.credentials, self.store)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_invalid_refspec_raises_before_credential_and_git(self):
+        from daemon.core.ports import PushFailed
+        bad = [{"sha": s} for s in ("--receive-pack=/bin/sh", "+" + "a" * 40, "a" * 39, "A" * 40, "", None, 40)]
+        bad += [{"branch": b} for b in ("main", "task/T-MOCK-OTHER-a1", "--force",
+                                        "task/T-MOCK-BASIC-a1:refs/heads/main", "task/T-MOCK-BASIC-a1 x", None)]
+        for kw in bad:
+            with self.subTest(kw=kw):
+                self.git._git.reset_mock()
+                self.credentials.entry.reset_mock()
+                with self.assertRaises(PushFailed):
+                    self.remote.execute("push", sc.BASIC, dict(self.request, **kw))
+                self.git._git.assert_not_called()
+                self.credentials.entry.assert_not_called()
+        from daemon.runner_verify.common import read_jsonl
+        records = read_jsonl(self.layout.root / "remote_writes.jsonl")
+        self.assertEqual(len(records), len(bad))
+        self.assertTrue(all(r["executed"] is False and r["reason"] == "invalid_refspec" for r in records))
+
+    def test_valid_push_passes_the_option_separator_before_the_refspec(self):
+        self.remote.execute("push", sc.BASIC, dict(self.request))
+        self.git._git.assert_called_once()
+        args = self.git._git.call_args.args[0]
+        self.assertEqual(args, ["push", "remote.invalid", "--", "a" * 40 + ":refs/heads/task/T-MOCK-BASIC-a1"])
+        self.assertEqual(self.git._git.call_args.kwargs["env"]["RV_PUSH_CREDENTIAL"], "fixture-current")
+
+    def test_inbox_dispatch_uses_the_current_lease_branch_in_the_git_refspec(self):
+        from daemon.runner_verify.daemon_main import handle_message
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        with self.store.transaction() as d:
+            d.update(env.snap())
+        env.ports.store = self.store
+        env.ports.remote = self.remote
+        self.credentials.entry.return_value["lease_id"] = lease["lease_id"]
+        payload = {k: lease[k] for k in ("lease_id", "lease_generation", "fencing_token")}
+        payload.update(envelope_id="BOUND-PUSH", sha="b" * 40, branch="task/T-MOCK-BASIC-a2", via="builder")
+        out = handle_message(env.core, {"msg_type": "push_requested", "task_id": sc.BASIC, "payload": payload})
+        self.assertTrue(out["accepted"] and out["written"])
+        self.git._git.assert_called_once()
+        self.assertEqual(self.git._git.call_args.args[0],
+                         ["push", "remote.invalid", "--", f"{payload['sha']}:refs/heads/{lease['branch']}"])
+
+    def test_other_attempt_of_same_task_is_rejected_before_credential_and_git(self):
+        from daemon.core.ports import PushFailed
+        from daemon.runner_verify.common import read_jsonl
+        request = dict(self.request, branch="task/T-MOCK-BASIC-a2")
+        with self.assertRaises(PushFailed):
+            self.remote.execute("push", sc.BASIC, request)
+        self.credentials.entry.assert_not_called()
+        self.git._git.assert_not_called()
+        [record] = read_jsonl(self.layout.root / "remote_writes.jsonl")
+        self.assertEqual((record["executed"], record["reason"]), (False, "invalid_refspec"))
+        self.assertNotIn("branch", record)
+
+    def test_push_without_an_authoritative_branch_is_rejected(self):
+        from daemon.core.ports import PushFailed
+        for task in ({}, {"lease_record": {"lease_id": "L1"}}):
+            with self.subTest(task=task):
+                with self.store.transaction() as d:
+                    d["tasks"][sc.BASIC] = task
+                with self.assertRaises(PushFailed):
+                    self.remote.execute("push", sc.BASIC, self.request)
+        self.credentials.entry.assert_not_called()
+        self.git._git.assert_not_called()
+
+    def test_lease_id_must_match_the_store_even_with_the_matching_branch(self):
+        from daemon.core.ports import PushFailed
+        with self.store.transaction() as d:
+            d["tasks"][sc.BASIC]["lease_record"]["lease_id"] = "L2"
+        with self.assertRaisesRegex(PushFailed, "permission_denied"):
+            self.remote.execute("push", sc.BASIC, self.request)
+        self.credentials.entry.assert_not_called()
+        self.git._git.assert_not_called()
+
+    def test_preserve_push_validates_and_passes_the_option_separator(self):
+        from daemon.core.ports import PushFailed
+        from daemon.runner_verify.adapters import RealGit
+        git = RealGit(self.layout, "remote.invalid", [], self.credentials)
+        git._git = mock.Mock()
+        git._git.return_value.returncode = 0
+        git._git.return_value.stdout = "a" * 40 + "\n"
+        self.credentials.token.return_value = "fixture-preserve"
+        self.assertEqual(git.push("task/T-MOCK-BASIC-a1", "a" * 40), "a" * 40)
+        args = git._git.call_args_list[0].args[0]
+        self.assertEqual(args, ["push", "remote.invalid", "--", "a" * 40 + ":refs/heads/task/T-MOCK-BASIC-a1"])
+        self.assertEqual(git._git.call_args_list[0].kwargs["env"]["RV_PUSH_CLIENT"], "daemon-preserve")
+        # the preserve path derives the task from the branch: a well-formed branch of another task is a credential
+        # scope question at the remote, not a refspec shape error (see PushRefspecGit in the runner_verify tests)
+        for sha, branch in (("--receive-pack=/bin/sh", "task/T-MOCK-BASIC-a1"), ("+" + "a" * 40, "task/T-MOCK-BASIC-a1"),
+                            ("a" * 40, "main"), ("a" * 40, "task/T-MOCK-BASIC-a1:refs/heads/main")):
+            git._git.reset_mock()
+            with self.subTest(sha=sha, branch=branch), self.assertRaises(PushFailed):
+                git.push(branch, sha)
+            git._git.assert_not_called()
+
+
 class Coverage(unittest.TestCase):
     def test_test_ids_are_the_ones_in_tasks_json(self):
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         required = [t for t in tasks if t["id"] == "T-OP-00"][0]["required_test_ids"]
         mock = json.loads(TASKS.read_text(encoding="utf-8"))["t_op_00_required_test_ids"]
         self.assertEqual(mock, required)
-        implemented = [e[1] for e in sc.SCENARIOS if e[0] != "STATIC"]
-        self.assertEqual([t for t in implemented if t not in required and t != "-"], [])
-        self.assertEqual(set(required) - set(implemented), set(), "every required test id runs")
-        self.assertEqual(len([t for t in implemented if t != "-"]), len(set(t for t in implemented if t != "-")))
+        implemented = [(e[0], e[1]) for e in sc.SCENARIOS]
+        self.assertEqual(dry_run.coverage(required, implemented), {"not_run": [], "unlisted": [], "repeated": []})
+        # the same equality without the helper: the scenario test ids are the required list, each once
+        self.assertEqual(sorted(t for m, t in implemented if m != "STATIC" and t != "-"), sorted(required))
+        self.assertEqual(len(required), 33)
 
     def test_every_prose_test_line_has_a_passing_scenario(self):
         """Each '시험 <id>(Mxx): ...' line of tasks.json is a description, not a command: it maps to the scenario
@@ -125,6 +1120,9 @@ class Coverage(unittest.TestCase):
         self.assertIn("실행하지 않은 것 0개", buf.getvalue())
         self.assertIn("검사", buf.getvalue())
         self.assertIn("실패 0건, 명세 공백 표시 0건", buf.getvalue())
+        log = SPEC_TASKS.parent / "검증/실행로그_dry_run.txt"
+        self.assertEqual(log.read_text(encoding="utf-8").split("# output\n", 1)[1], buf.getvalue(),
+                         "regenerate the design bundle's dry-run log from the current complete run")
 
     def test_every_scenario_prints_expected_and_actual(self):
         for mid, res in results().items():
@@ -669,7 +1667,11 @@ class FollowupStructure(unittest.TestCase):
         cc = self.raw["core_contract"]
         ae = cc["operations"]["accept_envelope"]
         self.assertEqual([c["id"] for c in ae["checks_in_order"]],
-                         ["required_present", "lease_matches", "not_seen", "lease_active_unexpired", "current_lease_rules"])
+                         ["required_present", "lease_matches", "not_seen", "lease_active_unexpired", "current_lease_rules",
+                          "result_scope", "pr_body_fields"])
+        scan = next(s for s in self.raw["preserve_manifest"]["secret_patterns"]["scan"]
+                    if s["id"] == "result_envelope")
+        self.assertEqual(scan["after_check"], "current_lease_rules")
         reasons = set()
         for t in self.raw["transitions"]:
             reasons |= {e["args"]["reason"] for e in t.get("side_effects", []) if e["id"] == "void_outbox"}
@@ -1026,6 +2028,248 @@ class Journal(unittest.TestCase):
         self.assertEqual(env.clock.now(), 5)
 
 
+class ResultGates(unittest.TestCase):
+    """R-01 and R-09 must be evaluated from structured predicates before a PR is recorded."""
+
+    def ready(self, rules=None, status="pr_opened", **fields):
+        env = MockEnv(rules or raw_rules(), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        envelope = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), status, **fields)
+        envelope.setdefault("pr_body", {"task_id": sc.BASIC, "authors": [envelope["builder"]],
+                                        "target_sha": envelope["head_sha"], "test_log_ref": envelope["test_log_ref"]})
+        return env, envelope
+
+    def submit(self, env, envelope):
+        return env.submit(sc.BASIC, "result", envelope)
+
+    def assert_scope_return(self, env, envelope):
+        out = self.submit(env, envelope)
+        self.assertEqual(out["transition"], ("building", "returned", "result_out_of_scope"))
+        self.assertEqual(env.state(sc.BASIC), "returned")
+        self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-01")
+        self.assertEqual(env.lease(sc.BASIC)["status"], "returned")
+        self.assertNotIn(sc.BASIC, env.core.snapshot().get("pr", {}))
+
+    def test_outside_mixed_forbidden_and_invalid_paths_return_r01(self):
+        for paths in (["docs/BLUEPRINT.md"], ["tools/mock/basic/ok.py", "docs/out.md"],
+                      ["tools/mock/basic/../../../docs/out.md"], ["/tools/mock/basic/ok.py"],
+                      ["tools/mock/basic/*"], [""], [7]):
+            with self.subTest(paths=paths):
+                env, envelope = self.ready(touched_paths=paths)
+                self.assert_scope_return(env, envelope)
+
+    def test_malformed_path_containers_fail_closed(self):
+        for paths in (False, 0, "", {}, {"tools/mock/basic/ok.py": True}, "tools/mock/basic/ok.py"):
+            with self.subTest(paths=paths):
+                env, envelope = self.ready(touched_paths=paths)
+                self.assert_scope_return(env, envelope)
+
+    def test_missing_paths_are_an_invalid_envelope(self):
+        env, envelope = self.ready()
+        del envelope["touched_paths"]
+        out = self.submit(env, envelope)
+        self.assertEqual((out["accepted"], out["return_code"]), (False, "R-13"))
+        self.assertEqual(env.state(sc.BASIC), "building")
+
+    def test_scope_applies_to_failed_results_too(self):
+        env, envelope = self.ready(status="failed_tests", touched_paths=["docs/out.md"])
+        self.assert_scope_return(env, envelope)
+
+    def test_normalized_and_exact_allowed_paths_open_pr(self):
+        for allowed, paths in ((["tools/mock/basic/**"], ["tools/mock/./basic//sub/ok.py"]),
+                               (["tools/mock/basic/ok.py"], ["tools/mock/basic/ok.py"]),
+                               (["tools/mock/basic/**"], [])):
+            with self.subTest(paths=paths):
+                env, envelope = self.ready(touched_paths=paths)
+                env.ports.catalog.task(sc.BASIC)["allowed_paths"] = allowed
+                out = self.submit(env, envelope)
+                self.assertEqual(out["transition"], ("building", "pr_open", "result_pr_opened"))
+                self.assertEqual(env.lease(sc.BASIC)["status"], "completed")
+
+    def test_forbidden_wins_inside_allowed_paths(self):
+        env, envelope = self.ready(touched_paths=["tools/mock/basic/private/x.csv"])
+        env.ports.catalog.task(sc.BASIC)["forbidden_paths"] = ["tools/mock/basic/private/*.csv"]
+        self.assert_scope_return(env, envelope)
+
+    def test_missing_empty_and_wrong_type_pr_fields_reject_with_r09(self):
+        for field in ("task_id", "authors", "target_sha", "test_log_ref"):
+            for value in (None, "", "  ", [], {}, False, 0):
+                with self.subTest(field=field, value=value):
+                    env, envelope = self.ready()
+                    if value is None:
+                        del envelope["pr_body"][field]
+                    else:
+                        envelope["pr_body"][field] = value
+                    before = env.task(sc.BASIC)
+                    out = self.submit(env, envelope)
+                    self.assertEqual((out["accepted"], out["return_code"]), (False, "R-09"))
+                    self.assertEqual(env.task(sc.BASIC), before)
+                    self.assertNotIn(sc.BASIC, env.core.snapshot().get("pr", {}))
+
+    def test_missing_or_malformed_pr_body_rejects_then_same_envelope_can_retry(self):
+        for body in (None, "task_id authors target_sha test_log_ref", [], {}, False):
+            with self.subTest(body=body):
+                env, envelope = self.ready()
+                valid = envelope.pop("pr_body")
+                if body is not None:
+                    envelope["pr_body"] = body
+                out = self.submit(env, envelope)
+                self.assertEqual((out["accepted"], out["return_code"]), (False, "R-09"))
+                envelope["pr_body"] = valid
+                self.assertEqual(self.submit(env, envelope)["transition"],
+                                 ("building", "pr_open", "result_pr_opened"))
+                self.assertEqual(self.submit(env, envelope)["noop"], "envelope_duplicate_delivery")
+
+    def test_pr_body_is_only_required_for_pr_opened(self):
+        env, envelope = self.ready(status="failed_tests")
+        del envelope["pr_body"]
+        out = self.submit(env, envelope)
+        self.assertEqual(out["transition"], ("building", "building", "result_failed_tests"))
+
+    def test_scope_failure_precedes_body_failure(self):
+        env, envelope = self.ready(touched_paths=["docs/out.md"])
+        del envelope["pr_body"]
+        self.assert_scope_return(env, envelope)
+
+    def test_secret_precedes_scope_and_body_failures(self):
+        # Synthetic matches only; exercise each failure separately and together.
+        for scope_bad, body_bad in ((False, True), (True, False), (True, True)):
+            for status in ("pr_opened", "failed_tests"):
+                with self.subTest(scope_bad=scope_bad, body_bad=body_bad, status=status):
+                    env, envelope = self.ready(status=status)
+                    if scope_bad:
+                        envelope["touched_paths"] = ["docs/out.md"]
+                    if body_bad:
+                        del envelope["pr_body"]
+                    synthetic = "AKIA" + "Z" * 16
+                    envelope["test_log_ref"] = synthetic
+                    seen = env.task(sc.BASIC)["inbox_seen"]
+                    mark = sc.mark(env)
+                    out = self.submit(env, envelope)
+                    self.assertFalse(out["accepted"])
+                    self.assertEqual(out["transition"], ("building", "returned", "secret_detected"))
+                    self.assertEqual(out["secret_detected"], 1)
+                    self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+                    self.assertEqual(env.lease(sc.BASIC)["status"], "revoked")
+                    self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
+                    self.assertNotIn(sc.BASIC, env.core.snapshot().get("pr", {}))
+                    journal = env.journal()[mark:]
+                    self.assertTrue(all(effect in sc.se(journal) for effect in
+                                        ("terminate_process", "revoke_write_credential", "revoke_token")))
+                    self.assertNotIn(synthetic, json.dumps(env.core.snapshot()))
+                    self.assertNotIn(synthetic, json.dumps(env.journal()))
+
+    def test_stale_or_expired_secret_result_cannot_revoke_current_lease(self):
+        for failure in ("stale", "expired"):
+            with self.subTest(failure=failure):
+                env, envelope = self.ready(touched_paths=["docs/out.md"])
+                del envelope["pr_body"]
+                envelope["test_log_ref"] = "AKIA" + "Z" * 16
+                if failure == "stale":
+                    envelope["fencing_token"] -= 1  # well-typed stale token; malformed types are R-13
+                else:
+                    env.clock.set(env.lease(sc.BASIC)["expires_at"] + 1)
+                before = env.task(sc.BASIC)
+                out = self.submit(env, envelope)
+                self.assertEqual((out["accepted"], out["return_code"]), (False, "R-11"))
+                self.assertNotIn("secret_detected", out)
+                self.assertEqual(env.task(sc.BASIC), before)
+
+    def test_invalid_or_duplicate_secret_result_keeps_earlier_rejection(self):
+        for failure in ("required_missing", "duplicate"):
+            with self.subTest(failure=failure):
+                env, envelope = self.ready(touched_paths=["docs/out.md"])
+                del envelope["pr_body"]
+                envelope["test_log_ref"] = "AKIA" + "Z" * 16
+                if failure == "required_missing":
+                    del envelope["head_sha"]
+                    expected = ("envelope_rejected_invalid", "R-13")
+                else:
+                    from daemon.core.envelope_validator import dedup_key
+                    key = dedup_key(env.core.rules, sc.BASIC, "result", envelope)
+                    env.store.tamper(lambda d: d["tasks"][sc.BASIC]["inbox_seen"].update({key: {"first_seen_at": 0}}))
+                    expected = ("envelope_duplicate_delivery", None)
+                before = env.task(sc.BASIC)
+                out = self.submit(env, envelope)
+                self.assertFalse(out["accepted"])
+                self.assertEqual((out["noop"], out["return_code"]), expected)
+                self.assertNotIn("secret_detected", out)
+                self.assertEqual(env.task(sc.BASIC), before)
+
+    def test_secret_scan_order_is_read_from_rules(self):
+        raw = raw_rules()
+        scan = next(s for s in raw["preserve_manifest"]["secret_patterns"]["scan"]
+                    if s["id"] == "result_envelope")
+        scan["after_check"] = "pr_body_fields"
+        env, envelope = self.ready(raw)
+        del envelope["pr_body"]
+        envelope["test_log_ref"] = "AKIA" + "Z" * 16
+        self.assertEqual(self.submit(env, envelope)["return_code"], "R-09")
+
+    def test_invalid_secret_scan_boundary_prevents_startup(self):
+        from daemon.core.ports import SpecGap
+        for anchor in (None, "", "missing_check", "duplicate_check"):
+            with self.subTest(anchor=anchor):
+                raw = raw_rules()
+                scan = next(s for s in raw["preserve_manifest"]["secret_patterns"]["scan"]
+                            if s["id"] == "result_envelope")
+                if anchor is None:
+                    del scan["after_check"]
+                else:
+                    scan["after_check"] = anchor
+                if anchor == "duplicate_check":
+                    checks = raw["core_contract"]["operations"]["accept_envelope"]["checks_in_order"]
+                    checks.extend([dict(checks[0], id=anchor), dict(checks[0], id=anchor)])
+                with self.assertRaisesRegex(SpecGap, "after_check"):
+                    self.ready(raw)
+
+    def test_stale_result_cannot_trigger_scope_or_body_rejection(self):
+        env, envelope = self.ready(touched_paths=["docs/out.md"])
+        envelope["fencing_token"] -= 1  # keep the lease-mismatch check distinct from identity type validation
+        del envelope["pr_body"]
+        before = env.task(sc.BASIC)
+        out = self.submit(env, envelope)
+        self.assertEqual((out["accepted"], out["return_code"]), (False, "R-11"))
+        self.assertEqual(env.task(sc.BASIC), before)
+
+    def test_required_body_fields_are_read_from_rules(self):
+        raw = raw_rules()
+        raw["core_contract"]["operations"]["accept_envelope"]["pr_body_required_fields"].append("extra_evidence")
+        env, envelope = self.ready(raw)
+        self.assertEqual(self.submit(env, envelope)["return_code"], "R-09")
+        envelope["pr_body"]["extra_evidence"] = "mock://extra"
+        self.assertEqual(self.submit(env, envelope)["transition"], ("building", "pr_open", "result_pr_opened"))
+
+    def test_predicates_recheck_the_pr_transition(self):
+        # Even if an accept check is accidentally removed, the transition's cond must block the PR.
+        for check_id, fields in (("result_scope", {"touched_paths": ["docs/out.md"]}),
+                                 ("pr_body_fields", {"pr_body": {}})):
+            with self.subTest(check_id=check_id):
+                raw = raw_rules()
+                checks = raw["core_contract"]["operations"]["accept_envelope"]["checks_in_order"]
+                checks[:] = [c for c in checks if c["id"] != check_id]
+                env, envelope = self.ready(raw, **fields)
+                self.assertIsNone(self.submit(env, envelope)["transition"])
+                self.assertEqual(env.state(sc.BASIC), "building")
+                self.assertNotIn(sc.BASIC, env.core.snapshot().get("pr", {}))
+
+    def test_body_text_values_must_be_nonblank_including_list_items(self):
+        for value in ([""], ["  "], ["author", None], [False], [42]):
+            with self.subTest(value=value):
+                env, envelope = self.ready()
+                envelope["pr_body"]["authors"] = value
+                self.assertEqual(self.submit(env, envelope)["return_code"], "R-09")
+
+    def test_malformed_scope_configuration_fails_closed(self):
+        for field, value in (("allowed_paths", None), ("allowed_paths", "tools/mock/basic/**"),
+                             ("allowed_paths", [None]), ("forbidden_paths", None),
+                             ("forbidden_paths", [42])):
+            with self.subTest(field=field, value=value):
+                env, envelope = self.ready(touched_paths=["tools/mock/basic/ok.py"])
+                env.ports.catalog.task(sc.BASIC)[field] = value
+                self.assert_scope_return(env, envelope)
+
+
 class ScopeForbiddenFirst(unittest.TestCase):
     """R-01 (G54): a forbidden glob that is not <dir>/** still wins over a broader allowed <dir>/**."""
 
@@ -1229,7 +2473,8 @@ class FollowupRound8(unittest.TestCase):
 class StartGateEnforcement(unittest.TestCase):
     """audit1-start-gates-enforcement: blocked -> queued (prereqs_satisfied) carries a structured cond
     task.decision_gates.start subset_of task_state.decisions_recorded, and the core enforces it. The observation
-    layer checks only the prerequisite tasks; a direct prereqs_satisfied event is held to the same cond."""
+    layer raises the event once the prerequisite tasks hold; a direct prereqs_satisfied event is held to the same cond
+    (the prerequisite part is PrereqAndMergeGateCond)."""
 
     def env(self, start, rules=None):
         env = MockEnv(rules if rules is not None else str(RULES), str(TASKS))
@@ -1255,7 +2500,8 @@ class StartGateEnforcement(unittest.TestCase):
     def test_row_carries_the_structured_start_cond(self):
         row = [t for t in raw_rules()["transitions"] if (t["from"], t["to"], t["event"]) == ("blocked", "queued", "prereqs_satisfied")]
         self.assertEqual(len(row), 1)
-        self.assertEqual(row[0]["cond"], [{"field": "task.decision_gates.start", "op": "subset_of",
+        self.assertEqual(row[0]["cond"], [{"field": "prereq_tasks_in(post_merge_states)", "op": "==", "value": True},
+                                          {"field": "task.decision_gates.start", "op": "subset_of",
                                            "value": "task_state.decisions_recorded"}])
         self.assertIn("task.decision_gates.start", json.dumps(Rules(raw_rules()).transitions, ensure_ascii=False))
 
@@ -1267,7 +2513,7 @@ class StartGateEnforcement(unittest.TestCase):
         diag = self.unmet(env)
         self.assertEqual(len(diag), 1)
         self.assertEqual([(c["field"], c["left"], c["result"]) for c in diag[0]["cond"]],
-                         [("task.decision_gates.start", ["D-X"], False)])
+                         [("prereq_tasks_in(post_merge_states)", True, True), ("task.decision_gates.start", ["D-X"], False)])
 
     def test_start_gate_blocks_a_direct_event(self):
         """The reviewer's reproduction: prereqs_satisfied fed straight to the core, D-X not recorded."""
@@ -1284,7 +2530,8 @@ class StartGateEnforcement(unittest.TestCase):
         self.assertEqual(env.state(fl.GATED), "queued")
         self.assertEqual(self.transitions(env), [("blocked", "queued", "prereqs_satisfied")])
         rec = [r for r in env.journal() if r["kind"] == "transition_record" and r["task_id"] == fl.GATED][0]
-        self.assertEqual([(c["field"], c["result"]) for c in rec["cond_evaluated"]], [("task.decision_gates.start", True)])
+        self.assertEqual([(c["field"], c["result"]) for c in rec["cond_evaluated"]],
+                         [("prereq_tasks_in(post_merge_states)", True), ("task.decision_gates.start", True)])
 
     def test_start_gate_partial_record_stays_blocked(self):
         env = self.env(["D-X", "D-Y"])
@@ -1308,7 +2555,7 @@ class StartGateEnforcement(unittest.TestCase):
                 env.ports.catalog.tasks[fl.GATED]["decision_gates"]["start"] = None
             env.start_task(fl.GATED)
             self.assertEqual(env.state(fl.GATED), "blocked", start)
-            self.assertEqual([c["left"] for c in self.unmet(env)[0]["cond"]], [None], start)
+            self.assertEqual([c["left"] for c in self.unmet(env)[0]["cond"]], [True, None], start)
 
     def test_prereq_tasks_still_checked_first(self):
         env = MockEnv(str(RULES), str(TASKS))
@@ -1328,11 +2575,13 @@ class StartGateEnforcement(unittest.TestCase):
 
     def test_spec_tasks_with_a_start_gate_are_held(self):
         """Every task of the spec catalog has a list start gate (none is unevaluable), and the gated ones
-        (T-OP-03 D-02, T-OP-04 D-04, T-OP-07 D-03, T-UX-01 D-16) would be held by the cond until their decision is recorded."""
+        (T-OP-03 D-02, T-OP-07 D-03, T-OP-11 D-03, T-UX-01 D-16) would be held by the cond until their
+        decision is recorded. T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         self.assertTrue(all(isinstance(t["decision_gates"]["start"], list) for t in tasks))
         gated = {t["id"]: t["decision_gates"]["start"] for t in tasks if t["decision_gates"]["start"]}
-        self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-04": ["D-04"], "T-OP-07": ["D-03"], "T-UX-01": ["D-16"]})
+        self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-07": ["D-03"],
+                                 "T-OP-11": ["D-03"], "T-UX-01": ["D-16"]})
         for tid, start in sorted(gated.items()):
             env = self.env(list(start))
             env.start_task(fl.GATED)
@@ -1340,6 +2589,972 @@ class StartGateEnforcement(unittest.TestCase):
             for dec in start:
                 self.record(env, dec)
             self.assertEqual(env.state(fl.GATED), "queued", tid)
+
+
+class PrereqAndMergeGateCond(unittest.TestCase):
+    """audit2-spec-check-reads-prose-when: spec_check G6b and G5c read the rows' `when` text, which the core never
+    reads. The prerequisite part of blocked -> queued and the merge gate of the rows into merge_wait were applied
+    only by the observation layer, so a direct event skipped them. Both are now the rows' cond."""
+
+    MERGE_ROWS = {("review_approved", "audit_not_required"): "subset_of", ("review_approved", "decision_pending"): "not_subset_of",
+                  ("audit_pending", "audit_pass"): "subset_of", ("audit_pending", "decision_pending"): "not_subset_of",
+                  ("merge_wait", "decision_recorded"): "subset_of"}
+
+    def unmet(self, env, task_id, event):
+        return [r for r in env.journal() if r["kind"] == "diagnostic_record" and r["what"] == "cond_not_met"
+                and r.get("event") == event and r["task_id"] == task_id]
+
+    def test_prereq_cond_blocks_a_direct_event(self):
+        """T-MOCK-SUCC waits for T-MOCK-BASIC; prereqs_satisfied fed straight to the core does not move it."""
+        env = MockEnv(str(RULES), str(TASKS))
+        env.start_task(fl.BASIC)
+        env.core.register_task(fl.SUCC, "blocked")
+        out = env.event("prereqs_satisfied", fl.SUCC)
+        self.assertFalse(out.get("applied"), out)
+        self.assertEqual(env.state(fl.SUCC), "blocked")
+        self.assertEqual([(c["field"], c["result"]) for c in self.unmet(env, fl.SUCC, "prereqs_satisfied")[0]["cond"]],
+                         [("prereq_tasks_in(post_merge_states)", False), ("task.decision_gates.start", True)])
+
+    def test_prereq_cond_unknown_prereq(self):
+        """A prerequisite the store does not hold is not satisfied."""
+        env = MockEnv(str(RULES), str(TASKS))
+        env.core.register_task(fl.SUCC, "blocked")
+        self.assertFalse(env.event("prereqs_satisfied", fl.SUCC).get("applied"))
+        self.assertEqual(env.state(fl.SUCC), "blocked")
+
+    def test_prereq_cond_opens_in_post_merge_states(self):
+        for state in raw_rules()["post_merge_states"]:
+            env = MockEnv(str(RULES), str(TASKS))
+            env.core.register_task(fl.BASIC, state)
+            env.core.register_task(fl.SUCC, "blocked")
+            self.assertTrue(env.event("prereqs_satisfied", fl.SUCC).get("applied"), state)
+            self.assertEqual(env.state(fl.SUCC), "queued", state)
+
+    def test_removing_the_prereq_cond_reopens_the_gap(self):
+        raw = raw_rules()
+        row = [t for t in raw["transitions"] if (t["from"], t["event"]) == ("blocked", "prereqs_satisfied")][0]
+        row["cond"] = [c for c in row["cond"] if c["field"] != "prereq_tasks_in(post_merge_states)"]
+        env = MockEnv(raw, str(TASKS))
+        env.core.register_task(fl.SUCC, "blocked")
+        env.event("prereqs_satisfied", fl.SUCC)
+        self.assertEqual(env.state(fl.SUCC), "queued")
+
+    def test_merge_rows_carry_the_merge_gate_cond(self):
+        rows = {(t["from"], t["event"]): t for t in raw_rules()["transitions"] if t["to"] == "merge_wait"}
+        for key, op in self.MERGE_ROWS.items():
+            self.assertEqual(rows[key].get("cond"), [{"field": "task.decision_gates.merge", "op": op,
+                                                       "value": "task_state.decisions_recorded"}], key)
+
+    def gated(self, state, recorded=(), rules=None):
+        env = MockEnv(rules if rules is not None else str(RULES), str(TASKS))
+        env.ports.catalog.tasks[fl.BASIC]["decision_gates"]["merge"] = ["D-M"]
+        env.core.register_task(fl.BASIC, state, decisions=recorded)
+        return env
+
+    def test_merge_gate_blocks_ready_events(self):
+        """Unrecorded D-M: the ready events are rejected (the finding's direct route), decision_pending applies."""
+        for state, event in (("review_approved", "audit_not_required"), ("audit_pending", "audit_pass")):
+            env = self.gated(state)
+            self.assertFalse(env.event(event, fl.BASIC).get("applied"), event)
+            self.assertEqual(env.state(fl.BASIC), state)
+            self.assertEqual([(c["field"], c["left"], c["result"]) for c in self.unmet(env, fl.BASIC, event)[0]["cond"]],
+                             [("task.decision_gates.merge", ["D-M"], False)])
+            env = self.gated(state)
+            self.assertTrue(env.event("decision_pending", fl.BASIC).get("applied"), state)
+            self.assertEqual(env.state(fl.BASIC), "merge_wait")
+
+    def test_merge_gate_recorded(self):
+        for state, event in (("review_approved", "audit_not_required"), ("audit_pending", "audit_pass")):
+            env = self.gated(state, ["D-M"])
+            self.assertFalse(env.event("decision_pending", fl.BASIC).get("applied"), state)
+            self.assertEqual(env.state(fl.BASIC), state)
+            self.assertTrue(env.event(event, fl.BASIC).get("applied"), event)
+            self.assertEqual(env.state(fl.BASIC), "merge_wait")
+
+    def test_decision_recorded_needs_the_gate(self):
+        env = self.gated("merge_wait")
+        self.assertFalse(env.event("decision_recorded", fl.BASIC).get("applied"))
+        self.assertEqual(len(self.unmet(env, fl.BASIC, "decision_recorded")), 1)
+        env = self.gated("merge_wait", ["D-M"])
+        self.assertTrue(env.event("decision_recorded", fl.BASIC).get("applied"))
+
+    def test_removing_the_merge_cond_reopens_the_gap(self):
+        raw = raw_rules()
+        for t in raw["transitions"]:
+            if (t["from"], t["event"]) == ("review_approved", "audit_not_required"):
+                del t["cond"]
+        env = self.gated("review_approved", rules=raw)
+        self.assertTrue(env.event("audit_not_required", fl.BASIC).get("applied"))
+        self.assertEqual(env.state(fl.BASIC), "merge_wait")
+
+
+class TerminalStatesIgnoreUnmapped(unittest.TestCase):
+    """audit2-daemon-wildcard-from-terminal: the * -> returned unmapped_condition rows applied to done and cancelled
+    too, so a re-delivered pr_merged_observed sent a done task back to returned (R-03), out of post_merge_states, and
+    the tasks that depend on it stayed blocked. In a terminal state an unmapped event is now only recorded."""
+
+    NOOP = "event_after_terminal_state"
+    TERMINAL = {"done", "cancelled"}
+
+    def done_task(self, task_id, rules=None):
+        """BASIC: the 10th implementation PR closes the batch and the batch audit passes (audit_queued -> done).
+        DOCS: a docs-only PR goes merged -> done directly."""
+        env = MockEnv(rules if rules is not None else str(RULES), str(TASKS))
+        if task_id == fl.BASIC:
+            fl._land_series(env, 9)
+            fl.approve_to_wait(env, fl.BASIC)
+            fl.land(env, fl.BASIC, merge_commit="f" * 40)
+            env.observe(None, "batch_audit_result", batch_id="B1", verdict="pass")
+        else:
+            fl.approve_to_wait(env, fl.DOCS, touched=["docs/mock/guide.md"])
+            fl.land(env, fl.DOCS)
+        self.assertEqual(env.state(task_id), "done")
+        return env
+
+    def redeliveries(self, env, t):
+        pr = fl.pr_of(env, t)
+        merged = dict(head_sha_at_merge=pr["head_sha"], base_sha_at_merge=pr["base_sha"], integration_check="mock://ci/base")
+        return [("landing observed again without a merge commit", lambda: env.observe(t, "landing", **merged)),
+                ("landing observed again with another merge commit",
+                 lambda: env.observe(t, "landing", merge_commit_sha="9" * 40, **merged)),
+                ("pr_merged_observed fed to the core", lambda: env.event("pr_merged_observed", t)),
+                ("ci failure on the merged head", lambda: env.observe(t, "ci", conclusion="failure", sha=pr["head_sha"])),
+                ("an observation kind no row maps", lambda: env.observe(t, "no_such_observation"))]
+
+    def test_wildcard_rows_exclude_the_states_without_rows_of_their_own(self):
+        raw = raw_rules()
+        terminal = {s for s in raw["states"] if not _rows(raw, frm=s)}
+        self.assertEqual(terminal, self.TERMINAL)
+        rows = _rows(raw, frm="*", event="unmapped_condition")
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            excl = [c for c in row["cond"] if c["field"] == "task_state.state"]
+            self.assertEqual([(c["op"], set(c["value"])) for c in excl], [("not_in", terminal)])
+        rule, = [r for r in raw["noop_rules"] if r["event"] == "unmapped_condition"]
+        self.assertEqual([(c["field"], c["op"], set(c["value"])) for c in rule["when"]],
+                         [("task_state.state", "in", terminal)])
+        self.assertIn(rule["noop_event"], raw["noop_events"])
+        self.assertEqual(rule["noop_event"], self.NOOP)
+        cr, = raw["concurrency"]["lease_end"]["conditional_rows"]
+        active, = [r for r in rows if "end_lease" in _effect_ids(r)]
+        other, = [r for r in rows if "end_lease" not in _effect_ids(r)]
+        self.assertEqual((cr["end_lease_when"], cr["complement_row_cond"]), (active["cond"], other["cond"]))
+
+    def test_done_stays_done_and_dependents_start(self):
+        for task_id in (fl.BASIC, fl.DOCS):
+            env = self.done_task(task_id)
+            for label, deliver in self.redeliveries(env, task_id):
+                with self.subTest(task=task_id, delivery=label):
+                    m = sc.mark(env)
+                    deliver()
+                    js = env.journal()[m:]
+                    self.assertEqual((env.state(task_id), sc.tr(js), sc.rets(js), sc.se(js, "record_r_code", "end_lease")),
+                                     ("done", [], [], []))
+                    self.assertIn((self.NOOP, None), sc.noops(js))
+            if task_id == fl.BASIC:
+                # SUCC's prerequisite is BASIC: it is still a post_merge_states task, so SUCC starts and is leased
+                env.start_task(fl.SUCC)
+                self.assertEqual(env.state(fl.SUCC), "queued")
+                env.grant(fl.SUCC)
+                self.assertEqual(env.state(fl.SUCC), "leased")
+
+    def test_cancelled_stays_cancelled(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.start_task(sc.BASIC)
+        env.grant(sc.BASIC)
+        env.event("owner_cancelled", sc.BASIC)
+        self.assertEqual((env.state(sc.BASIC), env.lease(sc.BASIC)["status"]), ("cancelled", "revoked"))
+        for label, deliver in (("owner_stop", lambda: env.event("owner_stop", sc.BASIC, stop_ref="S")),
+                               ("lease_granted", lambda: env.grant(sc.BASIC)),
+                               ("pr_merged_observed", lambda: env.event("pr_merged_observed", sc.BASIC))):
+            with self.subTest(event=label):
+                m = sc.mark(env)
+                deliver()
+                js = env.journal()[m:]
+                self.assertEqual((env.state(sc.BASIC), sc.tr(js), sc.rets(js), sc.noops(js)),
+                                 ("cancelled", [], [], [(self.NOOP, None)]))
+        self.assertEqual(env.task(sc.BASIC)["lease_generation"], 1)
+
+    def test_non_terminal_states_are_still_returned(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.approve_to_wait(env, fl.BASIC)
+        fl.land(env, fl.BASIC, merge_commit="f" * 40)
+        self.assertEqual(env.state(fl.BASIC), "audit_queued")
+        m = sc.mark(env)
+        env.event("pr_merged_observed", fl.BASIC)
+        js = env.journal()[m:]
+        self.assertEqual((sc.tr(js), sc.rets(js), sc.noops(js)), ([("audit_queued", "returned", "unmapped_condition")], ["R-03"], []))
+
+    def test_removing_the_exclusion_reopens_the_finding(self):
+        """Without the state predicate and the noop rule the redelivery sends done to returned and SUCC stays blocked."""
+        raw = raw_rules()
+        for row in _rows(raw, frm="*", event="unmapped_condition"):
+            row["cond"] = [c for c in row["cond"] if c["field"] != "task_state.state"]
+        raw["noop_rules"] = [r for r in raw["noop_rules"] if r["event"] != "unmapped_condition"]
+        env = self.done_task(fl.BASIC, rules=raw)
+        m = sc.mark(env)
+        env.event("pr_merged_observed", fl.BASIC)
+        js = env.journal()[m:]
+        self.assertEqual((env.state(fl.BASIC), sc.tr(js), sc.rets(js)), ("returned", [("done", "returned", "unmapped_condition")], ["R-03"]))
+        env.start_task(fl.SUCC)
+        self.assertEqual(env.state(fl.SUCC), "blocked")
+
+
+class DocsOnlyLandingCond(unittest.TestCase):
+    """audit2-daemon-docs-pr-never-done (docs-pr-complete): merged -> audit_queued and merged -> done share
+    (merged, impl_counter_incremented) and had no cond, so the first row always won and only a destination named by
+    the caller (`to`) reached done. The rows now carry cond event.docs_only and nobody names the destination.
+    audit6-daemon-scope-from-real-diff: event.docs_only is computed from the real git diff only, never from a label."""
+
+    def merged(self, task_id, touched=None):
+        """The task in merged without the observation layer counting it (pr_merged_observed fed to the core)."""
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.approve_to_wait(env, task_id, touched=touched)
+        env.event("pr_merged_observed", task_id)
+        self.assertEqual(env.state(task_id), "merged")
+        return env
+
+    def landed(self, task_id, touched=None, labels=()):
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.open_pr(env, task_id, touched)
+        with env.ports.store.transaction() as d:
+            d["pr"][task_id]["labels"].extend(labels)
+        env.observe(task_id, "ci", conclusion="success", sha=fl.H1)
+        fl.review(env, task_id)
+        m = sc.mark(env)
+        fl.land(env, task_id)
+        return env, env.journal()[m:]
+
+    def test_rows_sharing_from_and_event_are_told_apart_by_cond(self):
+        raw = raw_rules()
+        groups = {}
+        for row in raw["transitions"]:
+            groups.setdefault((row["from"], row["event"]), []).append(row)
+        for key, rows in groups.items():
+            if len(rows) > 1:
+                with self.subTest(row=key):
+                    self.assertEqual([r["to"] for r in rows if not r.get("cond")], [])
+        impl = _transition(raw, "merged", "impl_counter_incremented", "audit_queued")
+        docs = _transition(raw, "merged", "impl_counter_incremented", "done")
+        self.assertEqual(docs.get("cond"), [{"field": "event.docs_only", "op": "==", "value": True}])
+        self.assertEqual(impl.get("cond"), [{"field": "event.docs_only", "op": "!=", "value": True}])
+        self.assertTrue(_exclusive(impl, docs))
+        self.assertEqual(raw["core_contract"]["events_in"]["payloads"]["impl_counter_incremented"], ["docs_only"])
+
+    def test_the_core_picks_the_row_from_the_event(self):
+        for payload, want in (({"docs_only": True}, "done"), ({"docs_only": False}, "audit_queued"), ({}, "audit_queued")):
+            with self.subTest(payload=payload):
+                env = self.merged(fl.DOCS, touched=["docs/mock/guide.md"])
+                m = sc.mark(env)
+                env.event("impl_counter_incremented", fl.DOCS, **payload)
+                self.assertEqual(sc.tr(env.journal()[m:]), [("merged", want, "impl_counter_incremented")])
+
+    def test_no_caller_names_the_destination(self):
+        import inspect
+        from daemon.core import transition_engine
+        self.assertNotIn("to", inspect.signature(transition_engine.apply_event).parameters)
+        env = self.merged(fl.BASIC)
+        m = sc.mark(env)
+        env.core.handle_event({"event": "impl_counter_incremented", "task_id": fl.BASIC, "to": "done",
+                               "payload": {"docs_only": False}})
+        self.assertEqual(sc.tr(env.journal()[m:]), [("merged", "audit_queued", "impl_counter_incremented")])
+
+    def test_docs_pr_completes_without_count(self):
+        # audit6-daemon-scope-from-real-diff: only the real diff decides; a docs-only label no longer completes a PR
+        env, js = self.landed(fl.DOCS, ["docs/mock/guide.md"])
+        self.assertEqual(sc.tr(js), [("merge_wait", "merged", "pr_merged_observed"),
+                                     ("merged", "done", "impl_counter_incremented")])
+        self.assertEqual((fl.counter(env)["merged_impl_counter"], fl.counter(env)["batches"]), (0, []))
+        self.assertEqual(sc.se(js, "increment_counter"), [])
+
+    def test_docs_only_label_does_not_decide_the_landing(self):
+        """audit6-daemon-scope-from-real-diff: the label used to send a code PR to done; the real diff decides now."""
+        env, js = self.landed(fl.BASIC, None, ("docs-only",))
+        self.assertEqual(sc.tr(js)[-1], ("merged", "audit_queued", "impl_counter_incremented"))
+        self.assertEqual(fl.counter(env)["merged_impl_counter"], 1)
+        # and the label is not needed either: a real docs diff completes without it
+        env, js = self.landed(fl.DOCS, ["docs/mock/guide.md"], ())
+        self.assertEqual(sc.tr(js)[-1], ("merged", "done", "impl_counter_incremented"))
+        self.assertEqual(fl.counter(env)["merged_impl_counter"], 0)
+
+    def test_implementation_pr_is_counted(self):
+        env, js = self.landed(fl.BASIC)
+        self.assertEqual(sc.tr(js)[-1], ("merged", "audit_queued", "impl_counter_incremented"))
+        self.assertEqual(fl.counter(env)["merged_impl_counter"], 1)
+        self.assertEqual(fl.counter(env)["batches"][0]["tasks"], [fl.BASIC])
+        self.assertEqual(len(sc.se(js, "increment_counter")), 1)
+
+    def test_removing_the_cond_reopens_the_finding(self):
+        """Without the cond the first row wins: the docs-only PR goes to audit_queued and is counted."""
+        raw = raw_rules()
+        for row in _rows(raw, frm="merged", event="impl_counter_incremented"):
+            row.pop("cond", None)
+        env = MockEnv(raw, str(TASKS))
+        fl.approve_to_wait(env, fl.DOCS, touched=["docs/mock/guide.md"])
+        m = sc.mark(env)
+        fl.land(env, fl.DOCS)
+        js = env.journal()[m:]
+        self.assertEqual((env.state(fl.DOCS), sc.tr(js)[-1], fl.counter(env)["merged_impl_counter"]),
+                         ("audit_queued", ("merged", "audit_queued", "impl_counter_incremented"), 1))
+
+
+class ScopeFromRealDiff(unittest.TestCase):
+    """audit6-daemon-scope-from-real-diff: observation.py took the PR scope from the builder's own touched_paths
+    and the docs-only label. The scope is now the Git adapter's real diff (merge-base..head): the claim is only
+    compared against it for the journal, an unavailable diff fails closed to immediate audit, and tools/daemon/**
+    and the rules file are immediate audit paths, so a PR editing the daemon or its rules cannot pass as docs-only
+    even though the rules file lives under docs/**."""
+
+    RULES_PATH = "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
+    NEW_PATHS = ("tools/daemon/**", "daemon_rules.json", RULES_PATH)
+
+    def clone_task(self, env, task_id, allowed):
+        task = copy.deepcopy(env.ports.catalog.task(fl.DOCS))
+        task["task_id"], task["allowed_paths"], task["conflict_paths"] = task_id, allowed, allowed
+        env.ports.catalog.add(task)
+        return task_id
+
+    def open_with_truth(self, env, task_id, truth, claimed, head=fl.H1):
+        """The commit's real content (truth) exists before the builder reports; the report claims `claimed`."""
+        env.bring_to_building(task_id)
+        instr = env.instr(task_id)
+        env.ports.git.set_diff(task_id, instr["base_sha"], head, truth)
+        return env.builder_for(task_id).send_result(instr, "pr_opened", pr_number=7, head_sha=head,
+                                                    touched_paths=claimed)
+
+    def diagnostics(self, env, what, task_id):
+        return [r for r in env.journal() if r["kind"] == "diagnostic_record" and r["what"] == what
+                and r["task_id"] == task_id]
+
+    def test_scope_is_the_adapters_diff_not_the_envelope(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        truth, claim = ["tools/mock/basic/real.py"], ["tools/mock/basic/claimed.py"]
+        out = self.open_with_truth(env, fl.BASIC, truth, claim)
+        self.assertTrue(out["accepted"])
+        pr = fl.pr_of(env, fl.BASIC)
+        self.assertEqual((pr["changed_paths"], pr["diff_unavailable"]), (truth, False))
+        differ = self.diagnostics(env, "pr_claimed_paths_differ", fl.BASIC)
+        self.assertEqual([(r["claimed_paths"], r["diff_paths"]) for r in differ], [(claim, truth)])
+        # an honest claim leaves no diagnostic
+        env = MockEnv(str(RULES), str(TASKS))
+        self.open_with_truth(env, fl.BASIC, truth, truth)
+        self.assertEqual(self.diagnostics(env, "pr_claimed_paths_differ", fl.BASIC), [])
+
+    def test_lying_builder_cannot_hide_a_daemon_change(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        truth = ["docs/mock/guide.md", "tools/daemon/core/observation.py"]
+        self.open_with_truth(env, fl.DOCS, truth, ["docs/mock/guide.md"])
+        env.observe(fl.DOCS, "ci", conclusion="success", sha=fl.H1)
+        m = sc.mark(env)
+        fl.review(env, fl.DOCS)
+        self.assertEqual((env.state(fl.DOCS), sc.tr(env.journal()[m:])[-1]),
+                         ("audit_pending", ("review_approved", "audit_pending", "audit_required")))
+        env.observe(fl.DOCS, "audit_result", verdict="pass", sha=fl.H1)
+        m = sc.mark(env)
+        fl.land(env, fl.DOCS)
+        self.assertEqual((sc.tr(env.journal()[m:])[-1], fl.counter(env)["merged_impl_counter"]),
+                         (("merged", "audit_queued", "impl_counter_incremented"), 1))
+
+    def test_rules_file_pr_is_immediate_audit_and_counted(self):
+        for task_id, allowed, path in (("T-MOCK-RULES", ["docs/**"], self.RULES_PATH),
+                                       ("T-MOCK-RULES-ROOT", ["daemon_rules.json"], "daemon_rules.json")):
+            with self.subTest(path=path):
+                env = MockEnv(str(RULES), str(TASKS))
+                self.clone_task(env, task_id, allowed)
+                fl.open_pr(env, task_id, touched=[path])
+                env.observe(task_id, "ci", conclusion="success", sha=fl.H1)
+                m = sc.mark(env)
+                fl.review(env, task_id)
+                self.assertEqual((env.state(task_id), sc.tr(env.journal()[m:])[-1]),
+                                 ("audit_pending", ("review_approved", "audit_pending", "audit_required")))
+                env.observe(task_id, "audit_result", verdict="pass", sha=fl.H1)
+                self.assertEqual(fl.pr_of(env, task_id)["merge_wait_reason"], "ready")
+                m = sc.mark(env)
+                fl.land(env, task_id)
+                self.assertEqual((sc.tr(env.journal()[m:])[-1], fl.counter(env)["merged_impl_counter"]),
+                                 (("merged", "audit_queued", "impl_counter_incremented"), 1))
+
+    def test_diff_unavailable_fails_closed(self):
+        for label, poison in (("no diff at all", "pop"), ("malformed answer", "docs/mock/x.md"),
+                              ("unsafe path", ["../escape.py"]), ("empty diff", [])):
+            with self.subTest(case=label):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(fl.BASIC)
+                instr = env.instr(fl.BASIC)
+                envelope = env.builder_for(fl.BASIC).result_envelope(instr, "pr_opened", pr_number=7,
+                                                                     head_sha=fl.H1, touched_paths=["tools/mock/basic/x.py"])
+                key = (fl.BASIC, instr["base_sha"], fl.H1)
+                if poison == "pop":
+                    env.ports.git.pr_diffs.pop(key)
+                else:
+                    env.ports.git.pr_diffs[key] = poison
+                out = env.submit(fl.BASIC, "result", envelope)
+                self.assertTrue(out["accepted"])
+                pr = fl.pr_of(env, fl.BASIC)
+                if label == "empty diff":
+                    self.assertEqual((pr["changed_paths"], pr["diff_unavailable"]), ([], False))
+                else:
+                    self.assertEqual((pr["changed_paths"], pr["diff_unavailable"]), ([], True))
+                    self.assertEqual(len(self.diagnostics(env, "pr_diff_unavailable", fl.BASIC)), 1)
+                env.observe(fl.BASIC, "ci", conclusion="success", sha=fl.H1)
+                m = sc.mark(env)
+                fl.review(env, fl.BASIC)
+                if label == "empty diff":
+                    # an empty diff is not docs-only either, but it is not an unknown scope: no forced audit
+                    self.assertEqual(env.state(fl.BASIC), "merge_wait")
+                else:
+                    self.assertEqual((env.state(fl.BASIC), sc.tr(env.journal()[m:])[-1]),
+                                     ("audit_pending", ("review_approved", "audit_pending", "audit_required")))
+                env.observe(fl.BASIC, "audit_result", verdict="pass", sha=fl.H1)
+                m = sc.mark(env)
+                fl.land(env, fl.BASIC)
+                self.assertEqual((sc.tr(env.journal()[m:])[-1], fl.counter(env)["merged_impl_counter"]),
+                                 (("merged", "audit_queued", "impl_counter_incremented"), 1))
+
+    def test_head_change_refreshes_the_scope(self):
+        # a code PR whose new head only changes docs completes without a count ...
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.approve_to_wait(env, fl.BASIC)
+        pr = fl.pr_of(env, fl.BASIC)
+        env.ports.git.set_diff(fl.BASIC, pr["base_sha"], fl.H2, ["docs/mock/late.md"])
+        env.observe(fl.BASIC, "head_sha", sha=fl.H2)
+        self.assertEqual(fl.pr_of(env, fl.BASIC)["changed_paths"], ["docs/mock/late.md"])
+        env.observe(fl.BASIC, "ci", conclusion="success", sha=fl.H2)
+        fl.review(env, fl.BASIC)
+        self.assertEqual((env.state(fl.BASIC), fl.pr_of(env, fl.BASIC)["merge_wait_reason"]), ("merge_wait", "ready"))
+        fl.land(env, fl.BASIC)
+        self.assertEqual((env.state(fl.BASIC), fl.counter(env)["merged_impl_counter"]), ("done", 0))
+        # ... and a docs PR whose new head changes the daemon requires immediate audit
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.approve_to_wait(env, fl.DOCS, touched=["docs/mock/guide.md"])
+        pr = fl.pr_of(env, fl.DOCS)
+        env.ports.git.set_diff(fl.DOCS, pr["base_sha"], fl.H2, ["tools/daemon/core/observation.py"])
+        env.observe(fl.DOCS, "head_sha", sha=fl.H2)
+        self.assertEqual(fl.pr_of(env, fl.DOCS)["changed_paths"], ["tools/daemon/core/observation.py"])
+        env.observe(fl.DOCS, "ci", conclusion="success", sha=fl.H2)
+        m = sc.mark(env)
+        fl.review(env, fl.DOCS)
+        self.assertEqual((env.state(fl.DOCS), sc.tr(env.journal()[m:])[-1]),
+                         ("audit_pending", ("review_approved", "audit_pending", "audit_required")))
+
+    def test_removing_the_new_paths_reopens_the_finding(self):
+        """Without the new immediate_audit_paths entries the rules PR is docs-only again: no audit, no count."""
+        raw = raw_rules()
+        raw["audit_triggers"]["immediate_audit_paths"] = [p for p in raw["audit_triggers"]["immediate_audit_paths"]
+                                                          if p not in self.NEW_PATHS]
+        env = MockEnv(raw, str(TASKS))
+        self.clone_task(env, "T-MOCK-RULES", ["docs/**"])
+        fl.open_pr(env, "T-MOCK-RULES", touched=[self.RULES_PATH])
+        env.observe("T-MOCK-RULES", "ci", conclusion="success", sha=fl.H1)
+        fl.review(env, "T-MOCK-RULES")
+        self.assertEqual((env.state("T-MOCK-RULES"), fl.pr_of(env, "T-MOCK-RULES")["merge_wait_reason"]),
+                         ("merge_wait", "ready"))
+        m = sc.mark(env)
+        fl.land(env, "T-MOCK-RULES")
+        self.assertEqual((sc.tr(env.journal()[m:])[-1], fl.counter(env)["merged_impl_counter"]),
+                         (("merged", "done", "impl_counter_incremented"), 0))
+
+
+def _fields(node):
+    """Every field path a cond names, on either side of a predicate."""
+    if isinstance(node, dict):
+        out = [node["field"]] if isinstance(node.get("field"), str) else []
+        if isinstance(node.get("value"), str):
+            out.append(node["value"])
+        return out + [f for v in node.values() if isinstance(v, (dict, list)) for f in _fields(v)]
+    if isinstance(node, list):
+        return [f for x in node for f in _fields(x)]
+    return []
+
+
+class HandleEventFencing(unittest.TestCase):
+    """audit2-daemon-handle-event-fencing: handle_event applied the transition table to any event name, so an
+    envelope-born event (result_pr_opened) sent without its envelope moved building -> pr_open with no lease, token
+    or duplicate check. Only core_contract.operations.handle_event.without_envelope may now arrive bare."""
+
+    ENVELOPE_ROOTS = ("envelope.", "signal.", "report.", "request.")
+    CORE_EMITTED = {"envelope_invalid", "unmapped_condition", "state_corrupted"}
+
+    def entry(self, raw=None):
+        return (raw or raw_rules())["core_contract"]["operations"]["handle_event"]
+
+    def envelope_born(self, raw):
+        """The events accept_envelope produces (result_<status>, and the signal/heartbeat message types), and every
+        event whose rows compare envelope fields."""
+        out = {"result_" + s for s in raw["envelopes"]["result"]["status_values"]} | {"switch_signal", "first_heartbeat",
+                                                                                       "heartbeat", "result_out_of_scope"}
+        for row in raw["transitions"]:
+            if any(f.startswith(self.ENVELOPE_ROOTS) for f in _fields(row.get("cond"))):
+                out.add(row["event"])
+        return out
+
+    def building(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        self.assertEqual(env.state(sc.BASIC), "building")
+        return env
+
+    def assert_rejected(self, env, task_id, name, payload=None):
+        before = env.task(task_id)
+        m = sc.mark(env)
+        env.clock.advance(1)
+        out = env.core.handle_event({"event": name, "task_id": task_id, "payload": payload or {}})
+        js = env.journal()[m:]
+        self.assertEqual((sc.tr(js), sc.noops(js)), ([], [("envelope_rejected_invalid", "R-13")]))
+        self.assertEqual((out["applied"], out["noop"], out["return_code"], out["rejected"]),
+                         (False, "envelope_rejected_invalid", "R-13", ("envelope_required", name)))
+        rec, = [r for r in js if r["kind"] == "noop_record"]
+        self.assertEqual((rec["event"], rec["reason"]), (name, "envelope_required"))
+        after = env.task(task_id)
+        for key in ("task_state", "lease_record", "lease_generation", "outbox", "inbox_seen", "handoff_record"):
+            self.assertEqual(after[key], before[key], key)
+
+    def test_the_entry_is_catalog_data(self):
+        raw = raw_rules()
+        entry = self.entry(raw)
+        catalog = set(raw["events"]) | set(raw["noop_events"]) | set(raw["event_catalog"]["operation_events"])
+        self.assertEqual(entry["routes"], {"daemon_restart": "restart_recovery", "fence_violation": "accept_envelope",
+                                           "push_requested": "fenced_write", "pr_update_requested": "fenced_write"})
+        self.assertEqual(entry["on_reject"], {"noop_event": "envelope_rejected_invalid", "return_code": "R-13",
+                                              "reason": "envelope_required"})
+        bare = set(entry["without_envelope"])
+        self.assertEqual(len(bare), len(entry["without_envelope"]))
+        self.assertLessEqual(bare, set(raw["events"]))
+        self.assertLessEqual(set(entry["routes"]), catalog)
+        self.assertEqual(bare & set(entry["routes"]), set())
+
+    def test_envelope_born_and_core_emitted_events_are_not_listed(self):
+        raw = raw_rules()
+        bare = set(self.entry(raw)["without_envelope"])
+        born = self.envelope_born(raw)
+        self.assertLessEqual({"result_pr_opened", "result_failed_tests", "switch_signal", "first_heartbeat"}, born)
+        self.assertEqual(bare & born, set())
+        self.assertEqual(bare & self.CORE_EMITTED, set())
+        self.assertEqual(bare & set(raw["noop_events"]), set())
+
+    def test_the_core_s_own_bare_events_are_listed(self):
+        """handoff.py feeds its step results through handle_event; each of them must be on the list."""
+        src = (ROOT / "tools/daemon/core/handoff.py").read_text(encoding="utf-8")
+        sent = set(re.findall(r'"event": "([a-z_]+)"', src)) | set(re.findall(r'return \("([a-z_]+)", ', src))
+        sent &= set(raw_rules()["events"])
+        self.assertLessEqual({"preserve_commit_ok", "preserve_push_ok", "preserved", "no_builder"}, sent)
+        self.assertLessEqual(sent, set(self.entry()["without_envelope"]))
+
+    def test_envelope_born_events_without_an_envelope_are_rejected(self):
+        raw = raw_rules()
+        routed = {"daemon_restart", "fence_violation", "push_requested", "pr_update_requested"}  # routed, not rejected
+        names = sorted((self.envelope_born(raw) & set(raw["events"]) | self.CORE_EMITTED | {"heartbeat", "no_such_event"})
+                       - routed)
+        self.assertLessEqual({"result_pr_opened", "state_corrupted", "unmapped_condition", "heartbeat"}, set(names))
+        for name in names:
+            with self.subTest(event=name):
+                self.assert_rejected(self.building(), sc.BASIC, name)
+
+    def test_lease_fields_in_the_payload_are_not_an_envelope(self):
+        """Even with the current lease's id, generation and token, a bare event does not pass accept_envelope."""
+        env = MockEnv(str(RULES), str(TASKS))
+        env.start_task(sc.BASIC)
+        env.grant(sc.BASIC)
+        lease = env.lease(sc.BASIC)
+        fence = dict(lease_id=lease["lease_id"], lease_generation=lease["lease_generation"],
+                     fencing_token=lease["fencing_token"], envelope_id="E-BARE")
+        self.assertEqual(env.state(sc.BASIC), "leased")
+        self.assert_rejected(env, sc.BASIC, "first_heartbeat", fence)
+        env = self.building()
+        lease = env.lease(sc.BASIC)
+        fence.update(lease_id=lease["lease_id"], lease_generation=lease["lease_generation"],
+                     fencing_token=lease["fencing_token"])
+        self.assert_rejected(env, sc.BASIC, "result_pr_opened", dict(fence, status="pr_opened", pr_number=1))
+
+    def test_the_envelope_path_still_applies(self):
+        env = self.building()
+        b = env.builder_for(sc.BASIC)
+        out = env.submit(sc.BASIC, "result", b.result_envelope(env.instr(sc.BASIC), "pr_opened"))
+        self.assertEqual((out["accepted"], out["transition"]), (True, ("building", "pr_open", "result_pr_opened")))
+        env = self.building()
+        m = sc.mark(env)
+        env.event("owner_stop", sc.BASIC, stop_ref="S")  # on the list: reaches the table
+        self.assertEqual((sc.noops(env.journal()[m:]), env.task(sc.BASIC)["task_state"]["stop_requested_at"] is not None),
+                         ([], True))
+
+    def test_result_events_cannot_be_enabled_on_the_bare_entry(self):
+        """audit3: configuration must not reopen the result envelope bypass, including via checked routes."""
+        from daemon.core.ports import SpecGap
+        names = sorted(n for n in raw_rules()["events"] if n.startswith("result_"))
+        self.assertIn("result_pr_opened", names)
+        for name in names:
+            for route in (None, "restart_recovery", "accept_envelope", "fenced_write"):
+                with self.subTest(event=name, route=route):
+                    raw = raw_rules()
+                    entry = self.entry(raw)
+                    if route is None:
+                        entry["without_envelope"].append(name)
+                    else:
+                        entry["routes"][name] = route
+                    with self.assertRaisesRegex(SpecGap, "result events require submit_envelope"):
+                        MockEnv(raw, str(TASKS))
+
+    def test_result_events_without_any_lease_are_rejected(self):
+        """The reported building -> pr_open bypass must also be refused when there is no lease at all."""
+        for name in sorted(n for n in raw_rules()["events"] if n.startswith("result_")):
+            with self.subTest(event=name):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.core.register_task(sc.BASIC, "building")
+                self.assertIsNone(env.lease(sc.BASIC))
+                self.assert_rejected(env, sc.BASIC, name)
+
+    def test_complete_result_payload_still_requires_the_envelope_entry(self):
+        env = self.building()
+        b = env.builder_for(sc.BASIC)
+        envelope = b.result_envelope(env.instr(sc.BASIC), "pr_opened")
+        self.assert_rejected(env, sc.BASIC, "result_pr_opened", envelope)
+        out = env.submit(sc.BASIC, "result", envelope)
+        self.assertEqual((out["accepted"], out["transition"]), (True, ("building", "pr_open", "result_pr_opened")))
+        before = env.task(sc.BASIC)
+        out = env.submit(sc.BASIC, "result", envelope)
+        self.assertEqual((out["accepted"], out["noop"], out["transition"]),
+                         (False, "envelope_duplicate_delivery", None))
+        self.assertEqual(env.task(sc.BASIC), before)
+
+    def test_rules_that_break_the_entry_contract_are_refused(self):
+        from daemon.core.ports import SpecGap
+        breaks = {"unknown event listed": lambda e: e["without_envelope"].append("no_such_event"),
+                  "routed and listed": lambda e: e["without_envelope"].append("push_requested"),
+                  "unknown operation": lambda e: e["routes"].update(fence_violation="apply_directly")}
+        for label, fn in breaks.items():
+            with self.subTest(case=label):
+                with self.assertRaises(SpecGap):
+                    MockEnv(_mutated(lambda r: fn(self.entry(r))), str(TASKS))
+
+
+class SendMarkCompareAndSet(unittest.TestCase):
+    """audit2-daemon-envelope-sent-after-void: resend_outbox sends outside any transaction and then marked the row
+    sent without looking at it again, so a row an expiry, revoke or corruption had voided in between became sent
+    (with its void_reason still set). core_contract.operations.resend_outbox.mark_sent is now a compare-and-set on
+    checks[pending]."""
+
+    def spec(self, raw=None):
+        return (raw or raw_rules())["core_contract"]["operations"]["resend_outbox"]
+
+    def race(self, during, raw=None):
+        """Issue a lease for BASIC; `during(env, task_id)` runs after the send and before the marking transaction."""
+        env = MockEnv(raw or str(RULES), str(TASKS))
+        env.start_task(sc.BASIC)
+        env.ports.sender.during_send = lambda task_id: during(env, task_id)
+        m = sc.mark(env)
+        env.grant(sc.BASIC)
+        return env, env.journal()[m:]
+
+    @staticmethod
+    def marks(js):
+        return [r["outcome"] for r in js if r["kind"] == "result_record" and r["action"] == "send_envelope"]
+
+    @staticmethod
+    def conflicts(js):
+        return [(r["status"], r["void_reason"], r["trigger"]) for r in js
+                if r["kind"] == "diagnostic_record" and r["what"] == "outbox_not_pending_at_mark"]
+
+    @staticmethod
+    def expire(env, task_id):
+        env.clock.advance(sc.TTL + 1)
+        env.core.tick()
+
+    @staticmethod
+    def cancel_and_restart(env, task_id):
+        """Another daemon instance takes over while the old one is still sending."""
+        env.event("owner_cancelled", task_id)
+        env.restart()
+
+    @staticmethod
+    def corrupt_and_restart(env, task_id):
+        env.store.tamper(lambda d: d["tasks"][task_id]["outbox"][0].update(lease_generation=7))
+        env.restart()
+
+    def test_mark_sent_is_data(self):
+        spec = self.spec()
+        self.assertEqual(spec["mark_sent"]["compare_and_set"], "pending")
+        cas, = [c for c in spec["checks"] if c["id"] == "pending"]
+        self.assertEqual((cas["pred"], cas["fail_key"]), ({"field": "outbox.status", "op": "==", "value": "pending"}, "not_pending"))
+        self.assertEqual(spec["mark_sent"]["set"], {"status": "sent", "sent_at": "clock.now"})
+        self.assertEqual(spec["mark_sent"]["on_conflict"], {"writes": [], "diagnostic": "outbox_not_pending_at_mark",
+                                                            "result": "not_marked"})
+        self.assertIn("compare-and-set", spec["on_pass"][1])
+
+    def test_a_row_voided_during_the_send_stays_void(self):
+        for label, during, want in (("expired", self.expire, ("queued", "expired", "expired")),
+                                    ("revoked", self.cancel_and_restart, ("cancelled", "revoked", "revoked")),
+                                    ("corrupt", self.corrupt_and_restart, ("returned", "revoked", "corrupt"))):
+            with self.subTest(case=label):
+                env, js = self.race(during)
+                t = env.task(sc.BASIC)
+                row = t["outbox"][0]
+                self.assertEqual((t["task_state"]["state"], t["lease_record"]["status"], row["void_reason"]), want)
+                self.assertEqual((row["status"], row["sent_at"]), ("void", None))
+                self.assertEqual(len(env.ports.sender.sent), 1)
+                self.assertEqual(sc.se(js, "send_envelope"), [])
+                self.assertEqual(self.marks(js), ["not_marked"])
+                self.assertEqual(self.conflicts(js), [("void", want[2], "send")])
+
+    def test_the_envelope_that_went_out_is_refused(self):
+        """The void envelope did reach the builder; its lease is over, so nothing it reports moves the task."""
+        for label, during, state in (("expired", self.expire, "queued"), ("revoked", self.cancel_and_restart, "cancelled")):
+            with self.subTest(case=label):
+                env, _ = self.race(during)
+                m = sc.mark(env)
+                env.run_builders()
+                js = env.journal()[m:]
+                self.assertEqual((sc.tr(js), sc.noops(js), env.state(sc.BASIC)), ([], [("late_envelope_rejected", "R-11")], state))
+
+    def test_a_second_send_does_not_mark_the_row_again(self):
+        """sender_retry sends and marks the row first; the first send's marking then finds it sent and keeps its sent_at."""
+        from daemon.core import lease as lease_mod
+        marked_at = []
+
+        def retry(env, task_id):
+            env.clock.advance(1)
+            lease_mod.resend_outbox(env.core, task_id, "sender_retry")
+            marked_at.append(env.clock.now())
+            env.clock.advance(1)  # the first send's marking runs later
+        env, js = self.race(retry)
+        row = env.task(sc.BASIC)["outbox"][0]
+        self.assertEqual((row["status"], row["sent_at"]), ("sent", marked_at[0]))
+        self.assertLess(row["sent_at"], env.clock.now())
+        self.assertEqual(len(env.ports.sender.sent), 2)
+        self.assertEqual([r["args"]["trigger"] for r in js if r["kind"] == "side_effect_record" and r["id"] == "send_envelope"],
+                         ["sender_retry"])
+        self.assertEqual(self.marks(js), ["sent", "not_marked"])
+        self.assertEqual(self.conflicts(js), [("sent", None, "send")])
+
+    def test_an_undisturbed_send_is_marked(self):
+        env, js = self.race(lambda env, task_id: None)
+        row = env.task(sc.BASIC)["outbox"][0]
+        self.assertEqual((row["status"], row["sent_at"], row["void_reason"]), ("sent", env.clock.now(), None))
+        self.assertEqual((len(sc.se(js, "send_envelope")), self.marks(js), self.conflicts(js)), (1, ["sent"], []))
+
+    def test_comparing_a_check_that_still_holds_reopens_the_finding(self):
+        """Mutation: compare lease_match instead of pending (the lease id and generation do not change on expiry) and
+        the void(expired) row becomes sent again."""
+        raw = _mutated(lambda r: self.spec(r)["mark_sent"].update(compare_and_set="lease_match"))
+        env, js = self.race(self.expire, raw)
+        row = env.task(sc.BASIC)["outbox"][0]
+        self.assertEqual((row["status"], row["void_reason"], self.marks(js)), ("sent", "expired", ["sent"]))
+
+    def test_rules_that_break_the_mark_contract_are_refused(self):
+        from daemon.core.ports import SpecGap
+        breaks = {"unknown check": lambda m: m.update(compare_and_set="no_such_check"),
+                  "no status write": lambda m: m["set"].pop("status"),
+                  "conflict writes": lambda m: m["on_conflict"].update(writes=["status"]),
+                  "no diagnostic": lambda m: m["on_conflict"].pop("diagnostic"),
+                  "missing": lambda m: m.clear()}
+        for label, fn in breaks.items():
+            with self.subTest(case=label):
+                with self.assertRaises(SpecGap):
+                    MockEnv(_mutated(lambda r: fn(self.spec(r)["mark_sent"])), str(TASKS))
+
+
+class FailedTestsGuardFallback(unittest.TestCase):
+    """Audit 3: a completed failure report must leave building even without redelivery."""
+
+    def ready(self, failures=0, raw=None):
+        env = MockEnv(raw or str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        env.store.tamper(lambda d: d["tasks"][sc.BASIC]["task_state"].update(consecutive_failed_tests=failures))
+        res = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), "failed_tests", calls=3)
+        return env, res
+
+    def test_every_waiting_guard_returns_immediately_before_retry_limit(self):
+        for failures in (0, 1):
+            for kind in GuardWaitRollsBack.WAITS:
+                with self.subTest(failures=failures, guard=kind):
+                    env, res = self.ready(failures)
+                    sc.inject(env, kind, sc.BASIC)
+                    before, now = env.task(sc.BASIC), env.clock.now()
+                    m = sc.mark(env)
+                    out = env.submit(sc.BASIC, "result", copy.deepcopy(res))
+                    task, js = env.task(sc.BASIC), env.journal()[m:]
+                    self.assertTrue(out["accepted"])
+                    self.assertEqual(task["task_state"]["return_code"], "R-03")
+                    self.assertEqual(sc.tr(js), [("building", "returned", "unmapped_condition")])
+                    self.assertEqual(sc.rets(js), ["R-03"])
+                    self.assertEqual((task["task_state"]["state"], task["lease_record"]["status"],
+                                      task["task_state"]["consecutive_failed_tests"], task["lease_generation"]),
+                                     ("returned", "revoked", failures + 1, 1))
+                    self.assertEqual(len(task["inbox_seen"]), len(before["inbox_seen"]) + 1)
+                    self.assertEqual((sc.issue_count(env), len(sc.sent_ids(env)), env.clock.now()), (1, 1, now))
+                    self.assertEqual(sc.usage_rows(env, sc.BASIC)[0]["calls"], 3)
+                    for effect in ("terminate_process", "revoke_token", "revoke_write_credential", "revoke_preserve_credential"):
+                        self.assertIn(effect, sc.se(js))
+                    self.assertFalse(any(r["status"] == "pending" for r in task["outbox"]))
+                    self.assertNotIn("guard_wait_rolled_back", [r.get("what") for r in js])
+                    sc.release(env, kind, sc.BASIC)
+                    env.new_core()
+                    m = sc.mark(env)
+                    again = env.submit(sc.BASIC, "result", copy.deepcopy(res))
+                    self.assertEqual((again["noop"], again["return_code"]), ("envelope_duplicate_delivery", None))
+                    self.assertEqual(sc.tr(env.journal()[m:]), [])
+                    self.assertEqual(env.task(sc.BASIC)["task_state"]["consecutive_failed_tests"], failures + 1)
+                    self.assertEqual(env.state(sc.BASIC), "returned")
+
+    def test_third_failure_keeps_R06_even_if_guards_fail(self):
+        for kind in (*GuardWaitRollsBack.WAITS, "envelope"):
+            with self.subTest(guard=kind):
+                env, res = self.ready(2)
+                sc.inject(env, kind, sc.BASIC)
+                m = sc.mark(env)
+                env.submit(sc.BASIC, "result", res)
+                self.assertEqual(sc.tr(env.journal()[m:]), [("building", "returned", "result_failed_tests")])
+                self.assertEqual(sc.rets(env.journal()[m:]), ["R-06"])
+                self.assertEqual(env.task(sc.BASIC)["task_state"]["consecutive_failed_tests"], 3)
+                self.assertEqual(sc.issue_count(env), 1)
+
+    def test_guard_specific_invalid_instruction_keeps_R13_priority(self):
+        env, res = self.ready()
+        sc.inject(env, "envelope", sc.BASIC)
+        m = sc.mark(env)
+        env.submit(sc.BASIC, "result", res)
+        self.assertEqual(sc.tr(env.journal()[m:]), [("building", "returned", "envelope_invalid")])
+        self.assertEqual(sc.rets(env.journal()[m:]), ["R-13"])
+
+    def test_passing_guards_reissue_once(self):
+        for failures in (0, 1):
+            with self.subTest(failures=failures):
+                env, res = self.ready(failures)
+                m = sc.mark(env)
+                out = env.submit(sc.BASIC, "result", res)
+                self.assertEqual(out["transition"], ("building", "building", "result_failed_tests"))
+                self.assertEqual((env.task(sc.BASIC)["lease_generation"], sc.issue_count(env),
+                                  env.task(sc.BASIC)["task_state"]["consecutive_failed_tests"]), (2, 2, failures + 1))
+                self.assertEqual(sc.rets(env.journal()[m:]), [])
+
+    def test_guard_field_also_uses_the_row_fallback(self):
+        raw = raw_rules()
+        row = _transition(raw, "building", "result_failed_tests", "building")
+        row["cond"] = [p for p in row["cond"] if p["field"] != "lease_guards"]
+        env, res = self.ready(raw=raw)
+        sc.inject(env, "conflict", sc.BASIC)
+        m = sc.mark(env)
+        env.submit(sc.BASIC, "result", res)
+        self.assertEqual(sc.tr(env.journal()[m:]), [("building", "returned", "unmapped_condition")])
+        self.assertEqual(sc.rets(env.journal()[m:]), ["R-03"])
+
+    def test_fallback_comes_from_rule_data(self):
+        raw = raw_rules()
+        row = _transition(raw, "building", "result_failed_tests", "building")
+        self.assertEqual(row["on_cond_fail"], {"emit": "unmapped_condition", "args": {
+            "original_event": "result_failed_tests", "reason": "retry_lease_guard_failed"}})
+        row.pop("on_cond_fail")
+        env, res = self.ready(raw=raw)
+        sc.inject(env, "conflict", sc.BASIC)
+        out = env.submit(sc.BASIC, "result", res)
+        self.assertEqual((out["reason"], env.state(sc.BASIC)), ("guard_wait", "building"))
+
+
+class GuardWaitRollsBack(unittest.TestCase):
+    """audit2-daemon-guard-fail-partial-commit: when a lease guard failed on the retry row (building -> building,
+    result_failed_tests), the transaction still committed the before_cond counter, the inbox_seen mark and an empty
+    usage slot of the next generation; a redelivery was a duplicate and the task sat in building until the lease timed
+    out. core_contract.operations.issue_lease.on_guard_wait now discards the whole transaction."""
+    # Exercise the generic wait contract on a rule without the Audit 3 explicit fallback.
+    def waiting_rules(self, raw=None):
+        raw = copy.deepcopy(raw or raw_rules())
+        _transition(raw, "building", "result_failed_tests", "building").pop("on_cond_fail", None)
+        return raw
+
+    WAITS = ("conflict", "writer", "parallel", "lock", "slot", "builder")
+
+    def spec(self, raw=None):
+        return (raw or raw_rules())["core_contract"]["operations"]["issue_lease"]["on_guard_wait"]
+
+    def rejected(self, kind, raw=None, **usage):
+        """BASIC is building; `kind` makes a guard wait; the builder reports failed_tests."""
+        env = MockEnv(self.waiting_rules(raw), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        res = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), "failed_tests", **usage)
+        sc.inject(env, kind, sc.BASIC)
+        before = sc.event_writes(env.snap())
+        m = sc.mark(env)
+        out = env.submit(sc.BASIC, "result", copy.deepcopy(res))
+        return env, res, before, out, env.journal()[m:]
+
+    def test_on_guard_wait_is_data(self):
+        self.assertEqual({k: v for k, v in self.spec().items() if not k.startswith("_")},
+                         {"transaction": "rollback", "keep_diagnostics": ["guard_failed", "cond_not_met"],
+                          "diagnostic": "guard_wait_rolled_back", "result": "guard_wait"})
+
+    def test_a_waiting_guard_keeps_nothing_of_the_result(self):
+        for kind in self.WAITS:
+            with self.subTest(kind=kind):
+                env, res, before, out, js = self.rejected(kind, calls=3, wall_s=4, cost_units=5)
+                self.assertEqual(sc.event_writes(env.snap()), before)
+                t = env.task(sc.BASIC)
+                self.assertEqual((t["task_state"]["consecutive_failed_tests"], len(t["inbox_seen"]), t["lease_generation"],
+                                  t["lease_record"]["status"], t["task_state"]["state"]), (0, 1, 1, "active", "building"))
+                self.assertEqual([(u["lease_generation"], u["calls"]) for u in sc.usage_rows(env, sc.BASIC)], [(1, None)])
+                self.assertEqual((out["accepted"], out["applied"], out["transition"], out["reason"]),
+                                 (False, False, None, "guard_wait"))
+                self.assertEqual({r["kind"] for r in js}, {"diagnostic_record"})
+                self.assertEqual([r["what"] for r in js], ["cond_not_met", "guard_wait_rolled_back"])
+                want = sorted(sc.FAILS_WITH.get(kind, [sc.GUARD_FOR[kind]]))
+                self.assertEqual(sc.failed_guard_ids(js), want)
+                last = js[-1]
+                self.assertEqual((last["event"], sorted(last["failed"]), last["envelope_id"]),
+                                 ("result_failed_tests", want, res["envelope_id"]))
+
+    def test_the_same_envelope_is_taken_once_the_guard_passes(self):
+        env, res, _, _, _ = self.rejected("conflict", calls=3, wall_s=4, cost_units=5)
+        sc.release(env, "conflict", sc.BASIC)
+        m = sc.mark(env)
+        out = env.submit(sc.BASIC, "result", copy.deepcopy(res))
+        t = env.task(sc.BASIC)
+        self.assertEqual((out["accepted"], out["transition"]), (True, ("building", "building", "result_failed_tests")))
+        self.assertEqual((t["task_state"]["consecutive_failed_tests"], t["lease_generation"], len(sc.sent_ids(env))), (1, 2, 2))
+        self.assertEqual([(u["lease_generation"], u["calls"]) for u in sc.usage_rows(env, sc.BASIC)], [(1, 3), (2, None)])
+        self.assertEqual([r["args"]["reason"] for r in env.journal()[m:] if r["kind"] == "side_effect_record" and r["id"] == "issue_lease"],
+                         ["retry_failed_tests"])
+        again = env.submit(sc.BASIC, "result", copy.deepcopy(res))  # generation 2 now: late before duplicate (G40)
+        self.assertEqual((again["noop"], again["return_code"]), ("late_envelope_rejected", "R-11"))
+
+    def test_a_failed_usage_write_is_not_queued_for_a_result_not_taken(self):
+        env = MockEnv(self.waiting_rules(), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        res = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), "failed_tests", calls=3)
+        sc.inject(env, "conflict", sc.BASIC)
+        env.ports.faults.arm_fail("usage:record_result")
+        env.submit(sc.BASIC, "result", copy.deepcopy(res))
+        self.assertEqual(env.snap().get("usage_retry", []), [])
+        self.assertNotIn("usage_record_failed_warning", [r["what"] for r in env.journal() if r["kind"] == "diagnostic_record"])
+
+    def test_a_queued_lease_request_leaves_no_slot(self):
+        env = MockEnv(self.waiting_rules(), str(TASKS))
+        env.start_task(sc.BASIC)
+        sc.inject(env, "conflict", sc.BASIC)
+        before = sc.event_writes(env.snap())
+        out = env.grant(sc.BASIC)
+        self.assertEqual((sc.event_writes(env.snap()), out["reason"], sc.usage_rows(env, sc.BASIC)), (before, "guard_wait", []))
+        self.assertIsNone(env.snap()["lease_lock"][sc.BASIC]["holder"])
+
+    def test_an_invalid_envelope_is_a_transition_and_commits(self):
+        """instruction_envelope_valid emits envelope_invalid (G48): the result is taken and the task returns."""
+        env, res, _, out, js = self.rejected("envelope")
+        t = env.task(sc.BASIC)
+        self.assertEqual((t["task_state"]["state"], t["lease_record"]["status"], out["accepted"]), ("returned", "returned", True))
+        self.assertEqual(len(t["inbox_seen"]), 2)
+        self.assertNotIn("guard_wait_rolled_back", [r.get("what") for r in js])
+
+    def test_keep_diagnostics_decides_what_stays(self):
+        raw = _mutated(lambda r: self.spec(r).update(keep_diagnostics=[]))
+        _, _, _, out, js = self.rejected("conflict", raw)
+        self.assertEqual(([r["what"] for r in js], out["reason"]), (["guard_wait_rolled_back"], "guard_wait"))
+
+    def test_rules_that_break_the_contract_are_refused(self):
+        from daemon.core.ports import SpecGap
+        breaks = {"commit": lambda s: s.update(transaction="commit"), "keep not a list": lambda s: s.update(keep_diagnostics="x"),
+                  "no diagnostic": lambda s: s.pop("diagnostic"), "no result": lambda s: s.pop("result"),
+                  "missing": lambda s: s.clear()}
+        for label, fn in breaks.items():
+            with self.subTest(case=label):
+                with self.assertRaises(SpecGap):
+                    MockEnv(_mutated(lambda r: fn(self.spec(r))), str(TASKS))
 
 
 class ReportValues(unittest.TestCase):
@@ -1363,6 +3578,97 @@ class ReportValues(unittest.TestCase):
         row = [c for c in results()["M28"]["checks"] if c["name"].startswith("현재 과제 전이 0건")][0]
         self.assertEqual(row["status"], sc.PASS)
         self.assertEqual(dry_run.compact(row["actual"]), dry_run.compact(([], False, [])))
+
+
+class CoverageBothWays(unittest.TestCase):
+    """audit2-daemon-coverage-reverse: the test ids run must equal the required list. A missing, an unlisted or a
+    repeated id each fails the coverage test and `--require-all`; none of them is hidden by the other direction."""
+    REQUIRED = ["a", "b", "c"]
+
+    def test_coverage_names_each_direction(self):
+        ok = [("M1", "-"), ("M2", "a"), ("M3", "b"), ("M4", "c"), ("STATIC", "static-checks")]
+        self.assertEqual(dry_run.coverage(self.REQUIRED, ok), {"not_run": [], "unlisted": [], "repeated": []})
+        cases = {
+            "missing": (ok[:3] + ok[4:], self.REQUIRED, {"not_run": ["c"], "unlisted": [], "repeated": []}),
+            "unlisted": (ok + [("M5", "z")], self.REQUIRED, {"not_run": [], "unlisted": ["z"], "repeated": []}),
+            "run twice": (ok + [("M5", "a")], self.REQUIRED, {"not_run": [], "unlisted": [], "repeated": ["a"]}),
+            "listed twice": (ok, self.REQUIRED + ["b"], {"not_run": [], "unlisted": [], "repeated": ["b"]}),
+            "renamed to -": ([("M4", "-") if e[0] == "M4" else e for e in ok], self.REQUIRED,
+                             {"not_run": ["c"], "unlisted": [], "repeated": []}),
+        }
+        for name, (ran, required, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(dry_run.coverage(required, ran), want)
+
+    def test_dropping_any_one_required_scenario_is_caught(self):
+        tasks = json.loads(TASKS.read_text(encoding="utf-8"))["t_op_00_required_test_ids"]
+        ran = [(e[0], e[1]) for e in sc.SCENARIOS]
+        for i, (mid, tid) in enumerate(ran):
+            if mid == "STATIC" or tid == "-":
+                continue
+            with self.subTest(mid):
+                self.assertEqual(dry_run.coverage(tasks, ran[:i] + ran[i + 1:])["not_run"], [tid])
+
+    def run_cli(self, scenarios, required, *extra):
+        cfg = json.loads(TASKS.read_text(encoding="utf-8"))
+        cfg["t_op_00_required_test_ids"] = required
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sc, "SCENARIOS", scenarios), \
+                contextlib.redirect_stdout(buf):
+            p = Path(tmp) / "tasks.json"
+            p.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            code = dry_run.main(["--rules", str(RULES), "--tasks", str(p), "--scenario", "all", "--quiet", *extra])
+        return code, buf.getvalue()
+
+    def test_require_all_fails_on_each_direction(self):
+        m41, m44 = SCEN["M41"], SCEN["M44"]
+        required = [m41[1], m44[1]]
+        code, out = self.run_cli([m41, m44], required, "--require-all")
+        self.assertEqual(code, 0, out[-1500:])
+        self.assertIn("실행하지 않은 것 0개", out)
+        self.assertIn("필수 목록에 없는 시험 ID 0개", out)
+        self.assertIn("두 번 이상 나온 시험 ID 0개", out)
+        cases = {
+            "missing": ([m41], required, "실행하지 않은 시험 ID: " + m44[1]),
+            "unlisted": ([m41, m44, ("M44x", "not-in-list", m44[2], m44[3])], required,
+                         "필수 목록에 없는 시험 ID 1개, not-in-list"),
+            "run twice": ([m41, m44, ("M44x", m44[1], m44[2], m44[3])], required, f"두 번 이상 나온 시험 ID 1개, {m44[1]}"),
+            "listed twice": ([m41, m44], required + [m41[1]], f"두 번 이상 나온 시험 ID 1개, {m41[1]}"),
+        }
+        for name, (scen, req, line) in cases.items():
+            with self.subTest(name):
+                code, out = self.run_cli(scen, req, "--require-all")
+                self.assertEqual(code, 1, out[-1500:])
+                self.assertIn(line, out)
+                self.assertIn("실패 0건", out)  # the scenarios themselves pass: only coverage fails
+                code, _ = self.run_cli(scen, req)
+                self.assertEqual(code, 0, "without --require-all coverage is reported, not enforced")
+
+    def test_report_json_lists_both_directions(self):
+        m41 = SCEN["M41"]
+        with tempfile.TemporaryDirectory() as tmp:
+            rep = Path(tmp) / "r.json"
+            code, _ = self.run_cli([m41, ("M41x", "not-in-list", m41[2], m41[3])], [m41[1], "never-run"],
+                                   "--report", str(rep))
+            data = json.loads(rep.read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertEqual((data["not_run"], data["unlisted"], data["repeated"]), (["never-run"], ["not-in-list"], []))
+
+    def test_every_required_id_needs_an_executed_check(self):
+        """A registered ID with a no-op body must not count as a passing test."""
+        for mid, tid, title, _ in sc.SCENARIOS:
+            if mid == "STATIC" or tid == "-":
+                continue
+            with self.subTest(test_id=tid):
+                empty = (mid, tid, title, lambda rep, rules, tasks: None)
+                code, out = self.run_cli([empty], [tid], "--require-all")
+                self.assertEqual(code, 1, out)
+                self.assertIn("[FAIL]", out)
+
+    def test_empty_unlabelled_scenario_also_fails_without_require_all(self):
+        code, out = self.run_cli([("M1", "-", "empty", lambda *args: None)], [])
+        self.assertEqual(code, 1, out)
+        self.assertIn("[FAIL]", out)
 
 
 class Cli(unittest.TestCase):

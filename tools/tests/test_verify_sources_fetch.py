@@ -374,6 +374,60 @@ class RedirectPolicy(unittest.TestCase):
                 self.assertTrue(metadata["detail"].startswith("url_disallowed:"))
 
 
+class PDFStreamDecoding(unittest.TestCase):
+    @staticmethod
+    def pack_bits(bits):
+        bits += "0" * (-len(bits) % 8)
+        return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+    def pack_codes(self, *codes):
+        return self.pack_bits("".join(f"{code:09b}" for code in codes))
+
+    def test_lzw_dictionary_reset_and_output_limit(self):
+        data = self.pack_codes(256, 65, 66, 258, 260, 256, 67, 257, 68)
+        self.assertEqual(vs._decode_pdf_lzw(data, 8), b"ABABABAC")
+        self.assertIsNone(vs._decode_pdf_lzw(data, 7))
+        self.assertIsNone(vs._decode_pdf_lzw(self.pack_codes(65, 66, 256, 258), 8))
+
+    def test_lzw_repeated_clear_codes(self):
+        # Eight 9-bit codes end on a byte boundary.
+        clears = self.pack_codes(*([256] * 8)) * 4096
+        self.assertEqual(vs._decode_pdf_lzw(clears + self.pack_codes(257), 0), b"")
+
+    def test_lzw_code_width_change(self):
+        for early_change in (0, 1):
+            with self.subTest(early_change=early_change):
+                count = 255 - early_change
+                bits = f"{65:09b}" * count + f"{66:010b}{257:010b}"
+                data = self.pack_bits(bits)
+                self.assertEqual(vs._decode_pdf_lzw(data, count + 1, early_change),
+                                 b"A" * count + b"B")
+
+    def test_empty_predictor_stream_row_limit(self):
+        for predictor in (2, 12):
+            for flt, empty in ((b"/FlateDecode", zlib.compress(b"")),
+                               (b"/LZWDecode", self.pack_codes(257))):
+                with self.subTest(predictor=predictor, flt=flt):
+                    entries = vs._parse_pdf_dict(
+                        b"<< /Filter %s /DecodeParms << /Predictor %d /Columns 3 /Colors 2 >> >>"
+                        % (flt, predictor)
+                    )
+                    self.assertIsNone(vs._decode_pdf_stream(entries, empty, 5))
+                    self.assertEqual(vs._decode_pdf_stream(entries, empty, 6), b"")
+
+    def test_empty_png_predictor_skips_row_allocation(self):
+        self.assertEqual(vs._undo_png_predictor(b"", sys.maxsize + 1), b"")
+
+    def test_filter_chain_limit(self):
+        data = b"x"
+        for depth in range(1, 10):
+            data = zlib.compress(data)
+            if depth >= 8:
+                entries = vs._parse_pdf_dict(b"<< /Filter [" + b"/FlateDecode " * depth + b"] >>")
+                self.assertEqual(vs._decode_pdf_stream(entries, data, 1),
+                                 b"x" if depth == 8 else None)
+
+
 class ResponseAdmission(unittest.TestCase):
     def fetch_with(self, response, **kwargs):
         opener = mock.Mock()

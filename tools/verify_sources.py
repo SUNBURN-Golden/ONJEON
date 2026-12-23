@@ -570,6 +570,7 @@ PDF_HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
 PDF_MAX_XREF_HOPS = 64
 PDF_MAX_PAGE_TREE_HOPS = 64
 PDF_MAX_DICT_BYTES = 1024 * 1024
+PDF_MAX_STREAM_FILTERS = 8
 PDF_MAX_XREF_BYTES = 64 * 1024 * 1024
 PDF_MAX_OBJSTM_BYTES = 64 * 1024 * 1024
 PDF_KNOWN_STREAM_FILTERS = frozenset({
@@ -947,6 +948,8 @@ def _undo_png_predictor(raw, columns, colors=1, bpc=8):
     stride = row_bytes + 1
     if row_bytes <= 0 or len(raw) % stride != 0:
         return None
+    if not raw:
+        return b""
     out = bytearray()
     prev = bytes(row_bytes)
     for row_start in range(0, len(raw), stride):
@@ -1111,8 +1114,9 @@ def _decode_pdf_lzw(data, max_bytes, early_change=1):
             pos += 1
         bit_count -= code_size
         code = (bit_buf >> bit_count) & ((1 << code_size) - 1)
+        bit_buf &= (1 << bit_count) - 1
         if code == 256:
-            table = [bytes([i]) for i in range(256)] + [b"", b""]
+            del table[258:]  # Keep the fixed literal and control codes.
             code_size = 9
             prev = None
             continue
@@ -1199,6 +1203,8 @@ def _parse_pdf_filters_and_parms(entries, *, body=None, sections=None, objstm_ca
             p = _skip_pdf_ws_comments(inner, p)
             if p >= len(inner):
                 break
+            if len(filters) >= PDF_MAX_STREAM_FILTERS:
+                return None
             val, p = _read_pdf_value(inner, p, len(inner))
             if val is None or val[0] != b"name":
                 return None
@@ -1232,6 +1238,8 @@ def _parse_pdf_filters_and_parms(entries, *, body=None, sections=None, objstm_ca
                 p = _skip_pdf_ws_comments(inner, p)
                 if p >= len(inner):
                     break
+                if len(parsed_parms) >= len(filters):
+                    return None
                 val, p = _read_pdf_value(inner, p, len(inner))
                 if val is None:
                     return None
@@ -1276,10 +1284,12 @@ def _decode_pdf_stream(entries, stream_data, max_bytes, *, body=None, sections=N
             predictor, columns, colors, bpc, early_change = pp
             if predictor in range(10, 16):
                 row_bytes = (columns * colors * bpc + 7) // 8
-                if row_bytes <= 0:
+                if not 0 < row_bytes <= stage_cap:
                     return None
                 raw_cap = (stage_cap // row_bytes) * (row_bytes + 1)
             else:
+                if predictor == 2 and columns * colors > stage_cap:
+                    return None
                 raw_cap = stage_cap
             if flt == b"/FlateDecode":
                 try:

@@ -218,7 +218,9 @@ fn loader_enforces_rule_level_invariants() {
         for refs in [json!([""]), json!(["  "]), json!(["clause-1", "\t\n"])] {
             let mut j = base(json!(true), json!({"krw": 1}));
             j["publication_state"] = json!(state);
-            j["release_id"] = json!("rel-1");
+            if state != "fixture_only" {
+                j["release_id"] = json!("rel-1");
+            }
             j["evidence_refs"] = refs.clone();
             let e = Rule::from_json(&j).unwrap_err().to_string();
             assert!(

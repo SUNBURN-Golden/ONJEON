@@ -34,6 +34,10 @@
   tasks[].verification_kind: dry_run | real_executor (해당 과제만)
   목록을 훑어 '나쁜 항목이 없음'을 보는 검사(G4c·G7b·G9·G26)는 훑은 항목이 0개면 실패한다(audit2-spec-check-vacuous).
   G12b는 T-OP-00 필수 ID와 두 시나리오 소스의 등록·함수 정의·모의 목록을 대조한다.
+  G12는 02 계약과 09 §6의 필수 시험 ID가 어떤 과제에든 등록됐는지 보고, G12c는 09 §6
+  원문의 ID 집합이 정적 목록과 같은지 확인한다. G17은 Cargo뿐 아니라 npm·Flutter·Python
+  manifest·lockfile을 잠그는지, G20은 증거가 관찰 가능한 산출물을 가리키며 픽스처·미확보
+  사유만으로 완료를 주장하지 않는지 검사한다.
   동작 통과는 별도 unittest와 dry_run.py --scenario all --require-all로 검증한다.
   07_수정대응표.md: 지적마다 변경 위치·시험 종류·증명 범위·미검증
 """
@@ -49,6 +53,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUNDLE = os.path.dirname(HERE)
+DAEMON_RECORD_TASKS = {"T-OP-00", "T-OP-09"}  # 09 §5, final audit axis 5
 
 
 def load(name):
@@ -77,6 +82,38 @@ LABELS = {
     "link": ("입력 연결: 다른 회사 담보가 판매 구성에 붙음(재검토 R02, 추가 결함)", "R02"),
     "—": ("그래프 기본", "—"),
 }
+
+# 09_제품목적_대응표.md §6이 제품 목적 시험으로 지정한 ID. G12는 각 ID가 어떤 과제의
+# required_test_ids에 등록됐는지 보고, G12c는 이 정적 목록이 §6 원문과 계속 같은지
+# (추가·삭제 어느 쪽도 조용히 지나가지 않는지) 대조한다. G12가 02 계약 쪽 ID만 보던
+# 동안 09 §6 ID들이 검사 밖에 있었다(audit9-spec-check-blind-spots).
+PURPOSE_TEST_IDS = {
+    "purpose-rows-all-closed": "final",
+    "acquisition-reason-not-counted": "trace",
+    "coverage-status-counts-acquired-only": "trace",
+    "label-kinds-complete": "trace",
+    "switch-diff-evidence-trace": "trace",
+    "multi-contract-relation-trace": "trace",
+    "first-view-priority": "trace",
+    "decisive-conditions-not-hidden": "trace",
+    "no-composite-score": "trace",
+    "history-editions-enumerated": "trace",
+    "denominator-two-path-survey": "trace",
+    "denominator-agreement-not-completeness": "trace",
+    "coverage-denominator-basis-independent": "trace",
+    "daily-check-achievement-rate": "trace",
+    "ux-prereg-frozen": "trace",
+    "ux-confirmation-round-passed": "trace",
+    "ux-u7-explanation-vs-source": "trace",
+    "mobile-screen-accessibility": "trace",
+    "public-web-accessibility": "trace",
+}
+
+# G20: 완료 증거 서술은 관찰 가능한 산출물·실행을 가리켜야 하며, 픽스처 통과나
+# 미확보 사유 기록만으로는 완료가 아니다(09 §1·§11).
+EVIDENCE_ARTIFACT = re.compile(r"실제|공시|원본|릴리스|화면|캡처|로그|기록|보고|검수|실행|시험|E2E")
+NON_EVIDENCE_CLAIM = re.compile(
+    r"fixture_only|origin=fixture|합성\s*픽스처|시험\s*전용|모의\s*통과|mock\s*통과|증거\s*없음|미확보\s*사유|TBD|TODO|추후|예정")
 
 
 def check(fid, name, ok, detail, kind="기계"):
@@ -310,6 +347,36 @@ def noop_events_of(D):
     return [e if isinstance(e, str) else e.get("event", "") for e in D.get("noop_events", [])]
 
 
+# 공용 manifest·lockfile 이름. G17은 Cargo만 보던 것을 npm·Flutter·Python까지 넓힌다
+# (audit9-spec-check-blind-spots). 저장소에 이미 있는 파일과, 아직 만들어지지 않았지만
+# 과제가 allowed_paths에 명시한 파일을 함께 본다.
+SHARED_MANIFEST_NAMES = frozenset({
+    "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pnpm-lock.yaml",
+    "yarn.lock", "pubspec.yaml", "pubspec.lock", "pyproject.toml", "poetry.lock",
+    "go.mod", "go.sum",
+})
+
+
+def shared_manifest_paths(repo, tasks):
+    """저장소의 공용 manifest·lockfile 경로(상대·슬래시)와 과제가 명시한 미생성 경로."""
+    out = set()
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in (".git", "target", "node_modules")]
+        for name in files:
+            if name in SHARED_MANIFEST_NAMES:
+                out.add(os.path.relpath(os.path.join(root, name), repo).replace(os.sep, "/"))
+    for t in tasks.values():
+        for a in t.get("allowed_paths", []):
+            if os.path.basename(a) in SHARED_MANIFEST_NAMES and not any(c in a for c in "*?["):
+                out.add(a)
+    return sorted(out)
+
+
+def path_locked(path, patterns):
+    """path가 conflict_paths 항목 중 하나와 같거나 그 glob에 맞는가."""
+    return any(path == p or fnmatch.fnmatch(path, p) for p in patterns)
+
+
 # ---------- 전이 행의 구조화 조건(코어가 읽는 것만) ----------
 COND_START = {"field": "task.decision_gates.start", "op": "subset_of", "value": "task_state.decisions_recorded"}
 COND_PREREQ = {"field": "prereq_tasks_in(post_merge_states)", "op": "==", "value": True}
@@ -431,7 +498,7 @@ def run(repo, T=None, D=None):
                     bad.append(f"{tid}: 허용 {a} ↔ 금지 {f}")
     check("perm", "G3 같은 과제의 허용·금지 경로가 겹치지 않음", not bad, bad[:10])
 
-    # G4 최종 관문이 모든 과제와 모든 기능 행을 덮는다(F05)
+    # G4 최종 관문이 모든 제품 과제와 모든 기능 행을 덮는다(F06)
     finals = [tid for tid, t in tasks.items() if t.get("final_gate")]
     if not finals:
         sinks = [tid for tid in tasks if not any(tid in t.get("prereq_tasks", []) for t in tasks.values())]
@@ -440,10 +507,11 @@ def run(repo, T=None, D=None):
     else:
         check("final", "G4a 최종 관문 과제가 하나로 지정됨(final_gate)", len(finals) == 1, finals)
         final = finals[0]
+    final_ancestors = ancestors(tasks, final, {}) if final else set()
     if final:
-        anc = ancestors(tasks, final, {})
-        uncovered = sorted(set(tasks) - anc - {final})
-        check("final", "G4b 최종 관문이 다른 모든 과제를 선행으로 가짐", not uncovered, f"{final} 의 선행 밖 {len(uncovered)}개: {uncovered[:15]}")
+        outside = set(tasks) - final_ancestors - {final}
+        check("final", "G4b 최종 관문의 선행 밖에는 축 5의 두 데몬 과제만 있음", outside == DAEMON_RECORD_TASKS,
+              {"선행에서 빠진 제품 과제": sorted(outside - DAEMON_RECORD_TASKS), "실제 선행 밖": sorted(outside)})
     rows = integration_rows(repo)
     reg = T.get("feature_registry", [])
     covered = {r for f in reg for r in f.get("covers", [])}
@@ -452,7 +520,7 @@ def run(repo, T=None, D=None):
     check("final", "G4c 통합안 §2 기능 행이 전부 feature_registry에 매핑됨(읽은 행·기능 1개 이상)", bool(rows) and bool(reg) and not miss,
           f"행 {len(rows)}개·기능 {len(reg)}개 중 미매핑 {len(miss)}: {miss[:12]}")
     if reg and final:
-        anc = ancestors(tasks, final, {}) | {final}
+        anc = final_ancestors | {final}
         bad = [f["id"] for f in reg if not f.get("tasks") or not set(f["tasks"]) <= anc or not set(f["tasks"]) <= set(tasks)]
         check("final", "G4d 각 기능의 과제가 최종 관문의 선행에 있음", not bad, bad[:12])
 
@@ -575,7 +643,7 @@ def run(repo, T=None, D=None):
            "usage-recorded-not-capped": "latewrite", "hard-stop-heartbeating-job": "latewrite",
            "switch-negative-test-output": "switch", "switch-negative-third-party-http": "switch",
            "d02-mock-start-allowed": "gates", "r2-local-work-allowed": "gates",
-           "need-flow-keep-addnone-hold-unknown": "needcrit",
+           "need-flow-keep-addnone-hold-reviewadd": "needcrit",
            "profile-historical-vs-service": "consistency",
            "edition-bundle-split-files": "edition", "edition-annex-missing-unconfirmed": "edition",
            "edition-ocr-normalization": "edition", "edition-annex-content-changed": "edition",
@@ -590,8 +658,21 @@ def run(repo, T=None, D=None):
            "preserve-manifest-same-function": "latewrite", "preserve-failure-recoverable-stop": "latewrite",
            "daemon-restart-during-handoff": "latewrite", "envelope-id-distinct-events": "latewrite", "lease-issue-atomic-single-owner": "latewrite"}
     have = {x for t in tasks.values() for x in t.get("required_test_ids", [])}
+    # 09 §6 제품 목적 시험 ID도 같은 G12 등록 검사를 받는다(이전에는 02 계약 쪽 ID만 봤다).
+    req.update(PURPOSE_TEST_IDS)
     for rid, fid in req.items():
         check(fid, f"G12 필수 시험 ID '{rid}'를 가진 과제가 있음", rid in have, "", kind="존재 검사")
+    # G12c: 정적 목록과 09 §6 원문이 어긋나거나 §6 ID가 등록되지 않으면 실패한다.
+    try:
+        t09six = read("09_제품목적_대응표.md").split("## 6.", 1)[1].split("## 7.", 1)[0]
+    except (OSError, UnicodeError, IndexError):
+        t09six = ""
+    ids09six = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`", t09six))
+    unregistered09 = sorted(ids09six - have)
+    drift09 = sorted(set(PURPOSE_TEST_IDS) ^ ids09six)
+    check("trace", "G12c 09 §6 시험 ID가 G12 목록과 같고 모두 과제 필수 목록에 등록됨(§6 ID 1개 이상)",
+          bool(ids09six) and not drift09 and not unregistered09,
+          {"09 §6 ID 수": len(ids09six), "목록 차이": drift09, "미등록": unregistered09})
     # G12b: T-OP-00 IDs must name actual registered scenario functions, not just task fields.
     cov = daemon_test_coverage(repo, tasks.get("T-OP-00", {}).get("required_test_ids", []))
     ok = cov["required_count"] > 0 and cov["fixture_matches"] and not any(
@@ -618,13 +699,15 @@ def run(repo, T=None, D=None):
           f"없는 칸 {[h for h in heads if h not in t07]} · 없는 지적 {missing_labels}", kind="존재 검사")
     # ---- 상세 검토서 대조로 추가한 검사(2026-10-12) ----
     # F05 공용 manifest·lockfile 잠금, 산출물 경로가 허용 경로 안
-    shared = ("Cargo.toml", "Cargo.lock")
+    shared = shared_manifest_paths(repo, tasks)
     bad = []
     for tid, t in tasks.items():
+        allowed, conflicts = t.get("allowed_paths", []), t.get("conflict_paths", [])
         for f in shared:
-            if any(a == f or fnmatch.fnmatch(f, a) for a in t.get("allowed_paths", [])) and f not in t.get("conflict_paths", []):
+            if any(f == a or fnmatch.fnmatch(f, a) for a in allowed) and not path_locked(f, conflicts):
                 bad.append(f"{tid}: {f} 수정 권한이 있는데 conflict_paths에 없음")
-    check("perm", "G17 공용 manifest·lockfile을 고치는 과제가 그 파일을 잠근다", not bad, bad[:10])
+    check("perm", f"G17 공용 manifest·lockfile(Cargo·npm·Flutter·Python 등)을 고치는 과제가 그 파일을 잠근다(검사한 파일 {len(shared)}개)",
+          bool(shared) and not bad, {"문제": bad[:10], "검사한 파일 수": len(shared)})
     bad = []
     for tid, t in tasks.items():
         for ref in t.get("produces", []):
@@ -637,15 +720,37 @@ def run(repo, T=None, D=None):
     bad = [c for c in T.get("common_done_criteria", []) if isinstance(c, str) and any(w in c for w in staged_words)]
     bad += [c.get("text") for c in T.get("common_done_criteria", []) if isinstance(c, dict) and c.get("applies_after") not in tasks]
     check("order", "G19 도구에 기대는 공통 완료 기준이 그 도구를 만드는 과제 이후에만 적용됨(applies_after)", not bad, bad[:5])
-    # F06 출시 요구마다 필수 과제·실제 데이터 증거·수락 시험, 제외는 승인된 범위 결정으로만
+    # F06 출시 요구마다 필수 과제·실제 데이터 증거·수락 시험, 제외는 승인된 범위 결정으로만.
+    # 예전에는 필드가 truthy한지만 봤다. 이제 증거가 관찰 가능한 산출물·실행을 가리키는지,
+    # 픽스처·시험 전용·미확보 사유만으로 완료를 주장하지 않는지, 과제·수락 시험의 형식이
+    # 맞는지 확인한다(audit9-spec-check-blind-spots).
     bad = []
     for f in reg:
+        fid = f.get("id")
         if f.get("excluded"):
-            if not f.get("scope_decision"):
-                bad.append(f"{f['id']}: 제외인데 범위 결정 근거 없음")
-        elif not (f.get("tasks") and f.get("evidence") and f.get("acceptance_tests")):
-            bad.append(f"{f['id']}: tasks·evidence·acceptance_tests 중 빠짐")
-    check("final", "G20 feature_registry 항목마다 필수 과제·실제 데이터 증거·수락 시험(제외는 범위 결정 근거)", reg and not bad, bad[:10], kind="존재 검사")
+            scope = f.get("scope_decision")
+            if not isinstance(scope, str) or not scope.strip() or NON_EVIDENCE_CLAIM.search(scope):
+                bad.append(f"{fid}: 제외인데 승인된 범위 결정 근거가 없거나 형식이 아님")
+            continue
+        problems = []
+        feature_tasks = f.get("tasks")
+        if not isinstance(feature_tasks, list) or not feature_tasks or any(
+                not isinstance(tid, str) or tid not in tasks for tid in feature_tasks):
+            problems.append("tasks(실재 과제 목록)")
+        evidence = f.get("evidence")
+        if not isinstance(evidence, str) or not evidence.strip():
+            problems.append("evidence(비어 있지 않은 문자열)")
+        elif not EVIDENCE_ARTIFACT.search(evidence):
+            problems.append("evidence(관찰 가능한 산출물·실행)")
+        elif NON_EVIDENCE_CLAIM.search(evidence):
+            problems.append("evidence(픽스처·미확보 사유만으로는 불가)")
+        tests = f.get("acceptance_tests")
+        if not isinstance(tests, list) or not tests or any(not isinstance(x, str) or not x.strip() for x in tests):
+            problems.append("acceptance_tests(비어 있지 않은 문자열 목록)")
+        if problems:
+            bad.append(f"{fid}: " + " · ".join(problems))
+    check("final", "G20 feature_registry 항목마다 필수 과제·관찰 가능한 실제 증거·수락 시험(제외는 승인된 범위 결정 근거)",
+          reg and not bad, {"문제": bad[:10], "기능 수": len(reg)}, kind="존재 검사")
     # F07 명시적 no-op, 문서 PR 완료, 잘못된 병합은 완료가 아님
     noop = D.get("noop_events", [])
     check("wait", "G21 명시적 no-op 사건 목록(중복·대기 알림)", bool(noop), noop or "없음")
@@ -702,11 +807,14 @@ def run(repo, T=None, D=None):
     cols = ("제품 목적", "소비자 기능", "데이터", "트윈", "화면", "구현 작업", "완료 증거")
     ids09 = set(re.findall(r"T-[A-Z]{2}-\d{2}", t09))
     unknown = sorted(i for i in ids09 if i not in tasks)
-    fin = next((tid for tid, t in tasks.items() if t.get("final_gate")), None)
-    outside = sorted(i for i in ids09 if i in tasks and fin and i != fin and i not in ancestors(tasks, fin, {}))
+    # Daemon IDs may occur in reporting notes. Every task cited in a product row must still be upstream.
+    purpose_rows = re.findall(r"^\s*\|\s*P\d+\s*\|[^\n]*", t09, re.M)
+    row_tasks = set(re.findall(r"T-[A-Z]{2}-\d{2}", "\n".join(purpose_rows)))
+    product_refs = ((ids09 - DAEMON_RECORD_TASKS) | row_tasks) - {final}
+    outside = sorted(product_refs - final_ancestors)
     musts = ("미확보 사유", "종합점수", "결과를 바꾸는 조건")
-    ok = t09 and all(c in t09 for c in cols) and ids09 and not unknown and not outside and all(m in t09 for m in musts)
-    check("trace", "G47 09_제품목적_대응표: 칸 7개, 과제 ID가 실재하고 최종 관문 선행 안, 원칙(미확보 사유≠확보, 종합점수 없음, 결과를 바꾸는 조건 공개)", ok,
+    ok = t09 and all(c in t09 for c in cols) and row_tasks and not unknown and not outside and all(m in t09 for m in musts)
+    check("trace", "G47 09_제품목적_대응표: 칸 7개, 과제 ID가 실재하고 제품 과제는 최종 관문 선행 안, 원칙(미확보 사유≠확보, 종합점수 없음, 결과를 바꾸는 조건 공개)", ok,
           {"없는 칸": [c for c in cols if c not in t09], "과제 ID 수": len(ids09), "없는 과제": unknown, "최종 관문 밖": outside, "없는 원칙 문구": [m for m in musts if m not in t09]}, kind="존재 검사")
     # 다음 작업 2: 모의 검증과 실제 데몬이 같은 전이·검증 코어를 쓴다
     core = D.get("execution_core", {})
@@ -837,7 +945,9 @@ def run(repo, T=None, D=None):
             if filters is not None and len(filters) > 1:
                 cargo_bad.append(f"{tid}: cargo test 필터 {len(filters)}개 {filters}: {cmd}")
     for feature in reg:
-        for cmd in feature.get("acceptance_tests", []):
+        # G20이 형식 오류를 보고하므로 G48은 None/비목록을 건너뛰고 죽지 않는다.
+        acceptance = feature.get("acceptance_tests")
+        for cmd in acceptance if isinstance(acceptance, list) else []:
             if not isinstance(cmd, str):
                 continue
             filters = cargo_test_filters(cmd)

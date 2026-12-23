@@ -163,8 +163,7 @@ def run(script):
         elif op == "push_request":
             sha = act.get("sha") or git(["rev-parse", "HEAD"]).stdout.strip()
             payload = dict(lease_id=LEASE["lease_id"], lease_generation=LEASE["lease_generation"],
-                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26],
-                           via=act.get("via", "daemon"), branch=LEASE["branch"], sha=sha)
+                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26], sha=sha)
             name = queue({"msg_type": "push_requested", "task_id": LEASE["task_id"], "payload": payload})
             log(op, sha=sha, queue_file=name)
         elif op == "spawn_survivor":

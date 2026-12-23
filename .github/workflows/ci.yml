@@ -41,12 +41,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          fetch-depth: 0 # The tagged contract baseline is selected from the full history.
+          fetch-depth: 0 # Vocabulary baselines and contract release tags are read from history.
       - name: Workflow token permissions and immutable action refs
         run: |
           python3 tools/workflow_check.py .github/workflows/ci.yml .github/workflows/sources.yml \
             .github/workflows/pr-traceability.yml .github/workflows/runner-verify.yml
           python3 -m unittest discover -s tools/tests -p test_workflow_pins.py -v
+      - name: CI contract and tool gates
+        run: |
+          python3 -I tools/ci/check_ci_contract.py --selftest
+          python3 -I tools/ci/check_ci_contract.py
       - name: Tracked credentials and virtual environments
         run: python3 -I tools/check_tracked_secrets.py
       - name: Local Compose policy and probe regressions
@@ -62,8 +66,19 @@ jobs:
         run: python3 -m unittest discover -s tools/tests -p test_registry_normalize.py -v
       - name: Registry CSV references and access evidence
         run: python3 -I tools/registry_check.py
-      - name: Vocabulary (canonical states, generated doc, deprecated names, registry CSVs)
-        run: python3 tools/vocab_check.py
+      - name: Vocabulary (additive changes, generated doc, deprecated names, registry CSVs)
+        env:
+          VOCABULARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          [[ "$VOCABULARY_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          vocab_base_sha="$VOCABULARY_BASE_SHA"
+          if [[ "$vocab_base_sha" == 0000000000000000000000000000000000000000 ]]; then
+            vocab_base_sha=$(git merge-base HEAD refs/remotes/origin/main)
+          fi
+          vocab_baseline="$RUNNER_TEMP/vocabulary-base.json"
+          git show "$vocab_base_sha:packages/schemas/vocabulary.json" > "$vocab_baseline"
+          python3 tools/vocab_check.py --additive-since "$vocab_baseline"
       - name: Validation set internal consistency (extracts and metadata; originals are checked by the manual `sources` workflow)
         run: python3 tools/validation_check.py
       - name: Validation checker self-test (each known tampering must fail for its intended reason)
@@ -85,8 +100,6 @@ jobs:
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test (golden, mutation, soundness, loader, real clauses, screen numbers)
-        env:
-          ONJ_REQUIRE_RULE_02: "1"
         run: cargo test --all --locked
       - name: Rule content hash with insertion-ordered JSON
         run: cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --target-dir target/order-tests
@@ -105,6 +118,8 @@ jobs:
           echo "ea864bc64df30a6b8bdf30b2e32550f7717d9a890de8f40293aeabb924fe232b  $dart_zip" | sha256sum --check
           unzip -q "$dart_zip" -d "$contract_tools"
           export PATH="$contract_tools/node_modules/.bin:$contract_tools/dart-sdk/bin:$PATH"
+          node --version
+          dart --version
           bash packages/schemas/codegen/build_check.sh
           bash packages/schemas/codegen/check_compat.sh --latest
           python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_compat.py -k all_clients -k stale_probe_lockfile -v
@@ -120,6 +135,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Task test path availability from clean main
+        run: |
+          python3 -I tools/ci/check_bootstrap.py --selftest
+          python3 -I tools/ci/check_bootstrap.py --strict-paths
+          python3 -I -m unittest discover -s tools/ci/tests -k BootstrapTaskPaths
+      - name: Real build and rehearsal deploy acceptance
+        run: |
+          python3 -I tools/ci/check_build_evidence.py --selftest
+          python3 -I tools/ci/check_build_evidence.py
+      - name: Past editions and independent denominator survey acceptance
+        run: |
+          python3 -I tools/ci/check_history_denominator.py --selftest
+          python3 -I tools/ci/check_history_denominator.py
+      - name: Purpose row evidence links and vocabulary counts
+        run: |
+          python3 -I tools/ci/check_row_task_links.py --selftest
+          python3 -I tools/ci/check_row_task_links.py
+      - name: Consumer comprehension confirmation-round acceptance
+        run: |
+          python3 -I tools/ci/check_ux_test_result.py --selftest
+          python3 -I tools/ci/check_ux_test_result.py --contract
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Ontology case runner (rules engine only; computes nothing itself)

@@ -34,6 +34,7 @@ else
   mkdir -p "$ts_scratch/ts" "$ts_scratch/ts-api"
   cp -R "$here/generated/ts/." "$ts_scratch/ts/"
   cp -R "$here/generated/ts-api/." "$ts_scratch/ts-api/"
+  # Check both typed fixtures and expected type errors.
   if python3 -I "$here/ts_fixtures.py" "$ts_scratch/ts" \
       && "${tsc_cmd[@]}" -p "$ts_scratch/ts/tsconfig.json"; then
     echo "TypeScript: built, fixtures type-check ($("${tsc_cmd[@]}" --version))"

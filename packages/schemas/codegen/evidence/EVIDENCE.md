@@ -6,24 +6,26 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 ## 실행 트리와 도구
 
+아래 HEAD는 `origin/main`의 `f88f1489e973542a5c402ac0fd19f715d061443e`를 병합한 상태다. 이 트리에서 여섯 로그를 모두 다시 수집했다. Rust·TypeScript·Dart에서 `ContractSnapshot.sensitivity`에 `private_policy`와 `private_health`만 허용하고 `public_product`와 `genetic_private`을 거부하는지 확인했다.
+
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `d347bec138128b24b06d14eb1cc72c736b317ef1` |
-| 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `72a311b172c602b73e815ce76418b3f2b2819d093ddb93e2ae7a6bb293bd236c` |
-| 로그 묶음 sha256 | `b2205e83ceca2b353faf14fd83b76c2c9eee6ecd0c0d3a002715c0b2d0239339` |
+| 수집 시작 시 HEAD | `06ebca5a79c5aba7b3fc943d25d8e07f696c051f` |
+| 작업 트리 | 수집 시작 시 HEAD와 동일 |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `3d90898416d2a55d12de4d59d21cfad7a673fb9b7b5e05863833576618eb5fe6` |
+| 로그 묶음 sha256 | `458ea2f76b559eb86c30245f30519c318ab8a210f13a9b42bd46e14ad2cdda97` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-09 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-23 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
-| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.14.3 |
+| 클라이언트 | Node 24.24.0, TypeScript 5.9.3, Dart 3.14.3 |
 | 명령 도구 | Bash 5.2.37, Git 2.47.3 |
 
 ## 로그와 결과
 
 | 로그 | 명령과 관측 결과 |
 |---|---|
-| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 26건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
+| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 27건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 고정 어휘 1.9.0 기준판, 현행 정본, 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
 | 이전 계약 릴리스 호환 검사 | HEAD 이력에 이전 `contracts-*` 태그가 없어 필드 삭제 자체 시험을 실행했다. 이전 릴리스를 요구한 호출은 종료 코드 2를 반환했다. 이전 릴리스와의 호환성은 미검증이다. |

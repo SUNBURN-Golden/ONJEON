@@ -49,6 +49,9 @@ def result_envelope(status, fields):
                status=status, branch=LEASE["branch"], head_sha="h" * 40, touched_paths=[], tests_run=[],
                test_log_ref="standin://log", signals_seen=[], cost_units=0, calls=0, wall_s=0)
     env.update(fields or {})
+    if env.get("head_sha") == "@HEAD@":
+        # report the worktree's actual commit, so the daemon reads a real diff (audit6-daemon-scope-from-real-diff)
+        env["head_sha"] = git(["rev-parse", "HEAD"]).stdout.strip()
     if status == "pr_opened" and "pr_body" not in (fields or {}):
         env["pr_body"] = {"task_id": LEASE["task_id"], "authors": [LEASE["builder"]],
                           "target_sha": env["head_sha"], "test_log_ref": env["test_log_ref"]}
@@ -160,8 +163,7 @@ def run(script):
         elif op == "push_request":
             sha = act.get("sha") or git(["rev-parse", "HEAD"]).stdout.strip()
             payload = dict(lease_id=LEASE["lease_id"], lease_generation=LEASE["lease_generation"],
-                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26],
-                           via=act.get("via", "daemon"), branch=LEASE["branch"], sha=sha)
+                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26], sha=sha)
             name = queue({"msg_type": "push_requested", "task_id": LEASE["task_id"], "payload": payload})
             log(op, sha=sha, queue_file=name)
         elif op == "spawn_survivor":

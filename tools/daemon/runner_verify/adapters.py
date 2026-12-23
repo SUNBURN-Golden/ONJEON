@@ -13,15 +13,16 @@ import signal
 import subprocess
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from ..core import Rules
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
-                          Store, Worktree)
+                          StaleWrite, Store, Worktree)
 from ..mock_adapters import MockCatalog, MockReviewers
 from . import remote as rv_remote
-from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members,
+from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members, lease_fence,
                      new_id, now_ns, open_handles, pid_alive, read_json, read_jsonl)
 
 
@@ -59,7 +60,7 @@ class FileStore(Store):
         self._local = threading.local()
         for stale in layout.store_dir.glob(".state.json.*.tmp"):
             try:
-                pid = int(stale.name.split(".")[2])
+                pid = int(stale.name.split(".")[3])  # .state.json.<pid>.<id>.tmp
             except (IndexError, ValueError):
                 pid = 0
             if not pid_alive(pid):
@@ -75,10 +76,11 @@ class FileStore(Store):
         return data if data is not None else {"tasks": {}, "journal": []}
 
     @contextlib.contextmanager
-    def _exclusive(self):
+    def _exclusive(self, task_id, lease_changes):
         if getattr(self._local, "held", False):
-            raise RuntimeError("nested store transaction or dispatch")
-        with file_lock(self.layout.store_lock):
+            raise RuntimeError("nested store transaction")
+        fence = self.lease_fence(task_id) if lease_changes else contextlib.nullcontext()
+        with fence, file_lock(self.layout.store_lock):
             self._local.held = True
             try:
                 yield
@@ -86,16 +88,18 @@ class FileStore(Store):
                 self._local.held = False
 
     @contextlib.contextmanager
-    def transaction(self):
-        with self._exclusive():
+    def transaction(self, task_id=None, *, lease_changes=True):
+        with self._exclusive(task_id, lease_changes):
             work = self._read()
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
-        with self._exclusive():
-            yield self._read()  # committed state, no write/rename on exit
+    def lease_fence(self, task_id):
+        return lease_fence(self.layout.store_dir, task_id)
+
+    def handoff_lock(self, task_id):
+        name = hashlib.sha256(task_id.encode()).hexdigest()
+        return file_lock(self.layout.store_dir / f"handoff-{name}.lock")
 
     def _write(self, data):
         text = json.dumps(data, ensure_ascii=False, sort_keys=True)
@@ -150,8 +154,9 @@ def token_sha(token):
 
 class RemoteCredentials(Credentials):
     """Short-lived push credentials. issue() makes a random token, stores it where the builder host reads it and
-    registers it at the verification remote; revoke() marks it revoked at the remote and in the store. Every call
-    is appended to creds/log.jsonl with the real time (issue/revoke intervals are read from this log)."""
+    registers it at the verification remote, binding builder writes to the authoritative lease snapshot;
+    revoke() marks it revoked at the remote and in the store. Every call is appended to creds/log.jsonl with
+    the real time (issue/revoke intervals are read from this log)."""
 
     def __init__(self, layout, remote_path, ttl_s):
         self.layout, self.remote, self.ttl_s = layout, remote_path, ttl_s
@@ -159,8 +164,8 @@ class RemoteCredentials(Credentials):
         self.lock = layout.creds / "tokens.lock"
         self.log = layout.creds / "log.jsonl"
 
-    def _mutate(self, fn):
-        with file_lock(self.lock):
+    def _mutate(self, task_id, fn):
+        with lease_fence(self.layout.store_dir, task_id), file_lock(self.lock):
             data = read_json(self.path, {}) or {}
             out = fn(data)
             atomic_write_json(self.path, data)
@@ -182,21 +187,24 @@ class RemoteCredentials(Credentials):
             data[self.key(name, task_id)] = {"token": token, "lease_id": lease_id, "name": name, "task_id": task_id,
                                              "issued_ns": now_ns(), "revoked_ns": None}
 
-        self._mutate(put)
-        rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s)
+        with lease_fence(self.layout.store_dir, task_id):
+            self._mutate(task_id, put)
+            # The binding supplies the task fence for both credentials. Only builder writes require a live lease.
+            rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
+                                     lease_layout=self.layout)
         append_jsonl(self.log, {"op": "issue", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(token)[:12], "ns": now_ns(), "pid": os.getpid()})
 
     def revoke(self, name, task_id, lease_id):
         def mark(data):
             cur = data.get(self.key(name, task_id))
-            if cur and not cur.get("revoked_ns"):
+            if cur and not cur.get("revoked_ns") and (lease_id is None or cur["lease_id"] == lease_id):
                 cur["revoked_ns"] = now_ns()
                 rv_remote.revoke_token(self.remote, token_sha(cur["token"]))
                 return cur
             return None
 
-        cur = self._mutate(mark)
+        cur = self._mutate(task_id, mark)
         append_jsonl(self.log, {"op": "revoke", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(cur["token"])[:12] if cur else None, "was_active": bool(cur),
                                 "ns": now_ns(), "pid": os.getpid()})
@@ -225,8 +233,10 @@ class GroupProcessControl(ProcessControl):
         self.layout = layout
         self.log = layout.procs / "events.jsonl"
 
-    def _rec(self, task_id):
-        return read_json(self.layout.procs / f"{task_id}.json")
+    def _rec(self, task_id, lease_id=None):
+        rec = read_json(self.layout.procs / f"{task_id}.json")
+        if rec and (lease_id is None or rec["lease_id"] == lease_id):
+            return rec
 
     def register(self, task_id, pid, pgid, lease_id, runner):
         atomic_write_json(self.layout.procs / f"{task_id}.json",
@@ -234,12 +244,12 @@ class GroupProcessControl(ProcessControl):
         append_jsonl(self.log, {"event": "spawn", "task_id": task_id, "pid": pid, "pgid": pgid, "lease_id": lease_id,
                                 "ns": now_ns()})
 
-    def alive_count(self, task_id):
-        rec = self._rec(task_id)
+    def alive_count(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         return len(group_members(rec["pgid"])) if rec else 0
 
-    def terminate_group(self, task_id):
-        rec = self._rec(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         if not rec:
             return
         members = [pid for pid, _ in group_members(rec["pgid"])]
@@ -311,6 +321,15 @@ class FsWorktree(Worktree):
 # ---------------------------------------------------------------- git
 _LOCK_RE = re.compile(r"index\.lock|\.lock': File exists|Unable to create '.*\.lock'")
 _FULL_RE = re.compile(r"No space left on device|disk quota exceeded", re.I)
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
+_BRANCH_RE = re.compile(r"task/([A-Za-z0-9_-]+)-a([0-9]+)")
+
+
+def valid_push_refspec(task_id, sha, branch):
+    """Validate a full lowercase Git object ID and a task-scoped branch before constructing a refspec."""
+    return (isinstance(sha, str) and _SHA_RE.fullmatch(sha) is not None
+            and isinstance(branch, str) and _BRANCH_RE.fullmatch(branch) is not None
+            and _BRANCH_RE.fullmatch(branch).group(1) == task_id)
 
 
 def exclude_pathspecs(patterns):
@@ -432,9 +451,11 @@ class RealGit(Git):
         return m.group(1) if m else None
 
     def push(self, branch, sha):
-        task_id = self._branch_task(branch)
+        task_id = self._branch_task(branch) if isinstance(branch, str) else None
+        if not valid_push_refspec(task_id, sha, branch):
+            raise PushFailed("other")
         token = self.credentials.token("preserve_credential", task_id) if task_id else None
-        res = self._git(["push", self.url, f"{sha}:refs/heads/{branch}"],
+        res = self._git(["push", self.url, "--", f"{sha}:refs/heads/{branch}"],
                         env={"RV_PUSH_CREDENTIAL": token or "", "RV_PUSH_CLIENT": "daemon-preserve"}, check=False,
                         timeout=60)
         if res.returncode != 0:
@@ -465,15 +486,33 @@ class RealGit(Git):
     def base_sha(self, task_id):
         return self._git(["rev-parse", "refs/remotes/origin/main"]).stdout.strip()
 
+    def changed_paths(self, task_id, base_sha, head_sha):
+        """The real PR diff: merge-base(base, head)..head. --no-renames lists a rename as delete+add so both
+        paths are in scope. The builder's worktrees share this clone's object store, so its commits are visible
+        here without a push. An unanswerable query raises QueryUnavailable and the core fails closed (audit6)."""
+        if not (isinstance(base_sha, str) and base_sha and isinstance(head_sha, str) and head_sha):
+            raise QueryUnavailable("missing base/head sha")
+        base = self._git(["merge-base", base_sha, head_sha], check=False)
+        if base.returncode != 0:
+            raise QueryUnavailable((base.stderr or base.stdout).strip()[-200:])
+        res = self._git(["diff", "--name-only", "--no-renames", "-z", base.stdout.strip(), head_sha], check=False)
+        if res.returncode != 0:
+            raise QueryUnavailable((res.stderr or res.stdout).strip()[-200:])
+        return sorted(p for p in res.stdout.split("\0") if p)
+
+
+def receiver_rejection(res):
+    match = re.search(r"RV-REJECT (\w+)", (res.stderr or "") + (res.stdout or ""))
+    return match.group(1) if match else None
+
 
 def classify_push_failure(res):
-    text = (res.stderr or "") + (res.stdout or "")
-    m = re.search(r"RV-REJECT (\w+)", text)
-    if m:
-        reason = m.group(1)
+    reason = receiver_rejection(res)
+    if reason:
         if reason in ("protected_branch", "ref_not_allowed"):
             return "protected_branch"
         return "permission_denied"
+    text = (res.stderr or "") + (res.stdout or "")
     if re.search(r"Connection refused|unable to connect|Could not resolve|does not appear to be a git repository|"
                  r"Could not read from remote|timed out|Network is unreachable", text, re.I):
         return "network"
@@ -505,29 +544,44 @@ class PushRemote(Remote):
     """The fenced write after the core's checks passed: the daemon pushes with the lease's builder write credential.
     pr_update has no target at a bare repository and is recorded as such."""
 
-    def __init__(self, layout, git, credentials):
-        self.layout, self.git, self.credentials = layout, git, credentials
+    def __init__(self, layout, git, credentials, store):
+        self.layout, self.git, self.credentials, self.store = layout, git, credentials, store
 
     def execute(self, kind, task_id, request):
         if kind != "push":
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
-            return
+            return False
+        # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
+        lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
+        if not isinstance(lease, dict) or lease.get("status") != "active":
+            raise StaleWrite()
+        lease_id = lease.get("lease_id")
+        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
+            raise StaleWrite()
+        branch = lease.get("branch")
+        sha = request.get("sha")
+        if not valid_push_refspec(task_id, sha, branch) or branch != request.get("branch"):
+            append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
+                                                                    "reason": "invalid_refspec", "ns": now_ns()})
+            raise PushFailed("other")
         credential = self.credentials.entry("builder_write_credential", task_id)
-        if (not credential or credential.get("revoked_ns")
-                or credential.get("lease_id") != request.get("lease_id")):
+        if not credential or credential.get("revoked_ns") or credential.get("lease_id") != lease_id:
             raise PushFailed("permission_denied")
         token = credential["token"]
-        res = self.git._git(["push", self.git.url, f"{request['sha']}:refs/heads/{request['branch']}"],
+        res = self.git._git(["push", self.git.url, "--", f"{sha}:refs/heads/{branch}"],
                             env={"RV_PUSH_CREDENTIAL": token or "", "RV_PUSH_CLIENT": "daemon-fenced"}, check=False,
                             timeout=60)
         append_jsonl(self.layout.root / "remote_writes.jsonl", {
-            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": request["branch"],
+            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": branch,
             "lease_generation": request.get("lease_generation"), "envelope_id": request.get("envelope_id"),
             "ns": now_ns()})
         if res.returncode != 0:
+            if receiver_rejection(res) in ("lease_not_current_or_not_active", "lease_expired"):
+                raise StaleWrite()
             raise PushFailed(classify_push_failure(res))
+        return True
 
 
 # ---------------------------------------------------------------- builders and guards
@@ -546,12 +600,24 @@ class ProbedBuilderPool(BuilderPool):
 
     def __init__(self, layout, builders):
         self.layout, self.builders = layout, builders
+        self._available_names = ContextVar("available_builders")
 
     def _unavailable(self):
         return set((read_json(self.layout.root / "unavailable.json", []) or []))
 
+    @contextlib.contextmanager
+    def probed(self):
+        unavailable = self._unavailable()
+        names = frozenset(b["name"] for b in self.builders
+                          if b["name"] not in unavailable and probe_runner(b["probe"]))
+        token = self._available_names.set(names)
+        try:
+            yield
+        finally:
+            self._available_names.reset(token)
+
     def _ok(self, b):
-        return b["name"] not in self._unavailable() and probe_runner(b["probe"])
+        return b["name"] in self._available_names.get()
 
     def _avail(self):
         return [b for b in self.builders if self._ok(b)]
@@ -610,13 +676,14 @@ def build_ports(layout, faults=None, net_block=False, git_env=None):
     url = "git://127.0.0.1:9/blocked.git" if net_block else cfg["remote"]
     excludes = Rules(read_json(cfg["rules"])).view["preserve_manifest"]["excludes"]
     git = RealGit(layout, cfg["remote"], excludes, credentials, extra_env=git_env, remote_url=url)
+    store = FileStore(layout, faults)
     pool = ProbedBuilderPool(layout, cfg["builders"])
     tasks = read_json(cfg["tasks"])["tasks"]
     ports = RealPorts(
-        clock=clock, store=FileStore(layout, faults), sender=FileSender(layout, process), process=process,
+        clock=clock, store=store, sender=FileSender(layout, process), process=process,
         credentials=credentials, worktree=FsWorktree(layout), git=git, guards=PoolGuards(pool), builders=pool,
         catalog=_Catalog(tasks, f"file://{layout.daemon_inbox}"), ids=UniqueIds(), faults=faults,
-        remote=PushRemote(layout, git, credentials), reviewers=MockReviewers(cfg["builders"]))
+        remote=PushRemote(layout, git, credentials, store), reviewers=MockReviewers(cfg["builders"]))
     return ports
 
 

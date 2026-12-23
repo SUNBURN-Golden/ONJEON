@@ -130,17 +130,25 @@ class PurposeTableDecisionRecorded(unittest.TestCase):
 
     def setUp(self):
         self.text = read(PURPOSE)
-        self.rows = {}
+        self.scopes = {}
+        scope_index = None
         for line in self.text.splitlines():
+            if line.startswith("| # |"):
+                self.assertEqual(["결정 상태(작업·범위)", "축소·후속(근거)", "증거 ID"],
+                                 cells(line)[9:])
+                scope_index = cells(line).index("축소·후속(근거)")
             if re.match(r"^\| P\d{2} \|", line):
                 row = cells(line)
-                self.assertEqual(10, len(row))
-                self.rows[row[0]] = row
-        self.assertEqual({f"P{i:02}" for i in range(1, 20)}, self.rows.keys())
+                self.assertEqual(12, len(row))
+                self.assertNotIn(row[0], self.scopes)
+                self.assertEqual(f"E-{row[0]}", row[11])
+                self.assertIsNotNone(scope_index)
+                self.scopes[row[0]] = row[scope_index]
+        self.assertEqual({f"P{i:02}" for i in range(1, 21)}, self.scopes.keys())
 
     def test_each_settled_gate_is_marked_recorded_and_keeps_its_residual_condition(self):
         for row, decisions in self.DECISIONS.items():
-            scope = self.rows[row][-1]
+            scope = self.scopes[row]
             with self.subTest(row=row):
                 self.assertIn("결정 기록됨", scope)
                 self.assertIn("남은 조건", scope)
@@ -156,7 +164,7 @@ class PurposeTableDecisionRecorded(unittest.TestCase):
 
     def test_price_display_rows_keep_the_scope_contract_and_the_open_reviewer(self):
         for row in ("P02", "P09"):
-            scope = self.rows[row][-1]
+            scope = self.scopes[row]
             with self.subTest(row=row):
                 self.assertIn(GATE, scope)
                 self.assertIn(O04_RESOLVED, scope)
@@ -175,7 +183,7 @@ class PurposeTableDecisionRecorded(unittest.TestCase):
         for row, phrases in expected.items():
             for phrase in phrases:
                 with self.subTest(row=row, phrase=phrase):
-                    self.assertIn(phrase, self.rows[row][-1])
+                    self.assertIn(phrase, self.scopes[row])
 
     def test_audit_note_points_at_the_sync_record_and_its_limit(self):
         for phrase in ("2026-11-10_design_bundle_status_stale.md",

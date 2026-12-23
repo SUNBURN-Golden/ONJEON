@@ -314,7 +314,8 @@ class Skeleton(unittest.TestCase):
         default_files = {
             "rust/operations.rs": self.out["rust"]["operations.rs"].split("#[cfg(feature = \"skeleton\")]")[0],
             "ts/types.ts": self.out["ts"]["types.ts"], "ts/operations.ts": self.out["ts"]["operations.ts"],
-            "ts/index.ts": self.out["ts"]["index.ts"], "dart/types": self.out["dart"]["lib/src/types.dart"],
+            "ts/index.ts": self.out["ts"]["index.ts"], "ts/parsers.ts": self.out["ts"]["parsers.ts"],
+            "dart/types": self.out["dart"]["lib/src/types.dart"],
             "dart/operations": self.out["dart"]["lib/src/operations.dart"], "dart/lib": self.out["dart"]["lib/onjeon_api.dart"],
         }
         types_rs = self.out["rust"]["types.rs"]
@@ -393,9 +394,11 @@ class Generated(unittest.TestCase):
                 self.assertIn(f'"{o.id}"', text)
         for st in am.api_structs:
             if st.name in am.skeleton_only:
+                self.assertIn(f"export function parse{st.name}(", out["ts"]["skeleton.ts"])
                 continue
             self.assertIn(f"pub struct {st.name} {{", out["rust"]["types.rs"])
             self.assertIn(f"export interface {st.name} {{", out["ts"]["types.ts"])
+            self.assertIn(f"export function parse{st.name}(", out["ts"]["parsers.ts"])
             self.assertIn(f"class {st.name} {{", out["dart"]["lib/src/types.dart"])
 
     def test_contract_types_are_not_redefined_by_the_api_crate(self):

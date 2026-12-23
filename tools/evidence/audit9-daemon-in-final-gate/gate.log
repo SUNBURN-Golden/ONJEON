@@ -1,0 +1,71 @@
+2026-12-01 | T-OP-08 prerequisite closure (excluding T-OP-08)
+Previous catalog 2970533ff2f0c1cb25b0d4a5238f43a47a161954: 66
+Worktree catalog: 64
+Removed: T-OP-00, T-OP-09
+Added: none
+
+$ python3 -m unittest -v tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks tools.tests.test_evidence_paths.EvidencePathTests.test_final_auditor_can_cite_daemon_records_without_requiring_them tools.tests.test_spec_check_vacuous.FinalAuditCoverage
+test_daemon_tasks_are_not_start_gates_for_any_product_task (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_daemon_tasks_are_not_start_gates_for_any_product_task) ... ok
+test_documented_direct_prerequisites_match_the_task_contract (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_documented_direct_prerequisites_match_the_task_contract) ... ok
+test_each_direct_product_prerequisite_blocks_until_merged (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_each_direct_product_prerequisite_blocks_until_merged) ... ok
+test_every_product_task_is_upstream_of_the_final_audit (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_every_product_task_is_upstream_of_the_final_audit) ... ok
+test_final_audit_queues_with_either_or_both_daemon_tasks_unmerged (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_final_audit_queues_with_either_or_both_daemon_tasks_unmerged) ... ok
+test_final_audit_records_available_reports_and_gaps (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_final_audit_records_available_reports_and_gaps) ... ok
+test_handoff_stage_sentence_is_superseded_by_the_dated_note (tools.tests.test_audit5_product_freeze_vs_daemon_gate.DaemonDoesNotGateProductTasks.test_handoff_stage_sentence_is_superseded_by_the_dated_note) ... ok
+test_final_auditor_can_cite_daemon_records_without_requiring_them (tools.tests.test_evidence_paths.EvidencePathTests.test_final_auditor_can_cite_daemon_records_without_requiring_them) ... ok
+test_daemon_reference_in_a_purpose_row_fails_g47 (tools.tests.test_spec_check_vacuous.FinalAuditCoverage.test_daemon_reference_in_a_purpose_row_fails_g47) ... ok
+test_daemon_reintroduced_through_rehearsal_fails_g4b (tools.tests.test_spec_check_vacuous.FinalAuditCoverage.test_daemon_reintroduced_through_rehearsal_fails_g4b) ... ok
+test_dropping_a_product_task_fails_graph_and_trace_checks (tools.tests.test_spec_check_vacuous.FinalAuditCoverage.test_dropping_a_product_task_fails_graph_and_trace_checks) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.378s
+
+OK
+exit 0
+
+$ python3 -I 'docs/blueprint/proposals/설계검토_결과/검증/spec_check.py'
+PASS [F04 먼저 통과해야 할 시험의 구현이 후속 작업에] (기계) G2 시험이 선행 과제의 산출물만 쓴다
+PASS [F06 최종 감리가 전체 완성품을 요구하지 않음] (기계) G4b 최종 관문의 선행 밖에는 축 5의 두 데몬 과제만 있음
+PASS [본문 요구사항→계약→작업→시험→출시 증거 대응표(검토서 다음 작업 3)] (존재 검사) G47 09_제품목적_대응표: 칸 7개, 과제 ID가 실재하고 제품 과제는 최종 관문 선행 안, 원칙(미확보 사유≠확보, 종합점수 없음, 결과를 바꾸는 조건 공개)
+PASS [F04 먼저 통과해야 할 시험의 구현이 후속 작업에] (기계) G31 [R03] done_criteria·tests가 자신과 선행 과제의 산출물만 요구
+요약: 기계 검사 47/47 · 존재 검사 72/72 · 전체 통과
+exit 0
+
+$ python3 -I tools/release_readiness/check.py --purpose 'docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md' --registry 'docs/blueprint/proposals/설계검토_결과/tasks.json' --evidence docs/release-readiness/evidence/
+purpose-rows-all-closed: open=20, closed=0, excluded=0
+release-readiness-rejects-incomplete: open=64, closed=0, excluded=0
+exit 1
+
+$ cargo test --all --locked --offline --target-dir target/workspace
+567 passed across all test targets
+exit 0
+
+$ cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+2 passed across all test targets
+exit 0
+
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+4 passed across all test targets
+exit 0
+
+$ cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/onto
+4 passed across all test targets
+exit 0
+
+$ CARGO_NET_OFFLINE=true ONJEON_ONTOLOGY_RUNNER="$PWD/target/onto/debug/ontology-case-runner" python3 -m unittest discover -s tools/tests -v
+Ran 1864 tests in 260.625s
+OK (skipped=6)
+exit 0
+
+$ python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
+FAIL: test_every_required_test_id_was_run_and_none_failed (test_runner_verify.ScenarioAggregates.test_every_required_test_id_was_run_and_none_failed)
+FAIL: test_R6_provider_scoped_switch (test_runner_verify.Scenarios.test_R6_provider_scoped_switch)
+Ran 84 tests in 207.597s
+FAILED (failures=2)
+exit 1
+R6 observed no handoff transition in the installed CLI 503 probe. The aggregate assertion reported the same R6 failure.
+
+$ python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
+Ran 84 tests in 179.471s
+OK
+exit 0

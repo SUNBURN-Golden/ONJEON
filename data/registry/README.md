@@ -8,6 +8,8 @@
 
 같은 CI 단계에서 2026-10-09 기관 원장 53·16·49행과 출처 66건·요청 98건, 2026-11-10 출처 9건·요청 14건을 검사한다. `entity_evidence=seed`는 `listed_in`이 비어 있어야 하고 분모(`in_denominator=true`)에 넣을 수 없다. 비시드 행의 `listed_in`에는 1차 HTTP 200 목록 출처 10건(KLIA·KNIA·KIDI·DART)을 허용한다. `insurers.csv`에 한해 대조표에서 해당 보험사와 연결된 FISIS 목록도 필수로 포함한다. DART와 FISIS는 금융감독원 1곳으로 세며, 서로 다른 기관 수가 `one_source`·`two_or_more_sources`와 일치해야 한다. `python3 -I tools/registry_check.py --access-digests`는 `http_code=200`, `host_access=reachable`인 68행의 SHA-256과 근거를 CSV로 출력한다. 응답 본문 해시 63건은 출처 원장 또는 감독당국 요청 기록과 연결된다. 같은 URL을 쓰는 요청은 기록된 목적이나 POST 인자로 구별하고, 접근 행의 `purpose`·`host`·`final_url`과 성공 결과를 `sources.csv`의 리다이렉트 기록(`final_url=...`) 및 감독당국 요청 기록 14건(기대하는 `(method, url, post_data)` 14건이 각각 정확히 한 번씩 기록된 출처 9건과 비출처 탐색·메타 요청 5건 포함)과 대조한다. 원래 응답 본문 해시를 확인할 수 없는 탐색 요청 5건에는 `access_record_only`로 원래 접근 기록의 해시를 표시한다. [Audit 8 원장 무결성 검증](../../docs/blueprint/audits/2026-11-28_registry_integrity_test.md).
 
+별도 원장 디렉터리의 기관·출처 ID와 접근 목적 참조만 검사하려면 `python3 -I tools/registry_check.py --registry-dir data/registry`를 사용한다. 이 모드에서는 헤더만 있는 접근 로그를 허용한다. CI의 기본 검사는 위의 행 수와 접근 근거도 검증한다. [Audit 3 ID 정정과 빈 접근 로그 회귀 검사](../../docs/blueprint/audits/2026-10-28_registry_id_mismatch_and_check.md).
+
 조사 시각: 2026-10-09 04:21–04:36 UTC (이 샌드박스 환경, 해외 IP 경유)
 상태: **1차 근거 목록**. 상품·특약 단위 분모는 아직 만들지 않았다(아래 "열거하지 않은 것" 참조).
 

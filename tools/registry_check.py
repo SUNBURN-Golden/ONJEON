@@ -4,6 +4,7 @@
 Usage (repository root): python3 -I tools/registry_check.py
 Add --denominator to emit the validated institution IDs, one per line.
 Add --access-digests to emit the evidence for reachable HTTP 200 observations.
+Use --registry-dir DIR for ID cross-references alone in a standalone CSV export.
 Only homepage, homepage_redirect and disclosure purposes identify entities.
 The dated supervisory snapshot has its own recorded list artifact names.
 """
@@ -152,8 +153,14 @@ def read_table(root, path, required, problems, delimiter=","):
         with (root / path).open(encoding="utf-8", newline="") as f:
             reader = csv.reader(f, delimiter=delimiter, strict=True)
             fields = next(reader, [])
-            if not fields or len(fields) != len(set(fields)):
-                problems.append(f"{path}:1: missing or duplicate CSV header")
+            if not fields:
+                problems.append(f"{path}:1: missing or duplicate CSV header (no fields)")
+                return rows
+            if any(not field.strip() for field in fields):
+                problems.append(f"{path}:1: empty CSV column name")
+                return rows
+            if len(fields) != len(set(fields)):
+                problems.append(f"{path}:1: missing or duplicate CSV header (duplicate CSV column)")
                 return rows
             missing = required - set(fields)
             if missing:
@@ -165,10 +172,65 @@ def read_table(root, path, required, problems, delimiter=","):
                     continue
                 rows.append((reader.line_num, dict(zip(fields, cells))))
     except (OSError, UnicodeError) as exc:
-        problems.append(f"{path}:1: cannot read {kind}: {exc}")
+        problems.append(f"{path}:1: cannot read {kind} ({type(exc).__name__})")
     except csv.Error as exc:
         problems.append(f"{path}:{reader.line_num}: invalid {kind}: {exc}")
     return rows
+
+
+def index_ids(tables, fail):
+    def index(names, field):
+        found = {}
+        for name in names:
+            for line, row in tables[name]:
+                key = row[field]
+                if not key or key != key.strip():
+                    fail(name, line, f"{field} must be non-empty without surrounding whitespace: {key!r}")
+                elif key in found:
+                    first_name, first_line, _ = found[key]
+                    fail(name, line, f"duplicate {field}: {key!r} (first at {first_name}:{first_line})")
+                else:
+                    found[key] = (name, line, row)
+        return found
+
+    return index(ENTITY_TABLES, "insurer_id"), index((SOURCES,), "source_id")
+
+
+def check_references(registry_dir):
+    """Check a standalone five-file export without requiring a repository snapshot."""
+    problems = []
+
+    def fail(name, line, message):
+        problems.append(f"{name}:{line}: {message}")
+
+    registry_dir = Path(registry_dir)
+    required = {name: {"insurer_id", "listed_in"} for name in ENTITY_TABLES}
+    required[SOURCES] = {"source_id"}
+    required[ACCESS_LOG] = {"purpose"}
+    tables = {name: read_table(registry_dir, name, fields, problems)
+              for name, fields in required.items()}
+    if problems:
+        return problems
+
+    entities, sources = index_ids(tables, fail)
+    for name in ENTITY_TABLES:
+        for line, row in tables[name]:
+            if row["listed_in"]:
+                for source_id in row["listed_in"].split(";"):
+                    if source_id not in sources:
+                        fail(name, line, f"listed_in references unknown source_id {source_id!r}")
+
+    for line, row in tables[SOURCES]:
+        purpose = entity_source_purpose(row["source_id"])
+        if purpose is not None:
+            key = purpose.split(":", 1)[1]
+            if key not in entities:
+                fail(SOURCES, line, f"source_id references unknown insurer_id {key!r}")
+    for line, row in tables[ACCESS_LOG]:
+        prefix, _, key = row["purpose"].partition(":")
+        if prefix in PREFIXES and key not in entities:
+            fail(ACCESS_LOG, line, f"purpose references unknown insurer_id {key!r}")
+    return problems
 
 
 def _inspect(root):
@@ -191,21 +253,7 @@ def _inspect(root):
     problems.extend(vc.lint_registry(vocab, root=root))
     check_snapshot_counts(tables, fail)
 
-    def index(names, field):
-        found = {}
-        for name in names:
-            for line, row in tables[name]:
-                key = row[field]
-                if not key or key != key.strip():
-                    fail(name, line, f"empty or untrimmed {field}: {key!r}")
-                elif key in found:
-                    fail(name, line, f"duplicate {field}: {key!r}")
-                else:
-                    found[key] = (name, line, row)
-        return found
-
-    entities = index(ENTITY_TABLES, "insurer_id")
-    sources = index((SOURCES,), "source_id")
+    entities, sources = index_ids(tables, fail)
     denominator_ids = check_scope(tables, fail)
     matched = check_authority_crosscheck(tables, entities, sources, fail)
     for name in ENTITY_TABLES:
@@ -644,7 +692,15 @@ def main():
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--denominator", action="store_true", help="print the validated institution IDs")
     output.add_argument("--access-digests", action="store_true", help="print the validated access digest CSV")
+    output.add_argument("--registry-dir", type=Path, help="check only cross-references in a standalone CSV export")
     args = parser.parse_args()
+    if args.registry_dir is not None:
+        problems = check_references(args.registry_dir)
+        if problems:
+            print("registry cross-reference errors:\n  " + "\n  ".join(problems))
+            return 1
+        print("registry cross-references ok")
+        return 0
     problems, denominator_ids, digests = _inspect(ROOT)
     if problems:
         print("registry check failed:\n  " + "\n  ".join(problems),

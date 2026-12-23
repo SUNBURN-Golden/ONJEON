@@ -1,6 +1,6 @@
 # packages/schemas: 계약 패키지 (`onjeon-contracts`)
 
-앱·API·엔진·릴리스 빌더가 주고받는 형태의 단일 출처. 어휘 정본(`vocabulary.json`)의 enum과 JSON Schema 열두 문서를 정의하고, 거기서 Rust·TypeScript·Dart 타입을 생성한다. 과제 T-CT-01(골격), 어휘 1.6.0 반영은 T-CT-02, 1.7.0은 Audit 1의 기존 규칙 DSL 축 등록, 1.8.0은 Audit 2의 명시적 문자열 리터럴 `str` 추가다. 근거는 02_구현계약 §1·§5·§6(검토용 묶음, 채택 전)과 화면 설계서 §11이다. 공유 Rust 계약은 한 응답에서 판정할 수 있는 교차 필드 규칙과 근거 참조 문법을 검사한다. 릴리스 구성원 조회·해시 재계산과 실제 서비스 경계의 적용은 각 기능이 담당한다.
+앱·API·엔진·릴리스 빌더가 주고받는 형태의 단일 출처. 어휘 정본(`vocabulary.json`)의 enum과 JSON Schema 열두 문서를 정의하고, 거기서 Rust·TypeScript·Dart 타입을 생성한다. 과제 T-CT-01(골격), 어휘 1.6.0 반영은 T-CT-02, 1.7.0은 Audit 1의 기존 규칙 DSL 축 등록, 1.8.0은 Audit 2의 명시적 문자열 리터럴 `str` 추가다. 설계 출처는 02_구현계약 §1·§5·§6(검토용 제안, 채택된 정본 아님)과 화면 설계서 §11이고, T-CT-*의 수락 기준은 [ADR-0019](../../docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md)로 한정 채택된 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 과제 계약이다. 공유 Rust 계약은 한 응답에서 판정할 수 있는 교차 필드 규칙과 근거 참조 문법을 검사한다. 릴리스 구성원 조회·해시 재계산과 실제 서비스 경계의 적용은 각 기능이 담당한다.
 
 ## 구성
 
@@ -8,7 +8,7 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 
 | 경로 | 내용 |
 |---|---|
-| `vocabulary.json` | 상태 어휘 정본(1.9.1). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴 등)만 한다 |
+| `vocabulary.json` | 상태 어휘 정본(1.10.0). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식 등)만 한다 |
 | `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
@@ -30,7 +30,7 @@ ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest 
 bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣으면 실패하는지 자체 시험
 ```
 
-`build_check.sh`는 `cargo build --locked`로 Rust 생성물을 빌드한다. 현재 TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
+`build_check.sh`는 `cargo build --locked`로 Rust 생성물을 빌드한다. TypeScript 생성물을 `tsc`(`TSC="node /path/tsc.js"`로 지정 가능)로 검사하고, Node에서 공유 계약과 OpenAPI 파서의 픽스처·거부 시험을 실행한다. Dart 생성물은 `dart analyze`와 픽스처 왕복 실행으로 확인한다. 두 클라이언트 모두 어휘 메타데이터를 정본과 대조한다. 도구가 없으면 `SKIPPED`와 종료 코드 3을 낸다. CI의 `ONJ_REQUIRE_TOOLCHAINS=1`에서는 도구 누락이 실패다. 이전 태그를 기준으로 하는 호환 검사는 아래 '버전과 호환 검사'를 따른다.
 
 ## 증거 (`codegen/evidence/`)
 
@@ -42,14 +42,16 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 
 - **enum은 어휘 정본에서만 온다.** 스키마 파일에는 `enum`·`const`가 없고, 모든 어휘 값은 `vocabulary.schema.json`(생성물)을 `$ref`한다. 어휘와 다르게 손으로 고친 생성물, 스키마 안의 `enum`은 lint 오류다(`codegen/tests/test_schemas.py`).
 - **어휘에 아직 없는 축은 `x-onjeon-pending-axis` 문자열이다.** 02_구현계약이 값을 정했지만 어휘(1.6.0)에 축이 없는 것(아래 표)은 닫힌 enum처럼 쓰지 않고 소문자 snake_case 패턴의 문자열로 둔다. 어휘 정본을 이 패키지의 과제가 바꿀 수 없기 때문이다. 어휘에 그 축이 들어오는 순간 lint가 실패해서 `$ref`로 바꾸게 한다. 어휘 1.6.0(T-CT-02)에서 아홉 축·열한 필드가 그렇게 `$ref`로 옮겨갔다(아래 '1.6.0에서 승격된 축').
-- 공유 계약은 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 새 enum 값은 §5에서 minor이며 구버전 클라이언트의 어휘 범위를 벗어난다.
+- 공유 계약과 OpenAPI 구조체는 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 그래서 **구버전 필드가 이미 읽는 축에 새 값이 추가되면 이전 클라이언트가 그 값을 거부하므로 응답 계약이 깨진다**(§5: major, `0.x`에서는 minor 상향). 이전 판에 없던 축·필드에만 쓰이는 값은 구버전이 그 필드를 무시하므로 minor다. 조용히 옛 값으로 대체하지 않는다. [TypeScript API 사용 안내](openapi/README.md)
 - 금액은 정수 원(`Krw`). 부동소수점은 화면 표시 전용 만원 값(`Budget.*_man`, `CurrentPaid.man`, `PriceLine.man`)에만 있고, 예산 판정과 정렬은 원 단위로 한다(화면 설계서 §11). 시험이 부동소수점 필드 목록을 고정한다.
 - `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
 - `PremiumObservation`의 `raw_amount`와 `unknown_reason`은 생성 타입에서 선택 필드다. `check_premium_observation`은 `observed`·`derived`에 금액을, 그 밖의 상태에 공백이 아닌 사유를 요구한다. 두 필드는 함께 둘 수 없으며 금액이 없는 관측은 비교 자격을 얻을 수 없다.
 - 가격 대상은 `product_ref`, `sales_config_ref`, `components`에 기록한다. 특정 담보 가격은 `coverage_ref`에 해당 담보를 지정하고, 상품·묶음 전체 가격은 구성으로 표현한다. `source_revision`은 원문 바이트의 `raw:sha256` 참조다. 원시 관측의 새 필드는 선택이며, 비교 자격에는 대상·가입금액·원문 판과 `source_as_of`를 포함하는 적용 기간이 필요하다. 적용 기간의 양 끝은 포함하며, 문서가 종료기한 없음을 명시하면 `effective_open_ended=true`를 쓴다.
 - 시각 필드는 어휘 정본의 이름만 쓴다: 02가 쓴 `valid_from`·`valid_to`는 폐기 별칭이라 `effective_from`·`effective_to`, 가격 기준일은 `source_as_of`. 모델 식별자 원문은 싣지 않고 `model_ref_hash`만 싣는다.
-- 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
+- 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, `explain`과 `display_status=confirmed`는 엔진 결과를 요구하고 explain 금액마다 출처가 있음, `display_status=confirmed`는 결정된 payout(undetermined 아님, payable이면 unknown 금액 아님)을, `not_applicable`은 not_payable payout을 요구함, `evaluation.release_id`는 결과가 echo한 `release_id`와 같음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 릴리스에 속한 규칙의 `evidence_refs` 한 개 이상, 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
 - `cargo test -p onjeon-contracts`는 현재 엔진으로 규칙을 평가하고 `EvaluationResult`를 왕복 검증한다. rule-0.1 픽스처는 모든 결과에 `contract_effect.kind=none`을 반환한다. `rule_02_contract_effects_round_trip`은 rule-0.2 규칙을 로드하여 자격이 참·거짓·모름일 때 각각 `applies`·`none`·`undetermined`와 효과 필드를 검사한다. 규칙을 로드하거나 평가하지 못하면 시험이 실패한다. 공유 계약의 `contract_effect`는 이전 응답을 읽기 위한 선택 필드다. 생략은 엔진이 효과를 보고하지 않았음을 뜻하고, `kind=none`은 엔진이 효과 없음을 보고했음을 뜻한다. `legacy_evaluation_result_without_contract_effect_round_trips`가 생략된 응답의 왕복을 확인한다.
+
+- 엔진 `0.2.2+snapshot-json-1`부터 `EvaluationResult`에 평가한 규칙의 `publication_state`를 기록한다. 공유 계약은 이전 응답을 위해 이 필드의 생략을 허용한다. 값이 있으면 `check_evaluation_result`는 `fixture_only`의 `release_id=null`과 `candidate`·`released`의 릴리스 ID를 검사하고, 릴리스에 속한(`release_id`가 있거나 candidate·released인) 규칙의 `evidence_refs`가 비어 있지 않은지 검사한다. 엔진 로더가 fixture_only에 빈 근거 목록을 허용하므로 스키마의 무조건 `minItems` 대신 이 조건을 검사한다. `publication_state`를 생략한 이전 엔진 빌드 결과는 두 조합을 검사할 수 없어 호환 경로로 통과시킨다(스키마 설명에 명시).
 
 ## TypeScript 문서 읽기
 
@@ -80,9 +82,11 @@ const assertion = parseAssertion(document);
 
 어휘 1.9.1에서 공시 URL 접근을 원문 확보로 잘못 집계하던 `host_access.reachable.maps_to`를 `unqueried`로 정정했다. 이전 기준판과 대조할 때도 이 필드에만 정정을 적용한다. [Audit 9 결정](../../docs/decisions/audit9-acquisition-status-fetched-not-archived.md)
 
-패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제(major, `0.x`에서는 minor를 올려야 한다). 선택 필드·타입·enum 값 추가는 버전을 올리면 된다. 스키마가 바뀌었는데 버전이 그대로면 실패한다.
+어휘 1.10.0은 `price_basis`와 별개인 `derivation_kind` 축(`none`, `rate_table_reproduction`, `period_total_over_count`, `annual_over_12`)을 추가한다. `PremiumObservation`의 `derivation` 구조와 함께 `result_krw`·입력 금액·횟수·반올림을 재현한다. `price_basis` 값은 늘리지 않았고 연납÷12는 `annual_over_12`로만 표시한다. [Audit 9 결정](../../docs/decisions/audit9-premium-derived-prices.md)
 
-`check_compat.sh <prev_tag>`는 태그의 JSON Schema와 구조를 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 탐침은 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 사용한다. 이전 판에 없던 축은 새 어휘의 첫 값을 사용한다.
+패키지 버전은 이 디렉터리 `Cargo.toml`의 `version`이고 태그는 `contracts-x.y.z`다. 깨지는 변경 = 필드 삭제·타입 변경·필수 ↔ 선택 변경·필수 필드 추가·enum 값 삭제·타입 삭제·**구버전 필드가 이미 읽는 축의 enum 값 추가**(major, `0.x`에서는 minor를 올려야 한다). 새 축·새 타입·선택 필드 추가와, 구버전 필드가 읽지 않는 축의 enum 값 추가는 patch 이상 버전을 올리면 된다(검사는 0.1.1 같은 patch 상향도 통과시키고, minor는 당연히 통과한다). 스키마가 바뀌었는데 버전이 그대로면 실패한다.
+
+`check_compat.sh <prev_tag>`는 태그의 JSON Schema와 OpenAPI 타입(태그에 `openapi/`가 있을 때)을 새 스키마와 비교하고, 호환 변경이면 태그에 커밋된 Rust 생성물로 새 스키마에서 만든 최소 문서를 읽는다. 비교 모델은 계약 구조체와 API 컴포넌트·쿼리 구조체를 함께 담으므로, `json/` 스키마에는 없고 v1 응답 필드만 읽는 축(예: `ProductListItem.sale_status`)도 "구버전 필드가 읽는 축"에 포함된다. `ONJ_COMPAT_ALL_CLIENTS=1`이면 태그에 커밋된 TypeScript 타입으로 같은 문서를 검사하고 Dart 생성물로 역직렬화한다. major 상향으로 선언한 깨지는 변경은 구조 비교에 기록하고 탐침을 건너뛴다. 구버전 필드가 읽는 축에 값이 추가되면 구조 비교가 `BREAKING enum value added to a referenced axis`로 보고하므로, 버전을 올리지 않으면 탐침 전에 실패하고 올리면 탐침을 건너뛴다. 탐침을 실행하는 호환 변경에서는 이전·새 어휘에 모두 있는 enum 값 중 새 어휘 순서의 첫 값을 쓰고, 이전 판에 없던 축은 새 어휘의 첫 값을 쓴다. 이 선택은 구버전 클라이언트가 무시하는 필드에 새 값을 넣지 않기 위한 것이지 새 값의 호환성 증거가 아니다. 생성 클라이언트는 알 수 없는 값을 거부한다.
 
 CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest`를 실행한다. `--latest`는 HEAD보다 앞선 조상에서 버전이 가장 높은 `contracts-*` 태그를 고른다. 이전 태그가 없는 첫 릴리스 이력에서는 비교 대상 부재를 출력하고 필드 삭제 자체 시험을 실행한다. CI의 합성 태그 시험은 이 경우에도 세 언어의 태그 탐침을 실행한다. `ONJ_REQUIRE_BASELINE=1`로 비교 대상 부재를 오류로 만들 수 있다.
 
@@ -90,7 +94,7 @@ CI는 태그와 전체 이력을 체크아웃해 `ONJ_COMPAT_ALL_CLIENTS=1 bash 
 
 ## 한계와 열린 항목
 
-- 태그 호환 검사의 범위는 T-CT-01의 JSON Schema와 생성 클라이언트다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
+- 태그 호환 검사의 구조 비교·참조 축 판정은 T-CT-01의 JSON Schema와 OpenAPI 초안(`openapi/`, 태그에 있을 때)의 타입, 그리고 생성 클라이언트를 포함한다. 탐침 문서는 여전히 `json/` 루트에서만 만들므로 API 응답 봉투(예: `ProductListItem`)를 실제로 역직렬화하지는 않는다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
 - Audit 7 검증에 사용한 체크아웃에는 `contracts-*` 태그가 없었다. 태그가 필요한 경로는 임시 저장소의 합성 태그로 검증했다.
 - 02가 닫지 않은 것: 주장 ID 표기(`a:` 대 `assertion:`, `evidence_ref.md`), `release_hash`와 `content_sha256`의 관계(스키마는 `content_sha256`만), `need_result.id`·`conclusion_id` 형식, `special_conditions`·`usage_counters` 항목 형식(임의 JSON), `judged_by` 등의 값 집합. 임의로 정하지 않고 자리만 두었다(`scope_relation`의 값 집합은 어휘 1.6.0이 온톨로지 설계안 §13에서 가져와 닫았다).
 - `PlanView`는 화면 설계서 §11을 따른다. 검증 표본(`docs/blueprint/validation/screen/*.json`)은 `won`·`man_display` 같은 §11에 없는 필드를 쓰는 설계 검증용 사본이라 이 스키마에 맞추지 않았다.

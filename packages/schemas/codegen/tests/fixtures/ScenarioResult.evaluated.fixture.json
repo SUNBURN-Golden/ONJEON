@@ -4,13 +4,14 @@
   "evaluation": {
     "rule_id": "fixture-rule-001",
     "rule_version": "1",
+    "publication_state": "fixture_only",
     "release_id": null,
     "rule_content_hash": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
     "evidence_refs": [
       "fixture"
     ],
     "schema_version": "rule-0.1",
-    "engine_version": "0.2.1+snapshot-json-1",
+    "engine_version": "0.2.2+snapshot-json-1",
     "eligibility": "true",
     "payout": {
       "kind": "payable",

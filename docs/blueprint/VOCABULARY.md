@@ -1,6 +1,6 @@
 # 상태 어휘 (생성 문서)
 
-버전 1.9.1 | 2026-12-04 | 정본: `packages/schemas/vocabulary.json`
+버전 1.10.0 | 2026-12-08 | 정본: `packages/schemas/vocabulary.json`
 
 > 이 문서는 `python3 tools/vocab_check.py --write`로 생성한다. 직접 고치지 않는다.
 
@@ -14,7 +14,7 @@
 
 ## 축 목록
 
-전체 50개 축.
+전체 51개 축.
 
 | 축 | 이름 | 적용 대상 | 계층 |
 |---|---|---|---|
@@ -41,6 +41,7 @@
 | `amount_kind` | 금액 형태 | EvaluationResult의 금액 | L6-L8 |
 | `calculation_issue_code` | 금액 계산 보류 사유 | EvaluationResult.amount_issues | L6-L9 |
 | `price_basis` | 가격 근거 | PremiumObservation | L3-L9 |
+| `derivation_kind` | 가격 파생 방식 | PremiumObservation, 가격 표시 | L3-L9 |
 | `price_unavailable_reason` | 가격 미확인 사유 | 비교 기준 안에서 가격이 없을 때 | L5-L9 |
 | `freshness` | 최신성 | 소스, 가격, 릴리스 | L0-L9 |
 | `policy_holdings_status` | 가입내역 상태 | 프로필 | 개인 영역, L8 |
@@ -350,6 +351,17 @@ Kleene 3값 논리
 | `quoted` | 개인 견적(스켈레톤) | 내 견적 | personal_quote |
 
 쓰지 않는 값: estimated, estimated_range
+
+## `derivation_kind` 가격 파생 방식
+
+가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `none` | 계산 변환 없이 원문이 직접 공시한 값 | (화면에 직접 표시 안 함) | - |
+| `rate_table_reproduction` | 공개 요율표·산식 전체를 확보해 원문의 계산을 그대로 재현. 요율표 재현 산출물과 재현 기록이 필요하다 | 요율표 재현 | - |
+| `period_total_over_count` | 원문이 공시한 기간 합계를 같은 주기의 납입 횟수로 나눈 값. 나누어떨어지지 않으면 선언한 반올림이 필요하며, 주기·횟수·반올림이 모두 확인될 때만 같은 주기 비교에 쓴다 | 공시 예시에서 계산 | - |
+| `annual_over_12` | 연납 보험료를 12로 나눈 월평균. 월납이 아니므로 월납과 정렬·합산하지 않고 비교 자격을 두지 않는다 | 월평균(연납÷12) | - |
 
 ## `price_unavailable_reason` 가격 미확인 사유
 

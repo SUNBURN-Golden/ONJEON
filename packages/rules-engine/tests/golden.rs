@@ -82,7 +82,7 @@ fn assert_reproducible(source: &J, reloaded: &J, inputs: &J, id: &str) {
     let expected = result_bytes(&rule, inputs);
     let result: J = serde_json::from_slice(&expected).unwrap();
     assert_eq!(
-        result["engine_version"], "0.2.1+snapshot-json-1",
+        result["engine_version"], "0.2.2+snapshot-json-1",
         "{id}: serialized engine version"
     );
     assert_eq!(

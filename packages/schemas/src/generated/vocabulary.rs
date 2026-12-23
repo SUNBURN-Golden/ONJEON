@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 use serde::{Deserialize, Serialize};
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-pub const VOCABULARY_VERSION: &str = "1.9.1";
+pub const VOCABULARY_VERSION: &str = "1.10.0";
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
 /// Axis `acquisition_status`. Unknown values fail to deserialize (never a default).
@@ -1368,6 +1368,59 @@ impl PriceBasis {
             Self::Quoted => &["personal_quote"],
             _ => &[],
         }
+    }
+}
+
+/// 가격 파생 방식: 가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다
+///
+/// Axis `derivation_kind`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DerivationKind {
+    /// 계산 변환 없이 원문이 직접 공시한 값
+    #[serde(rename = "none")]
+    None,
+    /// 공개 요율표·산식 전체를 확보해 원문의 계산을 그대로 재현. 요율표 재현 산출물과 재현 기록이 필요하다
+    #[serde(rename = "rate_table_reproduction")]
+    RateTableReproduction,
+    /// 원문이 공시한 기간 합계를 같은 주기의 납입 횟수로 나눈 값. 나누어떨어지지 않으면 선언한 반올림이 필요하며, 주기·횟수·반올림이 모두 확인될 때만 같은 주기 비교에 쓴다
+    #[serde(rename = "period_total_over_count")]
+    PeriodTotalOverCount,
+    /// 연납 보험료를 12로 나눈 월평균. 월납이 아니므로 월납과 정렬·합산하지 않고 비교 자격을 두지 않는다
+    #[serde(rename = "annual_over_12")]
+    AnnualOver12,
+}
+
+impl DerivationKind {
+    pub const AXIS: &'static str = "derivation_kind";
+    pub const ALL: &'static [DerivationKind] = &[
+        DerivationKind::None,
+        DerivationKind::RateTableReproduction,
+        DerivationKind::PeriodTotalOverCount,
+        DerivationKind::AnnualOver12,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DerivationKind::None => "none",
+            DerivationKind::RateTableReproduction => "rate_table_reproduction",
+            DerivationKind::PeriodTotalOverCount => "period_total_over_count",
+            DerivationKind::AnnualOver12 => "annual_over_12",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::RateTableReproduction => Some("요율표 재현"),
+            Self::PeriodTotalOverCount => Some("공시 예시에서 계산"),
+            Self::AnnualOver12 => Some("월평균(연납÷12)"),
+            _ => None,
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
     }
 }
 
@@ -3070,6 +3123,7 @@ pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
         (AmountKind::AXIS, AmountKind::ALL.iter().map(|v| v.as_str()).collect()),
         (CalculationIssueCode::AXIS, CalculationIssueCode::ALL.iter().map(|v| v.as_str()).collect()),
         (PriceBasis::AXIS, PriceBasis::ALL.iter().map(|v| v.as_str()).collect()),
+        (DerivationKind::AXIS, DerivationKind::ALL.iter().map(|v| v.as_str()).collect()),
         (PriceUnavailableReason::AXIS, PriceUnavailableReason::ALL.iter().map(|v| v.as_str()).collect()),
         (Freshness::AXIS, Freshness::ALL.iter().map(|v| v.as_str()).collect()),
         (PolicyHoldingsStatus::AXIS, PolicyHoldingsStatus::ALL.iter().map(|v| v.as_str()).collect()),

@@ -118,6 +118,8 @@ pub struct EvaluationResult {
     pub rule_id: String,
     /// Content version of the rule that produced this result.
     pub rule_version: String,
+    /// Publication state of the rule that produced this result.
+    pub publication_state: String,
     /// Dataset release the rule came from (`None` only for fixtures).
     pub release_id: Option<String>,
     /// Hash of the exact rule content used.
@@ -981,6 +983,7 @@ impl Rule {
         Ok(EvaluationResult {
             rule_id: self.rule_id.clone(),
             rule_version: self.rule_version.clone(),
+            publication_state: self.publication_state.clone(),
             release_id: self.release_id.clone(),
             rule_content_hash: self.content_hash.clone(),
             evidence_refs: self.evidence_refs.clone(),

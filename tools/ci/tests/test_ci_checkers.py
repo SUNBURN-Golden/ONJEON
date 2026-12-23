@@ -274,6 +274,35 @@ class LeakCommentScan(unittest.TestCase):
         lines = ["fn f<'a>(x: &'a str) {", '    eprintln!("{}", family_history);', '}']
         self.assertEqual([False, False, False], check_leak.comment_lines(lines, ".rs"))
 
+    def test_rust_lifetimes_and_hashes_preserve_leak_lines(self):
+        leak = 'let label = "private_health";'
+        cases = [
+            (["fn f<'a>(x: &str) { // don't /*", leak, "}"], [2]),
+            (['const MSG: &\'static str = "don\'t";', '// private_health', 'let pat = "/*";', leak], [4]),
+            (['let x = r#type; let s = "foo', '/*', '";', leak], [4]),
+            (['let s = cr#"', '/*', '"#;', leak], [4]),
+            (['let s = cr#"embedded " quote', '/*', '"#;', leak], [4]),
+            (['let x = r#type; /* comment', 'private_health', '*/'], []),
+            (['quote! { #ident /* comment', 'private_health', '*/ }'], []),
+        ]
+        for lines, expected in cases:
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as tmp:
+                write(tmp, {"services/api/src/public/a.rs": "\n".join(lines)})
+                found = check_leak.check(Path(tmp), C.load_rules())
+                self.assertEqual([("LEAK-I11-PUBLIC", n) for n in expected], [(f.rule, f.line) for f in found])
+
+    def test_rust_character_literals_preserve_comments(self):
+        for char in ['"', '한', r"\'", r'\"', r"\\", r"\n", r"\r", r"\t", r"\0", r"\x41", r"\u{1_F600}"]:
+            with self.subTest(char=char):
+                self.assertEqual(len(char) + 2, check_leak.rust_char_end(f"'{char}'", 0))
+                lines = [f"let c = '{char}'; /* comment", 'private_health', '*/']
+                self.assertEqual([False, True, True], check_leak.comment_lines(lines, ".rs"))
+
+    def test_rust_non_characters_consume_only_the_apostrophe(self):
+        for char in ["", "ab", r"\q", r"\x80", r"\u{D800}", r"\u{110000}", r"\u{1234567}"]:
+            with self.subTest(char=char):
+                self.assertEqual(1, check_leak.rust_char_end(f"'{char}'", 0))
+
     def test_comment_only_and_blank_lines_skip(self):
         self.assertEqual([True, True, True], check_leak.comment_lines(['// note', '', '   /* c */'], ".rs"))
 

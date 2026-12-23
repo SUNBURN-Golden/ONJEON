@@ -42,11 +42,26 @@ CAMEL_B = re.compile(r"([a-z0-9])([A-Z])")
 # YAML, TOML and JSON have no /* or // comments; there /* is code (or string content).
 _BLOCK = {".rs", ".ts", ".tsx", ".js", ".jsx", ".dart", ".sql", ""}
 _SLASH = {".rs", ".ts", ".tsx", ".js", ".jsx", ".dart", ""}
-_HASH = {".py", ".yaml", ".yml", ".toml", ".sql", ".rs", ""}
+_HASH = {".py", ".yaml", ".yml", ".toml", ".sql", ""}
 _DASH = {".sql", ""}
 _TRIPLE = {".py", ".dart", ".toml", ""}
 _BACKTICK = {".ts", ".tsx", ".js", ".jsx", ""}
-_RAW_RS = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"')  # r"..." r#"..."# br"..."
+_RAW_RS = re.compile(r'(?<![A-Za-z0-9_])[bc]?r(#*)"')  # r"..." r#"..."# br"..." cr"..."
+_CHAR_RS = re.compile(
+    r"""'(?:[^'\\\n\r\t]|\\(?:['"\\nrt0]|x[0-7][0-9a-fA-F]|u\{((?:[0-9a-fA-F]_*){1,6})\}))'"""
+)
+
+
+def rust_char_end(line, i):
+    """Consume a character literal or just the apostrophe of a lifetime or label."""
+    match = _CHAR_RS.match(line, i)
+    if not match:
+        return i + 1
+    if match.group(1):
+        value = int(match.group(1).replace("_", ""), 16)
+        if 0xD800 <= value <= 0xDFFF or value > 0x10FFFF:
+            return i + 1
+    return match.end()
 
 
 def snake(line):
@@ -116,6 +131,10 @@ def comment_lines(lines, ext=""):
                 code = True
                 continue
             if ch == "'":
+                if ext == ".rs":
+                    code = True
+                    i = rust_char_end(line, i)
+                    continue
                 if ext in _TRIPLE and line.startswith("'''", i):
                     string = ("'''", False, True)
                     code = True
@@ -130,7 +149,7 @@ def comment_lines(lines, ext=""):
                     else:
                         j += 1
                 code = True
-                i = j + 1 if j < n else i + 1  # no closing quote on the line: a lifetime, not a string
+                i = j + 1 if j < n else i + 1
                 continue
             if line.startswith("//", i) and ext in _SLASH:
                 break
@@ -138,8 +157,8 @@ def comment_lines(lines, ext=""):
                 block = 1
                 i += 2
                 continue
-            if ch == "#" and ext in _HASH and not (ext == ".rs" and line[i + 1:i + 2] in ("[", "!")):
-                break  # # comment, but not a Rust attribute (#[...] or #![...])
+            if ch == "#" and ext in _HASH:
+                break
             if line.startswith("--", i) and ext in _DASH:
                 break
             if line.startswith("<!--", i):

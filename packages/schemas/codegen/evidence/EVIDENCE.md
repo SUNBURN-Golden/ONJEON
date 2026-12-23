@@ -6,11 +6,13 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 ## 실행 트리와 도구
 
+병합 커밋 `90f1de56f9b36112820e20a29a82b8bb6986d363`에서 생성 파일 33개를 대조하고 Rust 시나리오 시험 4건, TypeScript 타입 검사와 공유 계약 27건·OpenAPI 13건의 런타임 시험을 통과했다. Dart SDK가 없어 전체 로그는 재수집하지 못했다. 아래 여섯 로그와 도구 정보는 이전 트리(`72a311b172c602b73e815ce76418b3f2b2819d093ddb93e2ae7a6bb293bd236c`)의 기록이다.
+
 | 항목 | 값 |
 |---|---|
 | 수집 시작 시 HEAD | `d347bec138128b24b06d14eb1cc72c736b317ef1` |
 | 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `72a311b172c602b73e815ce76418b3f2b2819d093ddb93e2ae7a6bb293bd236c` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `3d90898416d2a55d12de4d59d21cfad7a673fb9b7b5e05863833576618eb5fe6` |
 | 로그 묶음 sha256 | `b2205e83ceca2b353faf14fd83b76c2c9eee6ecd0c0d3a002715c0b2d0239339` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-09 KST, Linux x86_64 |

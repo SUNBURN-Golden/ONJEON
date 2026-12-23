@@ -38,8 +38,9 @@ class CrosscheckNote(unittest.TestCase):
         self.assertNotIn("감독당국 목록이 복구되면", self.gaps)
         self.assertFalse(any(line.startswith("1. ") for line in self.gaps.splitlines()))
 
-    def test_two_or_more_sources_keeps_its_old_meaning(self):
-        for phrase in ("two_or_more_sources", "`entity_evidence`는 기존 협회·KIDI·DART 조사 기준으로 계산했다"):
+    def test_two_or_more_sources_includes_the_regulator_once(self):
+        for phrase in ("two_or_more_sources", "`listed_in`", "금융감독원 1곳",
+                       "FISIS·파인·DART"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.fss_note)
 

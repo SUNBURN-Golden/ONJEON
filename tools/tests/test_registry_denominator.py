@@ -195,9 +195,9 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.assertIn("우체국보험을 포함", criteria)
         self.assertIn("공제는 분모에서 제외", criteria)
 
-    def test_o19_is_gated_only_on_t_dt_04_real_data(self):
+    def test_o19_gates_the_enumeration_and_the_two_path_survey_real_data(self):
         users = {(t["id"], k) for t in self.tasks for k, v in t["decision_gates"].items() if "O19" in (v or [])}
-        self.assertEqual(users, {("T-DT-04", "real_data")})
+        self.assertEqual(users, {("T-DT-04", "real_data"), ("T-DT-07", "real_data")})
 
     def test_o19_is_an_open_ledger_item_without_a_decision_record(self):
         ledger = (ROOT / "docs/blueprint/DECISIONS.md").read_text(encoding="utf-8")
@@ -225,7 +225,7 @@ class DomesticEnvironmentGate(unittest.TestCase):
                 self.assertEqual(len(rows), 1)
                 cells = [c.strip() for c in rows[0].strip("|").split("|")]
                 self.assertEqual(cells[1:3], ["미정", "—"])
-                self.assertEqual(cells[3:], ["—", "T-DT-04", "—", "—"])
+                self.assertEqual(cells[3:], ["—", "T-DT-04, T-DT-07", "—", "—"])
         spec = (BUNDLE / "03_작업명세.md").read_text(encoding="utf-8")
         self.assertIn("| T-DT-04 | 분모 열거 어댑터", spec)
         self.assertIn("| T-DT-01 | — / O19 / — / — |", spec)

@@ -39,7 +39,7 @@
     },
     "display_status": {
       "$ref": "vocabulary.schema.json#/$defs/display_status",
-      "description": "금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing"
+      "description": "금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다"
     },
     "result_state": {
       "$ref": "common.schema.json#/$defs/ResultState"
@@ -60,6 +60,10 @@
   "additionalProperties": false,
   "x-onjeon-invariants": [
     "blocked_by가 비어 있지 않으면 evaluation과 explain은 없다(엔진 호출 0건, 02 §1.7)",
+    "explain이 있으면 evaluation이 있고, explain.amounts의 각 금액은 출처가 있다",
+    "display_status=confirmed이면 evaluation이 있고 payout.kind는 undetermined가 아니며, payable이면 금액은 unknown이 아니다",
+    "display_status=not_applicable이면 evaluation이 있고 payout.kind=not_payable이다",
+    "evaluation.release_id가 있으면 이 결과의 release_id와 같다",
     "evaluation.amount_issues가 있으면 display_status=hold"
   ],
   "$defs": {

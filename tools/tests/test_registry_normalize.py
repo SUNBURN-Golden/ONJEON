@@ -68,6 +68,11 @@ class AccessCodes(unittest.TestCase):
                                                    disclosure_access=access, home_access=home))
                     self.assertNotEqual(status, "archived")
 
+    def test_canonical_host_access_mappings_never_claim_archival(self):
+        mappings = {value["code"]: value["maps_to"] for value in rn.axis("host_access")["values"]}
+        self.assertEqual(mappings["reachable"], "unqueried")
+        self.assertNotIn("archived", mappings.values())
+
     def test_home_access_mapping_keeps_unqueried_blocked_and_failed_distinct(self):
         for home, expected in (("not_checked", "unqueried"), ("reachable", "failed"),
                                ("js_shell", "failed"), ("geo_blocked", "blocked"),

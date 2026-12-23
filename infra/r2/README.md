@@ -4,6 +4,8 @@
 
 비밀키는 이 문서·Git·로그·대화에 쓰지 않는다. 계정 엔드포인트(계정 ID 포함)도 공개 저장소에 쓰지 않고 환경 변수 `ONJEON_S3_ENDPOINT`로만 넘긴다.
 
+로컬 S3 에뮬레이터를 시험할 때는 `source_archive.py`, `verify_sources.py`, `r2_budget.py`의 하위 명령 앞에 `--emulator`를 지정한다. 이 옵션은 HTTP(S) `localhost`, `localhost.`, `127.0.0.1` 주소를 허용한다. HTTPS R2 호스트의 대문자와 DNS 말미 점은 SDK에 전달하기 전에 정규화하며, R2에는 `--job`이 필요하다.
+
 ## 1. 버킷
 
 | 버킷 | 담는 것 | 키 |

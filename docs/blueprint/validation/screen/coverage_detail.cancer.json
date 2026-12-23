@@ -223,12 +223,13 @@
     "why_this_price": {
       "price_line": {
         "basis": "illustrative",
+        "derivation_kind": "period_total_over_count",
         "won": 51290,
         "pay_cycle": "monthly",
         "refs": [
           "kyobo_cancer#p_sum_m_bundle"
         ],
-        "chip": "공시 예시 · 40세 남 · 기준일 06-29",
+        "chip": "공시 예시에서 계산 · 40세 남 · 기준일 06-29",
         "as_of": "2026-06-29",
         "checked_at": "2026-10-09"
       },

@@ -298,7 +298,7 @@ class UploaderTest(unittest.TestCase):
                                    job="fixture-job", endpoint_url="http://127.0.0.1:1",
                                    clock=lambda: NOW, output=self.out)
         self.assertEqual(code, 4)
-        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1")
+        start.assert_called_once_with("fixture-job", "http://127.0.0.1:1", emulator=False)
         finish.assert_called_once_with("budget_stop")
         factory.assert_not_called()
         self.assertEqual(snapshot(self.target_dir), before)

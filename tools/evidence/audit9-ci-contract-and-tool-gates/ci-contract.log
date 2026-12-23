@@ -1,0 +1,7 @@
+$ python3 -I tools/ci/check_ci_contract.py --selftest
+check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass
+exit: 0
+
+$ python3 -I tools/ci/check_ci_contract.py
+check_ci_contract: all required CI gates are wired and fail closed
+exit: 0

@@ -1,5 +1,5 @@
 """restart_recovery, normal expiry and state corruption (state_integrity)."""
-from . import lease as lease_mod, transition_engine
+from . import effects, lease as lease_mod, transition_engine
 
 
 def _expiry_rows(core, state):
@@ -63,8 +63,9 @@ def restart_recovery(core):
     snap = core.snapshot()
     post = []
     for task_id in sorted(snap["tasks"]):
+        effects.finish_lease_cleanup(core, task_id)
         # 1 classify: corruption first, then normal expiry
-        with core.ports.store.transaction() as d:
+        with core._transaction(task_id) as d:
             found = detect_id(core, d, task_id)
             if found:
                 corrupt(core, d, task_id, found)

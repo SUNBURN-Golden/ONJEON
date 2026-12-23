@@ -88,6 +88,8 @@ class S3Stub:
                             if token:
                                 last_key = base64.b64decode(token, validate=True).decode("utf-8")
                                 keys = [k for k in keys if k > last_key]
+                            elif "start-after" in q:
+                                keys = [k for k in keys if k > q["start-after"][0]]
                             page = keys[:max_keys]
                             truncated = bool(page) and len(keys) > len(page)
                             result = (200, (page, max_keys, truncated))

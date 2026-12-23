@@ -127,6 +127,7 @@ mod tests {
     #[test]
     fn parse_date_rejects_non_digits_in_every_component() {
         for date in [
+            "2026-+1-+1",
             "2026-+1-+5",
             "2026-+1-05",
             "2026-01-+5",

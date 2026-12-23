@@ -131,7 +131,7 @@ class FinalAuditCoverage(unittest.TestCase):
         def read_with_daemon(name):
             text = original_read(name)
             if name == "09_제품목적_대응표.md":
-                return text.replace("| T-DT-04, T-DT-05,", "| T-OP-09, T-DT-04, T-DT-05,", 1)
+                return text.replace("| T-DT-04,", "| T-OP-09, T-DT-04,", 1)
             return text
 
         with mock.patch.object(sc, "read", side_effect=read_with_daemon):

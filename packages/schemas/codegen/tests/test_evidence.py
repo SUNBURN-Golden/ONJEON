@@ -60,6 +60,7 @@ class EvidenceFiles(unittest.TestCase):
         self.assertIn("ONJ_REQUIRE_TOOLCHAINS=1", text.splitlines()[0])
         self.assertIn("Rust: built", text)
         self.assertIn("TypeScript: built, fixtures type-check", text)
+        self.assertIn("TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed", text)
         self.assertIn("Dart: analyzed, round-tripped and checked vocabulary", text)
         self.assertIn("RESULT: all three languages build", text)
         self.assertNotIn("SKIPPED", text)
@@ -101,7 +102,7 @@ class EvidenceFiles(unittest.TestCase):
 
     def test_vocab_check_log_passes(self):
         text = self.read("vocab_check.log")
-        self.assertRegex(text, r"additive since 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
+        self.assertRegex(text, r"compatible with 1\.9\.0 \([0-9a-f]{40}\): \+\d+ axes, \+\d+ values")
         self.assertRegex(text, r"vocabulary ok: \d+ axes, \d+ values")
         self.assertEqual(exit_codes(text), [0])
 

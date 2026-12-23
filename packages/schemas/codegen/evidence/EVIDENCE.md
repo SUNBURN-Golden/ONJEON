@@ -1,30 +1,22 @@
 # 공유 계약 검증 증거
 
-Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했다. 이어 OpenAPI 전용 TypeScript 구조체에 파서를 추가하고 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
+Audit 8 I7에서 `PremiumObservation`의 `missing_dimensions`와 실제 누락 항목이 일치하는지 검사하도록 변경했다. 병합 후 아래 스키마 트리에서 공유 계약 검증을 다시 실행했다. `capture_evidence.sh`는 명령의 표준 출력과 표준 오류 전체를 기록한다. 각 실행의 첫 줄에는 명령, 마지막 줄에는 실제 종료 코드가 있다.
 
 과거 T-CT-01·T-CT-02 기록은 커밋 `a521c445cde4f22c8199f72f8693e5131ef5cac5`의 같은 경로에서 볼 수 있다. 그 기록의 §6.9는 당시 시험의 건너뜀 경로를 설명한다. 현재 rule-0.2 왕복 시험은 항상 규칙을 로드하고 세 가지 결과를 검사한다. T-CT-01·02, [T-CT-03](ct03/EVIDENCE.md), [T-CT-04](ct04/EVIDENCE.md) 기록의 스키마 SHA-256을 각각 해당 커밋에서 다시 계산해 대조했다.
 
-## 현재 스키마 트리
+## 실행 트리와 도구
 
 | 항목 | 값 |
 |---|---|
+| 수집 시작 시 HEAD | `549bb0413300441470c7da7163a48292977f4fdf` |
+| 작업 트리 | 위 커밋과 동일한 스키마 트리 |
 | `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `9d3aeeb9f94b8551a14525c7ef6b7065d302d14127907c25488690bb992acfd9` |
-
-2026-12-23에 `9d79d336c931a75429134ff428abf612675458c7`에서 `PremiumObservation`의 누락 항목 검사를 확인했다. [별도 검증 로그](premium.log)에 트리 해시와 생성물 33개, Rust 보험료 시험 13건, Python 스키마 시험 37건의 통과 결과를 기록했다. TypeScript 계약 26건과 API 13건도 통과했다. Dart SDK가 없어 세 언어 빌드 검사는 완료하지 못했다. 아래 여섯 로그는 이전 트리에서 수집한 기록이다.
-
-## 기존 로그의 실행 트리와 도구
-
-| 항목 | 값 |
-|---|---|
-| 수집 시작 시 HEAD | `d347bec138128b24b06d14eb1cc72c736b317ef1` |
-| 작업 트리 | 위 커밋과 이 노드의 변경 |
-| 기존 로그 수집 당시 스키마 트리 sha256 | `72a311b172c602b73e815ce76418b3f2b2819d093ddb93e2ae7a6bb293bd236c` |
-| 로그 묶음 sha256 | `b2205e83ceca2b353faf14fd83b76c2c9eee6ecd0c0d3a002715c0b2d0239339` |
+| 로그 묶음 sha256 | `cd5825bc473e17a5fc49bbf32eea76b1c80727a2b50f76c12ab9c94ae1debf93` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-09 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-23 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
-| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.14.3 |
+| 클라이언트 | Node 24.24.0, TypeScript 5.9.3, Dart 3.14.3 |
 | 명령 도구 | Bash 5.2.37, Git 2.47.3 |
 
 ## 로그와 결과

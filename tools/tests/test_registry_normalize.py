@@ -1,12 +1,17 @@
 """Registry normalization on disposable CSVs; repository registries stay read-only."""
 import csv
 import io
+import os
+import re
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import registry_normalize as rn
@@ -62,6 +67,11 @@ class AccessCodes(unittest.TestCase):
                     status, _ = rn.disclosure(dict(disclosure_url="https://example.invalid",
                                                    disclosure_access=access, home_access=home))
                     self.assertNotEqual(status, "archived")
+
+    def test_canonical_host_access_mappings_never_claim_archival(self):
+        mappings = {value["code"]: value["maps_to"] for value in rn.axis("host_access")["values"]}
+        self.assertEqual(mappings["reachable"], "unqueried")
+        self.assertNotIn("archived", mappings.values())
 
     def test_home_access_mapping_keeps_unqueried_blocked_and_failed_distinct(self):
         for home, expected in (("not_checked", "unqueried"), ("reachable", "failed"),
@@ -171,11 +181,102 @@ class RegistryCsv(unittest.TestCase):
                     rn.normalize(self.path)
                 self.assertEqual(self.path.read_bytes(), before)
 
-    def test_empty_registry_is_unchanged(self):
-        self.write([], ["status", "home_access"])
+    def test_unsafe_host_projection_aborts_without_rewriting_csv(self):
+        self.write([dict(entity_evidence="seed", home_access="200"),
+                    dict(entity_evidence="seed", home_access="timeout")])
         before = self.path.read_bytes()
-        self.assertEqual(rn.normalize(self.path), 0)
+        with patch.dict(rn.HOST_CODES["timeout"], maps_to="archived"):
+            with self.assertRaisesRegex(SystemExit, "unsupported acquisition mapping: timeout -> archived"):
+                rn.normalize(self.path)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_empty_registry_is_unchanged(self):
+        for contents in (b"", b"status,home_access\r\n"):
+            with self.subTest(contents=contents):
+                self.path.write_bytes(contents)
+                self.assertEqual(rn.normalize(self.path), 0)
+                self.assertEqual(self.path.read_bytes(), contents)
+
+    def test_missing_disclosure_access_does_not_claim_reachable_or_archived(self):
+        for home, expected in ((None, "unqueried"), ("200", "failed"), ("403", "blocked")):
+            with self.subTest(home=home):
+                row = dict(entity_evidence="seed", disclosure_url="https://example.invalid/terms")
+                if home is not None:
+                    row["home_access"] = home
+                self.write([row])
+                self.assertEqual(rn.normalize(self.path), 1)
+                normalized = self.read()[0]
+                self.assertEqual(normalized["disclosure_status"], expected)
+                self.assertTrue(normalized["disclosure_gap_reason"])
+                self.assertIn("disclosure_entry_missing", normalized["product_list_reason_codes"])
+                first = self.path.read_bytes()
+                rn.normalize(self.path)
+                self.assertEqual(self.path.read_bytes(), first)
+
+    def test_empty_access_log_is_unchanged(self):
+        for contents in (b"", b"url,result\r\n", b"url,result,host_access\n"):
+            with self.subTest(contents=contents):
+                self.path.write_bytes(contents)
+                self.assertEqual(rn.normalize_access_log(self.path), 0)
+                self.assertEqual(self.path.read_bytes(), contents)
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def normalization_cases(self):
+        return ((rn.normalize, dict(entity_evidence="seed", home_access="200"), "home_access", "reachable"),
+                (rn.normalize_access_log, dict(result="429"), "host_access", "rate_limited"))
+
+    def test_atomic_replacement_keeps_original_until_complete_and_preserves_mode(self):
+        replace = os.replace
+        for normalize, row, column, expected in self.normalization_cases():
+            with self.subTest(normalizer=normalize.__name__):
+                self.write([row])
+                self.path.chmod(0o640)
+                before = self.path.read_bytes()
+
+                def inspect_then_replace(source, destination):
+                    source, destination = Path(source), Path(destination)
+                    self.assertEqual(destination, self.path)
+                    self.assertEqual(source.parent, self.path.parent)
+                    self.assertNotEqual(source, self.path)
+                    self.assertEqual(self.path.read_bytes(), before)
+                    with source.open(encoding="utf-8", newline="") as f:
+                        self.assertEqual(list(csv.DictReader(f))[0][column], expected)
+                    replace(source, destination)
+
+                with patch.object(rn.os, "replace", side_effect=inspect_then_replace) as swapped:
+                    self.assertEqual(normalize(self.path), 1)
+                swapped.assert_called_once()
+                self.assertEqual(self.read()[0][column], expected)
+                self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_partial_write_failure_preserves_original_and_cleans_temporary_file(self):
+        for normalize, row, _, _ in self.normalization_cases():
+            with self.subTest(normalizer=normalize.__name__):
+                self.write([row, row])
+                before = self.path.read_bytes()
+
+                def partial_write(writer, rows):
+                    writer.writerow(rows[0])
+                    raise OSError("simulated disk full")
+
+                with patch.object(csv.DictWriter, "writerows", partial_write):
+                    with self.assertRaisesRegex(OSError, "simulated disk full"):
+                        normalize(self.path)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_sync_or_replace_failure_preserves_original_and_cleans_temporary_file(self):
+        for normalize, row, _, _ in self.normalization_cases():
+            for operation in ("fsync", "replace"):
+                with self.subTest(normalizer=normalize.__name__, operation=operation):
+                    self.write([row])
+                    before = self.path.read_bytes()
+                    with patch.object(rn.os, operation, side_effect=OSError("simulated I/O error")):
+                        with self.assertRaisesRegex(OSError, "simulated I/O error"):
+                            normalize(self.path)
+                    self.assertEqual(self.path.read_bytes(), before)
+                    self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_access_log_retains_raw_result_and_is_idempotent(self):
         self.write([dict(url="https://example.invalid/a", result="200 -> 429 (target)"),
@@ -254,6 +355,71 @@ class RegistryCsv(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             runpy.run_path(str(script), run_name="__main__")
         self.assertEqual({p.name: p.read_bytes() for p in registry.glob("*.csv")}, before)
+
+
+class RegistryCli(unittest.TestCase):
+    def test_repairs_legacy_registry_with_empty_access_log_from_another_directory(self):
+        # Exercise the real entry point with all four CSVs, without touching the
+        # repository registry. The eight legacy claims and empty log were the
+        # two audit findings; both must be safe in a single normalization run.
+        names = ("insurers", "cooperatives_and_others", "excluded_or_historical", "access_log")
+        originals = {name: (rn.REG / f"{name}.csv").read_bytes() for name in names}
+        for empty_log in (b"", b"url,result\r\n"):
+            with self.subTest(empty_log=empty_log), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                script = root / "tools/registry_normalize.py"
+                script.parent.mkdir()
+                shutil.copyfile(rn.__file__, script)
+                vocab = root / "packages/schemas/vocabulary.json"
+                vocab.parent.mkdir(parents=True)
+                shutil.copyfile(rn.ROOT / "packages/schemas/vocabulary.json", vocab)
+                registry = root / "data/registry"
+                registry.mkdir(parents=True)
+                for name, contents in originals.items():
+                    (registry / f"{name}.csv").write_bytes(contents)
+                insurers = registry / "insurers.csv"
+                with insurers.open(encoding="utf-8", newline="") as f:
+                    legacy = list(csv.DictReader(f))
+                affected = [r for r in legacy if r["disclosure_url"].strip()
+                            and r["disclosure_access"] == "reachable"]
+                self.assertEqual(len(legacy), 53)
+                self.assertEqual(len(affected), 8)
+                for row in affected:
+                    row["disclosure_status"] = "archived"
+                    row["disclosure_gap_reason"] = ""
+                with insurers.open("w", encoding="utf-8", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=list(legacy[0]))
+                    writer.writeheader()
+                    writer.writerows(legacy)
+                (registry / "access_log.csv").write_bytes(empty_log)
+                expected = dict(originals, access_log=empty_log)
+                for attempt in range(2):
+                    result = subprocess.run([sys.executable, str(script)], cwd=script.parent,
+                                            text=True, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    self.assertEqual(result.stdout.splitlines(), [
+                        "insurers 53", "cooperatives_and_others 16",
+                        "excluded_or_historical 49", "access_log 0",
+                    ])
+                    for name, contents in expected.items():
+                        with self.subTest(attempt=attempt, table=name):
+                            self.assertEqual((registry / f"{name}.csv").read_bytes(), contents)
+                    self.assertEqual({p.name for p in registry.iterdir()},
+                                     {f"{name}.csv" for name in names})
+        self.assertEqual({name: (rn.REG / f"{name}.csv").read_bytes() for name in names}, originals)
+
+
+class WorkflowWiring(unittest.TestCase):
+    def test_ci_runs_registry_regressions_before_dependency_install_or_build(self):
+        workflow = (rn.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        step = re.search(
+            r"^      - name: Registry normalization regressions\n"
+            r"        run: python3 -m unittest discover -s tools/tests -p test_registry_normalize.py -v$",
+            workflow, re.MULTILINE)
+        self.assertIsNotNone(step, "CI must explicitly run registry normalization regressions")
+        self.assertLess(step.start(), workflow.index("python3 -m pip install"))
+        self.assertLess(step.start(), workflow.index("run: cargo build"))
 
 
 if __name__ == "__main__":

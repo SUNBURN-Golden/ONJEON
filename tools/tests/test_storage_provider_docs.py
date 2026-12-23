@@ -58,9 +58,18 @@ class Blueprint(unittest.TestCase):
     def test_current_decisions_name_r2_archive(self):
         section = self.text.split("### 7.2", 1)[1].split("### 7.3", 1)[0]
         row = next(line for line in section.splitlines() if line.startswith("| 원본·파생 보관소 |"))
-        for phrase in ("Cloudflare R2", "비공개", "ADR-0015", "0016", "0017"):
+        for phrase in ("Cloudflare R2", "비공개", "원본·파생 분리", "§12",
+                       "[ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)",
+                       "[ADR-0017](decisions/ADR-0017-R2-비용-제한.md)"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, row)
+        self.assertNotIn("ADR-0015", row)
+
+    def test_raw_asset_points_to_active_archive_provider(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| RawAsset |"))
+        self.assertIn("R2 원본 버킷, 덮어쓰기 없음", row)
+        self.assertIn("[ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)", row)
+        self.assertNotIn("ADR-0015", row)
 
     def test_superseded_decisions_record_provider_change_only(self):
         section = self.text.split("### 7.3", 1)[1].split("## 8.", 1)[0]
@@ -81,7 +90,8 @@ class Blueprint(unittest.TestCase):
     def test_open_decisions_preserve_r2_operational_gates(self):
         section = self.text.split("## 12.", 1)[1].split("## 13.", 1)[0]
         for label, phrases in (
-            ("R2 접근 자격", ("D-04 관문 유지", "실제 R2 접근 차단 유지", "DEC-D-04")),
+            ("R2 기존 토큰 사용", ("D-04 해결", "재발급 없이", "ONJEON box secrets env",
+                               "값 출력·로그 금지", "DEC-D-04")),
             ("대량 자동 수집 관문", ("O17", "원장 체크포인트", "버킷 잠금")),
             ("R2 버킷 잠금", ("O14", "승인 전 적용 금지", "무기한 잠금 금지")),
         ):
@@ -95,6 +105,11 @@ class Blueprint(unittest.TestCase):
         self.assertIn("ADR-0016", self.v1)
         self.assertIn("R2에 보존하고 다시 받아 전부 바이트 일치", self.v1)
 
+    def test_v1_links_to_adopted_r2_decision(self):
+        decision = "decisions/ADR-0016-원본-보관소-R2.md"
+        self.assertIn(f"[ADR-0016]({decision})", self.v1)
+        self.assertTrue((BLUEPRINT.parent / decision).is_file())
+
     def test_v1_remaining_conditions_keep_unverified_work(self):
         remaining = self.v1.split("남은 조건:", 1)[1]
         for phrase in ("파생 6건", "재생성 도구", "재현 검증", "다른 계열 AI 검수", "S1·S6"):
@@ -105,18 +120,25 @@ class Blueprint(unittest.TestCase):
                 self.assertNotIn(phrase, remaining)
         self.assertIn("관문 미통과", self.v1)
 
-    def test_tool_inventory_names_current_and_alternative_storage(self):
+    def test_tool_inventory_names_r2_and_records_legacy_aws_retirement(self):
         # §11 now separates service code from collection/validation tools.
         section = self.text.split("## 11.", 1)[1].split("## 12.", 1)[0]
         line = next(line for line in section.splitlines() if line.startswith("| 수집·검증 도구 |"))
         for phrase in ("tools/source_archive.py", "tools/verify_sources.py", "tools/r2_budget.py",
-                       "실행별 제한", "infra/r2/", "대안", "infra/s3/", "미배포"):
+                       "실행별 제한", "infra/r2/", "HTTPS 엔드포인트", "`--job`", "AWS 분기를 제거"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, line)
 
     def test_v1_counts_match_r2_records_and_gap_report(self):
         checks = VALIDATION / "source_checks"
         gap = next(line for line in read(VALIDATION / "GAP_REPORT.md").splitlines() if "원본 보관소" in line)
+        inventory = self.text.split("## 11.", 1)[1].split("## 12.", 1)[0]
+        data = next(line for line in inventory.splitlines() if line.startswith("| 데이터 |"))
+        milestone = next(line for line in inventory.splitlines() if line.startswith("| 마일스톤 |"))
+        for line in (self.v1, data):
+            with self.subTest(observation=line[:30]):
+                self.assertIn("2026-10-09", line)
+                self.assertIn("R2에 보존하고 다시 받아 전부 바이트 일치", line)
         for name, count, label in (("raw", 58, "원본"), ("derived_v2", 61, "파생 v2")):
             with self.subTest(record=name):
                 record = json.loads(read(checks / f"2026-10-09_r2_listing_{name}.json"))
@@ -127,7 +149,7 @@ class Blueprint(unittest.TestCase):
                 for result in record["results"]:
                     self.assertEqual(result["status"], "byte_identical")
                     self.assertEqual(result["sha256_source"], result["sha256_downloaded"])
-                for line in (self.v1, gap):
+                for line in (self.v1, gap, data):
                     self.assertIn(f"{label} {count}키", line)
 
         samples = json.loads(read(checks / "2026-10-09_r2_verify_samples.json"))
@@ -149,7 +171,9 @@ class Blueprint(unittest.TestCase):
             self.assertEqual(result["sha256_recorded"], result["sha256_archived_bytes"])
             self.assertEqual(result["not_found"], 0)
         self.assertIn("원본 해시·인용 14/14", self.v1)
-        self.assertIn("완전 재현 8/14", self.v1)
+        for line in (self.v1, milestone):
+            self.assertIn("완전 재현 8/14", line)
+            self.assertIn("파생 6건", line)
         self.assertIn("나머지 6건은 재생성 도구 없음으로 미검증", self.v1)
 
     def test_section_11_already_reports_r2(self):
@@ -159,6 +183,30 @@ class Blueprint(unittest.TestCase):
         self.assertTrue(all("2026-10-09 관측 기록" in line for line in lines))
         # The same line must say it is the R2 round trip, not just contain the byte-match phrase.
         self.assertTrue(all("원본 R2" in l or "R2에 보존" in l for l in lines))
+
+
+class SupersededAwsArchive(unittest.TestCase):
+    def test_adrs_record_the_partial_replacement_in_both_directions(self):
+        original = "ADR-0015-원본-보관소-S3.md"
+        successor = "ADR-0016-원본-보관소-R2.md"
+        s3_status = next(line for line in read(ROOT / "docs/decisions" / original).splitlines()
+                         if line.startswith("상태:"))
+        r2_status = next(line for line in read(ROOT / "docs/decisions" / successor).splitlines()
+                         if line.startswith("상태:"))
+        self.assertIn("부분 대체", s3_status)
+        self.assertIn(f"[ADR-0016]({successor})", s3_status)
+        self.assertIn("나머지 보존 규칙은 유지", s3_status)
+        self.assertIn(f"[ADR-0015]({original})", r2_status)
+        self.assertIn("제공자와 S3 고유 설정", r2_status)
+
+    def test_legacy_infra_has_a_retirement_notice_and_no_deploy_assets(self):
+        legacy = ROOT / "infra/s3"
+        self.assertEqual({p.name for p in legacy.iterdir()}, {"README.md"})
+        notice = read(legacy / "README.md")
+        for phrase in ("폐기", "ADR-0016", "[R2 안내](../r2/README.md)", "`--job`", "`ONJEON_S3_ENDPOINT`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, notice)
+        self.assertNotIn("aws cloudformation deploy", notice)
 
 
 if __name__ == "__main__":

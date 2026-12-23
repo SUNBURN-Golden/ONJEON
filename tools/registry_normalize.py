@@ -12,10 +12,15 @@
   while `product_list_status = unqueried`
 
 Idempotent: running it twice gives the same files.
+Empty files (including header-only CSVs) are left unchanged. Each nonempty CSV
+is replaced atomically after writing and syncing a temporary file beside it.
 """
 import csv
 import json
+import os
 import re
+import stat
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,11 +73,13 @@ def disclosure(row):
         # Do not infer archived from host_access.maps_to or a legacy status claim.
         return "unqueried", "공시 URL 접근 확인(reachable). 원문 무결성 검사·불변 보관 전"
     home = row.get("home_access", "not_checked")
-    maps_to = HOST_CODES[home]["maps_to"]
     if home in ("reachable", "js_shell"):
         return "failed", "홈페이지는 열리나 정적 HTML에서 공시실 진입점을 찾지 못함(JS 메뉴 등)"
+    maps_to = HOST_CODES[home].get("maps_to")
     if maps_to == "unqueried":
         return "unqueried", "아직 홈페이지·공시실을 조회하지 않음"
+    if maps_to not in ("blocked", "failed"):
+        raise SystemExit(f"unsupported acquisition mapping: {home} -> {maps_to}")
     return maps_to, f"홈페이지 접근 결과: {home}"
 
 
@@ -94,6 +101,28 @@ def product_list_codes(row):
     if "geo_blocked" in (row.get("home_access"), row.get("disclosure_access")):
         codes.append("foreign_sandbox_geo_blocked")
     return ";".join(codes)
+
+
+def atomic_write_csv(path, rows):
+    """Publish a complete CSV, preserving permissions and cleaning up on failure."""
+    mode = stat.S_IMODE(path.stat().st_mode)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as f:
+            temporary = Path(f.name)
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+            os.chmod(temporary, mode)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def normalize(path, has_disclosure=True):
@@ -124,11 +153,7 @@ def normalize(path, has_disclosure=True):
             r.setdefault("product_list_reason", "상품·특약 목록 열거 전(M3 어댑터 단계). 표본 검증과 무관하게 전 대상을 추적")
             r["product_list_reason_codes"] = product_list_codes(r)
         out.append(r)
-    order = list(out[0].keys())
-    with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=order)
-        w.writeheader()
-        w.writerows(out)
+    atomic_write_csv(path, out)
     return len(out)
 
 
@@ -140,10 +165,7 @@ def normalize_access_log(path):
     for r in rows:
         if "host_access" not in r:
             r["host_access"] = host_code(r.get("result", ""))
-    with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-        w.writeheader()
-        w.writerows(rows)
+    atomic_write_csv(path, rows)
     return len(rows)
 
 

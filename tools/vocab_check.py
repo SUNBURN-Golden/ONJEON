@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single source of truth for ONJEON state vocabulary.
 
-- validates packages/schemas/vocabulary.json
+- validates packages/schemas/vocabulary.json and checks it against a pinned Git revision
 - generates docs/blueprint/VOCABULARY.md (--write; states the live axis count) or checks it is up to date
 - lints contract documents for deprecated or forbidden status names in backticks
   and for hand-written axis counts ("전체 31개 축") that no longer match vocabulary.json
@@ -12,24 +12,27 @@ Usage:
   python3 tools/vocab_check.py          # check (CI)
   python3 tools/vocab_check.py --write  # regenerate VOCABULARY.md
   python3 tools/vocab_check.py --additive-since <baseline vocabulary.json>
-      # canon-change gate: every axis and value of the baseline must still exist
-      # with the same definition, screen text and aliases (no delete/rename/
-      # rewording), and the version must have moved if anything was added.
+      # also check this baseline for additions and the 1.9.1 reachable mapping correction
 
 Background documents (masterplan v0.3, part 3, review, ADR history) are not
 linted: they are historical records. Contract documents are.
 A line may opt out with the marker  <!-- vocab:allow -->  when it quotes an
 old name on purpose (for example in a migration note).
 """
+import argparse
 import csv
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VOCAB = ROOT / "packages/schemas/vocabulary.json"
 DOC = ROOT / "docs/blueprint/VOCABULARY.md"
+# Vocabulary 1.9.0 as shipped at the start of this audit. Independent of the
+# working vocabulary, its generated copies, and the presence of release tags.
+BASELINE_COMMIT = "9220fa02e20c0209052840d58a707ae3a27a5d16"
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 CONTRACT_DOCS = [
@@ -71,12 +74,13 @@ REGISTRY_REQUIRED = {
 }
 
 
-def lint_registry(v):
+def lint_registry(v, root=None):
     """Read-only, column-aware checks; prose exemptions do not apply to CSV cells."""
+    root = ROOT if root is None else Path(root)
     codes = {a["id"]: {x["code"] for x in a["values"]} for a in v["axes"]}
     problems = []
-    for path in sorted(ROOT.glob("data/registry/*.csv")):
-        rel = path.relative_to(ROOT).as_posix()
+    for path in sorted(root.glob("data/registry/*.csv")):
+        rel = path.relative_to(root).as_posix()
         with path.open(encoding="utf-8", newline="") as f:
             reader = csv.reader(f, strict=True)
             try:
@@ -117,6 +121,12 @@ def _stale_axis_counts(v, f):
 
 def load():
     return json.loads(VOCAB.read_text(encoding="utf-8"))
+
+
+def load_baseline():
+    return json.loads(subprocess.check_output(
+        ["git", "show", f"{BASELINE_COMMIT}:packages/schemas/vocabulary.json"], cwd=ROOT,
+    ))
 
 
 AXIS_TEXT = ("name_ko", "applies_to", "layer", "concept_ko")
@@ -181,9 +191,10 @@ def _version(s):
 
 
 def additive_since(base, v):
-    """Errors if `v` is not a pure extension of `base` (the canon rule for vocabulary changes:
-    existing axes and values are never deleted, renamed or reworded; only additions, with a version bump)."""
+    """Check versioned additions and the Audit 9 correction to host_access.reachable."""
     errors = []
+    bv, nv = _version(base.get("version")), _version(v.get("version"))
+    crosses_reachable_fix = bv is not None and nv is not None and bv < (1, 9, 1) <= nv
     axes = {a["id"]: a for a in v["axes"]}
     for ba in base["axes"]:
         a = axes.get(ba["id"])
@@ -199,6 +210,10 @@ def additive_since(base, v):
             if x is None:
                 errors.append(f"{ba['id']}.{bx['code']} was removed or renamed")
                 continue
+            if (crosses_reachable_fix and ba["id"] == "host_access" and bx["code"] == "reachable"
+                    and bx.get("maps_to") == "archived"):
+                # Compare legacy baselines with the mapping required since 1.9.1.
+                bx = dict(bx, maps_to="unqueried")
             for k in VALUE_KEYS:
                 if bx.get(k) != x.get(k):
                     errors.append(f"{ba['id']}.{bx['code']}: `{k}` changed")
@@ -210,7 +225,6 @@ def additive_since(base, v):
     if v.get("rules", [])[: len(base_rules)] != base_rules:
         errors.append("an existing rule line was removed or reworded")
     changed = json.dumps(base, sort_keys=True) != json.dumps(v, sort_keys=True)
-    bv, nv = _version(base.get("version")), _version(v.get("version"))
     if bv is None or nv is None:
         errors.append("version must be MAJOR.MINOR.PATCH")
     elif changed and not nv > bv:
@@ -333,23 +347,37 @@ def lint(v):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Check the canonical ONJEON vocabulary.")
+    parser.add_argument("--write", action="store_true", help="regenerate VOCABULARY.md")
+    parser.add_argument("--additive-since", type=Path, help="also compare against this vocabulary JSON")
+    args = parser.parse_args()
     v = load()
     errors = validate(v)
     if errors:
         print("vocabulary.json invalid:\n  " + "\n  ".join(errors))
         return 1
-    if "--additive-since" in sys.argv:
-        base_path = Path(sys.argv[sys.argv.index("--additive-since") + 1])
-        base = json.loads(base_path.read_text(encoding="utf-8"))
+    try:
+        baselines = [(BASELINE_COMMIT, load_baseline())]
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        print(f"Cannot read vocabulary baseline {BASELINE_COMMIT}; use a Git checkout with full history.",
+              file=sys.stderr)
+        return 1
+    if args.additive_since is not None:
+        try:
+            baselines.append((str(args.additive_since), json.loads(args.additive_since.read_text(encoding="utf-8"))))
+        except (OSError, ValueError) as exc:
+            print(f"Cannot read vocabulary baseline {args.additive_since}: {exc}", file=sys.stderr)
+            return 1
+    for label, base in baselines:
         errors = additive_since(base, v)
         if errors:
-            print(f"vocabulary.json is not a pure extension of {base_path}:\n  " + "\n  ".join(errors))
+            print(f"vocabulary.json is incompatible with {label}:\n  " + "\n  ".join(errors))
             return 1
         added_axes = len(v["axes"]) - len(base["axes"])
         added_values = sum(len(a["values"]) for a in v["axes"]) - sum(len(a["values"]) for a in base["axes"])
-        print(f"additive since {base.get('version')}: +{added_axes} axes, +{added_values} values, nothing removed/renamed/reworded")
+        print(f"compatible with {base.get('version')} ({label}): +{added_axes} axes, +{added_values} values")
     rendered = render(v)
-    if "--write" in sys.argv:
+    if args.write:
         DOC.write_text(rendered, encoding="utf-8")
         print(f"wrote {DOC.relative_to(ROOT)}")
     elif not DOC.exists():

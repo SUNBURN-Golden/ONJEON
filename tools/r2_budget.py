@@ -29,18 +29,18 @@ Run control, in this order (each step before any later request):
      meter enforces the policy's admission limits, so the record bounds everything the run spends
      before reserving (listing and reading the ledger, the reservation write, retries). An admission
      whose run never settles counts against the caps at those limits, so a refused run that is
-     repeated is paid for every time. When the month's admissions for the job (or in total) are
-     used up the run writes the closure marker.
+     repeated is paid for every time. The last allowed admission for the job (or in total) writes
+     and remembers closure before reading the ledger, whether or not its reservation succeeds.
   4. reservation: the run's whole per-run profile, only if it fits under the caps after leaving
      room for every admission still allowed this month. Then archive requests may start.
-  5. settlement: what the run measured since step 3 plus the worst case of the settlement write
-     itself (every attempt, its bytes, its retries, its timeouts), never more than reserved. A run
+  5. settlement: what the run measured since step 3 plus the worst case of the settlement PUT
+     and a confirming GET on conflict (attempts, bytes, retries, timeouts), never more than reserved. A run
      that never settles keeps its admission and its whole reservation.
 
 Ledger size: records are never deleted, so a run reads the newest checkpoint plus the records after it
 (`checkpoint` writes one, `audit` recomputes all of them from the raw records, `lock-rules` checks the
-bucket lock proposal offline; infra/r2/checkpoint/DESIGN.md). Ordinary runs stop when the records after
-the newest checkpoint reach per_request.max_ledger_records: that is the backlog the cap counts, and the
+bucket lock proposal offline; infra/r2/checkpoint/DESIGN.md). Ordinary runs need two slots after
+the newest checkpoint for their reservation and settlement within per_request.max_ledger_records. The
 `checkpoint` command is its recovery path: its session may read past the cap, but must persist the
 checkpoint under admission limits before appending its reservation. Failed checkpoint writes leave
 only an admission, so retries cannot grow the backlog. Every session keeps the append cap. Audits
@@ -123,16 +123,25 @@ def load_policy(path=ROOT / "infra/r2/budget_policy.json"):
     return doc
 
 
-def settlement_worst_case(policy):
-    """The settlement PUT itself, every attempt counted (it happens after the measured snapshot)."""
+def settlement_worst_case(policy, *, reconciliation=True):
+    """Requests after the snapshot: PUT and, on an ambiguous conflict, a confirming GET.
+
+    The ordinary profile minimum excludes this optional GET. If reconciliation cannot fit
+    the remaining request/byte/retry allowance, settlement fails closed like any other read.
+    """
     n = policy["per_request"]["max_attempts"]
-    return {"put_bytes": n * RECORD_BYTES, "get_bytes": 0, "class_a": n, "class_b": 0,
-            "retries": n - 1, "seconds": n * (CONNECT_TIMEOUT + READ_TIMEOUT)}
+    reads = int(reconciliation)
+    return {"put_bytes": n * RECORD_BYTES, "get_bytes": reads * RECORD_BYTES,
+            "class_a": n, "class_b": reads * n,
+            "retries": (1 + reads) * (n - 1),
+            "seconds": (1 + reads) * n * (CONNECT_TIMEOUT + READ_TIMEOUT)}
 
 
 def profile_minimum(policy):
-    """What any run needs to get through admission, reserve, and settle (tail read + worst-case PUT)."""
-    adm, settle, n = policy["admission"]["limits"], settlement_worst_case(policy), policy["per_request"]["max_attempts"]
+    """Ordinary path minimum: admission, tail read and worst-case PUT; no conflict confirmation."""
+    adm = policy["admission"]["limits"]
+    settle = settlement_worst_case(policy, reconciliation=False)
+    n = policy["per_request"]["max_attempts"]
     tail = {"put_bytes": 0, "get_bytes": n * RECORD_BYTES, "class_a": n, "class_b": n, "retries": 2 * (n - 1),
             "seconds": 0}
     return {d: adm[d] + tail[d] + settle[d] for d in DIMENSIONS}
@@ -212,7 +221,7 @@ class Meter:
 
     def _check_time(self):
         elapsed = int(time.monotonic() - self.start)
-        if elapsed > self.deadline_s:
+        if self.deadline_s is not None and elapsed > self.deadline_s:
             raise BudgetError(f"run time {elapsed}s exceeds limit {self.deadline_s}s")
         self.used["seconds"] = elapsed
 
@@ -374,6 +383,7 @@ class Ledger:
         self.st, self.policy = st, policy
         self.base, self.base_seq, self.base_sha, self.genesis_sha = None, 0, None, None
         self.hashes = {}  # seq -> SHA-256 of every record read (audit compares checkpoints with these)
+        self.last_at = None  # timestamp of the last record seen by read() or tail()
         self.over_limit_ok = over_limit_ok
         self.checkpoint_result = None
 
@@ -448,11 +458,43 @@ class Ledger:
                 return found
             block += 1
 
-    def read(self, known=None, full=False):
+    @staticmethod
+    def _decode_record(raw, key):
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            raise BudgetError(f"ledger record {key} unreadable (not JSON)")
+        if not isinstance(rec, dict):
+            raise BudgetError(f"ledger record {key} unreadable (not a JSON object)")
+        return rec
+
+    def _covered_tail(self):
+        """Verify and return the record covered by a checkpoint with no later records."""
+        import source_archive as sa
+        key = f"{LEDGER_PREFIX}{self.base_seq:010d}.json"
+        raw = self._get(key, "ledger record")
+        if sa.sha256_bytes(raw) != self.base["tail_sha256"]:
+            raise BudgetError("the checkpoint's last ledger record is missing or was replaced; not running")
+        return self._decode_record(raw, key)
+
+    def check_clock(self, at):
+        for label, floor in (("last ledger record", self.last_at),
+                             ("checkpoint", self.base and self.base["at"])):
+            if floor is None:
+                continue
+            try:
+                earlier = _age_seconds(at, floor) < 0
+            except (TypeError, ValueError):
+                raise BudgetError(f"{label} has an invalid timestamp; not writing")
+            if earlier:
+                raise BudgetError(f"clock {at} is earlier than the {label} at {floor}; not writing")
+
+    def read(self, known=None, full=False, *, for_reservation=False):
         """All sequence records after the checkpoint (all of them with full=True, which ignores
         checkpoints and the record limit: audit only), verified. With known=(records, prev) only newer
         records are fetched. A recovery session (over_limit_ok) also ignores the record limit: it reads
-        the backlog it exists to shrink, and the meter still bounds every request it makes."""
+        the backlog it exists to shrink, and the meter still bounds every request it makes.
+        for_reservation requires room for both writes before reading any ledger record bodies."""
         import source_archive as sa
         if full:
             self.base, self.base_seq, self.base_sha, self.hashes = None, 0, None, {}
@@ -463,6 +505,9 @@ class Ledger:
         if not full and not self.over_limit_ok and len(keys) >= limit:
             raise BudgetError(f"ledger has {len(keys)} records after the last checkpoint >= {limit}; "
                               "checkpoint before running")
+        if not full and not self.over_limit_ok and for_reservation and len(keys) + 2 > limit:
+            raise BudgetError(f"ledger has {len(keys)} records after the last checkpoint; "
+                              f"reservation and settlement need two slots within {limit}; checkpoint before running")
         first = self.base_seq + 1
         for i, key in enumerate(keys, start=first):
             if key != f"{LEDGER_PREFIX}{i:010d}.json":
@@ -473,10 +518,7 @@ class Ledger:
         for i in range(first + len(records), first + len(keys)):
             key = keys[i - first]
             raw = self._get(key, "ledger record")
-            try:
-                rec = json.loads(raw)
-            except ValueError:
-                raise BudgetError(f"ledger record {key} unreadable (not JSON)")
+            rec = self._decode_record(raw, key)
             if rec.get("seq") != i or rec.get("prev_sha256") != prev:
                 raise BudgetError(f"ledger chain broken at {key}")
             if rec.get("policy_sha256") not in self.policy["_accepted_sha256"]:
@@ -490,24 +532,29 @@ class Ledger:
             records.append(rec)
         if self.policy.get("ledger_genesis_sha256") and not records and not self.base:
             raise BudgetError("ledger is empty but the policy pins a genesis record; not running")
-        if self.base and not records:  # nothing after the checkpoint: its last record must still be there
-            if sa.sha256_bytes(self._get(f"{LEDGER_PREFIX}{self.base_seq:010d}.json", "ledger record")) != prev:
-                raise BudgetError("the checkpoint's last ledger record is missing or was replaced; not running")
+        last = records[-1] if records else None
+        if last is None and self.base:
+            last = self._covered_tail()
+        self.last_at = (last.get("at") or "") if last is not None else None
         return records, prev
 
     def tail(self):
-        """Last sequence number and the hash of the last record: one LIST and one GET (the LIST covers
-        only the records after the checkpoint this ledger last read)."""
+        """Last sequence number and hash, also refreshing last_at in the same GET. The LIST covers
+        only the records after the checkpoint this ledger last read."""
         import source_archive as sa
         keys = self._segment_keys()
         first = self.base_seq + 1
         if not keys:
             if self.base:
+                self.last_at = self._covered_tail().get("at") or ""
                 return self.base_seq, self.base["tail_sha256"]
             raise BudgetError("ledger tail is not contiguous")
         if keys != [f"{LEDGER_PREFIX}{i:010d}.json" for i in range(first, first + len(keys))]:
             raise BudgetError("ledger tail is not contiguous")
-        return first + len(keys) - 1, sa.sha256_bytes(self._get(keys[-1], "ledger record"))
+        key = keys[-1]
+        raw = self._get(key, "ledger record")
+        self.last_at = self._decode_record(raw, key).get("at") or ""
+        return first + len(keys) - 1, sa.sha256_bytes(raw)
 
     def admissions(self):
         """(month, job_id, run_id) of every admission ever made: LIST only, no GETs. Job caps are
@@ -597,7 +644,9 @@ class Ledger:
         return glob, job
 
     def append(self, record_body, count, prev):
-        """Write record count+1; Exists -> another run won the race. The record cap counts records
+        """Write record count+1; reconcile Exists against the exact bytes we tried to write.
+        A committed PUT whose response was lost can return 412 on its HTTP retry. Only a
+        different stored record is a lost sequence race. The record cap counts records
         after the checkpoint this ledger last read. Recovery only bypasses the read cap; it must
         persist a checkpoint before appending a reservation at the cap."""
         import source_archive as sa
@@ -608,7 +657,14 @@ class Ledger:
         seq = count + 1
         rec = dict(record_body, seq=seq, prev_sha256=prev, policy_sha256=self.policy["_sha256"])
         body = json.dumps(rec, ensure_ascii=False, sort_keys=True, indent=1).encode() + b"\n"
-        self.st.put_new(f"{LEDGER_PREFIX}{seq:010d}.json", body, "application/json")
+        if len(body) > RECORD_BYTES:
+            raise BudgetError(f"ledger record exceeds {RECORD_BYTES} bytes; refusing to write")
+        key = f"{LEDGER_PREFIX}{seq:010d}.json"
+        try:
+            self.st.put_new(key, body, "application/json")
+        except sa.Exists:
+            if self._get(key, "conflicting ledger record") != body:
+                raise
         return rec, sa.sha256_bytes(body)
 
 
@@ -632,8 +688,10 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
     for attempt in range(attempts):
         if attempt:  # a lost race means other runs were admitted meanwhile: the headroom must see them
             admissions = ledger.admissions()
-        records, prev = ledger.read(known)
+        records, prev = ledger.read(known, for_reservation=True)
         known = (records, prev)
+        at = stamp()
+        ledger.check_clock(at)
         glob, used_job = Ledger.usage(records, job["job_id"], month, admissions, policy["admission"]["limits"],
                                       ledger.base)
         room_glob, room_job = headroom(policy, job, admissions, job["job_id"], month)
@@ -651,12 +709,13 @@ def reserve(ledger, policy, job, run_id, month, admissions, attempts=None, check
             # The admission pays for every request up to the reservation. Persist the checkpoint
             # first: if this fails, neither reservation nor settlement can grow the backlog. Reuse
             # the verified read and admissions so a full backlog still fits the admission meter.
-            ledger.checkpoint_result = write_checkpoint(ledger, known=(records, prev), admissions=admissions)
+            ledger.checkpoint_result = write_checkpoint(ledger, at, known=(records, prev), admissions=admissions)
             ledger.load_base()
+            ledger.check_clock(at)
             known = None  # a reservation race must reread relative to the new checkpoint
         body = {"format": "onjeon-budget-ledger-v1", "kind": "reservation", "job_id": job["job_id"],
                 "job_sha256": job["_sha256"], "profile": job["_profile"], "run_id": run_id,
-                "at": stamp(), "amounts": dict(want)}
+                "at": at, "amounts": dict(want)}
         try:
             rec, rec_sha = ledger.append(body, count, prev)
             return rec, rec_sha, {d: policy["caps"][d] - glob[d] - want[d] for d in DIMENSIONS}
@@ -753,10 +812,12 @@ def write_checkpoint(ledger, at=None, *, known=None, admissions=None):
     known/admissions reuse the verified reservation preflight without repeating metered reads."""
     import source_archive as sa
     records, prev = ledger.read() if known is None else known
+    at = at or stamp()
+    ledger.check_clock(at)
     if not records:
         return {"status": "nothing_new", "seq": ledger.base_seq}
     cp = build_checkpoint(ledger, records, prev, ledger.admissions() if admissions is None else admissions,
-                          at or stamp())
+                          at)
     body = json.dumps(cp, ensure_ascii=False, sort_keys=True, indent=1).encode() + b"\n"
     if len(body) > CHECKPOINT_BYTES:
         raise BudgetError(f"checkpoint would be {len(body)} bytes > {CHECKPOINT_BYTES}; nothing was written")
@@ -861,7 +922,7 @@ class Session:
     they add records without shrinking the backlog and must leave checkpoint admission headroom intact."""
 
     def __init__(self, job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None,
-                 purpose=None):
+                 purpose=None, *, emulator=False):
         self.policy = load_policy(policy_path) if policy_path else load_policy()
         self.job = load_job(job_path, self.policy)
         self.run_id = f"{now_utc().strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
@@ -869,6 +930,7 @@ class Session:
         self.meter = Meter(self.policy, self.job, adm, adm["seconds"])  # admission limits until reserved
         self.meter.archive_allowed = False
         self.endpoint_url = endpoint_url
+        self.emulator = emulator
         self._ledger_store = ledger_store
         self.gate = LocalGate(self.policy, self.job["job_id"], gate_dir)
         self.reservation = None
@@ -878,25 +940,40 @@ class Session:
         self._alarm_installed = False  # True while our SIGALRM handler is in place
         self._prev_alarm_handler = None
 
-    def _refuse_and_maybe_close(self, month, admissions, err):
+    def _close_if_exhausted(self, month, admissions):
+        """Close at N, while the last admitted run may still reserve and settle.
+
+        Remember locally first so a failed remote closure cannot allow another admission on this
+        machine. Global closure covers every job, including a simultaneous job-limit boundary.
+        """
         job_n = this_month(admissions, month, self.job["job_id"])
         if this_month(admissions, month) >= self.policy["admission"]["per_month_global"]:
-            self.ledger.close(month, "_global", "global admissions for the month used up")
-            self.gate.remember_closed("_global")
+            scope, reason = "_global", "global admissions for the month used up"
         elif job_n >= self.job["admissions_per_month"]:
-            self.ledger.close(month, self.job["job_id"], "job admissions for the month used up")
-            self.gate.remember_closed(self.job["job_id"])
-        raise err
+            scope, reason = self.job["job_id"], "job admissions for the month used up"
+        else:
+            return
+        self.gate.remember_closed(scope)
+        try:
+            self.ledger.close(month, scope, reason)
+        except BudgetError:
+            raise
+        except Exception as e:
+            raise BudgetError(f"closure write failed ({type(e).__name__}); not running")
 
     def open(self):
         import source_archive as sa
+        if self.policy["admission"]["per_month_global"] <= 0 or self.job["admissions_per_month"] <= 0:
+            raise BudgetError("admissions are disabled by a zero cap; nothing was sent")
         self.gate.enter()
         try:
             st = self._ledger_store
             if st is None:
-                st = sa.S3Store(f"s3://{self.policy['ledger_bucket']}", self.endpoint_url, ledger=True)
+                st = sa.S3Store(f"s3://{self.policy['ledger_bucket']}", self.endpoint_url,
+                                ledger=True, budget=self, emulator=self.emulator)
             if isinstance(st, sa.S3Store):
                 # The ledger is opened before ACTIVE exists, and is also read after finish clears it.
+                # Bind GET body accounting as well as the request hooks before any ledger access.
                 st.meter = self.meter
                 self.meter.attach(st.s3, "ledger")
             self.ledger = Ledger(st, self.policy, over_limit_ok=self.purpose == "checkpoint")
@@ -913,15 +990,12 @@ class Session:
                 raise BudgetError(f"admission write failed ({type(e).__name__}); not running")
             self.admitted = True
             admissions = self.ledger.admissions()
+            self._close_if_exhausted(month, admissions)
             if (this_month(admissions, month) > self.policy["admission"]["per_month_global"]
                     or this_month(admissions, month, self.job["job_id"]) > self.job["admissions_per_month"]):
-                self._refuse_and_maybe_close(month, admissions, BudgetError(
-                    f"admissions for {month} used up; this run is recorded and refused"))
-            try:
-                rec, _sha, remaining = reserve(self.ledger, self.policy, self.job, self.run_id, month, admissions,
-                                              checkpoint=self.purpose == "checkpoint")
-            except BudgetError as e:
-                self._refuse_and_maybe_close(month, admissions, e)
+                raise BudgetError(f"admissions for {month} used up; this run is recorded and refused")
+            rec, _sha, remaining = reserve(self.ledger, self.policy, self.job, self.run_id, month, admissions,
+                                          checkpoint=self.purpose == "checkpoint")
             self.reservation = rec
             self.checkpoint_result = self.ledger.checkpoint_result
             self.meter.limits = dict(self.job["per_run"])  # counters keep everything since admission
@@ -951,23 +1025,36 @@ class Session:
 
     def settle(self, outcome):
         """Record the measured use plus the worst case of this very write, capped at the reservation.
+        Settlement and the final summary still record elapsed time but bypass the run deadline.
         If this fails the admission and the reservation simply keep counting in full."""
         try:
             self._restore_alarm()
         except BaseException:
             pass  # never let the handler restore block the settlement itself
+        # The meter starts before reservation, while SIGALRM starts after it. Even a successful
+        # run may reach this point past the meter's deadline. Keep all other limits enforced.
+        self.meter.deadline_s = None
         try:
             if self.reservation is None:
                 return None
-            count, prev = self.ledger.tail()
-            used = self.meter.snapshot()
-            worst = settlement_worst_case(self.policy)
-            used = {d: min(used[d] + worst[d], self.job["per_run"][d]) for d in DIMENSIONS}
-            body = {"format": "onjeon-budget-ledger-v1", "kind": "settlement", "job_id": self.job["job_id"],
-                    "run_id": self.run_id, "reservation_seq": self.reservation["seq"], "outcome": outcome,
-                    "at": stamp(), "amounts": used, "includes_settlement_worst_case": worst}
-            rec, _ = self.ledger.append(body, count, prev)
-            return rec
+            import source_archive as sa
+            attempts = self.policy["per_request"]["reserve_attempts"]
+            for _attempt in range(attempts):
+                count, prev = self.ledger.tail()
+                at = stamp()
+                self.ledger.check_clock(at)
+                used = self.meter.snapshot()
+                worst = settlement_worst_case(self.policy)
+                used = {d: min(used[d] + worst[d], self.job["per_run"][d]) for d in DIMENSIONS}
+                body = {"format": "onjeon-budget-ledger-v1", "kind": "settlement", "job_id": self.job["job_id"],
+                        "run_id": self.run_id, "reservation_seq": self.reservation["seq"], "outcome": outcome,
+                        "at": at, "amounts": used, "includes_settlement_worst_case": worst}
+                try:
+                    rec, _ = self.ledger.append(body, count, prev)
+                    return rec
+                except sa.Exists:
+                    continue  # fresh tail and snapshot include the failed PUT and confirming GET
+            raise BudgetError(f"could not settle after {attempts} attempts (concurrent runs)")
         except BaseException as e:
             return {"settlement_failed": type(e).__name__}
         finally:
@@ -979,14 +1066,15 @@ class Session:
                 "limits": self.meter.limits, "used": self.meter.snapshot(), "requests": self.meter.calls}
 
 
-ACTIVE = None  # the Session of this process; source_archive.store() refuses R2/AWS without it
+ACTIVE = None  # the Session of this process; source_archive.store() refuses R2 without it
 
 
-def start(job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None, purpose=None):
+def start(job_path, endpoint_url=None, ledger_store=None, policy_path=None, gate_dir=None, purpose=None, *,
+          emulator=False):
     global ACTIVE
     if ACTIVE is not None:
         raise BudgetError("a budget session is already open in this process")
-    s = Session(job_path, endpoint_url, ledger_store, policy_path, gate_dir, purpose)
+    s = Session(job_path, endpoint_url, ledger_store, policy_path, gate_dir, purpose, emulator=emulator)
     s.open()
     ACTIVE = s
     return s
@@ -1008,7 +1096,7 @@ def _cli():
     sys.path.insert(0, str(ROOT / "tools"))
     import source_archive as sa
     ap = argparse.ArgumentParser()
-    ap.add_argument("--endpoint-url")
+    sa.add_endpoint_args(ap)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status")
     s.add_argument("--job", required=True)
@@ -1035,7 +1123,7 @@ def _cli():
                 + (CHECKPOINT_BYTES if a.cmd == "checkpoint" else 0))
         if load_job(f"{path}#{profile}", policy)["per_run"]["put_bytes"] < need:
             raise BudgetError(f"profile {profile!r} cannot pay for a checkpoint write ({need} bytes needed)")
-        s = start(f"{path}#{profile}", a.endpoint_url, purpose=a.cmd)
+        s = start(f"{path}#{profile}", a.endpoint_url, purpose=a.cmd, emulator=a.emulator)
         try:
             out = s.checkpoint_result if a.cmd == "checkpoint" else audit_checkpoints(s.ledger)
             print(json.dumps(out, indent=1))
@@ -1044,7 +1132,7 @@ def _cli():
         return 0
     if a.cmd == "status":  # reading the ledger costs requests too, so status is an admitted, reserved run
         path = a.job.partition("#")[0]
-        s = start(f"{path}#status", a.endpoint_url)
+        s = start(f"{path}#status", a.endpoint_url, emulator=a.emulator)
         try:
             month = now_utc().strftime("%Y-%m")
             records, _ = s.ledger.read()
@@ -1069,7 +1157,9 @@ def _cli():
         raise BudgetError("the ledger is initialised (genesis pinned in the policy); nothing was sent")
     job = load_job(a.job)
     meter = Meter(policy, job, policy["admission"]["limits"], policy["admission"]["limits"]["seconds"])
-    st = sa.S3Store(f"s3://{policy['ledger_bucket']}", a.endpoint_url, ledger=True)
+    from types import SimpleNamespace
+    st = sa.S3Store(f"s3://{policy['ledger_bucket']}", a.endpoint_url, ledger=True,
+                    budget=SimpleNamespace(policy=policy, meter=meter), emulator=a.emulator)
     meter.attach(st.s3, "ledger")
     ledger = Ledger(st, policy)
     records, prev = ledger.read()
@@ -1084,5 +1174,18 @@ def _cli():
     return 0
 
 
+def main():
+    import sys
+    try:
+        return _cli()
+    except Exception as e:
+        import source_archive as sa
+        if not isinstance(e, sa.boto_errors()):
+            raise
+        # Match source_archive: botocore messages and tracebacks contain the R2 account endpoint.
+        print(f"storage error: {type(e).__name__} (message and endpoint withheld)", file=sys.stderr)
+        return 5
+
+
 if __name__ == "__main__":
-    raise SystemExit(_cli())
+    raise SystemExit(main())

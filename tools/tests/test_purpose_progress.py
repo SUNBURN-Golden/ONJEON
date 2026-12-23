@@ -103,7 +103,12 @@ class PurposeProgress(unittest.TestCase):
             "rows": {"P01": {
                 "environment": "release",
                 "evidence": ["artifact.md"],
-                "acceptance_tests": [{"name": "acceptance", "log": "test.log", "exit_code": 0}],
+                "acceptance_tests": [
+                    {"name": name, "log": "test.log", "exit_code": 0}
+                    for name in ("history-editions-enumerated", "denominator-two-path-survey",
+                                 "denominator-agreement-not-completeness", "coverage-denominator-basis-independent",
+                                 "daily-check-achievement-rate", "Q10")
+                ],
             }},
             "features": {},
         }
@@ -161,6 +166,13 @@ class PurposeProgress(unittest.TestCase):
         self.write_states(states)
         (self.evidence / states["T-AA-01"]["evidence_path"]).unlink()
         self.assertIn("| P01 | 2/2 | — | 1/2 | 1/1 | Open |", self.output())
+
+    def test_missing_historical_edition_execution_keeps_row_open(self):
+        data = self.write_release_record()
+        logs = data["rows"]["P01"]["acceptance_tests"]
+        logs[:] = [log for log in logs if log["name"] != "Q10"]
+        self.write_json(self.manifest, data)
+        self.assertIn("| P01 | 2/2 | — | 2/2 | 1/1 | Open |", self.output())
 
     def test_judge_and_report_share_the_default_ledger(self):
         self.write_release_record()

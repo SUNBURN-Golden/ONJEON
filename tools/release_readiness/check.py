@@ -22,6 +22,29 @@ TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
 # comprehension rows. Recording the thresholds or committing PREREG is not a
 # passing study; a row closes only with a validated ux_confirmation record.
 UX_ROWS = frozenset({"P18", "P19"})
+
+# 09 §6: ADR-0018 limits the survey population and A7 defers automatic
+# proposal comparison. Neither changes these in-scope completion requirements.
+REQUIRED_ROW_TESTS = {
+    "P01": (
+        "history-editions-enumerated",
+        "denominator-two-path-survey",
+        "denominator-agreement-not-completeness",
+        "coverage-denominator-basis-independent",
+        "daily-check-achievement-rate",
+        "Q10",
+    ),
+    "P18": (
+        "flutter integration_test entry_points",
+        "누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음",
+        "condition-labels-factual",
+        "ux-prereg-frozen",
+        "ux-confirmation-round-passed",
+        "ux-u7-explanation-vs-source",
+    ),
+}
+REQUIRED_ROW_EVIDENCE = {"P01": "coverage_report", "P18": "screen_capture"}
+
 sys.path.insert(0, str(ROOT / "tools" / "ci"))
 import ux_result  # noqa: E402
 
@@ -153,6 +176,8 @@ def read_contract(registry, purpose):
             rows[pid] = {"tasks": refs, "row": pid, "evidence_ids": ids}
             if pid in ROW_CHECKS:
                 rows[pid]["acceptance_tests"] = [ROW_CHECKS[pid][0]]
+            if pid in REQUIRED_ROW_TESTS:
+                rows[pid].setdefault("acceptance_tests", []).extend(REQUIRED_ROW_TESTS[pid])
     require(set(rows) == ROW_IDS, f"missing purpose rows: {sorted(ROW_IDS - rows.keys())}")
 
     features = {}
@@ -901,6 +926,10 @@ def inspect_item(item, record, task_problems, directory, evidence_records=None,
     if id_problem:
         reasons.append(id_problem)
     row = item.get("row")
+    required_kind = REQUIRED_ROW_EVIDENCE.get(row)
+    if required_kind and not any(evidence_records[records_by_path[path]]["kind"] == required_kind
+                                 for path in valid_evidence):
+        reasons.append(f"missing evidence kind: {required_kind}")
     if row in UX_ROWS:
         problem = ux_confirmation_problem(row, record, directory)
         if problem:

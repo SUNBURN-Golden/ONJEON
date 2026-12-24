@@ -1,7 +1,10 @@
-"""허용 경로의 PR 템플릿 제안과 패치를 검사한다. 실제 적용 증거는 아니다."""
+"""설치된 PR 템플릿과 최초 제안 당시의 변경 근거를 독립 검증한다."""
 import difflib
+import hashlib
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,8 +20,17 @@ class ProposedPrTemplate(unittest.TestCase):
     def setUp(self):
         self.template = PROPOSAL.read_text(encoding="utf-8")
 
+    def baseline(self):
+        # 이전 패치는 제안 당시의 템플릿에 대해 검증한다.
+        original = self.template[self.template.index("## 목적과 설계 연결"):]
+        self.assertEqual(
+            hashlib.sha256(original.encode("utf-8")).hexdigest(),
+            "3c943f93d930610ddcd40dc4014cfbe0a6aba82c083014f622328abd8f2a3a3a",
+        )
+        return original
+
     def test_patch_exactly_describes_proposal_and_preserves_current_template(self):
-        current = TEMPLATE.read_text(encoding="utf-8")
+        current = self.baseline()
         self.assertTrue(self.template.endswith(current))
         expected_patch = "".join(difflib.unified_diff(
             current.splitlines(keepends=True),
@@ -31,10 +43,14 @@ class ProposedPrTemplate(unittest.TestCase):
 
     def test_patch_applies_cleanly_without_writing_live_template(self):
         before = TEMPLATE.read_bytes()
-        result = subprocess.run(
-            ["git", "apply", "--check", str(PATCH)], cwd=ROOT,
-            capture_output=True, text=True, check=False,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / TEMPLATE.relative_to(ROOT)
+            copy.parent.mkdir(parents=True)
+            copy.write_text(self.baseline(), encoding="utf-8")
+            result = subprocess.run(
+                ["git", "apply", "--check", str(PATCH)], cwd=tmp,
+                capture_output=True, text=True, check=False,
+            )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(before, TEMPLATE.read_bytes())
 
@@ -80,6 +96,45 @@ class ProposedPrTemplate(unittest.TestCase):
                 self.field(label)
         self.assertIn("CI 성공을 실제 상품 정확도나 출시 승인으로 표현하지 않았다",
                       self.template)
+
+
+class InstalledPrTemplate(unittest.TestCase):
+    def setUp(self):
+        self.body = TEMPLATE.read_text(encoding="utf-8")
+
+    def test_live_fields_and_purpose_range(self):
+        for label in (
+            "과제 ID (`task_id`)", "노드 ID", "제품 목적 P행",
+            "작성 모델 역할·실행 경로 (`authors`)", "대상 SHA (`target_sha`)",
+            "테스트 로그 (`test_log_ref`)", "요구 ID (`docs/blueprint/REQUIREMENTS.md`)",
+            "실제 수행한 검증 및 결과", "미정 또는 지원하지 않는 동작",
+        ):
+            with self.subTest(label=label):
+                self.assertRegex(self.body, rf"(?m)^- {re.escape(label)}:")
+        self.assertIn("01~20", self.body)
+        self.assertIn(f"]({PURPOSE})", self.body)
+        self.assertIn("CI 성공을 실제 상품 정확도나 출시 승인으로 표현하지 않았다", self.body)
+        for word in ("모델 식별자 원문", "전체 커밋 SHA", "미커밋 변경", "실행 명령", "종료 코드", "결과", "경로/링크"):
+            self.assertIn(word, self.body)
+
+    def check_body(self, body):
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(ROOT / "tools/ci/check_pr_body_traceability.py"),
+             "--body", body], cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+
+    def test_blank_form_does_not_count_as_evidence(self):
+        for body in (self.body, re.sub(r"<!--.*?-->", "", self.body, flags=re.S)):
+            with self.subTest(rendered=body != self.body):
+                result = self.check_body(body)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("PR-TRACE-MISSING", result.stderr + result.stdout)
+
+    def test_explicit_reference_can_be_recognised(self):
+        for reference in ("노드 ID: `audit3-pr-template-task-fields`", "P20"):
+            with self.subTest(reference=reference):
+                result = self.check_body(self.body + "\n" + reference)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
 
 if __name__ == "__main__":

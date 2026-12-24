@@ -2,3 +2,11 @@ target/
 *.rs.bk
 __pycache__/
 *.pyc
+
+# Local crawler output, archives and developer state.
+/var/
+/raw/
+/derived/
+*.sqlite3
+.env*
+.venv/

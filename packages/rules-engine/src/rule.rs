@@ -255,6 +255,25 @@ impl fmt::Display for RuleError {
 
 impl std::error::Error for RuleError {}
 
+/// Parse raw rule/artifact bytes, rejecting duplicate decoded keys at every depth.
+/// This only checks JSON syntax and key uniqueness; DSL validation still requires
+/// [`Rule::from_json`]. Artifact loaders must use this before extracting metadata
+/// so no duplicate is silently overwritten by `serde_json::Value` deserialization.
+///
+/// ```
+/// use onjeon_rules_engine::parse_rule_json;
+///
+/// let error = parse_rule_json(br#"{"amount":{"krw":1},"amount":{"krw":999}}"#)
+///     .unwrap_err();
+/// assert!(error.message.contains("duplicate JSON key \"amount\""));
+/// assert!(parse_rule_json(br#"{"krw":1,"krw":999}"#).is_err());
+/// assert_eq!(parse_rule_json(br#"{"krw":1}"#).unwrap()["krw"], 1);
+/// ```
+pub fn parse_rule_json(bytes: &[u8]) -> Result<J, RuleError> {
+    crate::strict_json::from_slice(bytes)
+        .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))
+}
+
 /// A validated, immutable rule.
 ///
 /// The only way to obtain a `Rule` is [`Rule::from_json`] / [`Rule::from_json_str`],
@@ -373,13 +392,13 @@ impl Rule {
     /// keys that become equal after JSON escape decoding). After deserialization,
     /// apply the tree limits in [`Rule::from_json`].
     pub fn from_json_str(s: &str) -> Result<Rule, RuleError> {
-        let v = crate::strict_json::from_slice(s.as_bytes())
-            .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))?;
+        let v = parse_rule_json(s.as_bytes())?;
         Rule::from_json(&v)
     }
 
     /// Load an already parsed JSON value. Duplicate members cannot be recovered
-    /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text.
+    /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text
+    /// or [`parse_rule_json`] for raw artifact bytes.
     ///
     /// The whole rule is limited to 64 levels and 8,192 JSON values. The root
     /// counts as both level one and one value. Object keys do not count as values.

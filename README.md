@@ -53,6 +53,7 @@ CI는 Rust `1.98.1`을 명시한다. 아래 명령은 저장소 루트의 같은
 때는 아래 재정의를 사용한다. `cargo --version`에서 `cargo 1.98.1`이 표시되는지 확인한다.
 Cargo 캐시와 빌드 산출물, Python 가상 환경은 각 작업 트리의 `target/`에 둔다. `CARGO_TARGET_DIR`를
 명시하면 공용 캐시에서 다른 작업 트리의 경로가 포함된 시험 바이너리를 재사용하는 실패를 피할 수 있다.
+CI도 워크플로 환경에서 `CARGO_TARGET_DIR`을 `${{ github.workspace }}/target`으로 고정한다.
 
 ```sh
 rustup toolchain install 1.98.1 --profile minimal
@@ -73,6 +74,10 @@ cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked
 cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
 cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
 ```
+
+단일 명령에는 `python3 -I tools/ci/with_worktree_target.py cargo clippy --all-targets --locked --offline -- -D warnings`를
+쓸 수 있다. Python 시험 명령도 감쌀 수 있으며 자식 Cargo 프로세스까지 같은 작업 트리의
+`target/`을 사용한다. 명령은 저장소 루트에서 실행되고 종료 코드는 그대로 전달된다.
 
 Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하며, 첫 실행에
 캐시가 비어 있으면 Cargo가 잠금 파일의 의존성을 내려받는다. 이미 빌드한 실행기는

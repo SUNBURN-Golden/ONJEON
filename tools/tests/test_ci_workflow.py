@@ -92,7 +92,10 @@ class CodeCIWorkflow(unittest.TestCase):
         )
 
     def test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles(self):
-        self.assertRegex("\n".join(block(self.lines, "env:")), r'^  RUSTUP_TOOLCHAIN: "\d+\.\d+\.\d+"$')
+        self.assertEqual(block(self.lines, "env:"), [
+            '  RUSTUP_TOOLCHAIN: "1.98.1"',
+            '  CARGO_TARGET_DIR: ${{ github.workspace }}/target',
+        ])
         for name in ("rules-engine", "design-specs"):
             with self.subTest(job=name):
                 job = block(self.jobs, f"  {name}:")

@@ -181,6 +181,30 @@ class GitignoreTests(unittest.TestCase):
         expected = {f"{tree}/.gitignore" for tree in TREES} | set(controls)
         self.assertEqual(set(staged), expected)
 
+    def test_root_artifacts_do_not_enter_the_index(self):
+        repo = Path(self.tmp.name) / "root-only"
+        repo.mkdir()
+        self.git(repo, "init", "--quiet")
+        (repo / ".gitignore").write_bytes((ROOT / ".gitignore").read_bytes())
+        outputs = [
+            "var/crawler/spool/job.bin", "var/crawler/state.sqlite3",
+            "raw/a.html", "derived/a.json", "state.sqlite3", "nested/db.sqlite3",
+            ".env", ".env.local", "other/.env.test", ".venv/pyvenv.cfg",
+            "other/.venv/bin/python", "other/child/data.sqlite3", ".envrc",
+        ]
+        controls = [
+            "variety/ok.txt", "docs/raw/sample.md", "nested/var/file.txt",
+            "test/derived/expected.json", "state.sqlite3.example", "env.example",
+            "nested/.venv-notes/note.md", "src/code.py",
+        ]
+        self.create_files(repo, outputs + controls)
+        self.git(repo, "add", "--all")
+        staged = set(self.git(repo, "ls-files", "-z").stdout.split("\0")[:-1])
+        self.assertEqual(staged, {".gitignore", *controls})
+        ignored = self.git(repo, "check-ignore", "--no-index", "--stdin", "-z",
+                           input="\0".join(outputs + controls) + "\0")
+        self.assertEqual(ignored.stdout.split("\0")[:-1], outputs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -412,16 +412,32 @@ fn reject_duplicate_keys_before_metadata_extraction() {
     let (rule, outside) = load_rule_artifact(valid.as_bytes()).unwrap();
     assert!(outside.is_empty());
     assert_eq!(rule.source_json(), original.source_json());
-    for members in [
-        r#""inputs_from_outside_dsl":[],"inputs_from_outside_dsl":[]"#,
-        r#""inputs_from_outside_dsl":null,"inputs_from_outside_ds\u006c":[]"#,
-        r#""inputs_from_outside_dsl":[{"duration":{"value":90,"value":1}}]"#,
-        r#""amount":{"krw":1},"\u0061mount":{"krw":2}"#,
-        r#""amount":{"krw":1,"\u006brw":2}"#,
+    for (members, expected_key) in [
+        (
+            r#""inputs_from_outside_dsl":[],"inputs_from_outside_dsl":[]"#,
+            "inputs_from_outside_dsl",
+        ),
+        (
+            r#""inputs_from_outside_dsl":null,"inputs_from_outside_ds\u006c":[]"#,
+            "inputs_from_outside_dsl",
+        ),
+        (
+            r#""inputs_from_outside_dsl":[{"duration":{"value":90,"value":1}}]"#,
+            "value",
+        ),
+        (
+            r#""amount_probe":{"krw":1},"\u0061mount_probe":{"krw":2}"#,
+            "amount_probe",
+        ),
+        (r#""amount_probe":{"krw":1,"\u006brw":2}"#, "krw"),
     ] {
         let bytes = format!("{{{members},{rest}");
         let error = load_rule_artifact(bytes.as_bytes()).unwrap_err();
         assert!(error.contains("duplicate JSON key"), "{error}");
+        assert!(
+            error.contains(&format!("duplicate JSON key {expected_key:?}")),
+            "expected duplicate key {expected_key:?}, got {error}"
+        );
     }
 }
 

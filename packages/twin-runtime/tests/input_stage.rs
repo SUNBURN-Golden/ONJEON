@@ -400,3 +400,35 @@ fn a_stale_or_unknown_key_in_the_declaration_fails_loudly() {
     let e = load_rule_artifact(&serde_json::to_vec(&v).unwrap()).unwrap_err();
     assert!(e.contains("inputs_from_outside_dsl"), "{e}");
 }
+
+#[test]
+fn reject_duplicate_keys_before_metadata_extraction() {
+    // Work with bytes: a Value cannot represent a repeated object member.
+    let path = golden_dir().join("규칙/hana-2601-3d-cancer-dx.json");
+    let plain = std::fs::read_to_string(path).unwrap();
+    let rest = plain.trim_start().strip_prefix('{').unwrap();
+    let valid = format!(r#"{{"inputs_from_outside_dsl":[],{rest}"#);
+    let (original, _) = load_rule_artifact(plain.as_bytes()).unwrap();
+    let (rule, outside) = load_rule_artifact(valid.as_bytes()).unwrap();
+    assert!(outside.is_empty());
+    assert_eq!(rule.source_json(), original.source_json());
+    for members in [
+        r#""inputs_from_outside_dsl":[],"inputs_from_outside_dsl":[]"#,
+        r#""inputs_from_outside_dsl":null,"inputs_from_outside_ds\u006c":[]"#,
+        r#""inputs_from_outside_dsl":[{"duration":{"value":90,"value":1}}]"#,
+        r#""amount":{"krw":1},"\u0061mount":{"krw":2}"#,
+        r#""amount":{"krw":1,"\u006brw":2}"#,
+    ] {
+        let bytes = format!("{{{members},{rest}");
+        let error = load_rule_artifact(bytes.as_bytes()).unwrap_err();
+        assert!(error.contains("duplicate JSON key"), "{error}");
+    }
+}
+
+#[test]
+fn reject_invalid_artifact_bytes_before_rule_validation() {
+    for bytes in [br#"{} {}"#.as_slice(), b"{\"text\":\"\xff\"}", b"["] {
+        let error = load_rule_artifact(bytes).unwrap_err();
+        assert!(error.starts_with("invalid JSON:"), "{error}");
+    }
+}

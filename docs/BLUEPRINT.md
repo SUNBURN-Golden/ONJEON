@@ -487,7 +487,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
 | 엔진 빌드 식별자 | `0.2.2+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 282 | `cargo test -p onjeon-rules-engine -- --list` |
+| Rust 단위·통합 시험 | 287 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
 | 검증 자료 변조 시험 | 56 | `tools/validation_check.py`의 `mutations()` |
@@ -496,7 +496,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 
 [Audit 8 현황 대조와 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md)에 현재 등록 수, 실행 결과와 결정 근거를 기록했다. 이전 결과는 [Audit 7 현황 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 있다.
 
-L6 Audit 2: 엔진의 `Rule::from_json_str`와 공개 바이트 파서 `parse_rule_json`은 중복 JSON 키를 모든 깊이에서 거부한다. **발견 사항은 미해결**이다. 실행 경로 `twin-runtime::load_rule_artifact`는 아직 일반 `serde_json::Value` 파싱으로 중복 키의 마지막 값을 수용한다. 런타임 수정은 이 노드의 허용 경로 밖이어서 적용 대기 중이다. [수정 범위·회귀 시험 증거](blueprint/audits/2026-10-26_engine_duplicate_json_keys.md)는 P08·P14의 엔진 기반 보강이며 실제 릴리스·화면의 완료 증거를 대체하지 않는다.
+L6 Audit 2의 [초기 검증 기록](blueprint/audits/2026-10-26_engine_duplicate_json_keys.md)에는 런타임 적용이 보류된 이력이 있다. 이번 변경은 `Rule::from_json_str`과 `twin-runtime::load_rule_artifact`가 모두 원본 바이트를 `strict_json::from_slice`로 읽도록 한다. 중복 키는 외부 입력 선언을 분리하기 전에 거절한다. P08·P14의 실제 릴리스와 화면 수락 여부는 별도로 확인한다.
 
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 

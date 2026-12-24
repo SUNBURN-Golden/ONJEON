@@ -71,6 +71,28 @@ class RowsFileHandling(unittest.TestCase):
                   if issubclass(w.category, ResourceWarning) and "samples.csv" in str(w.message)]
         self.assertEqual(leaked, [], f"rows() left samples.csv open: {leaked}")
 
+    def test_rows_closes_samples_before_returning(self):
+        sample_path = vs.VAL / "samples.csv"
+        with sample_path.open(encoding="utf-8", newline="") as sample_file, \
+                mock.patch.object(Path, "open", return_value=sample_file):
+            rows = vs.rows()
+            self.assertTrue(sample_file.closed)
+        self.assertTrue(rows)
+        self.assertIn("sample_id", rows[0])
+        self.assertIn("sha256", rows[0])
+
+    def test_rows_closes_samples_on_header_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            val_dir = Path(tmp)
+            bad_samples = val_dir / "samples.csv"
+            bad_samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            with bad_samples.open(encoding="utf-8", newline="") as sample_file, \
+                    mock.patch.object(vs, "VAL", val_dir), \
+                    mock.patch.object(Path, "open", return_value=sample_file):
+                with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                    vs.rows()
+                self.assertTrue(sample_file.closed)
+
 
 class VerifyDerived(unittest.TestCase):
     """839ecdb follow-up: outputs were enumerated from the store, so a file listed in the manifest

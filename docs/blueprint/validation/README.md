@@ -25,7 +25,7 @@ V1 종료의 담당·순서·필수 증거와 미재생성 6건 목록은 [Audit
 
 | 검사 | 무엇을 보나 | 어디서 실행되나 |
 |---|---|---|
-| 내부 일관성 | 조항 인용이 지정한 문서·페이지의 인용 구간에 있는지, 필드 원문값·가격 금액이 근거 조항 구간 안에 있는지, 화면 금액이 선언한 출처와 같은지, 화면의 퍼센트·기간 숫자가 근거 문구에 있는지, 지급액 문구가 엔진 결과에서 생성된 것과 같은지, 가격 조건의 일치·불일치·원문 미기재 구분, 상태값·참조, 교차 검수 없는 `accepted` 금지. 표본 SHA-256의 64자리 16진수·HTTPS 출처 URL 형식을 검사하며 해시 일치는 적힌 문자열끼리만 비교 | CI 매 푸시 (`validation_check.py`, `--selftest` 40종, `cargo test --test real_clauses` 변조 6종 포함, Python 단위 시험) |
+| 내부 일관성 | 조항 인용이 지정한 문서·페이지의 인용 구간에 있는지, 필드 원문값·가격 금액이 근거 조항 구간 안에 있는지, 화면 금액이 선언한 출처와 같은지, 화면의 퍼센트·기간 숫자가 근거 문구에 있는지, 지급액 문구가 엔진 결과에서 생성된 것과 같은지, 가격 조건의 일치·불일치·원문 미기재 구분, 파생 가격의 `derivation_kind`·입력 금액·횟수·기간 단위·반올림 재계산과 "공시 예시에서 계산" 라벨(원문 직접 공시와 `table_derived`의 공시 예시 표시 금지, 관측 금액의 `table_derived` 금지), 상태값·참조, 교차 검수 없는 `accepted` 금지. 표본 SHA-256의 64자리 16진수·HTTPS 출처 URL 형식을 검사하며 해시 일치는 적힌 문자열끼리만 비교 | CI 매 푸시 (`validation_check.py`, `--selftest` 56종, `cargo test --test real_clauses` 변조 6종 포함, Python 단위 시험) |
 | 보관본 재현 | 보존한 원본의 바이트 SHA-256, 인용 페이지 재추출, 스캔본 OCR 재실행, `samples.csv`에 고정한 파생 명세(해시·원본 연결·출력 파일 존재와 해시·명세 밖 출력 없음), 명세 출력 전부의 재생성 바이트 일치. 기록이 깨지면 `derived_record_invalid`, 재생성이 다르면 `derived_mismatch`(둘 다 실패), 비교 못 한 것이 있으면 `derived_unverified`(미검증) | 수동: `tools/verify_sources.py reproduce`. CI 아님(판정 로직의 단위 시험만 CI) |
 | 현재 출처 변경 감지 | 원 URL의 현재 문서가 마지막 관측과 같은가. 바뀌면 새 원본으로 보존하고 검수 대기 | 수동: `tools/verify_sources.py detect`. CI 아님. GitHub `sources` 워크플로 detect 작업(수동). main 첫 실행(2026-10-09, run 38005507041)은 추출기를 찾지 못해 출처를 받기 전에 멈췄다(`pip --user` 설치를 `python3 -I`가 보지 못함, venv로 고침). 받지 못한 출처가 하나라도 있으면 종료 코드 1이며, 출처별 결과를 작업 요약에 쓴다. 워크플로 성공은 모든 출처를 받았다는 뜻이다 |
 
@@ -49,6 +49,8 @@ python3 -I tools/verify_sources.py detect --out NEW_DIR --raw file:///…/raw --
 Audit 4에서는 `samples.csv`의 `sha256`이 정확히 64자리 ASCII 16진수인지, `url`이 호스트가 있고 자격증명·공백·제어문자·역슬래시가 없는 HTTPS URL인지 검사한다. `object_key`도 잘못된 해시를 저장소 조회 전에 거부한다. 최초 HTTP·FTP·file URL을 받지 않으며 HTTPS→HTTP 이동은 다음 요청 전에 차단한다. 로컬 보관소를 지정하는 `--raw file://…`는 출처 URL과 별개로 계속 지원한다. [수정·회귀 증거](../audits/2026-11-03_samples_csv_validation.md).
 
 Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문을 무제한 `read()`하는 경로도 제거했다. 301·302·303·307·308 본문은 읽지 않고 연결을 닫으며, URL 정규화·출처 제한·루프 제한은 유지한다. 최종 문서만 위의 256 MiB 검사를 거쳐 해시·다운로드·보관 대상이 된다. [기준 코드 실패 재현과 회귀 검증](../audits/2026-10-28_verify_sources_redirect_cap.md).
+
+Audit 9에서는 MIME과 시그니처가 HTML 표본과 일치하는 응답도 앞 64 KiB에서 알려진 해외 접속 제한 문구를 검사한다. 검사 경계에서 멀티바이트 문자가 잘려도 그 앞의 완전한 문자는 디코딩한다. 서비스 중단 문구는 페이지 제목(`title`)과 최상위 제목(`h1`)에서 검사하며 링크, 탐색 메뉴, 바닥글의 공지는 제외한다. 차단·중단 응답은 `fetch_failed`와 `block_page` 상세 사유를 남기며 현재 해시 비교와 보관에서 제외한다. [회귀 증거](../audits/2026-12-01_detect_soft_block_saved_as_changed.md).
 
 ### HTML 본문 해시
 

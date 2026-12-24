@@ -13,15 +13,16 @@ import signal
 import subprocess
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
 from ..core import Rules
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
-                          Store, Worktree)
+                          StaleWrite, Store, Worktree)
 from ..mock_adapters import MockCatalog, MockReviewers
 from . import remote as rv_remote
-from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members,
+from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members, lease_fence,
                      new_id, now_ns, open_handles, pid_alive, read_json, read_jsonl)
 
 
@@ -75,10 +76,11 @@ class FileStore(Store):
         return data if data is not None else {"tasks": {}, "journal": []}
 
     @contextlib.contextmanager
-    def _exclusive(self):
+    def _exclusive(self, task_id, lease_changes):
         if getattr(self._local, "held", False):
-            raise RuntimeError("nested store transaction or dispatch")
-        with file_lock(self.layout.store_lock):
+            raise RuntimeError("nested store transaction")
+        fence = self.lease_fence(task_id) if lease_changes else contextlib.nullcontext()
+        with fence, file_lock(self.layout.store_lock):
             self._local.held = True
             try:
                 yield
@@ -86,16 +88,18 @@ class FileStore(Store):
                 self._local.held = False
 
     @contextlib.contextmanager
-    def transaction(self):
-        with self._exclusive():
+    def transaction(self, task_id=None, *, lease_changes=True):
+        with self._exclusive(task_id, lease_changes):
             work = self._read()
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
-        with self._exclusive():
-            yield self._read()  # committed state, no write/rename on exit
+    def lease_fence(self, task_id):
+        return lease_fence(self.layout.store_dir, task_id)
+
+    def handoff_lock(self, task_id):
+        name = hashlib.sha256(task_id.encode()).hexdigest()
+        return file_lock(self.layout.store_dir / f"handoff-{name}.lock")
 
     def _write(self, data):
         text = json.dumps(data, ensure_ascii=False, sort_keys=True)
@@ -160,8 +164,8 @@ class RemoteCredentials(Credentials):
         self.lock = layout.creds / "tokens.lock"
         self.log = layout.creds / "log.jsonl"
 
-    def _mutate(self, fn):
-        with file_lock(self.lock):
+    def _mutate(self, task_id, fn):
+        with lease_fence(self.layout.store_dir, task_id), file_lock(self.lock):
             data = read_json(self.path, {}) or {}
             out = fn(data)
             atomic_write_json(self.path, data)
@@ -183,24 +187,24 @@ class RemoteCredentials(Credentials):
             data[self.key(name, task_id)] = {"token": token, "lease_id": lease_id, "name": name, "task_id": task_id,
                                              "issued_ns": now_ns(), "revoked_ns": None}
 
-        self._mutate(put)
-        # Builder writes are fenced by the current lease at the remote, even when the daemon never ticks.
-        # Preserve credentials belong to the daemon's handoff and may need to write after the lease ends.
-        rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
-                                 lease_layout=self.layout if name == "builder_write_credential" else None)
+        with lease_fence(self.layout.store_dir, task_id):
+            self._mutate(task_id, put)
+            # The binding supplies the task fence for both credentials. Only builder writes require a live lease.
+            rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
+                                     lease_layout=self.layout)
         append_jsonl(self.log, {"op": "issue", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(token)[:12], "ns": now_ns(), "pid": os.getpid()})
 
     def revoke(self, name, task_id, lease_id):
         def mark(data):
             cur = data.get(self.key(name, task_id))
-            if cur and not cur.get("revoked_ns"):
+            if cur and not cur.get("revoked_ns") and (lease_id is None or cur["lease_id"] == lease_id):
                 cur["revoked_ns"] = now_ns()
                 rv_remote.revoke_token(self.remote, token_sha(cur["token"]))
                 return cur
             return None
 
-        cur = self._mutate(mark)
+        cur = self._mutate(task_id, mark)
         append_jsonl(self.log, {"op": "revoke", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(cur["token"])[:12] if cur else None, "was_active": bool(cur),
                                 "ns": now_ns(), "pid": os.getpid()})
@@ -229,8 +233,10 @@ class GroupProcessControl(ProcessControl):
         self.layout = layout
         self.log = layout.procs / "events.jsonl"
 
-    def _rec(self, task_id):
-        return read_json(self.layout.procs / f"{task_id}.json")
+    def _rec(self, task_id, lease_id=None):
+        rec = read_json(self.layout.procs / f"{task_id}.json")
+        if rec and (lease_id is None or rec["lease_id"] == lease_id):
+            return rec
 
     def register(self, task_id, pid, pgid, lease_id, runner):
         atomic_write_json(self.layout.procs / f"{task_id}.json",
@@ -238,12 +244,12 @@ class GroupProcessControl(ProcessControl):
         append_jsonl(self.log, {"event": "spawn", "task_id": task_id, "pid": pid, "pgid": pgid, "lease_id": lease_id,
                                 "ns": now_ns()})
 
-    def alive_count(self, task_id):
-        rec = self._rec(task_id)
+    def alive_count(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         return len(group_members(rec["pgid"])) if rec else 0
 
-    def terminate_group(self, task_id):
-        rec = self._rec(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         if not rec:
             return
         members = [pid for pid, _ in group_members(rec["pgid"])]
@@ -495,14 +501,18 @@ class RealGit(Git):
         return sorted(p for p in res.stdout.split("\0") if p)
 
 
+def receiver_rejection(res):
+    match = re.search(r"RV-REJECT (\w+)", (res.stderr or "") + (res.stdout or ""))
+    return match.group(1) if match else None
+
+
 def classify_push_failure(res):
-    text = (res.stderr or "") + (res.stdout or "")
-    m = re.search(r"RV-REJECT (\w+)", text)
-    if m:
-        reason = m.group(1)
+    reason = receiver_rejection(res)
+    if reason:
         if reason in ("protected_branch", "ref_not_allowed"):
             return "protected_branch"
         return "permission_denied"
+    text = (res.stderr or "") + (res.stdout or "")
     if re.search(r"Connection refused|unable to connect|Could not resolve|does not appear to be a git repository|"
                  r"Could not read from remote|timed out|Network is unreachable", text, re.I):
         return "network"
@@ -542,18 +552,20 @@ class PushRemote(Remote):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
-            return
-        # The core holds dispatch_guard during this call. Read the committed lease without taking a second lock.
+            return False
+        # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
         lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
-        branch = lease.get("branch") if isinstance(lease, dict) else None
+        if not isinstance(lease, dict) or lease.get("status") != "active":
+            raise StaleWrite()
+        lease_id = lease.get("lease_id")
+        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
+            raise StaleWrite()
+        branch = lease.get("branch")
         sha = request.get("sha")
         if not valid_push_refspec(task_id, sha, branch) or branch != request.get("branch"):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "invalid_refspec", "ns": now_ns()})
             raise PushFailed("other")
-        lease_id = lease.get("lease_id")
-        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
-            raise PushFailed("permission_denied")
         credential = self.credentials.entry("builder_write_credential", task_id)
         if not credential or credential.get("revoked_ns") or credential.get("lease_id") != lease_id:
             raise PushFailed("permission_denied")
@@ -566,7 +578,10 @@ class PushRemote(Remote):
             "lease_generation": request.get("lease_generation"), "envelope_id": request.get("envelope_id"),
             "ns": now_ns()})
         if res.returncode != 0:
+            if receiver_rejection(res) in ("lease_not_current_or_not_active", "lease_expired"):
+                raise StaleWrite()
             raise PushFailed(classify_push_failure(res))
+        return True
 
 
 # ---------------------------------------------------------------- builders and guards
@@ -585,12 +600,24 @@ class ProbedBuilderPool(BuilderPool):
 
     def __init__(self, layout, builders):
         self.layout, self.builders = layout, builders
+        self._available_names = ContextVar("available_builders")
 
     def _unavailable(self):
         return set((read_json(self.layout.root / "unavailable.json", []) or []))
 
+    @contextlib.contextmanager
+    def probed(self):
+        unavailable = self._unavailable()
+        names = frozenset(b["name"] for b in self.builders
+                          if b["name"] not in unavailable and probe_runner(b["probe"]))
+        token = self._available_names.set(names)
+        try:
+            yield
+        finally:
+            self._available_names.reset(token)
+
     def _ok(self, b):
-        return b["name"] not in self._unavailable() and probe_runner(b["probe"])
+        return b["name"] in self._available_names.get()
 
     def _avail(self):
         return [b for b in self.builders if self._ok(b)]

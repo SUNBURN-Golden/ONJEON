@@ -47,6 +47,19 @@ test("all vocabulary metadata matches the registry and cannot change wire decodi
   }
 });
 
+test("snapshots accept only the private subset of sensitivity", () => {
+  const snapshot = readFixture("ContractSnapshot");
+  for (const sensitivity of ["private_policy", "private_health"]) {
+    const input = { ...snapshot, sensitivity };
+    assert.deepStrictEqual(contracts.parseContractSnapshot(input), input);
+  }
+  for (const sensitivity of ["public_product", "genetic_private"]) {
+    assert.equal(contracts.parseSensitivity(sensitivity), sensitivity);
+    rejects(contracts.parseContractSnapshot, { ...snapshot, sensitivity },
+      "ContractSnapshot.sensitivity: unknown vocabulary value");
+  }
+});
+
 test("two-plan comparison reads the screen text from the change group", () => {
   const { DiffGroupMetadata, DiffTypeMetadata } = contracts;
   const plan = parsePlanView(readFixture("PlanView"));

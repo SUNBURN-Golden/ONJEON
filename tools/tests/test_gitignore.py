@@ -1,4 +1,4 @@
-"""Verify the subtree ignore rules with Git and empty synthetic files."""
+"""Verify root and subtree ignore rules with Git and empty synthetic files."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,6 +7,31 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+ROOT_OUTPUTS = (
+    "var/crawler/spool/objects/probe.pdf",
+    "var/crawler/state.sqlite3",
+    "raw/objects/sha256/probe.pdf",
+    "derived/manifest.json",
+    "state.sqlite3",
+    "tools/crawler/state.sqlite3",
+    "packages/schemas/state.sqlite3",
+    ".env",
+    ".env.local",
+    ".envrc",
+    "services/app/.env.production",
+    ".venv/pyvenv.cfg",
+    "tools/.venv/bin/python",
+)
+ROOT_CONTROLS = (
+    "fixtures/var/notes.txt",
+    "fixtures/raw/sample.md",
+    "fixtures/derived/sample.json",
+    "raw-notes/README.md",
+    "state.sqlite3.example",
+    "env.example",
+    ".venv-notes/README.md",
+    "tools/main.py",
+)
 TREES = (
     "apps",
     "data",
@@ -95,6 +120,23 @@ class GitignoreTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
+
+    def test_root_rules_block_outputs_and_preserve_controls(self):
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        self.git(repo, "init", "--quiet")
+        rules = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        required = {"/var/", "/raw/", "/derived/", "*.sqlite3", ".env*", ".venv/"}
+        self.assertLessEqual(required, set(rules.splitlines()))
+        (repo / ".gitignore").write_text(rules, encoding="utf-8")
+        paths = ROOT_OUTPUTS + ROOT_CONTROLS
+        self.create_files(repo, paths)
+        result = self.git(repo, "check-ignore", "--no-index", "-z", "--stdin",
+                          input="\0".join(paths) + "\0")
+        self.assertEqual(result.stdout.split("\0")[:-1], list(ROOT_OUTPUTS))
+        self.git(repo, "add", "--all")
+        staged = self.git(repo, "ls-files", "-z").stdout.split("\0")[:-1]
+        self.assertEqual(set(staged), {".gitignore", *ROOT_CONTROLS})
 
     def test_each_tree_declares_the_required_rules(self):
         for tree in TREES:

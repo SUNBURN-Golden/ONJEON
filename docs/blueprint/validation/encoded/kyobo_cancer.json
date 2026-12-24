@@ -1419,8 +1419,10 @@
     {
       "observation_id": "p_sum_m_bundle",
       "price_basis": "illustrative",
+      "derivation_kind": "period_total_over_count",
       "amount_krw": 51290,
       "pay_cycle": "monthly",
+      "comparison_eligible": false,
       "components": [
         {
           "scope": "main",
@@ -1438,7 +1440,17 @@
         "coverage_term": "to_age_100",
         "currency": "KRW"
       },
-      "derivation": "원문이 같은 예시에서 '주계약 + 특약' 열을 따로 공시(3개월 납입보험료 153,870원 = 3 × 51,290원). 임의 합산 아님",
+      "derivation": {
+        "kind": "period_total_over_count",
+        "result_krw": 51290,
+        "inputs": [
+          {
+            "amount_krw": 153870,
+            "evidence_ref": "c_sum_price_bundle_3m"
+          }
+        ],
+        "count": 3
+      },
       "missing_dimensions": [
         "age_basis",
         "risk_class",

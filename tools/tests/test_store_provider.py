@@ -47,11 +47,14 @@ class Provider(unittest.TestCase):
     def test_r2_endpoint_selects_r2(self):
         self.assertEqual(sa.provider_of(R2), "r2")
 
-    def test_only_allowlisted_local_hosts_are_emulators(self):
+    def test_allowlisted_local_hosts_require_emulator_flag(self):
         for host in ("localhost", "LOCALHOST.", "127.0.0.1"):
             for scheme in ("http", "https"):
                 with self.subTest(host=host, scheme=scheme):
-                    self.assertEqual(sa.provider_of(f"{scheme}://{host}:5000/"), "emulator")
+                    endpoint = f"{scheme}://{host}:5000/"
+                    with self.assertRaisesRegex(SystemExit, "--emulator"):
+                        sa.provider_of(endpoint)
+                    self.assertEqual(sa.provider_of(endpoint, emulator=True), "emulator")
 
     def test_explicit_aws_and_other_remote_endpoints_are_refused(self):
         for endpoint in ("https://s3.amazonaws.com", "https://s3.ap-northeast-2.amazonaws.com.",
@@ -60,31 +63,35 @@ class Provider(unittest.TestCase):
                          "http://127.0.0.1.:5000",
                          "http://localhost.example.invalid", "http://127.0.0.1.example.invalid"):
             with self.subTest(endpoint=endpoint), self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint"):
-                sa.provider_of(endpoint)
+                sa.provider_of(endpoint, emulator=True)
 
     def test_malformed_or_non_http_endpoints_are_refused(self):
         for endpoint in ("localhost:5000", "//localhost:5000", "http://", "https://[broken",
                          "ftp://localhost", "file://127.0.0.1", "http://localhost..:5000", R2 + "..",
-                         "http://localhost:65536", "http://localhost:invalid", "http://user@localhost:5000"):
+                         "http://localhost:65536", "http://localhost:invalid", "http://user@localhost:5000",
+                         R2 + ":65536", R2.replace("https://", "https://user@")):
             with self.subTest(endpoint=endpoint), self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint"):
-                sa.provider_of(endpoint)
+                sa.provider_of(endpoint, emulator=True)
 
     def test_backslash_in_authority_is_refused(self):
         for host in ("localhost", "127.0.0.1", "fixture.r2.cloudflarestorage.com"):
             endpoint = f"https://storage.invalid\\@{host}:5000/"
             with self.subTest(host=host), self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint"):
-                sa.provider_of(endpoint)
+                sa.provider_of(endpoint, emulator=True)
 
     def test_r2_requires_https(self):
         for endpoint in (R2, R2 + ".", R2.upper() + ".:443/"):
             with self.subTest(endpoint=endpoint), self.assertRaisesRegex(SystemExit, "must be https"):
-                sa.provider_of(endpoint.lower().replace("https", "http", 1))
+                sa.provider_of(endpoint.lower().replace("https", "http", 1), emulator=True)
 
     def test_r2_hostname_normalization(self):
-        for endpoint in (R2 + ".", R2.upper() + ".", R2 + ".:443/",
-                         R2 + ".:443/path?query=value", R2.replace(".r2.", ".eu.r2.") + "."):
+        eu = R2.replace(".r2.", ".eu.r2.")
+        for endpoint, normalized in ((R2 + ".", R2), (R2.upper() + ".", R2),
+                                     (R2 + ".:443/", R2 + ":443/"),
+                                     (R2 + ".:8443/path?query=value", R2 + ":8443/path?query=value"),
+                                     (eu + ".", eu)):
             with self.subTest(endpoint=endpoint):
-                self.assertEqual(sa.provider_of(endpoint), "r2")
+                self.assertEqual(sa._s3_endpoint(endpoint, emulator=True), ("r2", normalized))
 
     def test_lookalike_host_is_not_r2(self):
         for endpoint in ("https://x.r2.cloudflarestorage.com.evil.example",
@@ -114,7 +121,7 @@ class EndpointGate(unittest.TestCase):
                             model = client.return_value.meta.service_model
                             model.operation_model.return_value.input_shape.members = {"IfNoneMatch": None}
                             with self.assertRaisesRegex(SystemExit, "unsupported S3 endpoint") as cm:
-                                sa.S3Store("s3://raw", None if from_env else endpoint, ledger=ledger)
+                                sa.S3Store("s3://raw", None if from_env else endpoint, ledger=ledger, emulator=True)
                             self.assertNotIn(endpoint, str(cm.exception))
                             client.assert_not_called()
 
@@ -136,7 +143,7 @@ class EndpointGate(unittest.TestCase):
             for job_args in ([], ["--job", str(job)]):
                 with self.subTest(endpoint=endpoint, job=bool(job_args)), tempfile.TemporaryDirectory() as tmp:
                     report = Path(tmp) / "listing.json"
-                    argv = ["source_archive.py", *endpoint, *job_args,
+                    argv = ["source_archive.py", "--emulator", *endpoint, *job_args,
                             "listing", "--src", "s3://raw", "--out", str(report)]
                     with mock.patch.dict(os.environ, {"ONJEON_GATE_DIR": tmp}, clear=True), \
                             mock.patch.object(sys, "argv", argv), \
@@ -152,8 +159,8 @@ class EndpointGate(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 report = Path(tmp) / "report.json"
                 commands = (
-                    (sa.main, ["source_archive.py", "listing", "--src", "s3://raw", "--out", str(report)]),
-                    (vs.main, ["verify_sources.py", "detect", "--raw", "s3://raw", "--out", tmp,
+                    (sa.main, ["source_archive.py", "--emulator", "listing", "--src", "s3://raw", "--out", str(report)]),
+                    (vs.main, ["verify_sources.py", "--emulator", "detect", "--raw", "s3://raw", "--out", tmp,
                                "--report", str(report)]),
                 )
                 for main, argv in commands:
@@ -181,7 +188,7 @@ class EndpointGate(unittest.TestCase):
                     else:
                         endpoint_args = ["--endpoint-url", endpoint]
                     report = Path(tmp) / "listing.json"
-                    argv = ["source_archive.py", *endpoint_args, *job_args,
+                    argv = ["source_archive.py", "--emulator", *endpoint_args, *job_args,
                             "listing", "--src", "s3://onjeon-raw-sources", "--out", str(report)]
                     with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
                             mock.patch.object(boto3, "client") as client, \
@@ -206,10 +213,52 @@ class EndpointGate(unittest.TestCase):
                         mock.patch.object(boto3, "client") as client:
                     model = client.return_value.meta.service_model
                     model.operation_model.return_value.input_shape.members = {"IfNoneMatch": None}
-                    st = sa.S3Store("s3://raw", None if from_env else endpoint)
+                    with self.assertRaisesRegex(SystemExit, "--emulator"):
+                        sa.S3Store("s3://raw", None if from_env else endpoint)
+                    client.assert_not_called()
+                    st = sa.S3Store("s3://raw", None if from_env else endpoint, emulator=True)
                     self.assertEqual(st.provider, "emulator")
                     self.assertIsNone(st.meter)
                     self.assertEqual(client.call_args.kwargs["endpoint_url"], expected)
+
+    def test_archive_and_verify_cli_require_opt_in_for_loopback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.json"
+            endpoint = "http://localhost.:5000"
+            commands = (
+                (sa.main, ["listing", "--src", "s3://raw", "--out", str(report)]),
+                (vs.main, ["detect", "--raw", "s3://raw", "--out", tmp, "--report", str(report)]),
+            )
+            for main, args in commands:
+                for from_env in (False, True):
+                    with self.subTest(cli=main.__module__, from_env=from_env), \
+                            mock.patch.dict(os.environ, {"ONJEON_S3_ENDPOINT": endpoint} if from_env else {}, clear=True), \
+                            mock.patch.object(r2_budget, "ACTIVE", None), \
+                            mock.patch.object(vs.shutil, "which", return_value="pdftotext"), \
+                            mock.patch.object(vs, "rows", return_value=[]), \
+                            mock.patch.object(vs, "tool_version", return_value=None), \
+                            mock.patch.object(boto3, "client") as client, redirect_stdout(io.StringIO()):
+                        endpoint_args = [] if from_env else ["--endpoint-url", endpoint]
+                        with mock.patch.object(sys, "argv", ["tool", *endpoint_args, *args]):
+                            with self.assertRaisesRegex(SystemExit, "--emulator"):
+                                main()
+                        client.assert_not_called()
+                        self.assertFalse(report.exists())
+
+                        client.return_value.meta.service_model.operation_model.return_value.input_shape.members = {
+                            "IfNoneMatch": None,
+                        }
+                        client.return_value.list_objects_v2.return_value = {"Contents": []}
+                        with mock.patch.object(sys, "argv", ["tool", "--emulator", *endpoint_args, *args]):
+                            self.assertEqual(main(), 0)
+                        client.assert_called_once()
+                        self.assertEqual(client.call_args.kwargs["endpoint_url"], "http://127.0.0.1:5000")
+                        doc = json.loads(report.read_text())
+                        if main is vs.main:
+                            self.assertEqual(doc["source"], "emulator:raw")
+                        else:
+                            self.assertEqual(doc["objects"], {})
+                        report.unlink()
 
     def test_emulator_uses_loopback_with_proxy_and_virtual_host_configured(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,7 +274,7 @@ class EndpointGate(unittest.TestCase):
                 for scheme in ("http", "https"):
                     endpoint = f"{scheme}://localhost.:5000"
                     with self.subTest(endpoint=endpoint):
-                        st = sa.S3Store("s3://raw", endpoint)
+                        st = sa.S3Store("s3://raw", endpoint, emulator=True)
                         self.addCleanup(st.s3.close)
                         url = st.s3.generate_presigned_url(
                             "get_object", Params={"Bucket": "raw", "Key": "fixture"})
@@ -253,7 +302,7 @@ class EndpointGate(unittest.TestCase):
             for host in ("localhost.", "localhost", "127.0.0.1"):
                 with self.subTest(host=host):
                     resolve.reset_mock()
-                    st = sa.S3Store("s3://raw", stub.endpoint.replace("127.0.0.1", host))
+                    st = sa.S3Store("s3://raw", stub.endpoint.replace("127.0.0.1", host), emulator=True)
                     self.addCleanup(st.s3.close)
                     self.assertEqual(st.get("fixture"), b"loopback only")
                     resolve.assert_called()
@@ -296,7 +345,7 @@ class R2Store(unittest.TestCase):
                         mock.patch.dict(os.environ, {**FAKE, "ONJEON_S3_ENDPOINT": endpoint}), \
                         mock.patch.object(boto3, "client") as client:
                     with self.assertRaisesRegex(SystemExit, "r2 access needs a budget job"):
-                        sa.S3Store("s3://onjeon-raw-sources", None if from_env else endpoint)
+                        sa.S3Store("s3://onjeon-raw-sources", None if from_env else endpoint, emulator=True)
                     client.assert_not_called()
 
     def test_missing_r2_credentials_never_fall_back_to_aws_chain(self):
@@ -322,6 +371,7 @@ class R2Store(unittest.TestCase):
         for endpoint in (R2, R2 + "."):
             with self.subTest(endpoint=endpoint):
                 st = self.store(endpoint)
+                self.assertEqual(st.s3.meta.endpoint_url, R2)
                 with Stubber(st.s3) as stub:
                     stub.add_response("put_object", {}, expected)
                     st.put_new("k", b"x", "text/plain")
@@ -432,7 +482,7 @@ class VerifyCopy(unittest.TestCase):
     def test_cli_flag_parses(self):
         argv = ["source_archive.py", "verify-copy", "--expected", "x.json", "--dst", "file:///d"]
         for extra, want in (([], False), (["--allow-extra"], True)):
-            with mock.patch("sys.argv", argv + extra), mock.patch.object(sa, "with_budget", lambda j, e, fn: fn()), \
+            with mock.patch("sys.argv", argv + extra), mock.patch.object(sa, "with_budget", lambda j, e, fn, **kw: fn()), \
                     mock.patch.object(sa, "run") as run:
                 sa.main()
             self.assertEqual(run.call_args.args[0].allow_extra, want)

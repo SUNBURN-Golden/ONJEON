@@ -17,7 +17,7 @@
 
 use crate::snapshot::Snapshot;
 use onjeon_ontology::{membership, Linked, OntologyError};
-use onjeon_rules_engine::Rule;
+use onjeon_rules_engine::{strict_json, Rule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
@@ -249,9 +249,10 @@ impl std::error::Error for FillError {}
 /// `inputs_from_outside_dsl` declaration for the input stage. The declaration is part
 /// of the rule file the release pins; the engine's loader knows only the DSL keys, so
 /// the key is lifted off the JSON before `Rule::from_json` sees the body. A file
-/// without the key declares no outside inputs.
+/// without the key declares no outside inputs. Reject duplicate decoded keys
+/// throughout the original bytes before extracting any metadata.
 pub fn load_rule_artifact(bytes: &[u8]) -> Result<(Rule, Vec<OutsideInput>), String> {
-    let mut v: Value = serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
+    let mut v: Value = strict_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
     let decl = v
         .as_object_mut()
         .and_then(|o| o.remove("inputs_from_outside_dsl"));

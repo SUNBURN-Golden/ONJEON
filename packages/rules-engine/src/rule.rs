@@ -335,6 +335,9 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
     "contract_effect",
 ];
 
+/// Parse the complete artifact before extracting metadata and validating with [`Rule::from_json`].
+pub use crate::strict_json::from_slice as parse_rule_json;
+
 const MAX_DEPTH: usize = 64;
 const MAX_NODES: usize = 8_192;
 
@@ -373,7 +376,7 @@ impl Rule {
     /// keys that become equal after JSON escape decoding). After deserialization,
     /// apply the tree limits in [`Rule::from_json`].
     pub fn from_json_str(s: &str) -> Result<Rule, RuleError> {
-        let v = crate::strict_json::from_slice(s.as_bytes())
+        let v = parse_rule_json(s.as_bytes())
             .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))?;
         Rule::from_json(&v)
     }

@@ -20,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 COMPOSE = Path(__file__).resolve().parent.parent
 TEXT_SUFFIXES = {".sh", ".yml", ".psql", ".md", ".example", ".gitignore"}
 SECRET_SUFFIX = re.compile(r"^[A-Z0-9_]+(_PASSWORD|_SECRET_KEY|_ACCESS_KEY)$")
@@ -51,6 +53,23 @@ def service_blocks(compose_text):
 
 def env_names(block):
     return set(re.findall(r"\$\{([A-Z0-9_]+)", block))
+
+
+def postgres_settings(compose_text, service_name):
+    """YAML의 services 아래에서 지정한 서비스의 PostgreSQL 명령을 읽는다."""
+    args = yaml.safe_load(compose_text)["services"][service_name].get("command")
+    assert isinstance(args, list) and args[:1] == ["postgres"], f"{service_name}: Expected a postgres command list"
+    flags, settings = args[1::2], args[2::2]
+    assert flags == ["-c"] * len(settings) and all(
+        isinstance(setting, str) and "=" in setting for setting in settings
+    ), f"{service_name}: Expected -c name=value pairs in the postgres command"
+    effective_settings = {}
+    for setting in settings:
+        name, value = setting.split("=", 1)
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", name), f"Expected a PostgreSQL setting name, got {name!r}"
+        # PostgreSQL은 -c 설정 이름의 대소문자를 구분하지 않고 하이픈을 밑줄로 바꾼다.
+        effective_settings[name.lower().replace("-", "_")] = value
+    return effective_settings
 
 
 def run_lib(state_dir, script, env_extra=None):
@@ -153,17 +172,102 @@ class ComposeShape(unittest.TestCase):
         self.assertIn("networks: [public-zone]", pub)
         self.assertIn("networks: [private-zone]", prv)
 
+    def assert_private_database_log_settings(self, compose_text):
+        settings = postgres_settings(compose_text, "db-private")
+        for name, value in {
+            "log_statement": "none",
+            "log_min_duration_statement": "-1",
+            "log_min_error_statement": "panic",
+            # 제약 위반의 DETAIL("Failing row contains (...)")에 값이 실리지 않게 한다.
+            "log_error_verbosity": "terse",
+            # 오류 본문이 값을 인용할 수 있으므로 ERROR 수준 자체를 서버 로그에서 뺀다.
+            "log_min_messages": "log",
+        }.items():
+            self.assertEqual(settings.get(name), value, f"db-private command must set {name}={value}")
+
     def test_private_database_does_not_log_statements(self):
-        prv = self.services["db-private"]
-        self.assertIn("log_statement=none", prv)
-        self.assertIn("log_min_duration_statement=-1", prv)
-        # 제약 위반의 DETAIL("Failing row contains (...)")에 값이 실리지 않게 한다.
-        self.assertIn("log_error_verbosity=terse", prv)
-        self.assertIn("log_min_error_statement=panic", prv)
-        # 오류 본문이 값을 인용할 수 있으므로 ERROR 수준 자체를 서버 로그에서 뺀다.
-        self.assertIn("log_min_messages=log", prv)
-        self.assertNotIn("log_min_messages", self.services["db-public"])
-        self.assertNotIn("log_statement", self.services["db-public"])
+        self.assert_private_database_log_settings(self.text)
+        public_settings = postgres_settings(self.text, "db-public")
+        self.assertNotIn("log_min_messages", public_settings)
+        self.assertNotIn("log_statement", public_settings)
+
+    def test_private_database_logging_setting_must_be_in_command(self):
+        option = "      - -c\n      - log_min_messages=log\n"
+        self.assertIn(option, self.text)
+        for label, replacement in {
+            "comment only": "",
+            "different field": "    labels:\n      - log_min_messages=log\n",
+            "different value": option.replace("=log", "=warning"),
+        }.items():
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+                    self.assert_private_database_log_settings(self.text.replace(option, replacement, 1))
+
+        unpaired = self.text.replace(option, "      - log_min_messages=log\n", 1)
+        with self.assertRaisesRegex(AssertionError, "Expected -c name=value pairs"):
+            self.assert_private_database_log_settings(unpaired)
+
+    def test_private_database_logging_uses_last_assignment(self):
+        required = "      - -c\n      - log_min_messages=log\n"
+        self.assertIn(required, self.text)
+        for assignment in (
+            "log_min_messages=warning",
+            "LOG_MIN_MESSAGES=warning",
+            "log-min-messages=warning",
+            "'log_min_messages=warning'",
+            '"log_min_messages=warning"',
+            r'"log\u005fmin_messages=warning"',
+            "!!str log_min_messages=warning",
+        ):
+            with self.subTest(assignment=assignment):
+                warning = f"      - -c\n      - {assignment} # later assignment\n"
+                with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+                    self.assert_private_database_log_settings(self.text.replace(required, required + warning, 1))
+                self.assert_private_database_log_settings(self.text.replace(required, required + warning + required, 1))
+
+    def test_private_database_logging_ignores_command_in_extension_string(self):
+        start = self.text.index("    command:\n      - postgres\n")
+        end = self.text.index("    ports:", start)
+        command = self.text[start:end]
+        self.assertIn("log_min_messages=log", command)
+        example = f'    x-command-example: "PostgreSQL settings\n{command}    "\n'
+        warning_command = command.replace("log_min_messages=log", "log_min_messages=warning")
+        compose = self.text[:start] + example + warning_command + self.text[end:]
+        with self.assertRaisesRegex(AssertionError, "db-private command must set log_min_messages=log"):
+            self.assert_private_database_log_settings(compose)
+
+    def test_postgres_command_allows_yaml_comments(self):
+        block = (
+            "services:\n"
+            "  db-private:\n"
+            "    command: # PostgreSQL arguments\n"
+            "      - postgres\n"
+            "      # - log_min_messages=warning\n"
+            "      - -c\n"
+            "      - log_min_messages=log # hide error text\n"
+        )
+        inline = (
+            "services:\n"
+            "  db-private:\n"
+            '    command: [postgres, -c, "log_line_prefix=session # %p "] # log_statement=all\n'
+        )
+        self.assertEqual(postgres_settings(block, "db-private"), {"log_min_messages": "log"})
+        self.assertEqual(postgres_settings(inline, "db-private"), {"log_line_prefix": "session # %p "})
+
+    def test_postgres_command_decodes_quoted_block_items(self):
+        block = (
+            "services:\n"
+            "  db-private:\n"
+            "    command:\n"
+            '      - "postgres"\n'
+            "      - '-c' # flag\n"
+            "      - 'log_line_prefix=it''s # %p ' # retain the quoted hash\n"
+            '      - "-c"\n'
+            '      - "log_min_messages=log" # hide error text\n'
+        )
+        self.assertEqual(
+            postgres_settings(block, "db-private"), {"log_line_prefix": "it's # %p ", "log_min_messages": "log"},
+        )
 
     def test_databases_use_scram_and_health_check_over_tcp(self):
         for name in ("db-public", "db-private"):
@@ -416,6 +520,31 @@ class Scripts(unittest.TestCase):
     def test_zone_init_script_does_not_exec_psql(self):
         # 이미지가 실행 비트 없는 .sh를 source할 수 있다. exec이면 이미지의 초기화 흐름이 끊긴다.
         self.assertNotRegex(read("initdb/10-zone.sh"), r"(?m)^\s*exec\b")
+
+    def test_smoke_prefers_the_worktree_virtualenv_when_present(self):
+        with tempfile.TemporaryDirectory(prefix="onjeon-compose-test-") as tmp:
+            worktree = Path(tmp) / "worktree with spaces"
+            compose = worktree / "infra" / "compose"
+            compose.mkdir(parents=True)
+            smoke = compose / "smoke.sh"
+            shutil.copyfile(COMPOSE / "smoke.sh", smoke)
+
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            os.symlink(shutil.which("dirname"), bin_dir / "dirname")
+            env = {"PATH": str(bin_dir), "ONJEON_SMOKE_STATIC_ONLY": "1"}
+            venv_python = worktree / "target" / "compose-venv" / "bin" / "python"
+            for interpreter, marker in ((bin_dir / "python3", "PATH"), (venv_python, "worktree")):
+                with self.subTest(interpreter=marker):
+                    interpreter.parent.mkdir(parents=True, exist_ok=True)
+                    interpreter.write_text(f"#!/bin/sh\nprintf '%s\\n' '{marker}'\n", encoding="utf-8")
+                    interpreter.chmod(0o755)
+                    result = subprocess.run(
+                        ["/bin/bash", str(smoke)], cwd=tmp, env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.splitlines()[1], marker)
+                    self.assertIn("LIVE: SKIPPED", result.stdout)
 
     def test_smoke_without_docker_fails_unless_static_only_is_requested(self):
         # 실제 기동 시험을 못 돌린 실행이 종료 코드 0(성공)으로 끝나면 안 된다.

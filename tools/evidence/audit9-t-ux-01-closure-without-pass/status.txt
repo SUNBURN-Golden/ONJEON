@@ -1,0 +1,6 @@
+Audit 9 / T-UX-01 closure without pass
+status: finding resolved in the plan and release-readiness judge
+- T-UX-01 requires a passing DEC-D-16 confirmation round, not recorded thresholds alone.
+- P18/P19 require a validated ux_confirmation result record.
+- Actual study not run; T-UX-01 and P18/P19 remain incomplete.
+- Live readiness: rows open=20 closed=0, features open=64 closed=0.

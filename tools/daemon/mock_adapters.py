@@ -48,27 +48,23 @@ class MemoryStore(Store):
     def __init__(self):
         self._data = {"tasks": {}, "journal": []}
         self._lock = threading.RLock()
-        self._dispatching = False
+        self._handoff_locks = {}
+        self._lease_fences = {}
 
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, task_id=None, *, lease_changes=True):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("store mutation during remote dispatch")
             work = copy.deepcopy(self._data)
             yield work
             self._data = work  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
+    def handoff_lock(self, task_id):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("nested remote dispatch")
-            self._dispatching = True
-            try:
-                yield copy.deepcopy(self._data)
-            finally:
-                self._dispatching = False
+            return self._handoff_locks.setdefault(task_id, threading.Lock())
+
+    def lease_fence(self, task_id):
+        with self._lock:
+            return self._lease_fences.setdefault(task_id, threading.RLock())
 
     def snapshot(self):
         with self._lock:
@@ -125,14 +121,17 @@ class MockFaults(Faults):
 class MockCredentials(Credentials):
     def __init__(self):
         self.active = set()
+        self.leases = {}
         self.log = []
 
     def issue(self, name, task_id, lease_id):
         self.active.add((name, task_id))
+        self.leases[name, task_id] = lease_id
         self.log.append(("issue", name, task_id))
 
     def revoke(self, name, task_id, lease_id):
-        self.active.discard((name, task_id))
+        if lease_id is None or self.leases.get((name, task_id)) == lease_id:
+            self.active.discard((name, task_id))
         self.log.append(("revoke", name, task_id))
 
     def is_active(self, name, task_id):
@@ -407,12 +406,17 @@ class MockProcessControl(ProcessControl):
     def spawn(self, proc):
         self.procs[proc.task_id] = proc
 
-    def alive_count(self, task_id):
+    def _proc(self, task_id, lease_id):
         p = self.procs.get(task_id)
+        if p and (lease_id is None or p.path.rsplit("/", 1)[-1] == lease_id):
+            return p
+
+    def alive_count(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         return 1 if p and p.alive else 0
 
-    def terminate_group(self, task_id):
-        p = self.procs.get(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         if p:
             p.kill()
 
@@ -532,11 +536,19 @@ class MockGuards(GuardChecks):
 
 
 class MockRemote(Remote):
-    def __init__(self):
+    def __init__(self, store, clock):
+        self.store, self.clock = store, clock
         self.writes = []
 
     def execute(self, kind, task_id, request):
-        self.writes.append((kind, task_id, request.get("lease_generation"), request.get("envelope_id")))
+        with self.store._lock:
+            lease = self.store.snapshot()["tasks"][task_id]["lease_record"] or {}
+            if (lease.get("status") != "active" or lease["expires_at"] < self.clock.now()
+                    or any(lease.get(key) != request[key] for key in ("lease_id", "lease_generation", "fencing_token"))
+                    or (kind == "push" and lease.get("branch") != request.get("branch"))):
+                return False
+            self.writes.append((kind, task_id, request["lease_generation"], request["envelope_id"]))
+            return True
 
 
 def build_ports(clock, tasks, builders, excludes):
@@ -545,8 +557,9 @@ def build_ports(clock, tasks, builders, excludes):
     proc = MockProcessControl(clock)
     pool = MockBuilderPool(builders)
     catalog = MockCatalog(tasks)
+    store = MemoryStore()
     return Ports(
-        clock=clock, store=MemoryStore(), sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
+        clock=clock, store=store, sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
         git=MockGit(wt, excludes), guards=MockGuards(pool), builders=pool,
-        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(), reviewers=MockReviewers(builders),
+        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(store, clock), reviewers=MockReviewers(builders),
     )

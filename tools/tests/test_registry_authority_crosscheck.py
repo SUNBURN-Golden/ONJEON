@@ -4,10 +4,14 @@ Checks the registry against the recorded retrieval manifest locally.
 """
 import csv
 import re
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import registry_check as rc
 
 ROOT = Path(__file__).resolve().parents[2]
 REG = ROOT / "data/registry"
@@ -55,12 +59,24 @@ class CrosscheckTable(unittest.TestCase):
             with self.subTest(insurer=row["registry_id"]):
                 self.assertEqual(row["registry_name"], names[row["registry_id"]])
 
-    def test_each_evidence_cohort_has_both_supervisory_list_references(self):
-        insurer_ids = {r["insurer_id"]: r["entity_evidence"] for r in self.insurers}
-        coverage = Counter(insurer_ids[r["registry_id"]] for r in self.rows
-                           if r["comparison"] == "matched" and r["registry_table"] == "insurers.csv"
-                           and all(r[field] for field in ("fisis_id", "fine_id", "fisis_source_id", "fine_source_ids")))
-        self.assertEqual(coverage, Counter(two_or_more_sources=43, one_source=10))
+    def test_all_insurers_count_their_fisis_source_in_the_evidence_grade(self):
+        insurers = {r["insurer_id"]: r for r in self.insurers}
+        formerly_one_source = []
+        for row in self.rows:
+            if row["comparison"] != "matched":
+                continue
+            with self.subTest(insurer=row["registry_id"]):
+                insurer = insurers[row["registry_id"]]
+                for field in ("fisis_id", "fine_id", "fisis_source_id", "fine_source_ids"):
+                    self.assertTrue(row[field], field)
+                sources = insurer["listed_in"].split(";")
+                self.assertEqual([s for s in sources if s.startswith("fisis_")],
+                                 [row["fisis_source_id"]])
+                self.assertFalse(any(s.startswith("fine_") for s in sources))
+                if set(sources) - {row["fisis_source_id"]} == {"knia_partner01"}:
+                    formerly_one_source.append(insurer["insurer_id"])
+                self.assertEqual(insurer["entity_evidence"], "two_or_more_sources")
+        self.assertEqual(len(formerly_one_source), 10)
 
     def test_excluded_rows_map_to_the_excluded_file(self):
         nonmatched = [r for r in self.rows if r["comparison"] != "matched"]
@@ -150,6 +166,11 @@ class RetrievalEvidence(unittest.TestCase):
         self.assertEqual({r["host_access"] for r in recheck}, {"reachable"})
         self.assertEqual(Counter(r["purpose"].split(":", 1)[0] for r in recheck),
                          Counter(probe=2, discover=1, meta=2, source=9))
+        expected_purposes = [purpose for purpose, _ in rc.SUPERVISORY_REQUEST_SPECS.values()]
+        self.assertEqual(Counter(r["purpose"] for r in recheck), Counter(expected_purposes))
+        with REQUESTS.open(encoding="utf-8", newline="") as f:
+            manifest_keys = [rc.supervisory_request_key(r) for r in csv.DictReader(f, delimiter="\t")]
+        self.assertEqual(Counter(manifest_keys), Counter(list(rc.SUPERVISORY_REQUEST_SPECS)))
         source_rows = [r for r in recheck if r["purpose"].startswith("source:")]
         source_ids = {r["source_id"] for r in rows("sources")
                       if r["source_id"].startswith(("fisis_20261110_", "fine_20261110_"))}
@@ -197,12 +218,20 @@ class ReadmeTally(unittest.TestCase):
         section = self.text.split("## 감독당국 교차검증 (2026-11-10)", 1)[1].split("\n## ", 1)[0]
         for phrase in ("생명보험(`PART_DIV=H`) 22행", "손해보험(`PART_DIV=I`) 34행",
                        "기준년월 202606", "56행", "55곳", "합집합 57곳",
-                       "43/43", "10/10", "`fisis_source_id`", "`fine_source_ids`",
+                       "53/53", "10곳", "`listed_in`", "`fisis_source_id`", "`fine_source_ids`",
                        "MG손해보험", "캐롯손해보험", "젠워스", "동경해상일동화재보험",
                        "상품 목록은 53곳 모두 `unqueried`",
-                       "`entity_evidence`는 기존 협회·KIDI·DART 조사 기준으로 계산했다"):
+                       "`two_or_more_sources`", "금융감독원 1곳"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, section)
+
+    def test_evidence_table_reconciles_with_insurers_csv(self):
+        section = self.text.split("### insurers.csv (53)", 1)[1].split("\n### ", 1)[0]
+        for sector in ("life", "non_life", "reinsurance", "guarantee"):
+            counts = Counter(r["entity_evidence"] for r in self.insurers if r["sector"] == sector)
+            self.assertIn(f"| {sector} | {counts['two_or_more_sources']} | "
+                          f"{counts['one_source']} | {counts.total()} |", section)
+        self.assertIn("| **계** | **53** | **0** | **53** |", section)
 
     def test_file_table_counts_match_the_committed_csvs(self):
         line = next(line for line in self.text.splitlines() if line.startswith("| `sources.csv` |"))

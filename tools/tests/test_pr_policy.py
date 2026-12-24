@@ -25,7 +25,7 @@ class PrPolicy(unittest.TestCase):
     def test_json_and_both_documents_explicitly_defer_common_pr_criteria(self):
         self.assertEqual("non_binding_until_adopted",
                          self.tasks.get("_common_done_criteria_status"))
-        self.assertIn("채택된 정본이 아니다", self.tasks["_status"])
+        self.assertIn("BLUEPRINT 하위 계약으로 한정 채택(ADR-0019)", self.tasks["_status"])
         self.assertIn("과제 실행·완료 기준으로 채택", self.tasks["_status"])
         for name, policy in self.policies.items():
             with self.subTest(document=name):
@@ -55,10 +55,14 @@ class PrPolicy(unittest.TestCase):
 
 
 class BundleStatus(unittest.TestCase):
-    """DEC-BUNDLE-STATUS: 실행·완료 기준 채택과 정본 미채택을 모든 지위 문장이 함께 적는다."""
+    """ADR-0019: 두 계약의 채택과 묶음의 나머지·공통 PR 기준 제외를 함께 지킨다."""
 
     EXECUTION = "과제 실행·완료 기준으로 채택"
-    CANON = "채택된 정본이 아니다"
+    CANON = "BLUEPRINT 하위 계약으로 한정 채택(ADR-0019)"
+    SCOPED = ("묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 "
+              "common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다.")
+    OVERBROAD = "묶음 전체·온톨로지·daemon_rules.json·common_done_criteria는 이번 정본 채택 대상이 아니다."
+    ADR = ROOT / "docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md"
     RECORD = ROOT / "docs/decisions/DEC-BUNDLE-STATUS.md"
 
     def setUp(self):
@@ -72,10 +76,11 @@ class BundleStatus(unittest.TestCase):
     def statements(self):
         return {"README 상태": self.status_line, "그록봇 README": self.handoff, **self.json_status}
 
-    def test_record_exists_and_states_both_halves(self):
+    def test_historical_record_identifies_partial_supersession(self):
         record = self.RECORD.read_text(encoding="utf-8")
         for phrase in ("Execution and completion basis: adopted", "Canon: not adopted",
-                       "D-21", "09_제품목적_대응표", "2026-10-13", "NOT personally decide"):
+                       "D-21", "09_제품목적_대응표", "2026-10-13", "NOT personally decide",
+                       "2026-10-29 부분 대체", self.ADR.name, "아래는 2026-10-26 결정 이력"):
             self.assertIn(phrase, record)
 
     def test_every_status_statement_carries_both_halves_and_the_record(self):
@@ -85,6 +90,32 @@ class BundleStatus(unittest.TestCase):
                 self.assertIn(self.CANON, text)
                 self.assertIn("D-21", text)
                 self.assertIn("DEC-BUNDLE-STATUS", text)
+                self.assertIn("상위 계약을 우선한다", text)
+                self.assertIn(self.SCOPED, text)
+                self.assertNotIn(self.OVERBROAD, text)
+                self.assertNotIn("채택된 정본이 아니다", text)
+
+    def test_scoped_exclusion_covers_every_status_statement_and_the_ledger(self):
+        """Audit 5: exclude only the non-driving remainder, keeping daemon_rules explicit."""
+        documents = [BUNDLE / "README.md", BUNDLE / "그록봇_인계/README.md",
+                     BUNDLE / "tasks.json", BUNDLE / "daemon_rules.json",
+                     BUNDLE / "09_제품목적_대응표.md", self.RECORD,
+                     ROOT / "docs/blueprint/DECISIONS.md", ROOT / "docs/BLUEPRINT.md"]
+        for path in documents:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(document=str(path.relative_to(ROOT))):
+                self.assertIn(self.SCOPED, text)
+                self.assertNotIn(self.OVERBROAD, text)
+
+    def test_root_readme_and_blueprint_summary_scope_the_exclusion(self):
+        """Audit 5: 요약 행도 '묶음 전체'가 아니라 비구동 잔여물만 제외한다고 적는다."""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)·common_done_criteria와 "
+                      "공통 PR 기준 채택은 제외한다", readme)
+        self.assertNotIn("묶음 전체·공통 PR 기준 채택은 제외", readme)
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        self.assertIn("공통 PR 기준·묶음의 나머지 채택 제외", blueprint)
+        self.assertNotIn("공통 PR 기준·묶음 전체 채택 제외", blueprint)
 
     def test_markdown_links_to_the_record_resolve(self):
         for name, base, text in (("README 상태", BUNDLE, self.status_line),
@@ -92,6 +123,7 @@ class BundleStatus(unittest.TestCase):
             with self.subTest(document=name):
                 targets = {(base / path).resolve() for path in re.findall(r"\]\(([^)]+)\)", text)}
                 self.assertIn(self.RECORD, targets)
+                self.assertIn(self.ADR, targets)
 
     def test_completion_criterion_is_09_in_bundle_handoff_and_blueprint(self):
         self.assertIn("09가 최상위 완료 기준", self.status_line)
@@ -107,6 +139,65 @@ class BundleStatus(unittest.TestCase):
         for name, text in self.json_status.items():
             with self.subTest(document=name):
                 self.assertNotIn("초안", text)
+
+
+    def test_blueprint_integrates_both_contracts_at_every_required_entry(self):
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        for start, end in (("### 0.1 ", "### 0.2 "), ("## 9. ", "## 10. "),
+                           ("## 13. ", None)):
+            section = blueprint.split(start, 1)[1]
+            if end:
+                section = section.split(end, 1)[0]
+            with self.subTest(section=start):
+                self.assertIn("ADR-0019", section)
+                for filename in ("09_제품목적_대응표.md", "tasks.json"):
+                    relative = f"blueprint/proposals/설계검토_결과/{filename}"
+                    self.assertIn(f"]({relative})", section)
+                    self.assertTrue((ROOT / "docs" / relative).is_file())
+                self.assertIn("제품 완료", section)
+                self.assertIn("데몬 작업 소스", section)
+        for start, end in (("## 7. ", "## 8. "), ("## 11. ", "## 12. ")):
+            section = blueprint.split(start, 1)[1].split(end, 1)[0]
+            self.assertIn("ADR-0019", section)
+            self.assertIn("한정 채택", section)
+
+    def test_adoption_retains_evidence_gate_and_excludes_blanket_adoption(self):
+        adr = self.ADR.read_text(encoding="utf-8")
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        gate = blueprint.split("### 9.5 ", 1)[1].split("## 10.", 1)[0]
+        self.assertIn("P01~P20", adr)
+        self.assertNotIn("P01~P19", adr)
+        self.assertIn("P01~P20", gate)
+        for text in (adr, gate):
+            for phrase in ("T-OP-08", "purpose-rows-all-closed",
+                           "docs/release-readiness/evidence/", "축소·후속", "합성", "마일스톤 관문"):
+                self.assertIn(phrase, text)
+        for phrase in ("non_binding_until_adopted", "daemon_rules.json", "일괄 채택하지 않는다",
+                       "D-21", "상위 계약", "새 ADR", "병합·가동 승인은 별도"):
+            self.assertIn(phrase, adr)
+        tasks = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))["tasks"]
+        final = next(t for t in tasks if t["id"] == "T-OP-08")
+        self.assertIs(True, final["final_gate"])
+        self.assertIn("purpose-rows-all-closed", final["required_test_ids"])
+
+    def test_readme_and_decision_ledger_index_the_adoption(self):
+        for path, target in ((ROOT / "README.md", "docs/decisions/" + self.ADR.name),
+                             (ROOT / "docs/blueprint/DECISIONS.md", "../decisions/" + self.ADR.name)):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(document=path):
+                self.assertIn(f"]({target})", text)
+                self.assertEqual(self.ADR, (path.parent / target).resolve())
+                for phrase in ("한정 채택", "제품 완료", "데몬 작업 소스", "개별 수락", "상위 계약"):
+                    self.assertIn(phrase, text)
+
+    def test_purpose_header_is_an_adopted_subordinate_contract(self):
+        path = BUNDLE / "09_제품목적_대응표.md"
+        header = path.read_text(encoding="utf-8").split("## 0.", 1)[0]
+        self.assertIn("BLUEPRINT 하위 계약에 한정 채택", header)
+        self.assertIn("상위 계약을 우선한다", header)
+        self.assertIn(self.SCOPED, header)
+        targets = {(path.parent / target).resolve() for target in re.findall(r"\]\(([^)]+)\)", header)}
+        self.assertIn(self.ADR, targets)
 
 
 class SerialDaemonPrerequisite(unittest.TestCase):
@@ -133,12 +224,12 @@ class SerialDaemonPrerequisite(unittest.TestCase):
                 self.assertEqual([], task["prereq_tasks"])
                 self.assertEqual([], task["decision_gates"]["start"])
 
-    def test_only_the_final_audit_depends_on_daemon_tasks(self):
+    def test_no_product_task_depends_on_daemon_tasks(self):
         dependants = {task_id for task_id, task in self.tasks.items()
                       if task_id not in self.DAEMON and self.DAEMON & set(task["prereq_tasks"])}
-        self.assertEqual({self.FINAL_AUDIT}, dependants)
+        self.assertEqual(set(), dependants)
 
-    def test_final_audit_dependency_is_release_reporting_only(self):
+    def test_final_audit_includes_operational_reporting(self):
         audit = self.tasks[self.FINAL_AUDIT]
         self.assertIs(True, audit["final_gate"])
         self.assertTrue(any("자동 개발 운영 기록" in item and "축 5" in item
@@ -149,7 +240,7 @@ class SerialDaemonPrerequisite(unittest.TestCase):
     def test_handover_note_supersedes_the_serial_restriction(self):
         self.assertIn("제품 과제(T-CT-01 등)는 임대하지 않는다", self.stages)
         for phrase in ("직렬 제한 해제", "그 제한을 대체한다", "제품 과제를 막지 않는다",
-                       "병행한다", "T-OP-08", "SerialDaemonPrerequisite"):
+                       "2026-12-01", "T-OP-08", "미검증 항목"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.note)
         self.assertIn("[상태 기록 2026-10-26]", self.first_tasks)
@@ -174,8 +265,9 @@ class SerialDaemonPrerequisite(unittest.TestCase):
         self.assertIn(self.RECORD, targets)
         self.assertIn(ROOT / "docs/vm_check/2026-10-16/RESULTS.md", targets)
         record = self.RECORD.read_text(encoding="utf-8")
-        self.assertIn("except the final pre-release audit T-OP-08", record)
-        self.assertIn("other than T-OP-08", record)
+        current = ROOT / "docs/decisions/audit9-daemon-in-final-gate.md"
+        self.assertIn(current, targets)
+        self.assertIn(f"]({current.name})", record)
 
 
 if __name__ == "__main__":

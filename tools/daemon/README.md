@@ -30,17 +30,31 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `core/handoff.py`, `core/recovery.py` | 인계 단계와 실패 처리, 재시작 복구, 정상 만료, 상태 손상 |
 | `core/secret_scan.py` | 비밀값 패턴의 세 검사 지점. 일치한 문자열은 기록하지 않는다 |
 | `core/observation.py` | CI·PR·리뷰·감리·병합 관측·결정 기록·선행 과제. 아래 "관측 계층" 참고 |
-| `mock_adapters.py`, `mock_env.py` | 가상 시계, 메모리 저장소, 모의 빌더(수신 측 검증, `real_data_allowed`에 따른 단계 실행), 모의 Git(트리 OID 모델), 모의 리뷰어. 네트워크·CLI·실제 저장소·모델 호출 없음 |
+| `mock_adapters.py`, `mock_env.py` | 가상 시계, 메모리 저장소, 모의 빌더(수신 측 검증, `real_data_allowed`에 따른 단계 실행), 모의 Git(트리 OID 모델, `(task_id, base_sha, head_sha)`별 PR 실제 diff 레지스트리), 모의 리뷰어. 네트워크·CLI·실제 저장소·모델 호출 없음 |
 | `mock_tasks.json` | 시험 전용 fixture(`origin=fixture`, `fixture_only=true`). 모의 과제(T-MOCK-*)와 모의 빌더(이름·실행기·계열). 규칙의 수치(ttl_s·heartbeat_s·max_attempts 등)는 두지 않는다(G01). 과제 `limits`(max_wall_s·max_retries)는 확정되지 않은 초안 기본값을 따라 쓴 fixture 값이고 제품 값이 아니다(G47) |
 | `scenarios.py`, `scenarios_flow.py`, `bench.py` | M26·M28~M30·M33~M44(임대·봉투·재시작·인계)와 M1~M25·M27·M31·M32(큐에서 병합 관측·정기 감리까지, 중단·권한) |
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
+비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
+GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+`excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
+끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
+32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
+자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
+같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
+다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
+40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
+실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
+T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
+(빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
+이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 
 `* → returned`(`unmapped_condition`) 두 행은 cond `task_state.state not_in [done, cancelled]`로 종료 상태(나가는 행이 없는 두 상태)를 뺀다. 그 상태의 표에 없는 사건(다시 전달된 `pr_merged_observed`·병합 관측 등)은 `noop_rules`가 `event_after_terminal_state`로 기록만 하므로 done 과제가 반송되어 후속 과제를 막지 않는다(`TerminalStatesIgnoreUnmapped`, M19). [Audit 2 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_wildcard_from_terminal.md).
 
-`merged → audit_queued`와 `merged → done`(`impl_counter_incremented`)은 cond `event.docs_only != true` / `== true`로 배타다. 관측 계층은 docs-only 판정(변경 경로가 모두 `docs/**` 또는 라벨 `docs-only`)을 사건의 `docs_only`로 넘길 뿐이고 목적지는 행의 cond가 고른다. 값이 없으면 구현 PR로 세어 감리를 거친다. 호출자가 목적지를 지정하는 경로(`to`)는 없앴다(`DocsOnlyLandingCond`, M23). [Audit 2 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_docs_pr_never_done.md).
+`merged → audit_queued`와 `merged → done`(`impl_counter_incremented`)은 cond `event.docs_only != true` / `== true`로 배타다. 관측 계층은 docs-only 판정을 사건의 `docs_only`로 넘길 뿐이고 목적지는 행의 cond가 고른다. 판정은 실제 diff만 본다: 변경 경로가 모두 `docs/**` 아래이고 즉시 감리 경로가 하나도 없을 때만 docs-only다. 라벨 `docs-only`는 기록만 하고 신뢰하지 않으며, diff를 알 수 없거나 비어 있으면 구현 PR로 세어 감리를 거친다(audit6-daemon-scope-from-real-diff). 호출자가 목적지를 지정하는 경로(`to`)는 없앴다(`DocsOnlyLandingCond`, M23). [Audit 2 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_docs_pr_never_done.md).
 
 `handle_event`(봉투 없이 들어오는 사건의 입구)는 `core_contract.operations.handle_event`를 읽는다. `routes`의 사건은 검사 연산으로 보내고(`fence_violation`→accept_envelope, `push_requested`·`pr_update_requested`→fenced_write, `daemon_restart`→재시작 복구), `without_envelope` 허용 목록의 사건만 전이표에 닿는다. 그 밖의 이름(`result_*`·`switch_signal`·`first_heartbeat`·`heartbeat`, 코어가 스스로 내는 `envelope_invalid`·`unmapped_condition`·`state_corrupted`, 모르는 이름)은 `envelope_rejected_invalid`(R-13)로 기록만 하고 상태·임대는 그대로다. 봉투 사건은 `submit_envelope`(accept_envelope의 임대·토큰·중복·만료 검사)로만 들어온다. 목록이 사건 목록 밖의 이름을 담거나 routes와 겹치면 코어가 시작하지 않는다(`HandleEventFencing`, M17). [Audit 2 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_handle_event_fencing.md).
 
@@ -48,13 +62,27 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 
 결과 봉투의 범위와 PR 본문은 `accept_envelope.checks_in_order`의 `result_scope`·`pr_body_fields`가 강제한다. 기존 필수 필드·임대·중복·만료 검사 뒤, 비밀값 검사(`preserve_manifest.secret_patterns.scan[result_envelope].after_check = current_lease_rules`)를 먼저 실행한다. 그 뒤 `gate_evaluator.paths_within_scope`가 `touched_paths` 목록의 각 경로를 정규화하고 허용·금지 경로와 정본 승인 예외를 검사한다. 자료형이 잘못된 목록도 R-01로 반송하고 PR 기록을 만들지 않는다. `pr_opened` 결과에는 `pr_body` 사전이 필요하다. 필수 키는 규칙의 `pr_body_required_fields`(`task_id`, `authors`, `target_sha`, `test_log_ref`)이며 값은 공백 아닌 문자열 또는 그러한 문자열의 비어 있지 않은 목록이다. 누락·빈 값·다른 자료형은 R-09 `envelope_rejected_invalid`로 기록하고 상태·임대·inbox_seen을 유지하므로 같은 작성자가 같은 봉투 ID로 보완할 수 있다. 비밀값 패턴도 함께 있으면 R-10이 우선하여 임대를 폐기하며 봉투를 inbox_seen에 넣지 않는다. 옛 임대·만료·중복·필수 필드 오류의 기존 우선순위는 유지한다. after_check가 누락되거나 검사 ID를 유일하게 가리키지 않으면 시작을 거부한다. `building → pr_open`의 `cond`도 범위·본문 검사를 다시 평가한다. 모의 빌더와 실행기 검증용 어댑터는 이 필드 사전을 합성하며, 코어는 실제 Git 호스트의 PR 본문 조회·인증을 하지 않는다. [Audit 3 수정·검증 증거](../../docs/blueprint/audits/2026-10-28_daemon_gate_touched_paths.md).
 
-`fenced_write`(`push_requested`·`pr_update_requested`)도 `inbox_seen`을 검사한다. 필수 식별자 → 임대 일치 → 중복 → 활성·만료 → 데몬 경유 순서이며, 키는 `accept_envelope.idempotency_key_fields`의 기존 signal 종류를 쓴다. 검사 통과 뒤 처리 키·`execute_write` intent·전이 기록을 같은 트랜잭션으로 커밋하고 원격 호출은 그 뒤 트랜잭션 밖에서 실행한다. 발송 시 `store.dispatch_guard()`로 저장소 변경과 같은 배타 잠금을 잡고, 이미 소비한 중복 검사만 빼고 다시 검사한 뒤 원격 호출이 반환할 때까지 잠금을 유지한다. 그 전에 임대가 교체·종료·만료되었으면 R-11로 거부하며 원격 호출은 없다. 잠금은 원격 호출 동안 다른 저장소 변경도 기다리게 하며, 원격 어댑터가 저장소를 중첩 변경할 수는 없다. `PushRemote`는 요청의 `lease_id`와 일치하는 활성 자격만 사용한다. 원격 호출이 정상 반환하면 잠금을 풀고 별도 트랜잭션으로 `execute_write` 효과 기록을 남긴다. 롤백·커밋 실패에서는 원격 쓰기가 없고 같은 요청으로 재시도할 수 있다. 커밋 후 중단·원격 오류·완료 기록 실패에서는 처리 키가 남아 같은 요청을 다시 실행하지 않는다. 원격 성공 여부 대조·미발송 intent의 자동 복구나 exactly-once 전달은 구현하지 않았다(`FencedWriteDedup`). [Audit 3 수정·검증 증거](../../docs/blueprint/audits/2026-10-28_daemon_fenced_write_dedupe.md).
+PR 기록의 범위(`changed_paths`)는 빌더의 신고가 아니라 Git 어댑터의 실제 diff에서 온다(audit6-daemon-scope-from-real-diff). `Git.changed_paths(task_id, base_sha, head_sha)`는 `merge-base(base, head)..head`의 실제 변경 경로이고 rename은 삭제+추가로 봐서 두 경로 모두 범위에 든다. PR 기록을 만들 때, 같은 PR을 다시 보고할 때, head가 바뀔 때 다시 읽는다. 신고(`touched_paths`)는 diff와 다르면 진단(`pr_claimed_paths_differ`)으로만 남는다. diff를 계산할 수 없으면(`QueryUnavailable`, 잘못된 자료형, 안전하지 않은 경로) `diff_unavailable`을 세우고 닫힌 쪽으로 실패한다: 즉시 감리 필수, docs-only 아님(`pr_diff_unavailable` 진단). 모의 Git은 `(task_id, base_sha, head_sha)`별 실제 diff 레지스트리를 갖는다(`set_diff`는 시험이 심는 참값, `ensure_diff`는 모의 빌더가 아직 없을 때만 합성). 실제 실행기는 객체 저장소를 공유하는 클론에서 `git merge-base`·`git diff --name-only --no-renames -z`로 계산한다. `audit_triggers.immediate_audit_paths`에 `tools/daemon/**`, `daemon_rules.json`(루트용), 정본 규칙 경로를 더해, 데몬이나 규칙을 고치는 PR은 `docs/**` 아래여도 docs-only로 감리를 건너뛰지 못한다(`ScopeFromRealDiff`, M23, R8). [Audit 6 수정·검증 증거](../../docs/blueprint/audits/2026-11-12_daemon_scope_from_real_diff.md).
+
+`fenced_write`(`push_requested`·`pr_update_requested`)도 `inbox_seen`을 검사한다. 필수 식별자 → 임대 일치 → 중복 → 활성·만료 → 데몬 경유 → 푸시 refspec 순서이며, 키는 `accept_envelope.idempotency_key_fields`의 기존 signal 종류를 쓴다. 코어는 두 사건의 `via`를 `daemon`으로 설정하고 푸시의 브랜치를 임대 기록에서 가져온다. 빌더가 이전 형식의 `branch`·`via`를 보내도 코어가 값을 설정한다. 푸시 SHA는 40자리 소문자 16진수 전체여야 한다. 잘못된 SHA나 누락된 임대 브랜치는 무효 봉투(R-13)로 거부하고 inbox_seen을 점유하지 않는다(`PushRefspecFencing`). 발송 시에는 내부 브랜치가 현재 임대와 일치하는지도 다시 확인한다. 외부에서 관측한 우회 쓰기는 `fence_violation` 신고로 처리한다(M28). 어댑터는 현재 임대를 다시 읽어 검증하고 임대 브랜치로 만든 refspec을 `--` 뒤에 전달한다(`PushRefspecAdapter`, `PushRefspecGit`). [Audit 8 검증 증거](../evidence/audit8-daemon-fenced-write-binding/README.md). 검사 통과 뒤 처리 키·`execute_write` intent·전이 기록을 같은 트랜잭션으로 커밋하고 원격 호출은 그 뒤 트랜잭션 밖에서 실행한다. 발송 직전 커밋된 상태 사본으로 중복 검사를 제외한 검사를 다시 평가한다. 그 전에 임대가 교체·종료·만료되었으면 원격 호출 없이 R-11로 거부한다. `PushRemote`는 요청의 `lease_id`와 일치하는 활성 자격만 사용하고, 시험 원격은 `pre-receive` 승인 뒤에도 `proc-receive`에서 현재 활성·미만료 임대와 브랜치를 검사한다. 과제별 잠금이 최종 검사와 실제 ref 변경을 같은 과제의 리스 변경 및 자격 회수와 직렬화한다. 전송과 ref 갱신은 전역 저장소 잠금 밖에서 실행한다. 임대 갱신만 하는 하트비트는 과제별 펜스를 사용하지 않으므로 푸시 중인 과제도 하트비트를 커밋할 수 있다. 만료나 비밀 검출처럼 임대 권한을 바꾸는 전이는 과제별 펜스를 얻은 뒤 최신 상태를 다시 검사한다. 수신 측에서 종료·교체·만료된 임대를 거부하면 R-11을 기록한다. 어댑터가 쓰기 적용을 확인한 경우 별도 트랜잭션으로 `execute_write` 효과 기록을 남긴다. PR API가 없는 시험 원격은 `written=false`를 반환한다. 롤백·커밋 실패에서는 원격 쓰기가 없고 같은 요청으로 재시도할 수 있다. 커밋 후 중단·원격 오류·완료 기록 실패에서는 처리 키가 남아 같은 요청을 다시 실행하지 않는다. 원격 성공 여부 대조·미발송 intent의 자동 복구나 exactly-once 전달은 구현하지 않았다(`FencedWriteDedup`). [Audit 3 수정·검증 증거](../../docs/blueprint/audits/2026-10-28_daemon_fenced_write_dedupe.md).
+
+임대 발급 후보 전이가 있을 때 러너 버전과 Git 기준 SHA를 전역 잠금 밖에서 조회하고, 같은 조회 결과를 발급 판단에 사용한다. 이미 활성 임대를 가진 과제의 중복 발급은 두 조회 없이 기존 no-op을 기록한다. 재발급을 일으킬 수 있는 결과 봉투는 조회 전에 순서대로 검증하고, 최종 트랜잭션에서 다시 확인한다. 임대 상태·충돌·동시 임대 수는 발급 트랜잭션에서 확인한다. 임대 종료 전이는 정리 작업을 상태와 함께 커밋한다. 프로세스 종료·자격 회수·작업 트리 쓰기 금지는 전역 잠금 밖에서 적용한 뒤 완료를 기록한다. 중단된 작업은 재시작할 때 다시 적용하며, 수신 훅은 회수 대기 중인 자격도 거부한다. 인계 격리는 intent를 커밋한 뒤 대상 리스의 프로세스 종료·작업 트리 쓰기 금지·쓰기 자격 회수를 수행한다. 같은 인계가 `isolate` 단계에 있을 때 결과와 다음 단계를 한 번에 기록한다. 재시작 전이는 시도 및 정리 의도를 먼저 커밋한다. 자격 회수와 작업 트리 쓰기 금지는 잠금 밖에서 수행하고, 같은 인계가 유지될 때 전이와 완료 효과를 기록한다. 보존 커밋과 원격 ref 역시 잠금 밖에서 조회하고 현재 인계 기록과 일치할 때 결과를 반영한다. [Audit 9 검증 증거](../evidence/audit9-daemon-io-under-store-flock/README.md).
 
 outbox 발송(`resend_outbox`)은 검사 트랜잭션 → 발송(트랜잭션 밖) → 표시 트랜잭션 순서다. 표시는 `core_contract.operations.resend_outbox.mark_sent`의 compare-and-set이다. 표시 트랜잭션에서 `checks[compare_and_set]`(`pending`)을 다시 평가해 참일 때만 `set`(status `sent`, sent_at `clock.now`)을 쓴다. 발송 중 만료·취소 뒤 재시작·손상으로 void된 행이나 다른 발송이 먼저 sent로 표시한 행은 그대로 두고, 진단 `outbox_not_pending_at_mark`와 결과 `not_marked`만 남긴다. 이미 나간 봉투의 임대는 끝났으므로 그 봉투로 온 보고는 R-11로 막힌다. 모의 발송기의 `during_send`(한 번만 실행되는 훅)가 발송과 표시 사이의 경쟁을 만든다. `mark_sent`가 없는 검사 id를 가리키거나, `set`에 status가 없거나, `on_conflict.writes`가 비어 있지 않으면 코어가 시작하지 않는다(`SendMarkCompareAndSet`, M41). [Audit 2 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_envelope_sent_after_void.md).
 
 시험 실패 재임대(`building → building`, `result_failed_tests`)는 결과를 센 뒤 3회 미만이고 가드가 거짓이면 행의 `on_cond_fail`로 `unmapped_condition → returned(R-03)`를 즉시 실행한다. 현재 임대를 revoked로 끝내고 프로세스·토큰·쓰기 자격을 회수한다. 결과 봉투·사용량·실패 카운터는 한 번 커밋되며 새 임대·지시는 없다. 재전달은 같은 세대의 duplicate이고, 복귀에는 `owner_resolved`가 필요하다. 3회째는 기존 R-06 행이 선택된다. 가드 자체의 `emit_event`(`instruction_envelope_valid` → `envelope_invalid`, R-13)는 행의 fallback보다 우선한다. [Audit 3 수정·검증 증거](../../docs/blueprint/audits/2026-10-28_daemon_failed_tests_stuck.md).
 
 행에 `on_cond_fail`이 없고 거짓인 가드가 전부 `wait`이면 전이 엔진은 결과에 `guard_wait`를 단다. `engine._txn`은 그 사건의 트랜잭션 전체를 버린다(`core_contract.operations.issue_lease.on_guard_wait`, `transaction: rollback`). 카운터·`inbox_seen`·가드 평가가 만든 다음 세대 사용량 슬롯·결과 사용량(`usage_retry` 포함)은 남지 않는다. `keep_diagnostics`(`guard_failed`·`cond_not_met`)와 `guard_wait_rolled_back` 진단만 새 트랜잭션에 쓴다. 결과는 `accepted: false`, `reason: guard_wait`다. 실제 실행기의 파일 큐(`runner_verify/daemon_main.py` drain)는 이런 봉투를 inbox에 남겨 다음 drain에서 다시 넣는다. 계약에 rollback이나 필수 이름이 없으면 코어가 시작하지 않는다(`GuardWaitRollsBack`, M30). [Audit 2 트랜잭션 수정·검증 증거](../../docs/blueprint/audits/2026-10-27_daemon_guard_fail_partial_commit.md).
+
+수신 봉투와 `fenced_write` 요청의 필수 식별자는 자료형도 검사한다(audit6-daemon-type-confusion).
+`lease_generation`·`fencing_token`·필수 `attempt`는 정확한 `int`만 허용하며 `bool`·`float`·문자열은
+R-13 `required_missing`으로 거부한다. 필수 `task_id`·`lease_id`·`envelope_id`는 공백 아닌 `str`이어야 한다.
+거부된 입력은 상태·임대·`inbox_seen`·원격 쓰기를 바꾸지 않아 수정 재전송할 수 있다.
+술어 `==`·`!=`도 자료형을 구분하며 목록·사전 안의 값까지 적용한다. 따라서 수신기 임대 검사도
+`true`·`1.0`을 세대 `1`로 인정하지 않는다. 중복 키는 검증된 식별자로만 만들고 정상 키의 기존 형식을
+유지하여 저장된 중복 방지 기록을 계속 쓴다. push·PR 갱신은 같은 `envelope_id`의 처리 키를 공유하므로
+내용이나 사건 종류를 바꿔 재전송해도 재시작 뒤까지 한 번만 실행한다. 서로 다른 ID는 별도 요청이다.
+[Audit 6 수정·검증 증거](../evidence/audit6-daemon-type-confusion/README.md).
 
 ## 관측 계층(명세 공백 G51~G55)
 
@@ -71,9 +99,11 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 
 `python3 -I tools/daemon/static_checks.py`는 13개 정적 검사를 실제로 실행하고 각 결과와 위반 위치를 출력한다. 기본 규칙·모의 과제 경로는 스크립트 위치를 기준으로 정하므로 다른 작업 디렉터리에서도 실행할 수 있다. `--rules <경로>`·`--tasks <경로>`로 입력을 바꾼다. 종료 코드는 모두 통과하면 0, 위반이면 1, 입력 읽기·JSON·소스 구문 등 검사 완료 오류면 2다.
 
-네트워크·동적 코드 검사에는 `__builtins__` 접근, 금지 멤버의 리터럴 `getattr` 조회, `from os import system as s` 같은 별칭 가져오기, `os.exec*`·`os.spawn*`·`posix_spawn*` 등 프로세스 실행 함수 참조, `ctypes`·`_ctypes`·`posix`·`nt` 가져오기가 포함된다. `re.compile`·일반 데이터·포트 객체의 `getattr`는 허용한다. 루프 검사는 AST 리터럴 조건이 참인 `while True:`·`while 1:` 등을 거부하며 주석·문자열 속 루프 예시는 실행문으로 보지 않는다. 기존 스케줄러 패턴 검사도 유지한다.
+네트워크·동적 코드 검사는 AST 기반 허용 목록을 적용한다. `ALLOWED_IMPORTS`는 외부 모듈·하위 모듈과 사용할 멤버를 명시하고, `ALLOWED_LOCAL_MODULES`는 검사 대상 데몬 패키지의 모듈을 명시한다. 새 모듈·멤버와 와일드카드 가져오기는 기본 거부한다. `import`·`from ... import`의 별칭, 단순 변수 대입으로 전달된 모듈 별칭, 모듈 대상 `getattr`에도 같은 멤버 목록을 적용한다. 모듈의 계산된 속성명 조회는 거부하며, 일반 데이터·포트 객체의 `getattr`와 `re.compile`은 허용한다. 별칭은 범위·재대입에 걸쳐 보수적으로 누적하므로 허용된 코드도 검토가 필요할 수 있다.
 
-패턴 검사의 자체 제외는 이 검사기의 정확한 경로에만 적용한다. 하위 디렉터리를 포함해 다른 `static_checks.py`는 검사한다. `runner_verify/`의 기존 별도 검사 경계는 유지한다. 이 검사는 Python 샌드박스가 아니며, 계산해서 만든 속성명·일반 변수 흐름·입력에 의존하는 무한 루프까지 증명하지 않는다. [Audit 3 수정·회귀 실행 증거](../evidence/audit3-daemon-static-check-bypasses/README.md)를 참조한다.
+추가 동적 코드 검사는 `__builtins__` 접근과 금지 멤버의 리터럴 `getattr` 조회, `os.exec*`·`os.spawn*`·`posix_spawn*` 등의 참조를 거부한다. 루프 검사는 AST 리터럴 조건이 참인 `while True:`·`while 1:` 등을 거부하며 주석·문자열 속 루프 예시는 실행문으로 보지 않는다. 기존 스케줄러 패턴 검사도 유지한다.
+
+패턴 검사의 자체 제외는 이 검사기의 정확한 경로에만 적용한다. 하위 디렉터리를 포함해 다른 `static_checks.py`는 검사한다. `runner_verify/`의 기존 별도 검사 경계는 유지한다. 이 검사는 Python 샌드박스가 아니며, 일반 객체의 계산된 속성명·컨테이너/함수 반환을 통한 변수 흐름·입력에 의존하는 무한 루프까지 증명하지 않는다. [Audit 3 수정 증거](../evidence/audit3-daemon-static-check-bypasses/README.md)와 [Audit 4 허용 목록·회귀 증거](../evidence/audit4-daemon-static-check-bypass/README.md)를 참조한다.
 
 ## 증거 기록(reports/)
 
@@ -88,4 +118,4 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 
 ## 이 모의 검증이 증명하지 않는 것
 
-실제 프로세스·파일 시스템(잠금·rename·fsync)·Git·원격 푸시·네트워크·CLI·모델 호출, 다중 프로세스 경쟁(스레드와 잠금으로만 시험), 실제 제공자 청구와 사용량 기록의 대조. 모의 Git의 트리 해시는 모델이다. 이것들은 T-OP-09(실제 실행기)에서 확인한다.
+실제 프로세스·파일 시스템(잠금·rename·fsync)·Git·원격 푸시·네트워크·CLI·모델 호출, 다중 프로세스 경쟁(스레드와 잠금으로만 시험), 실제 제공자 청구와 사용량 기록의 대조. 모의 Git의 트리 해시와 PR diff 레지스트리는 모델이다. 실제 diff 계산은 T-OP-09(실제 실행기)에서 실제 Git으로 확인한다(R8).

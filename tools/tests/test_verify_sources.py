@@ -10,6 +10,7 @@ The unit tests need no originals or extractors. The archive tests run only when
 ONJEON_ARCHIVE_RAW and ONJEON_ARCHIVE_DERIVED point at local stores (the originals are not in
 the public repository) and pdftotext is installed.
 """
+import gc
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -51,6 +53,45 @@ class Decide(unittest.TestCase):
         for (missing, derived), want in cases:
             with self.subTest(derived=derived, missing=missing):
                 self.assertEqual(vs.decide(missing, derived), want)
+
+
+class RowsFileHandling(unittest.TestCase):
+    """rows() built its DictReader on an unmanaged open(), so samples.csv stayed
+    open until garbage collection and the suite surfaced ResourceWarning noise."""
+
+    def test_rows_returns_the_samples_without_leaking_the_handle(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            rows = vs.rows()
+            gc.collect()
+        self.assertTrue(rows)
+        self.assertIn("sample_id", rows[0])
+        self.assertIn("sha256", rows[0])
+        leaked = [w for w in caught
+                  if issubclass(w.category, ResourceWarning) and "samples.csv" in str(w.message)]
+        self.assertEqual(leaked, [], f"rows() left samples.csv open: {leaked}")
+
+    def test_rows_closes_samples_before_returning(self):
+        sample_path = vs.VAL / "samples.csv"
+        with sample_path.open(encoding="utf-8", newline="") as sample_file, \
+                mock.patch.object(Path, "open", return_value=sample_file):
+            rows = vs.rows()
+            self.assertTrue(sample_file.closed)
+        self.assertTrue(rows)
+        self.assertIn("sample_id", rows[0])
+        self.assertIn("sha256", rows[0])
+
+    def test_rows_closes_samples_on_header_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            val_dir = Path(tmp)
+            bad_samples = val_dir / "samples.csv"
+            bad_samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            with bad_samples.open(encoding="utf-8", newline="") as sample_file, \
+                    mock.patch.object(vs, "VAL", val_dir), \
+                    mock.patch.object(Path, "open", return_value=sample_file):
+                with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                    vs.rows()
+                self.assertTrue(sample_file.closed)
 
 
 class VerifyDerived(unittest.TestCase):
@@ -204,9 +245,72 @@ class CliDependencies(unittest.TestCase):
             code = vs.main()
         return code, stdout.getvalue()
 
+    def test_detect_cli_reports_exact_audit5_download_filename_changes(self):
+        import html_content_hash as hch
+        for before in (b'<a href=x.pdf>terms</a>',
+                       b'<a href="#" onclick="fileDown(\'x.pdf\')">terms</a>',
+                       b'<button onclick="fileDown(\'x.pdf\')">terms</button>'):
+            for change in (False, True):
+                with self.subTest(before=before, change=change), tempfile.TemporaryDirectory() as d:
+                    after = before.replace(b"x.pdf", b"y.pdf") if change else before
+                    status = "changed" if change else "unchanged_bytes"
+                    row = {"sample_id": "s1", "url": "https://www.kyobo.com/disclosure",
+                           "format": "html", "cache_path": "s1/page.html",
+                           "sha256": sa.sha256_bytes(before), "content_hash_rule": hch.RULE,
+                           "content_sha256": hch.content_sha256(before, "www.kyobo.com")}
+                    out, report = Path(d) / "out", Path(d) / "report.json"
+                    with mock.patch.object(vs, "rows", return_value=[row]), \
+                            mock.patch.object(vs, "fetch", return_value=(after, "text/html", row["url"])):
+                        code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+                    self.assertEqual(code, 0)
+                    doc = json.loads(report.read_text())
+                    self.assertEqual(doc["summary"], {status: 1})
+                    result, = doc["results"]
+                    self.assertEqual(result["status"], status)
+                    self.assertEqual(result["baseline_sha256"], sa.sha256_bytes(before))
+                    self.assertEqual(result["sha256_now"], sa.sha256_bytes(after))
+                    if change:
+                        self.assertEqual(result["content_hash_rule"], hch.RULE)
+                    self.assertEqual((out / row["cache_path"]).read_bytes(), after)
+
+    def test_detect_cli_reports_exact_audit6_link_extraction_changes(self):
+        import html_content_hash as hch
+        pages = (b'<a href=x.pdf>terms</a>',
+                 b'<a href="#" onclick="fnDown(\'x.pdf\')">terms</a>',
+                 b'<button onclick="fnDown(\'x.pdf\')">terms</button>',
+                 b'<a data-href="decoy.pdf" href="x.pdf">terms</a>',
+                 b'<a href="x.pdf" data-href="decoy.pdf">terms</a>',
+                 b'<a data-href=decoy.pdf href=x.pdf>terms</a>')
+        for before in pages:
+            responses = [(before, "unchanged_bytes"),
+                         (before.replace(b"x.pdf", b"y.pdf"), "changed")]
+            if b"decoy.pdf" in before:
+                responses.append((before.replace(b"decoy.pdf", b"other.pdf"),
+                                  "bytes_changed_content_same"))
+            for after, status in responses:
+                with self.subTest(before=before, status=status), tempfile.TemporaryDirectory() as d:
+                    row = {"sample_id": "s1", "url": "https://www.kyobo.com/disclosure",
+                           "format": "html", "cache_path": "s1/page.html",
+                           "sha256": sa.sha256_bytes(before), "content_hash_rule": hch.RULE,
+                           "content_sha256": hch.content_sha256(before, "www.kyobo.com")}
+                    out, report = Path(d) / "out", Path(d) / "report.json"
+                    with mock.patch.object(vs, "rows", return_value=[row]), \
+                            mock.patch.object(vs, "fetch", return_value=(after, "text/html", row["url"])):
+                        code, _ = self.run_main(["detect", "--out", str(out), "--report", str(report)])
+                    self.assertEqual(code, 0)
+                    doc = json.loads(report.read_text())
+                    self.assertEqual(doc["summary"], {status: 1})
+                    result, = doc["results"]
+                    self.assertEqual(result["status"], status)
+                    self.assertEqual(result["baseline_sha256"], sa.sha256_bytes(before))
+                    self.assertEqual(result["sha256_now"], sa.sha256_bytes(after))
+                    if after != before:
+                        self.assertEqual(result["content_hash_rule"], hch.RULE)
+                    self.assertEqual((out / row["cache_path"]).read_bytes(), after)
+
     def test_detect_without_pdfplumber_writes_report_and_preserves_exit_status(self):
         body = b"%PDF-1.4 sample bytes"
-        row = {"sample_id": "s1", "url": "https://example.org/source.pdf", "format": "pdf",
+        row = {"sample_id": "s1", "url": "https://www.kyobo.com/source.pdf", "format": "pdf",
                "cache_path": "s1/source.pdf", "sha256": sa.sha256_bytes(body)}
         cases = [(body, "unchanged_bytes", 0), (b"new PDF bytes", "changed", 0),
                  (OSError("offline"), "fetch_failed", 1)]
@@ -317,14 +421,20 @@ class DetectExit(unittest.TestCase):
             fetch.assert_not_called()
             self.assertFalse((Path(t) / "escaped.html").exists())
 
-    def test_reproduce_ignores_cache_path_outside_cache(self):
+    def test_reproduce_materializes_only_cache_paths_inside_cache(self):
         with tempfile.TemporaryDirectory() as t:
             cache = Path(t) / "cache"
             cache.mkdir()
-            (Path(t) / "outside.pdf").write_bytes(b"x")
+            body = b"x"
+            inside = cache / "inside.pdf"
+            inside.write_bytes(body)
+            (Path(t) / "outside.pdf").write_bytes(body)
             args = __import__("argparse").Namespace(raw=None, cache=str(cache))
-            paths = vs.materialize(args, [{"sample_id": "s", "cache_path": "../outside.pdf"}])
-            self.assertEqual(paths, {})
+            digest = sa.sha256_bytes(body)
+            rows = [dict(sample_id="inside", sha256=digest, cache_path="inside.pdf"),
+                    dict(sample_id="outside", sha256=digest, cache_path="../outside.pdf")]
+            with vs.materialize(args, rows) as paths:
+                self.assertEqual(paths, {"inside": inside})
 
     def test_oversized_body_is_fetch_failed_too_large(self):
         from unittest import mock
@@ -345,8 +455,8 @@ class DetectExit(unittest.TestCase):
 
     def html_row(self, rule, body):
         import html_content_hash as hch
-        return {"sample_id": "s1", "url": "https://example.org/p", "sha256": "0" * 64, "format": "html",
-                "cache_path": "s1/page.html", "content_sha256": hch.content_sha256(body, "example.org"),
+        return {"sample_id": "s1", "url": "https://www.kyobo.com/p", "sha256": "0" * 64, "format": "html",
+                "cache_path": "s1/page.html", "content_sha256": hch.content_sha256(body, "www.kyobo.com"),
                 "content_hash_rule": rule}
 
     def detect_html(self, rule, before, after):
@@ -424,20 +534,20 @@ class RecordedRobotsPolicy(unittest.TestCase):
     def test_policy_applies_to_host_regardless_of_path_case_port_or_scheme(self):
         for url in ("https://pub.insure.or.kr/", "http://PUB.INSURE.OR.KR:80/new/path?x=1",
                     "https://pub.insure.or.kr./download.pdf"):
-            with self.subTest(url=url), mock.patch.object(vs.urllib.request, "build_opener") as opener:
+            with self.subTest(url=url), mock.patch.object(vs.subprocess, "run") as run:
                 with self.assertRaises(vs.RobotsDisallowed):
                     vs.fetch(url)
-                opener.assert_not_called()
+                run.assert_not_called()
 
     def test_policy_matches_hostname_not_url_substrings(self):
-        for url in ("https://pub.insure.or.kr.example.org/", "https://example.org/pub.insure.or.kr",
-                    "https://example.org/?url=https://pub.insure.or.kr/", "https://www.klia.or.kr/"):
+        for url in ("https://pub.insure.or.kr.www.kyobo.com/", "https://www.kyobo.com/pub.insure.or.kr",
+                    "https://www.kyobo.com/?url=https://pub.insure.or.kr/", "https://www.klia.or.kr/"):
             with self.subTest(url=url):
                 vs.check_recorded_robots_policy(url)
 
     def test_redirect_to_recorded_disallow_is_refused_before_request(self):
         handler = vs.PolicyRedirectHandler()
-        req = vs.urllib.request.Request("https://example.org/source")
+        req = vs.urllib.request.Request("https://www.kyobo.com/source")
         for code in (301, 302, 303, 307, 308):
             with self.subTest(code=code), mock.patch.object(
                     vs.urllib.request.HTTPRedirectHandler, "redirect_request") as redirect:
@@ -446,21 +556,27 @@ class RecordedRobotsPolicy(unittest.TestCase):
                 redirect.assert_not_called()
 
     def test_permitted_redirect_uses_standard_handler(self):
-        req = vs.urllib.request.Request("https://example.org/source")
+        req = vs.urllib.request.Request("https://www.kyobo.com/source")
         redirected = vs.PolicyRedirectHandler().redirect_request(
-            req, None, 302, "redirect", {}, "https://example.org/new")
-        self.assertEqual(redirected.full_url, "https://example.org/new")
+            req, None, 302, "redirect", {}, "https://www.kyobo.com/new")
+        self.assertEqual(redirected.full_url, "https://www.kyobo.com/new")
 
     def test_blocked_redirect_is_reported_and_not_retried(self):
         import argparse
-        row = {"sample_id": "redirect", "url": "https://example.org/source", "sha256": "0" * 64,
+        row = {"sample_id": "redirect", "url": "https://www.kyobo.com/source", "sha256": "0" * 64,
                "format": "html", "cache_path": "redirect/page.html"}
         opener = mock.Mock()
         opener.open.side_effect = vs.RobotsDisallowed("robots_disallow: redirected target")
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(raw=None, out=str(Path(d) / "out"), archive_new=False,
                                       report=str(Path(d) / "r.json"))
+            # tool_version is mocked because report() probes pdftotext/tesseract with
+            # subprocess.run(timeout=...), whose POSIX busy-wait polls the *global*
+            # time.sleep this test patches (0.001s doubling to 0.05s). Under load those
+            # polls land in the mock and masquerade as fetch retries.
             with mock.patch.object(vs, "rows", return_value=[row]), \
+                    mock.patch.object(vs, "fetch", vs._fetch_https), \
+                    mock.patch.object(vs, "tool_version", return_value=None), \
                     mock.patch.object(vs.urllib.request, "build_opener", return_value=opener) as build, \
                     mock.patch.object(vs.time, "sleep") as sleep, \
                     mock.patch("sys.stdout", new_callable=io.StringIO):
@@ -480,13 +596,17 @@ class FetchSizeCap(unittest.TestCase):
     class Resp:
         def __init__(self, data, length=None):
             import io
+            from email.message import Message
+
             self.buf, self.reads = io.BytesIO(data), 0
-            self.headers = mock_headers(length)
+            self.headers = Message()
             self.headers["Content-Type"] = "application/pdf"
+            if length is not None:
+                self.headers["Content-Length"] = str(length)
             self.status = 200
 
         def geturl(self):
-            return "https://example.org/x"
+            return "https://www.kyobo.com/x"
 
         def read(self, n=-1):
             self.reads += 1
@@ -500,15 +620,15 @@ class FetchSizeCap(unittest.TestCase):
 
     def fetch_with(self, resp, max_bytes):
         from unittest import mock
-        resp.headers.get_content_type = lambda: "application/pdf"
         opener = mock.Mock()
         opener.open.return_value = resp
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener):
-            return vs.fetch("https://example.org/x", max_bytes=max_bytes)
+            return vs._fetch_https("https://www.kyobo.com/x", max_bytes=max_bytes)
 
     def test_body_at_the_cap_is_returned(self):
-        body, ctype, final_url = self.fetch_with(self.Resp(b"%PDF-12345"), 10)
-        self.assertEqual((body, ctype, final_url), (b"%PDF-12345", "application/pdf", "https://example.org/x"))
+        pdf = (Path(__file__).resolve().parent / "fixtures/crawler/minimal.pdf").read_bytes()
+        body, ctype, final_url = self.fetch_with(self.Resp(pdf), len(pdf))
+        self.assertEqual((body, ctype, final_url), (pdf, "application/pdf", "https://www.kyobo.com/x"))
 
     def test_streamed_body_over_the_cap_is_refused(self):
         resp = self.Resp(b"x" * 100)
@@ -521,16 +641,6 @@ class FetchSizeCap(unittest.TestCase):
         with self.assertRaises(vs.FetchTooLarge):
             self.fetch_with(resp, 10)
         self.assertEqual(resp.reads, 0)
-
-
-def mock_headers(length):
-    class H(dict):
-        def get_content_type(self):
-            return "application/pdf"
-    h = H()
-    if length is not None:
-        h["Content-Length"] = length
-    return h
 
 
 if __name__ == "__main__":

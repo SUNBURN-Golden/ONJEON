@@ -82,6 +82,21 @@ fn checker_catches_a_dropped_row_and_a_stale_row() {
         assert_eq!(missing, [name]);
         assert_eq!(stale, [format!("{name}_old")]);
     }
+
+    // Reproduce the audit finding: both rows omitted from the same table.
+    let dropped_both = README
+        .lines()
+        .filter(|line| {
+            !line.starts_with("| `real_clauses` |") && !line.starts_with("| `vocabulary` |")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let table = listed(&dropped_both);
+    let disk = on_disk();
+    let missing: Vec<_> = disk.difference(&table).cloned().collect();
+    let stale: Vec<_> = table.difference(&disk).cloned().collect();
+    assert_eq!(missing, ["real_clauses", "vocabulary"]);
+    assert!(stale.is_empty());
 }
 
 #[test]
@@ -99,6 +114,41 @@ fn readme_explains_fixture_only_without_limiting_it_to_synthetic_rules() {
         assert!(definition.contains(phrase), "README must mention {phrase}");
     }
     assert!(!README.contains("모두 `fixture_only` 합성 규칙"));
+}
+
+#[test]
+fn readme_uses_the_dec_o12_range_comparison_semantics() {
+    // DEC-O12 S3 settled the meaning of a comparison against a possible range.
+    // The README must cite that decision and must not send it back to W3, while
+    // still stating honestly that the engine rejects such comparisons at load
+    // until the operation meets its S6 release conditions.
+    assert!(
+        !README.contains("W3 설계에서 정한다") && !README.contains("W3에서 정한다"),
+        "README must not defer settled range-comparison semantics to W3"
+    );
+    let paragraph = README
+        .lines()
+        .find(|l| l.starts_with("금액 범위와의 비교는 아직 구현하지 않는다"))
+        .expect("README describes the missing range-comparison support");
+    for phrase in [
+        "DEC-O12",
+        "S3",
+        "모든 값",
+        "모름",
+        "단조",
+        "대표값",
+        "between",
+        "S6",
+    ] {
+        assert!(
+            paragraph.contains(phrase),
+            "range-comparison status must mention {phrase}"
+        );
+    }
+    // Honesty about the current capability: still rejected at load, not computed.
+    assert!(README.contains("로드 단계에서 거부"));
+    assert!(README.contains("로드에서 보수적으로 거부"));
+    assert!(README.contains("capability-blocked"));
 }
 
 #[test]

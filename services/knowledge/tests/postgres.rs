@@ -1,4 +1,7 @@
-//! Writes only to the disposable DB created by ../test.sh. Never silently skips.
+//! Each test starts its own disposable PostgreSQL. Missing tools fail the test.
+#[path = "support/local_postgres.rs"]
+mod local_postgres;
+use local_postgres::Cluster;
 use onjeon_knowledge::{
     AcquisitionTask, KnowledgeError, KnowledgeRepository, ObservationAllowlist, ReviewDecision,
 };
@@ -52,10 +55,9 @@ fn constraint(e: postgres::Error, name: &str) {
 
 // Clone the empty, migrated database, so independent regressions cannot mask one
 // another's promotion failures. test.sh removes the whole disposable cluster.
-fn isolated_database(name: &str) -> String {
+fn isolated_database(cluster: &Cluster, name: &str) -> String {
     assert!(name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
-    let base = std::env::var("ONJEON_KNOWLEDGE_TEST_DB")
-        .expect("test.sh must provide a disposable database");
+    let base = cluster.connection();
     let mut config: postgres::Config = base.parse().unwrap();
     config.dbname("postgres");
     config
@@ -70,14 +72,14 @@ fn isolated_database(name: &str) -> String {
 }
 
 #[test]
-#[ignore = "requires disposable PostgreSQL; run bash services/knowledge/test.sh"]
 fn canonical_segment_fingerprint_blocks_extension_bypass_after_reconnect() {
+    let cluster = Cluster::start();
     for (name, canonical_rule, canonical_hash, violates) in [
         ("fixture_only_hash", "fp-1", "c".repeat(64), true),
         ("fixture_only_rule", "fp-2", "d".repeat(64), true),
         ("fixture_only_matching", "fp-1", "c".repeat(64), false),
     ] {
-        let config = isolated_database(name);
+        let config = isolated_database(&cluster, name);
         let mut admin = Client::connect(&config, NoTls).unwrap();
         let allow = ObservationAllowlist::new(["b".repeat(64)]);
         let raw = format!("raw:sha256:{}", "b".repeat(64));
@@ -167,9 +169,9 @@ fn canonical_segment_fingerprint_blocks_extension_bypass_after_reconnect() {
 }
 
 #[test]
-#[ignore = "requires disposable PostgreSQL; run bash services/knowledge/test.sh"]
 fn canonical_node_class_blocks_extension_bypass_after_reconnect() {
-    let config = isolated_database("fixture_only_class");
+    let cluster = Cluster::start();
+    let config = isolated_database(&cluster, "fixture_only_class");
     let mut admin = Client::connect(&config, NoTls).unwrap();
     let writer = format!("{config} options='-c role=knowledge_writer'");
     let mut repo = KnowledgeRepository::connect(&writer, ObservationAllowlist::default()).unwrap();
@@ -209,9 +211,9 @@ fn canonical_node_class_blocks_extension_bypass_after_reconnect() {
 }
 
 #[test]
-#[ignore = "requires disposable PostgreSQL; run bash services/knowledge/test.sh"]
 fn persistence_restart_db_constraints_and_candidate_integration() {
-    let config = isolated_database("fixture_only_restart");
+    let cluster = Cluster::start();
+    let config = isolated_database(&cluster, "fixture_only_restart");
     let allow = ObservationAllowlist::new(["b".repeat(64)]);
     let raw = format!("raw:sha256:{}", "b".repeat(64));
     let mut admin = Client::connect(&config, NoTls).unwrap();

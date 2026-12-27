@@ -1,29 +1,55 @@
 #!/usr/bin/env bash
-# Disposable local PostgreSQL only. No production URL is accepted.
+# The normal suite and the dedicated suite both execute the PostgreSQL cases.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [[ $# == 0 ]]; then
+    exec cargo test --locked -p onjeon-knowledge -- --include-ignored --nocapture
+fi
+[[ $# == 1 && "$1" == --fixture ]] || exit 64
+
+# Private fixture protocol. Each test owns a process, a socket and a data directory.
+# Only the readiness line goes to the parent. Never use a supplied database.
+umask 077
+unset ONJEON_KNOWLEDGE_TEST_DB ONJEON_DB_ADMIN_URL DATABASE_URL
+for key in "${!PG@}"; do unset "$key"; done
 pgbin="${ONJEON_PG_BIN:-}"
-if [ -z "$pgbin" ]; then
+if [[ -z "$pgbin" ]]; then
     for d in /usr/lib/postgresql/*/bin; do
-        if [ -x "$d/initdb" ]; then pgbin="$d"; fi
+        if [[ -x "$d/initdb" ]]; then pgbin="$d"; fi
     done
 fi
-if [ -z "$pgbin" ]; then
-    echo 'NOT RUN: PostgreSQL initdb/pg_ctl are required' >&2
-    exit 1
-fi
-cluster="$(mktemp -d /tmp/onjeon-kn04.XXXXXX)"
+[[ "$pgbin" == /* ]] || { echo "Disposable PostgreSQL binaries missing" >&2; exit 1; }
+for cmd in pg_ctl initdb createdb postgres psql; do
+    [[ -x "$pgbin/$cmd" ]] || { echo "Missing fixture binary: $cmd" >&2; exit 1; }
+done
+export PATH="$pgbin:$PATH"
+cluster="$(mktemp -d /tmp/onjeon-kn04.XXXXXXXXXX)"
+started=0
 cleanup() {
-    "$pgbin/pg_ctl" -D "$cluster/data" -m immediate stop >/dev/null 2>&1 || true
-    rm -rf "$cluster"
+    rc=$?
+    trap - EXIT
+    if [[ "$started" == 1 || -e "$cluster/data/postmaster.pid" ]]; then
+        if ! "$pgbin/pg_ctl" -D "$cluster/data" -m immediate -w -t 45 stop >&2; then
+            echo "Fixture shutdown failed. Preserving its directory." >&2
+            exit 1
+        fi
+    fi
+    rm -rf -- "$cluster" || exit 1
+    exit "$rc"
 }
 trap cleanup EXIT
-"$pgbin/initdb" -D "$cluster/data" -A trust -U postgres >/dev/null
-"$pgbin/pg_ctl" -D "$cluster/data" -o "-c listen_addresses='' -k $cluster -c fsync=off" -l "$cluster/server.log" -w start >/dev/null
-export PGHOST="$cluster" PGUSER=postgres PGDATABASE=knowledge_fixture_only
-"$pgbin/createdb" "$PGDATABASE"
-bash infra/db/public/apply.sh
-"$pgbin/psql" -X -q -v ON_ERROR_STOP=1 --single-transaction -f services/knowledge/migrations/001_repository.sql
-export ONJEON_KNOWLEDGE_TEST_DB="host=$cluster user=postgres dbname=$PGDATABASE"
-echo "PostgreSQL: $("$pgbin/postgres" --version); disposable fixture_only database"
-cargo test -p onjeon-knowledge -- --include-ignored --nocapture
+trap 'exit 1' HUP INT TERM
+"$pgbin/initdb" -D "$cluster/data" -A trust -U postgres >&2
+"$pgbin/pg_ctl" -D "$cluster/data" -o "-c listen_addresses='' -k $cluster -p 5432 -c fsync=off" \
+    -l "$cluster/server.log" -w -t 45 start >&2
+started=1
+export PGHOST="$cluster" PGPORT=5432 PGUSER=postgres PGDATABASE=knowledge_fixture_only
+"$pgbin/createdb" "$PGDATABASE" >&2
+bash infra/db/public/apply.sh >&2
+"$pgbin/psql" -X -q -v ON_ERROR_STOP=1 --single-transaction -f services/knowledge/migrations/001_repository.sql >&2
+"$pgbin/postgres" --version >&2
+printf '%s\n' "$cluster"
+# EOF from the test releases this fixture, including on a test panic.
+rc=0
+IFS= read -r -t 900 _ || rc=$?
+[[ "$rc" == 1 ]] || exit 1

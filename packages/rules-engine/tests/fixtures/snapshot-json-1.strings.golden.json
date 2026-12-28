@@ -1,0 +1,8 @@
+{
+  "value": "보험=\"\\,\b\f\n\r\t\u0000\u001f\u007f\u0085\u200d\u2028e\u0301😀",
+  "trace_result": "\"보험=\\\"\\\\,\\b\\f\\n\\r\\t\\u0000\\u001f\u007f\u0085\u200d\u2028e\u0301😀\"",
+  "input_snapshot_hashes": {
+    "rule-0.1": "c3d29e371b38aca056de296e9a798a39e892bd15cb7d9ca365952db1b7b6ea15",
+    "rule-0.2": "c18ff5909b41d213b4bcb13e98ed13148477a50cdf0eacc91c834dcacf1d4d0d"
+  }
+}

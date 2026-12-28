@@ -151,7 +151,7 @@ class Listing(unittest.TestCase):
                 "AWS_ACCESS_KEY_ID": "testing", "AWS_SECRET_ACCESS_KEY": "testing",
                 "AWS_SESSION_TOKEN": "", "AWS_EC2_METADATA_DISABLED": "true",
             }):
-                store = sa.S3Store(f"s3://raw/{prefix}", self.stub.endpoint)
+                store = sa.S3Store(f"s3://raw/{prefix}", self.stub.endpoint, emulator=True)
                 self.addCleanup(store.s3.close)
                 before = len(self.stub.log)
                 with mock.patch.object(store.s3._endpoint.http_session, "send", side_effect=self.send), \

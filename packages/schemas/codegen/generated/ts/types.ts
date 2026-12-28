@@ -9,9 +9,11 @@ import type {
   Capability,
   CapabilityState,
   ConfirmParty,
+  ContractSnapshotSensitivity,
   ContractVersionMatch,
   CorrectionReason,
   Criticality,
+  DerivationKind,
   DiffGroup,
   DiffType,
   DisplayStatus,
@@ -26,10 +28,11 @@ import type {
   PlanAction,
   PriceBasis,
   PriceUnavailableReason,
+  PublicationState,
   ReviewStatus,
+  Rounding,
   RowLabel,
   ScopeRelation,
-  Sensitivity,
   Tri,
   UsageRestriction,
   ValueState,
@@ -206,7 +209,15 @@ export interface UnknownOverlap {
 }
 
 /**
- * 결론별 부분 보류 표시 (02 §1.6·§2.4)
+ * 결론의 보류 상태와 미확인 항목
+ */
+export interface DependencyStatus {
+  dependency_state: string;
+  unknown_overlap: UnknownOverlap[];
+}
+
+/**
+ * 개인 계약 합산 결론의 부분 보류 표시 (02 §1.6·§2.4)
  */
 export interface DependencyInfo {
   /**
@@ -269,7 +280,7 @@ export interface ViewLine {
   amounts?: Amount[];
   values?: ViewValue[];
   gaps?: string[];
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
 }
 
 /**
@@ -456,7 +467,10 @@ export interface ContractSnapshot {
    * 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
    */
   usage_counters: unknown[];
-  sensitivity: Sensitivity;
+  /**
+   * 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
+   */
+  sensitivity: ContractSnapshotSensitivity;
   user_confirmed_at?: string;
 }
 
@@ -586,12 +600,16 @@ export interface EvaluationResult {
   rule_id: string;
   rule_version: string;
   /**
-   * 규칙이 속한 릴리스. fixture 규칙만 null
+   * 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+   */
+  publication_state?: PublicationState;
+  /**
+   * 규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다
    */
   release_id: string | null;
   rule_content_hash: string;
   /**
-   * 규칙이 인코딩한 근거 조항(불변 원칙 5)
+   * 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
    */
   evidence_refs: string[];
   /**
@@ -706,7 +724,7 @@ export interface NeedResult {
   reasons: NeedReason[];
   decisive_inputs: DecisiveInput[];
   deps?: ConclusionDependency;
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
   result_state: ResultState;
 }
 
@@ -869,6 +887,44 @@ export interface PremiumComponent {
 }
 
 /**
+ * 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+ */
+export interface PremiumDerivationInput {
+  amount_krw: number;
+  evidence_ref: string;
+}
+
+/**
+ * 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+ */
+export interface PremiumDerivationRounding {
+  mode: Rounding;
+  unit_krw: number;
+}
+
+/**
+ * 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+ */
+export interface PremiumDerivation {
+  kind: DerivationKind;
+  result_krw: number;
+  inputs: PremiumDerivationInput[];
+  /**
+   * 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+   */
+  count?: number;
+  rounding?: PremiumDerivationRounding;
+  /**
+   * rate_table_reproduction의 요율표·산식 산출물 근거
+   */
+  rate_artifact_ref?: string;
+  /**
+   * rate_table_reproduction의 재현 기록 근거
+   */
+  reproduction_record_ref?: string;
+}
+
+/**
  * 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
 export interface PremiumObservation {
@@ -902,6 +958,14 @@ export interface PremiumObservation {
    */
   raw_amount?: number;
   price_basis: PriceBasis;
+  /**
+   * 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+   */
+  derivation_kind?: DerivationKind;
+  /**
+   * 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+   */
+  derivation?: PremiumDerivation;
   observed_at: string;
   source_published_at?: string;
   /**
@@ -1087,9 +1151,9 @@ export interface ScenarioResult {
   remaining_gaps: string[];
   explain?: Explain;
   /**
-   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
    */
   display_status: DisplayStatus;
   result_state: ResultState;
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
 }

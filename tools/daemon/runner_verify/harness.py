@@ -180,11 +180,9 @@ class World:
 
     def tamper(self, fn):
         """Fault injection on the persisted state: what a bad write or a bad disk would do. Same lock as the daemon."""
-        from .common import file_lock
-        with file_lock(self.layout.store_lock):
-            data = read_json(self.layout.store)
+        from .adapters import FileStore
+        with FileStore(self.layout).transaction() as data:
             fn(data)
-            atomic_write_json(self.layout.store, data)
 
     def queue_file(self, msg, name=None):
         """Put a message into the daemon's inbox the way a builder adapter does (temp file + rename)."""

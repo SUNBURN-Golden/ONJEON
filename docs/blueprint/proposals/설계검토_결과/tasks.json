@@ -5137,7 +5137,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "data/label-dictionary/**",
-        "docs/release-readiness/evidence/T-KN-08/**"
+        "docs/release-readiness/evidence/T-KN-08/**",
+        "services/knowledge/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02는 accepted 전환만 막는다. O03은 정규 라벨 승격만 막는다",

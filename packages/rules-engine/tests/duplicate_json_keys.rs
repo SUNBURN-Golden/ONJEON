@@ -6,7 +6,7 @@ fn document(version: &str, state: &str, inputs: &str, eligibility: &str, amount:
     let provenance = if state == "fixture_only" {
         r#""example_kind":"synthetic_not_a_real_product""#
     } else {
-        r#""release_id":"synthetic-release""#
+        r#""release_id":"rel:20261001-1""#
     };
     format!(
         r#"{{"schema_version":"{version}","rule_id":"duplicate-audit","rule_version":"1",
@@ -19,18 +19,14 @@ fn document(version: &str, state: &str, inputs: &str, eligibility: &str, amount:
 }
 
 fn rejects(text: &str, key: &str) {
-    for err in [
-        Rule::from_json_str(text).unwrap_err(),
-        parse_rule_json(text.as_bytes()).unwrap_err(),
-    ] {
-        assert_eq!(err.path, "$");
-        assert!(err.message.starts_with("invalid JSON:"), "{err}");
-        assert!(
-            err.message.contains(&format!("duplicate JSON key {key:?}")),
-            "{err}"
-        );
-        assert!(err.message.contains("line "), "{err}");
-        assert!(err.message.contains("column "), "{err}");
+    let err = Rule::from_json_str(text).unwrap_err();
+    assert_eq!(err.path, "$");
+    assert!(err.message.starts_with("invalid JSON:"), "{err}");
+    let strict = parse_rule_json(text.as_bytes()).unwrap_err();
+    assert!(strict.line() > 0 && strict.column() > 0);
+    for message in [err.message, strict.to_string()] {
+        assert!(message.contains(&format!("duplicate JSON key {key:?}")));
+        assert!(message.contains("line ") && message.contains("column "));
     }
 }
 
@@ -211,12 +207,11 @@ fn strict_artifact_parser_preserves_json_values_and_syntax_guards() {
         b"1e999",
     ] {
         let err = parse_rule_json(text).unwrap_err();
-        assert_eq!(err.path, "$");
-        assert!(err.message.starts_with("invalid JSON:"), "{err}");
+        assert!(err.is_syntax() || err.is_data() || err.is_eof());
     }
     let deeply_nested = format!("{}null{}", "[".repeat(150), "]".repeat(150));
     assert!(parse_rule_json(deeply_nested.as_bytes())
         .unwrap_err()
-        .message
+        .to_string()
         .contains("recursion limit exceeded"));
 }

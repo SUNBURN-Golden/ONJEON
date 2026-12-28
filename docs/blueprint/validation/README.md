@@ -50,6 +50,8 @@ Audit 4에서는 `samples.csv`의 `sha256`이 정확히 64자리 ASCII 16진수�
 
 Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문을 무제한 `read()`하는 경로도 제거했다. 301·302·303·307·308 본문은 읽지 않고 연결을 닫으며, URL 정규화·출처 제한·루프 제한은 유지한다. 최종 문서만 위의 256 MiB 검사를 거쳐 해시·다운로드·보관 대상이 된다. [기준 코드 실패 재현과 회귀 검증](../audits/2026-10-28_verify_sources_redirect_cap.md).
 
+Audit 9에서는 MIME과 시그니처가 HTML 표본과 일치하는 응답도 앞 64 KiB에서 알려진 해외 접속 제한 문구를 검사한다. 검사 경계에서 멀티바이트 문자가 잘려도 그 앞의 완전한 문자는 디코딩한다. 서비스 중단 문구는 페이지 제목(`title`)과 최상위 제목(`h1`)에서 검사하며 링크, 탐색 메뉴, 바닥글의 공지는 제외한다. 차단·중단 응답은 `fetch_failed`와 `block_page` 상세 사유를 남기며 현재 해시 비교와 보관에서 제외한다. [회귀 증거](../audits/2026-12-01_detect_soft_block_saved_as_changed.md).
+
 ### HTML 본문 해시
 
 동적 HTML은 받을 때마다 세션 ID 등으로 바이트가 달라진다. 받은 바이트는 매번 새 원본으로 보존한다. `content_sha256`은 변경 감지의 보조 지표이고, 같아도 결과는 `bytes_changed_content_same`이지 바이트 일치가 아니다. 현재 규칙은 `html-visible-text-v3`다(`tools/html_content_hash.py`). 링크의 `sid`·`_t`·`_`·`ts`·`timestamp`는 사이트에 따라 문서 식별자일 수 있어 호스트별 목록(`HOST_VOLATILE_PARAMS`, 현재 KB손해보험의 `_t`)에서만 제거하고, `jsessionid`·`sessionid`·`phpsessid`는 모든 호스트에서 제거한다. KB의 목록이 실제 페이지의 변동 파라미터를 모두 덮는지는 비공개 원본으로 아직 확인하지 않았다.

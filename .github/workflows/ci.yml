@@ -15,8 +15,6 @@ permissions:
 # The runner's directory-local pin does not select Rust for workspace commands.
 env:
   RUSTUP_TOOLCHAIN: "1.98.1"
-  # Never inherit another checkout's compiled library or Rust metadata.
-  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   compose-smoke:
@@ -53,7 +51,7 @@ jobs:
         run: |
           python3 -I tools/ci/check_ci_contract.py --selftest
           python3 -I tools/ci/check_ci_contract.py
-      - name: Tracked credentials and virtual environments
+      - name: Tracked crawler artifacts, credentials, and local environments
         run: python3 -I tools/check_tracked_secrets.py
       - name: Local Compose policy and probe regressions
         run: |

@@ -132,12 +132,19 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 
 기본 정책의 원장 GET은 연속 503 응답 세 번에 두 번의 재시도를 계상하고 예약 전에 중단한다. 세 번째 시도에 성공하면 반환된 본문 바이트도 계상한다. [Audit 7 원장 GET·HTTP 시도 검증](blueprint/audits/2026-11-20_r2_budget_accounting_gaps.md).
 
+입장 PUT의 재시도가 412를 받으면 같은 실행 ID의 입장 객체를 계량하며 읽고, 시도한 기록과 바이트 전체가 일치할 때 입장을 이어 간다. 예약 PUT은 충돌한 순번의 기록을 같은 방식으로 확인한다. [Audit 4 입장·예약 응답 유실 검증](blueprint/audits/2026-12-04_r2_reserve_412_idempotent.md).
+
 정산 순번 경합은 기존 정책 시도 횟수 안에서 새 꼬리·사용량으로 재시도하며, 조건부 PUT의 412는 저장 바이트 전체가 이번 기록과 같을 때 성공으로 확인한다. 확인 GET 비용을 정산 최악값에 포함하고, 시간 초과 후 요약·초기화 원장 계량·`IsTruncated` 페이지 비용을 [Audit 6 정산 안정성 검증](blueprint/audits/2026-11-15_r2_budget_settle_robustness.md)으로 대조한다. P02·P03의 로컬 비용 통제 finding 증거이며 실제 수집·트윈·소비자 UX·첫 출시 완료를 뜻하지 않는다.
 
 출처 변경 감지는 HTTPS와 `data/registry/source_fetch_hosts.json`의 정확한 호스트만 허용하며,
 등록된 다른 호스트로의 이동도 기존 같은 출처 리다이렉트 제한으로 거부한다.
 최초 요청 전·리다이렉트·최종 URL의 검증과 실패 시 캐시·보관 쓰기 없음은
 [Audit 6 출처 호스트 제한](blueprint/audits/2026-11-16_verify_sources_url_allowlist.md)에 기록한다.
+
+출처 변경 감지는 HTTP 200의 MIME과 본문 시그니처를 표본의 `format`과 대조한다. HTML 응답은
+앞 64 KiB에서 알려진 해외 접속 제한 문구와 페이지 제목·최상위 제목의 서비스 중단 문구를
+검사한다. 거부된 응답은 `fetch_failed`로 기록하고
+현재 해시 비교·다운로드 캐시·원본 보관·성공 관측에서 제외한다. [Audit 9 검증 증거](blueprint/audits/2026-12-01_detect_soft_block_saved_as_changed.md).
 
 동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 버전 표기에는 이 기준을 적용한다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. 표본 기준값 갱신과 실측 상태는 [V1 검증 자료](blueprint/validation/README.md#html-본문-해시)를 따르며, 갱신에 필요한 원본 사본 제공은 [위임 결정](decisions/audit7-pipeline-contract-hash-rule.md)으로 기록했다.
 
@@ -480,14 +487,16 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
 | 엔진 빌드 식별자 | `0.2.2+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 288 | `cargo test -p onjeon-rules-engine -- --list` |
-| Rust 문서 시험(doctest) | 4 | 같은 Cargo 목록의 `Doc-tests` |
+| Rust 단위·통합 시험 | 287 | `cargo test -p onjeon-rules-engine -- --list` |
+| Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `real_clause_rule_paths()` |
 | 검증 자료 변조 시험 | 56 | `tools/validation_check.py`의 `mutations()` |
 | 공유 어휘 축 | 51 | `packages/schemas/vocabulary.json`의 `axes` |
 <!-- blueprint-counts:end -->
 
 [Audit 8 현황 대조와 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md)에 현재 등록 수, 실행 결과와 결정 근거를 기록했다. 이전 결과는 [Audit 7 현황 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 있다.
+
+L6 Audit 2의 [초기 검증 기록](blueprint/audits/2026-10-26_engine_duplicate_json_keys.md)에는 런타임 적용이 보류된 이력이 있다. 이번 변경은 `Rule::from_json_str`과 `twin-runtime::load_rule_artifact`가 모두 원본 바이트를 `strict_json::from_slice`로 읽도록 한다. 중복 키는 외부 입력 선언을 분리하기 전에 거절한다. P08·P14의 실제 릴리스와 화면 수락 여부는 별도로 확인한다.
 
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 

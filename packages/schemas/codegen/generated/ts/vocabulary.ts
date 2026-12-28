@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /** Version of packages/schemas/vocabulary.json these unions were generated from. */
-export const VOCABULARY_VERSION = "1.10.0";
+export const VOCABULARY_VERSION = "1.10.1";
 
 export interface VocabularyValueMetadata {
   /** Canonical Korean screen text. Null means no direct display. */
@@ -1152,4 +1152,23 @@ export function parseRuleOperator(value: unknown): RuleOperator {
     return value as RuleOperator;
   }
   throw new Error(`unknown rule_operator: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 민감도: 저장·권한·로그 경계. 파생물로 상속된다
+ *
+ * Axis `contract_snapshot_sensitivity`.
+ */
+export const ContractSnapshotSensitivity = ["private_policy", "private_health"] as const;
+export type ContractSnapshotSensitivity = (typeof ContractSnapshotSensitivity)[number];
+export const ContractSnapshotSensitivityMetadata = {
+  "private_policy": { screenKo: null, deprecatedAliases: [] },
+  "private_health": { screenKo: null, deprecatedAliases: [] },
+} as const satisfies Readonly<Record<ContractSnapshotSensitivity, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseContractSnapshotSensitivity(value: unknown): ContractSnapshotSensitivity {
+  if (typeof value === "string" && (ContractSnapshotSensitivity as readonly string[]).includes(value)) {
+    return value as ContractSnapshotSensitivity;
+  }
+  throw new Error(`unknown contract_snapshot_sensitivity: ${JSON.stringify(value)}`);
 }

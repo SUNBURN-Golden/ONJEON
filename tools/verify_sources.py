@@ -528,7 +528,8 @@ _GEO_USAGE = rf"(?:\s*(?:{_GEO_SITE}(?:을|를)?\s*)?이용(?:이|을|은|는)?)
 
 def _compile_geo_block_notice(deny_pattern):
     return re.compile(
-        r"(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?"
+        r"geo-?blocked"
+        r"|(?:해외|국외)(?:\s*\(\s*(?:해외|국외)\s*\))?"
         r"(?:\s*(?:ip(?:\s*(?:주소|대역))?|지역|네트워크|망|환경))?"
         + _GEO_PARTICLE + _GEO_ADV
         + rf"\s*(?:{_GEO_SITE}\s*)?(?:접속|접근)"
@@ -554,6 +555,13 @@ def _compile_geo_block_notice(deny_pattern):
     )
 
 
+# Allow intervening wording in access notices without matching restrictions on insurance coverage.
+GEO_ACCESS_NOTICE = re.compile(
+    r"국내\s*(?:ip)?에서만\s*접속"
+    r"|(?:해외\s*(?:ip(?!\s*차단\s*서비스)|접속|접근)|해외에서(?:의|는)?\s*(?:접속|접근))[^.!?]{0,32}?"
+    r"(?:(?:차단|제한|불가)(?!\s*(?:[이가은는]?\s*없|하지 않|되지 않))"
+    r"|할 수 없|하실 수 없|허용되지 않)"
+)
 GEO_BLOCK_NOTICE = _compile_geo_block_notice(_GEO_DENY)
 GEO_BLOCK_ASSERTION = _compile_geo_block_notice(_GEO_DENY_ASSERTION)
 
@@ -1743,11 +1751,51 @@ def _validate_pdf(body):
         raise FetchRejected("wrong_signature: PDF page tree has no reachable /Page")
 
 
+OUTAGE_MARKERS = (
+    "서비스 점검", "시스템 점검", "서비스 중단", "서비스 일시 중단", "서비스가 중단",
+    "서비스가 일시 중단", "서비스 장애 안내", "scheduled maintenance", "under maintenance",
+    "service outage", "service unavailable", "service is temporarily unavailable", "internal server error",
+)
+
+
+class _OutageHeadings:
+    """Collect page headings outside navigation, footer and linked notices."""
+
+    ignored_tags = {"a", "aside", "footer", "nav", "script", "style", "template"}
+
+    def __init__(self):
+        self.ignored = []
+        self.heading = None
+        self.headings = []
+
+    def start(self, tag):
+        if tag in self.ignored_tags:
+            self.ignored.append(tag)
+        elif not self.ignored and tag in {"title", "h1"}:
+            self.heading = tag
+            self.headings.append([])
+
+    def end(self, tag):
+        if self.ignored:
+            if tag == self.ignored[-1]:
+                self.ignored.pop()
+        elif tag == self.heading:
+            self.heading = None
+
+    def data(self, data):
+        if not self.ignored and self.heading is not None:
+            self.headings[-1].append(data)
+
+    def reports_outage(self):
+        headings = (" ".join(" ".join(parts).lower().split()) for parts in self.headings)
+        return any(marker in heading for heading in headings for marker in OUTAGE_MARKERS)
+
+
 class _InvalidXHTML(Exception):
     pass
 
 
-def _inspect_xhtml_document(body, encoding):
+def _inspect_xhtml_document(body, encoding, headings):
     """Verify well-formed XHTML rooted at {http://www.w3.org/1999/xhtml}html and extract text."""
     if encoding.endswith("-replace"):
         raise FetchRejected("wrong_signature: invalid XHTML encoding")
@@ -1784,6 +1832,8 @@ def _inspect_xhtml_document(body, encoding):
             if root != f"{XHTML_NS} html":
                 raise _InvalidXHTML(f"unexpected root element {root!r}")
         local = _local(name)
+        if collected_chars < HTML_CHECK_BYTES:
+            headings.start(local)
         if hidden_depth:
             if local in {"script", "style"}:
                 hidden_depth += 1
@@ -1808,6 +1858,8 @@ def _inspect_xhtml_document(body, encoding):
     def on_end(name):
         nonlocal hidden_depth, chrome_depth, in_title
         local = _local(name)
+        if collected_chars < HTML_CHECK_BYTES:
+            headings.end(local)
         if hidden_depth:
             if local in {"script", "style"}:
                 hidden_depth -= 1
@@ -1830,6 +1882,7 @@ def _inspect_xhtml_document(body, encoding):
             return
         piece = data[:HTML_CHECK_BYTES - collected_chars]
         collected_chars += len(piece)
+        headings.data(piece)
         if in_title:
             title_parts.append(piece)
             return
@@ -1870,8 +1923,9 @@ def _inspect_xhtml_document(body, encoding):
 class _HtmlInspector(HTMLParser):
     """Validate HTML leading markup and separate main content from navigation/link chrome."""
 
-    def __init__(self):
+    def __init__(self, headings):
         super().__init__(convert_charrefs=True)
+        self.headings = headings
         self.seen_start = False
         self.seen_xml_pi = False
         self.invalid_signature = False
@@ -1919,6 +1973,7 @@ class _HtmlInspector(HTMLParser):
             self.invalid_signature = True
 
     def handle_starttag(self, tag, attrs):
+        self.headings.start(tag)
         if not self.seen_start:
             self.seen_start = True
             if self.seen_xml_pi:
@@ -1957,6 +2012,7 @@ class _HtmlInspector(HTMLParser):
             self._space()
 
     def handle_endtag(self, tag):
+        self.headings.end(tag)
         if self.hidden_tag:
             if tag == self.hidden_tag:
                 self.hidden_tag = None
@@ -1976,6 +2032,7 @@ class _HtmlInspector(HTMLParser):
             self._space()
 
     def handle_data(self, data):
+        self.headings.data(data)
         if not self.seen_start:
             if data.strip():
                 self.invalid_signature = True
@@ -2016,12 +2073,13 @@ def check_source_body(body, kind, *, content_type=None, charset=None):
     if kind == "pdf":
         _validate_pdf(body)
         return
+    headings = _OutageHeadings()
     truncated = len(body) > HTML_CHECK_BYTES
     text, encoding = decode_html_bytes(body[:HTML_CHECK_BYTES], declared_charset=charset, truncated=truncated)
     if content_type == "application/xhtml+xml":
-        has_password, title_parts, primary_parts, all_parts = _inspect_xhtml_document(body, encoding)
+        has_password, title_parts, primary_parts, all_parts = _inspect_xhtml_document(body, encoding, headings)
     else:
-        inspector = _HtmlInspector()
+        inspector = _HtmlInspector(headings)
         inspector.feed(text.lstrip("\ufeff"))
         inspector.close()
         if inspector.invalid_signature or not inspector.seen_start:
@@ -2041,11 +2099,12 @@ def check_source_body(body, kind, *, content_type=None, charset=None):
     all_text = re.sub(r"\s+", " ", "".join(all_parts)).strip().lower()
     body_text = primary_text or all_text
     scan_texts = [t for t in (title_text, body_text) if t]
-    if (challenge or has_password
-            or (all_text and GEO_BLOCK_ASSERTION.search(all_text))
-            or any(GEO_BLOCK_NOTICE.search(t)
-                   or any(marker in t for marker in BLOCK_PAGE_MARKERS)
-                   for t in scan_texts)):
+    if (GEO_BLOCK_ASSERTION.search(all_text)
+            or any(GEO_BLOCK_NOTICE.search(t) or GEO_ACCESS_NOTICE.search(t) for t in scan_texts)):
+        raise FetchRejected("block_page: geographic access restriction HTML")
+    if headings.reports_outage():
+        raise FetchRejected("block_page: service interruption HTML")
+    if challenge or has_password or any(marker in t for t in scan_texts for marker in BLOCK_PAGE_MARKERS):
         raise FetchRejected("block_page: challenge, login, denial or outage HTML")
 
 

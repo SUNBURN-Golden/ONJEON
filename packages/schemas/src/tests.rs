@@ -298,6 +298,48 @@ fn contracts_version_matches_the_generated_clients() {
 
 // ---- wire compatibility with the real rule engine -----------------------
 
+// Exercise the original shared snapshots as raw JSON, including rules superseded
+// by engine-owned revisions in the full case matrix below.
+#[test]
+fn shared_rule_json_round_trips_through_the_engine_and_contract() {
+    use onjeon_rules_engine::Rule;
+
+    let dir = schemas_dir().join("../fixtures/rules");
+    let mut checked = 0;
+    for (rule_file, minimum_cases) in [
+        ("fixture-rule-001", 14),
+        ("real/kyobo-cancer-main-dx", 15),
+        ("real/kb-driver-fine", 5),
+    ] {
+        let rule_src = std::fs::read_to_string(dir.join(format!("{rule_file}.json"))).unwrap();
+        let rule = Rule::from_json_str(&rule_src).unwrap();
+        let cases: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("{rule_file}.cases.json"))).unwrap(),
+        )
+        .unwrap();
+        let rows = cases["cases"].as_array().unwrap();
+        assert!(rows.len() >= minimum_cases, "{rule_file} lost cases");
+        for case in rows {
+            let inputs = case
+                .get("inputs")
+                .cloned()
+                .unwrap_or_else(|| engine_fixtures::merged(&cases["base"], case.get("set")));
+            let result = rule.evaluate(&inputs).unwrap();
+            let wire = serde_json::to_string(&result).unwrap();
+            let typed = round_trip::<EvaluationResult>(&wire);
+            assert_eq!(
+                check_evaluation_result(&typed),
+                vec![],
+                "engine result breaks a contract invariant: {wire}"
+            );
+            let effect = typed.contract_effect.expect("rule-0.1 fixture effect");
+            assert_eq!(effect.kind, CONTRACT_EFFECT_NONE, "{wire}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 34, "expected all shared results, got {checked}");
+}
+
 #[test]
 fn rule_engine_output_deserializes_into_evaluation_result() {
     use engine_fixtures::{cases, real_cases, real_rules, rule_json, REAL_CASE_COUNT};
@@ -388,7 +430,7 @@ fn engine_payout_kinds_are_the_contract_payout_axis() {
     use onjeon_rules_engine::Rule;
     let dir = schemas_dir().join("../fixtures/rules");
     let rule_src = std::fs::read_to_string(dir.join("fixture-rule-001.json")).unwrap();
-    let rule = Rule::from_json(&serde_json::from_str(&rule_src).unwrap()).unwrap();
+    let rule = Rule::from_json_str(&rule_src).unwrap();
     let cases: Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("fixture-rule-001.cases.json")).unwrap(),
     )

@@ -29,6 +29,7 @@ import type {
   CurrentPaid,
   DecisiveInput,
   DependencyInfo,
+  DependencyStatus,
   DetailLayer,
   DiffItem,
   ErrorResponse,
@@ -79,6 +80,7 @@ import {
   parseCapability,
   parseCapabilityState,
   parseConfirmParty,
+  parseContractSnapshotSensitivity,
   parseContractVersionMatch,
   parseCorrectionReason,
   parseCriticality,
@@ -102,7 +104,6 @@ import {
   parseRounding,
   parseRowLabel,
   parseScopeRelation,
-  parseSensitivity,
   parseTri,
   parseUsageRestriction,
   parseValueState,
@@ -279,6 +280,15 @@ export function parseUnknownOverlap(value: unknown, path = "UnknownOverlap"): Un
   };
 }
 
+/** Decode a JSON value as DependencyStatus. Throws on invalid field types or enum values. */
+export function parseDependencyStatus(value: unknown, path = "DependencyStatus"): DependencyStatus {
+  const fields = readers.readObject(value, path);
+  return {
+    dependency_state: readers.readField(fields, "dependency_state", path, readers.readString),
+    unknown_overlap: readers.readField(fields, "unknown_overlap", path, readers.arrayOf(parseUnknownOverlap)),
+  };
+}
+
 /** Decode a JSON value as DependencyInfo. Throws on invalid field types or enum values. */
 export function parseDependencyInfo(value: unknown, path = "DependencyInfo"): DependencyInfo {
   const fields = readers.readObject(value, path);
@@ -332,7 +342,7 @@ export function parseViewLine(value: unknown, path = "ViewLine"): ViewLine {
     result.gaps = readers.arrayOf(readers.readString)(fields.gaps, `${path}.gaps`);
   }
   if (readers.hasField(fields, "dependency")) {
-    result.dependency = parseDependencyInfo(fields.dependency, `${path}.dependency`);
+    result.dependency = parseDependencyStatus(fields.dependency, `${path}.dependency`);
   }
   return result;
 }
@@ -504,7 +514,7 @@ export function parseContractSnapshot(value: unknown, path = "ContractSnapshot")
     components: readers.readField(fields, "components", path, readers.arrayOf(parseSnapshotComponent)),
     special_conditions: readers.readField(fields, "special_conditions", path, readers.arrayOf(readers.readAny)),
     usage_counters: readers.readField(fields, "usage_counters", path, readers.arrayOf(readers.readAny)),
-    sensitivity: readers.readField(fields, "sensitivity", path, readers.vocabulary(parseSensitivity)),
+    sensitivity: readers.readField(fields, "sensitivity", path, readers.vocabulary(parseContractSnapshotSensitivity)),
   };
   if (readers.hasField(fields, "upload_id")) {
     result.upload_id = readers.readString(fields.upload_id, `${path}.upload_id`);
@@ -740,7 +750,7 @@ export function parseNeedResult(value: unknown, path = "NeedResult"): NeedResult
     result.deps = parseConclusionDependency(fields.deps, `${path}.deps`);
   }
   if (readers.hasField(fields, "dependency")) {
-    result.dependency = parseDependencyInfo(fields.dependency, `${path}.dependency`);
+    result.dependency = parseDependencyStatus(fields.dependency, `${path}.dependency`);
   }
   return result;
 }
@@ -1160,7 +1170,7 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
     result.explain = parseExplain(fields.explain, `${path}.explain`);
   }
   if (readers.hasField(fields, "dependency")) {
-    result.dependency = parseDependencyInfo(fields.dependency, `${path}.dependency`);
+    result.dependency = parseDependencyStatus(fields.dependency, `${path}.dependency`);
   }
   return result;
 }

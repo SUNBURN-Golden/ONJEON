@@ -6,28 +6,32 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 ## 실행 트리와 도구
 
+공유 규칙 원본 JSON을 `Rule::from_json_str`로 읽는 회귀 시험을 추가한 뒤 `cargo_test.log`와 `rule02.log`를 다시 수집했다. 공유 사례 34건 이상에서 엔진 결과가 계약 타입으로 왕복하고 계약 불변식을 만족하는지 확인했다.
+
+`build_check.log`, `vocab_check.log`, `check_compat.log`, `generic_checks.log`는 이전 수집 시점인 `06ebca5a79c5aba7b3fc943d25d8e07f696c051f`의 기록이다. 당시 스키마 트리 SHA-256은 `3d90898416d2a55d12de4d59d21cfad7a673fb9b7b5e05863833576618eb5fe6`이다. 증거를 제외한 스키마 변경은 `src/tests.rs`에 한정된다. 아래 도구 버전과 실행 환경은 이전 수집 기준이다.
+
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `d347bec138128b24b06d14eb1cc72c736b317ef1` |
-| 작업 트리 | 위 커밋과 이 노드의 변경 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `72a311b172c602b73e815ce76418b3f2b2819d093ddb93e2ae7a6bb293bd236c` |
-| 로그 묶음 sha256 | `b2205e83ceca2b353faf14fd83b76c2c9eee6ecd0c0d3a002715c0b2d0239339` |
+| 수집 시작 시 HEAD | `96620c950c466eaf7dc6ce20681ee8bd51e6c665` |
+| 작업 트리 | 수집 시작 시 HEAD와 동일 |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `9c2d8da5df4827976a8c3536916c0084b952b5ca25dce360a129a3572a279ae6` |
+| 로그 묶음 sha256 | `5d6c8c1006ceeed3cfb15cb76e06f3ed9503fe01b81cec12036ad20370430b60` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-09 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-23 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
-| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.14.3 |
+| 클라이언트 | Node 24.24.0, TypeScript 5.9.3, Dart 3.14.3 |
 | 명령 도구 | Bash 5.2.37, Git 2.47.3 |
 
 ## 로그와 결과
 
 | 로그 | 명령과 관측 결과 |
 |---|---|
-| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 26건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
+| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 27건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 고정 어휘 1.9.0 기준판, 현행 정본, 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
 | 이전 계약 릴리스 호환 검사 | HEAD 이력에 이전 `contracts-*` 태그가 없어 필드 삭제 자체 시험을 실행했다. 이전 릴리스를 요구한 호출은 종료 코드 2를 반환했다. 이전 릴리스와의 호환성은 미검증이다. |
-| [cargo_test.log](cargo_test.log) | 계약 시험. 현행 엔진은 rule-0.1 결과에도 `contract_effect.kind=none`을 반환하며, 효과 필드가 생략된 과거 응답도 공유 계약으로 왕복한다. 로그를 읽는 Python 시험의 Cargo 호출은 수집 중 제외하고, 완성된 임시 증거로 Python 모음 전체를 실행한다. 종료 0 |
+| [cargo_test.log](cargo_test.log) | 계약 시험. 현행 엔진은 rule-0.1 결과에도 `contract_effect.kind=none`을 반환하며, 효과 필드가 생략된 과거 응답도 공유 계약으로 왕복한다. 로그를 읽는 Python 시험의 Cargo 호출은 수집 중 제외하고, 이번 수집에서는 Python 증거 검사를 별도로 실행했다. 종료 0 |
 | [rule02.log](rule02.log) | 계약 시험 출력과 기본 `rule_02` 집중 시험 출력. rule-0.2 규칙이 자격 참·거짓·모름에서 `applies`·`none`·`undetermined`를 반환하고 각 효과 필드가 계약 타입으로 왕복한다. 두 호출 모두 종료 0 |
 | [generic_checks.log](generic_checks.log) | Rust 형식·Clippy·작업 공간 시험, 가상 환경의 도구 Python 시험, 어휘·검증 자료·설계 묶음·생성물 검사. 아홉 명령 모두 종료 0. 도구 시험의 상세 출력에 boto3를 사용하는 시험의 통과 여부와 각 건너뜀 사유가 남는다 |
 

@@ -7,7 +7,7 @@
 - **일부 상품 시연이나 자동 개발 데몬 완성을 첫 출시 완성품으로 바꾸지 않는다.** 데몬 과제(T-OP-00·T-OP-09, daemon_rules.json)는 개발 도구이며 출시 완성품의 일부가 아니다. 최종 관문 T-OP-08은 09의 모든 행(근거 있는 축소·후속 제외)이 등록부 증거로 닫혀야 통과한다(`purpose-rows-all-closed`).
 - 범위를 줄이거나 후속으로 옮긴 것은 09의 "축소·후속" 칸에 근거(사용자 결정 ID·정본)와 함께만 적는다. 근거 없는 축소는 없다.
 
-작성 2026-10-12 | 검토 대상 SHA **ffbcaf6**(사용자 검토 "수정 후 재검토", 상세 검토서 `검증/사용자검토_ffbcaf6/REVIEW.md`) → 2cdd663(수정판 1차) → 9554c96(수정판 2차, 독립 재검토 "수정 후 재검토", `검증/사용자재검토_9554c96/REVIEW.md`) → e02755a(수정판 3차, 재검토 S01~S03) → 10f470c(수정판 4차, 재검토 T01~T04) → 12c1726(수정판 5차, 재검토 U01·U02) → 1f70cdc(수정판 6차, U01·U02 대조) → 4411729(수정판 7차, U-05·G01~G28 반영 시작) | 상태: **수정판 7차까지 기록. 과제 실행·완료 기준으로 채택(사용자 결정 2026-10-13, [DEC-BUNDLE-STATUS](../../../decisions/DEC-BUNDLE-STATUS.md)): 09·tasks.json·daemon_rules.json이 과제 실행과 완료 판정의 기준이고 상위 계약 아래 09가 최상위 완료 기준이다. 09·tasks.json은 BLUEPRINT 하위 계약으로 한정 채택(ADR-0019). 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준이다. 상위 계약을 우선한다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 나머지 정본 반영은 D-21 경로(새 ADR)와 PR별 작성 계열 밖 독립 리뷰를 따른다([ADR-0019](../../../decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md)).** 작성 세션은 실행하지 않았다.
+작성 2026-10-12 | 검토 대상 SHA **ffbcaf6**(사용자 검토 "수정 후 재검토", 상세 검토서 `검증/사용자검토_ffbcaf6/REVIEW.md`) → 2cdd663(수정판 1차) → 9554c96(수정판 2차, 독립 재검토 "수정 후 재검토", `검증/사용자재검토_9554c96/REVIEW.md`) → e02755a(수정판 3차, 재검토 S01~S03) → 10f470c(수정판 4차, 재검토 T01~T04) → 12c1726(수정판 5차, 재검토 U01·U02) → 1f70cdc(수정판 6차, U01·U02 대조) → 4411729(수정판 7차, U-05·G01~G28 반영 시작) | 상태: **수정판 7차 제출. 과제 실행·완료 기준으로 채택(사용자 결정 2026-10-13, [DEC-BUNDLE-STATUS](../../../decisions/DEC-BUNDLE-STATUS.md)): 09·tasks.json·daemon_rules.json이 과제 실행과 완료 판정의 기준이고 상위 계약 아래 09가 최상위 완료 기준이다. 09·tasks.json은 BLUEPRINT 하위 계약으로 한정 채택(ADR-0019). 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준이다. 상위 계약을 우선한다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 나머지 정본 반영은 D-21 경로(새 ADR)와 PR별 작성 계열 밖 독립 리뷰를 따른다([ADR-0019](../../../decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md)).** 작성 세션은 실행하지 않았다.
 
 ## 0. 작성 주체와 실행 경로
 
@@ -72,7 +72,7 @@ Audit 4(2026-11-04)의 추적 요구는 PR 본문의 `tasks.json` 과제 ID·노
 5. 온톨로지 사례는 시험 전용 고정(origin=fixture, decision.by=fixture_assumption, fixture_only). 지름길은 B1~B9에서 막힘(설계).
 6. 트윈 축을 S0~S1에 고정. 범위 관계는 공식 CodeSystem 있을 때만 accepted.
 7. 데몬은 전령. 전이표 밖 조건은 반송. 시작 전이는 decision_gates.start만, 병합 대기는 merge만. 선행 충족은 post_merge_states. 전환 신호는 모델 제공자 응답·실행기 종료 코드·프로브만.
-8. 늦은 쓰기 차단의 모의 코어(T-OP-00)와 실제 실행기 검증 도구(T-OP-09)는 **구현됨**이며 서로 분리된 개발 도구다(§7). [2026-10-16 실행 보고서](../../../vm_check/2026-10-16/RESULTS.md)는 R1~R22 중 PASS 17·PARTIAL 5·FAIL 0이다. R6·R7의 claude 외 CLI와 R9·R11·R21의 벤더 CLI 동작은 미확인이다. 로컬 시험 원격·대역 스크립트로 확인한 범위를 실제 호스트의 늦은 쓰기 차단 전체나 가동 승인으로 확대하지 않는다.
+8. 늦은 쓰기 차단의 모의 코어(T-OP-00)와 실제 실행기 검증 도구(T-OP-09)는 **구현됨**이며 서로 분리된 개발 도구다(§7). 두 과제 모두 병합됐으며(#21·#97, #98) 명세 공백 G47 일부·G51~G57은 남은 후속이다. [2026-10-16 실행 보고서](../../../vm_check/2026-10-16/RESULTS.md)는 R1~R22 중 PASS 17·PARTIAL 5·FAIL 0이다. R6·R7의 claude 외 CLI와 R9·R11·R21의 벤더 CLI 동작은 미확인이다. 로컬 시험 원격·대역 스크립트로 확인한 범위를 실제 호스트의 늦은 쓰기 차단 전체나 가동 승인으로 확대하지 않는다.
 9. 수치(임대 TTL·동시 임대·grace_s·window_s·max_attempts)는 정하지 않았다(JSON에는 보수 기본값 숫자 + `decided: false`). 비용 상한은 사용자 결정 U-05(2026-10-13)로 두지 않는다.
 
 ## 5. [사용자 결정 필요]로 올린 항목
@@ -140,9 +140,9 @@ O14·O17·D-02·O19·ADR-0017과 다른 관문은 유지한다. 실제 R2 보존
 
 현재 전체 구현 현황은 [BLUEPRINT §11](../../../BLUEPRINT.md)을 따른다. 02 §10의 표는 이 묶음의 계약별 구분이며 전체 제품의 최신 구현 목록을 대신하지 않는다.
 
-데몬 공용 모의 코어 T-OP-00(`tools/daemon/core/`, `tools/daemon/dry_run.py`)와 실제 실행기 검증 도구 T-OP-09(`tools/daemon/runner_verify/`)는 **구현됨**이다. 모의 필수 시험 ID 33개는 `dry_run.py --scenario all --require-all`과 `tools/tests/test_daemon_dry_run.py`에서 대조한다. 실제 실행기의 결과·한계는 §4.8과 [인계 README §3](그록봇_인계/README.md#3-가동-전-단계-순서대로-각-단계는-앞-단계-통과가-조건)을 따른다. 이들은 개발 도구이며 상주 데몬·스케줄러 구현이나 가동 승인, 첫 출시 완료 증거가 아니다. 제품 완료 판정은 계속 09의 완료 증거를 따른다.
+데몬 공용 모의 코어 T-OP-00(`tools/daemon/core/`, `tools/daemon/dry_run.py`)와 실제 실행기 검증 도구 T-OP-09(`tools/daemon/runner_verify/`)는 **구현됨**이다. [모의 필수 시험 ID 33개 전부 실행](../../../../tools/daemon/README.md) 여부는 `dry_run.py --scenario all --require-all`과 `tools/tests/test_daemon_dry_run.py`에서 대조한다. 실제 실행기의 결과·한계는 §4.8과 [인계 README §3](그록봇_인계/README.md#3-가동-전-단계-순서대로-각-단계는-앞-단계-통과가-조건)을 따른다. 이들은 개발 도구이며 상주 데몬·스케줄러 구현이나 가동 승인, 첫 출시 완료 증거가 아니다. 제품 완료 판정은 계속 09의 완료 증거를 따른다.
 
-이 문서·02·05·06·인계 README의 상태·개수·검증 범위 정정과 회귀 시험은 [Audit 6 실행 증거](../../../../tools/evidence/audit6-spec-docs-stale-daemon-status/README.md)에 기록한다.
+[Audit 5 설계 묶음 상태 동기화](../../audits/2026-11-10_design_bundle_status_stale.md)는 문서 정합성 기록이며 실제 데몬 가동·출시 완료 증거를 대신하지 않는다. 이 문서·02·05·06·인계 README의 상태·개수·검증 범위 정정과 회귀 시험은 [Audit 6 실행 증거](../../../../tools/evidence/audit6-spec-docs-stale-daemon-status/README.md)에 기록한다.
 
 ## 8. 이 묶음에 들어 있지 않은 것
 

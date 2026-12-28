@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlunsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from crawler.config import CrawlerConfig
@@ -130,8 +131,15 @@ class RegistryTest(OfflineCase):
                 self.load_text(text)
 
     def test_source_validation_and_host_normalization(self):
+        # origin=fixture. Each synthetic authority contains URL userinfo.
+        # Reject populated, username-only and empty components alike.
+        userinfo_urls = [
+            urlunsplit(("https", authority, "/", "", ""))
+            for authority in ("u:p@a.example", "u@a.example", ":p@a.example",
+                              "u:@a.example", "@a.example")
+        ]
         for url in ("relative", "file:///tmp/fixture", "https:///no-host", "https://[bad/",
-                    "https://a.example:bad/", "https://u:p@a.example/"):
+                    "https://a.example:bad/", *userinfo_urls):
             with self.subTest(url=url), self.assertRaises(RegistryError):
                 Source("fixture", url)
         for fields in ({"daily_cap": True}, {"daily_cap": -1}, {"daily_cap": 1.5},

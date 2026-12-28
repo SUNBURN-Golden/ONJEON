@@ -27,7 +27,7 @@ for f in sorted(db.glob("*/*.sql")):
 
 # 같은 축이 두 DB에 중복되면 값이 서로 같아야 한다(위 검사가 정본과의 일치를 이미 보장한다).
 required = {
-    "public": {"review_status", "criticality", "value_state", "hold_reason", "correction_reason", "assertion_origin", "evidence_role", "doc_role", "price_basis", "acquisition_status"},
+    "public": {"review_status", "criticality", "value_state", "hold_reason", "correction_reason", "assertion_origin", "evidence_role", "doc_role", "price_basis", "derivation_kind", "acquisition_status"},
     "criteria": {"criterion_source_kind"},
     "personal": {"fact_source", "fact_kind", "confirm_party", "contract_version_match", "freshness", "knowledge_freshness", "usage_restriction", "sensitivity", "plan_action"},
 }

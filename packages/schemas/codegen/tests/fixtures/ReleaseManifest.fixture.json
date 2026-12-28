@@ -30,7 +30,7 @@
     "criteria_release_ref": "crel:20261001-1"
   },
   "rule_files": {
-    "rules/fixture-rule-001.json": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+    "rules/example-released-rule.json": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
   },
   "input_stage_edition": "case-0.2",
   "content_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -48,7 +48,7 @@
       "prompt_version": "p-1"
     }
   ],
-  "engine_version": "0.2.1+snapshot-json-1",
+  "engine_version": "0.2.2+snapshot-json-1",
   "rule_schema_versions": [
     "rule-0.1",
     "rule-0.2"

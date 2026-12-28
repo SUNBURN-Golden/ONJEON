@@ -4,6 +4,7 @@ A test bench supplies in-memory implementations (in the adapter module beside th
 supply real ones (clock, state file with a lock, process control, git, sender). No real adapter exists here.
 """
 from abc import ABC, abstractmethod
+from contextlib import nullcontext
 
 
 class SimulatedCrash(Exception):
@@ -44,6 +45,13 @@ class PushFailed(Exception):
         self.reason = reason
 
 
+class StaleWrite(PushFailed):
+    """The write was rejected because its lease was no longer current, active or unexpired."""
+
+    def __init__(self):
+        super().__init__("permission_denied")
+
+
 class QueryUnavailable(Exception):
     pass
 
@@ -58,18 +66,20 @@ class Clock(ABC):
 
 class Store(ABC):
     @abstractmethod
-    def transaction(self):
-        """Context manager yielding a mutable dict. Commit on normal exit, discard on exception, all or nothing."""
+    def transaction(self, task_id=None, *, lease_changes=True):
+        """Commit on normal exit. Without the lease fence, only heartbeat renewal and bookkeeping are allowed."""
+
+    def lease_fence(self, task_id):
+        """Serialize changes to lease authority and their cleanup with the receiver's final ref update."""
+        return nullcontext()
 
     @abstractmethod
     def snapshot(self):
         """A deep copy of the committed data."""
 
     @abstractmethod
-    def dispatch_guard(self):
-        """Yield a committed snapshot under the same exclusive lock as transaction(), without a transaction.
-        Hold through remote dispatch so lease replacement/end cannot race validation and execution.
-        The snapshot is read-only to the caller; changes are never persisted. No nested mutations."""
+    def handoff_lock(self, task_id):
+        """Serialize handoff drivers for this task independently of store transactions."""
 
 
 class Sender(ABC):
@@ -82,10 +92,10 @@ class Sender(ABC):
 
 class ProcessControl(ABC):
     @abstractmethod
-    def alive_count(self, task_id): ...
+    def alive_count(self, task_id, *, lease_id=None): ...
 
     @abstractmethod
-    def terminate_group(self, task_id): ...
+    def terminate_group(self, task_id, *, lease_id=None): ...
 
 
 class Credentials(ABC):
@@ -150,6 +160,10 @@ class GuardChecks(ABC):
 
 
 class BuilderPool(ABC):
+    def probed(self):
+        """Prepare an operation's availability view before entering a store transaction."""
+        return nullcontext()
+
     @abstractmethod
     def select(self, task_id, reason, previous): ...
 
@@ -178,13 +192,13 @@ class Catalog(ABC):
 
 
 class Remote(ABC):
-    """A fenced write (push, pull request update). Called outside the store transaction, after the checks,
-    inbox identity and intent commit, with fencing revalidated under store.dispatch_guard() held through execution.
-    Credentials must belong to request.lease_id. An error leaves that identity claimed: replay must not repeat an
-    ambiguous remote write. This interface does not promise exactly-once delivery or automatic recovery."""
+    """A fenced write (push, pull request update), dispatched after a durable claim and a fresh snapshot check.
+    The remote must check that the request's authority is still current at acceptance. Credentials must belong
+    to request.lease_id. An error leaves that identity claimed to prevent replay of an ambiguous remote write."""
 
     @abstractmethod
-    def execute(self, kind, task_id, request): ...
+    def execute(self, kind, task_id, request):
+        """Return True for an applied write, False when the adapter did not apply it."""
 
 
 class IdSource(ABC):

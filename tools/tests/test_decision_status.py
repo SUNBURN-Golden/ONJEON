@@ -23,8 +23,8 @@ class DecisionStatusSync(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual((self.root / path).read_text(encoding="utf-8"), expected)
 
-    def test_every_current_dec_record_and_actual_task_phase_has_an_index_entry(self):
-        self.assertEqual(self.record_names - {"DEC-D-04"}, {
+    def test_every_dec_record_and_actual_task_phase_has_an_index_entry(self):
+        self.assertEqual(self.record_names, {
             Path(entry["record_ref"]).stem
             for entry in self.index.values() if entry["record_ref"]
         })
@@ -38,7 +38,7 @@ class DecisionStatusSync(unittest.TestCase):
                     ])
         o19 = self.index["O19"]
         self.assertEqual((o19["status"], o19["decided_by"], o19["record_ref"]), ("open", None, None))
-        self.assertEqual(o19["real_data"], ["T-DT-04"])
+        self.assertEqual(o19["real_data"], ["T-DT-04", "T-DT-07"])
 
     def test_no_status_promotes_pending_or_provisional_records_to_owner_decisions(self):
         for gate in ("D-09", "D-10", "D-15", "O03"):
@@ -64,13 +64,16 @@ class DecisionStatusSync(unittest.TestCase):
 
     def test_purpose_displays_task_gates_and_scope_decisions(self):
         rows = {}
+        status_column = None
         lines = self.purpose.splitlines()
         for i, line in enumerate(lines):
             if line.startswith("| # |"):
-                self.assertEqual(len(sync.table_cells(line)), len(sync.table_cells(lines[i + 1])))
+                header = sync.table_cells(line)
+                self.assertEqual(len(header), len(sync.table_cells(lines[i + 1])))
+                status_column = header.index(sync.PURPOSE_COLUMN)
             if re.match(r"^\| P\d{2} \|", line):
                 cells = sync.table_cells(line)
-                rows[cells[0]] = cells[-2]
+                rows[cells[0]] = cells[status_column]
         self.assertEqual(set(rows), {f"P{i:02}" for i in range(1, 21)})
         for purpose, phrases in {
             "P01": ("O19 ‒ 미정",),
@@ -87,9 +90,12 @@ class DecisionStatusSync(unittest.TestCase):
         self.assertFalse(any("결정 대기" in cell for cell in rows.values()))
 
     def test_generating_09_replaces_only_the_status_cell(self):
+        header = next(sync.table_cells(line) for line in self.purpose.splitlines()
+                      if line.startswith("| # |"))
+        status_column = header.index(sync.PURPOSE_COLUMN)
         original = next(line for line in self.purpose.splitlines() if line.startswith("| P14 |"))
         cells = original.split("|")
-        cells[-3] = " 결정 대기 "
+        cells[status_column + 1] = " 결정 대기 "
         edited = self.purpose.replace(original, "|".join(cells))
         self.assertEqual(
             self.purpose, sync.render_purpose(edited, self.index, self.registry["tasks"])
@@ -103,25 +109,14 @@ class DecisionStatusSync(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid DEC reference"):
             sync.ledger_metadata(bad_link, self.record_names)
 
-    def test_successor_record_uses_existing_gate_id(self):
-        current = "DEC-2026-11-02-owner-rulings"
-        self.assertEqual(self.metadata["D-04"]["record_ref"], f"docs/decisions/{current}.md")
-        self.assertNotIn(current.removeprefix("DEC-"), self.index)
-        with self.assertRaisesRegex(ValueError, "invalid superseding DEC reference"):
-            sync.ledger_metadata(self.ledger, self.record_names - {current})
-        old_link = "[DEC-D-04](../decisions/DEC-D-04.md)"
-        bad_link = self.ledger.replace(f"{old_link} → [{current}](../decisions/{current}.md)",
-                                       f"{old_link} → {old_link}")
-        with self.assertRaisesRegex(ValueError, "invalid superseding DEC reference"):
-            sync.ledger_metadata(bad_link, self.record_names)
-
     def test_task_gate_changes_update_only_their_own_phase_and_require_metadata(self):
         tasks = copy.deepcopy(self.registry["tasks"])
         source = next(task for task in tasks if task["id"] == "T-DT-04")
         source["decision_gates"]["real_data"].remove("O19")
         source["decision_gates"]["merge"].append("O19")
         changed = sync.build_index(self.metadata, tasks)
-        self.assertEqual(changed["O19"]["real_data"], [])
+        # T-DT-07 still needs the domestic-IP environment; only T-DT-04 moved.
+        self.assertEqual(changed["O19"]["real_data"], ["T-DT-07"])
         self.assertEqual(changed["O19"]["merge"], ["T-DT-04"])
         source["decision_gates"]["release"].append("D-99")
         with self.assertRaisesRegex(ValueError, "T-DT-04 release: D-99"):

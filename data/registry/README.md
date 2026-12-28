@@ -4,12 +4,16 @@
 
 `python3 tools/vocab_check.py`가 CI에서 `data/registry/*.csv`의 상태 열을 각 축의 현행 코드와 대조한다. 폐기된 기관 상태 열, 필수 상태 열 누락, 다른 축의 값·빈 값·과거 별칭과 잘못된 CSV 구조는 실패한다. `result`·`*_detail`·메모 등 원문 증거는 상태 코드로 해석하지 않는다.
 
-`python3 -I tools/registry_check.py`도 CI에서 실행한다. V0 파일별 행 수, 기관·출처 ID의 유일성, `listed_in` 토큰과 출처 매핑, 어휘, 범위, URL의 HTTPS 형식을 검사한다. 요청·최종 URL, 출처·공시 URL과 포함 기관의 홈페이지에는 HTTPS가 필요하다. 제외 기관의 미조회 홈페이지는 조사 당시의 HTTP 링크를 보존할 수 있다. 보험사의 FISIS 출처와 근거 등급은 기관별 대조표와 발행 기관 수로 검산한다. 출처와 접근 기록은 URL·관측 시각·원래 결과로 대조한다. [Audit 6 조인 정정](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md) · [Audit 9 검사·회귀 증거](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md).
+`python3 -I tools/registry_check.py`도 CI에서 실행한다. 기관·출처 ID의 중복·빈 값, `listed_in`의 출처 참조, 접근 목적과 회사 페이지 출처 ID의 기관 참조를 검사하고 위 상태값 검사를 재사용한다. 보험사의 FISIS 출처를 기관별 대조표와 비교하고, `listed_in`의 발행 기관 수로 근거 등급을 검산한다. 접근 결과는 원문 `result`·`*_detail`, 기관별 마지막 홈페이지·리다이렉트/공시 접근 기록과 대조하며 회사 페이지 출처는 URL·관측 시각·원래 결과까지 접근 로그로 추적한다. `source:*.html` 같은 조사 산출물 이름은 출처 ID로 해석하지 않는다. 검사기는 CSV를 수정하지 않으며 메모의 의미나 원문 보관·상품 분모 완성을 증명하지 않는다. [Audit 6 정정·회귀 증거](../../docs/blueprint/audits/2026-11-16_registry_csv_ci_check.md).
+
+같은 CI 단계에서 2026-10-09 기관 원장 53·16·49행과 출처 66건·요청 98건, 2026-11-10 출처 9건·요청 14건을 검사한다. `entity_evidence=seed`는 `listed_in`이 비어 있어야 하고 분모(`in_denominator=true`)에 넣을 수 없다. 비시드 행의 `listed_in`에는 1차 HTTP 200 목록 출처 10건(KLIA·KNIA·KIDI·DART)을 허용한다. `insurers.csv`에 한해 대조표에서 해당 보험사와 연결된 FISIS 목록도 필수로 포함한다. DART와 FISIS는 금융감독원 1곳으로 세며, 서로 다른 기관 수가 `one_source`·`two_or_more_sources`와 일치해야 한다. `python3 -I tools/registry_check.py --access-digests`는 `http_code=200`, `host_access=reachable`인 68행의 SHA-256과 근거를 CSV로 출력한다. 응답 본문 해시 63건은 출처 원장 또는 감독당국 요청 기록과 연결된다. 같은 URL을 쓰는 요청은 기록된 목적이나 POST 인자로 구별하고, 접근 행의 `purpose`·`host`·`final_url`과 성공 결과를 `sources.csv`의 리다이렉트 기록(`final_url=...`) 및 감독당국 요청 기록 14건(기대하는 `(method, url, post_data)` 14건이 각각 정확히 한 번씩 기록된 출처 9건과 비출처 탐색·메타 요청 5건 포함)과 대조한다. 원래 응답 본문 해시를 확인할 수 없는 탐색 요청 5건에는 `access_record_only`로 원래 접근 기록의 해시를 표시한다. [Audit 8 원장 무결성 검증](../../docs/blueprint/audits/2026-11-28_registry_integrity_test.md).
+
+별도 원장 디렉터리의 기관·출처 ID와 접근 목적 참조만 검사하려면 `python3 -I tools/registry_check.py --registry-dir data/registry`를 사용한다. 이 모드에서는 헤더만 있는 접근 로그를 허용한다. CI의 기본 검사는 위의 행 수와 접근 근거도 검증한다. [Audit 3 ID 정정과 빈 접근 로그 회귀 검사](../../docs/blueprint/audits/2026-10-28_registry_id_mismatch_and_check.md).
 
 조사 시각: 2026-10-09 04:21–04:36 UTC (이 샌드박스 환경, 해외 IP 경유)
-상태: **1차 근거 목록**. 상품·특약 단위 분모는 아직 만들지 않았다(아래 "열거하지 않은 것" 참조).
+상태: **기관 근거 목록과 초기 상품 목록 관측**. 전 보험사·전 판매본·전 특약의 분모는 미확정이다.
 
-`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**을 다룬다. 농협 구 공제 시드는 별도 후보이며, 나머지 기관 행은 조사 당시 조회한 목록에 근거한다. 응답 해시는 `sources.csv`에 있다. 같은 해시가 확인된 응답 본문은 [복원 목록](survey_2026-10-09_recovered.csv)에 기록했다.
+`DATA_PIPELINE_CONTRACT.md` §1의 `SourceRegistry` / `DiscoveryManifest` / `ExpectedDocument` 중 **회사 축**과 출처별 초기 상품·문서 후보를 다룬다. 출처가 확인된 기관 행은 실제로 가져온 페이지를 참조하며 해당 응답 해시는 `sources.csv`에 있다. 원문 HTML은 저장소에 넣지 않았다(샌드박스 scratchpad에만 있음).
 
 ## 파일
 
@@ -18,11 +22,10 @@
 | `insurers.csv` | 협회 **현행** 목록(KLIA 회원사, KNIA 정회원·준회원·비회원사)에 있는 보험회사 53곳. 기관 분모에 53곳 모두 포함 |
 | `cooperatives_and_others.csv` | 공제조합·우체국보험·한국무역보험공사 16행(시드 1 포함). 기관 분모에는 우체국보험 1곳 포함 |
 | `excluded_or_historical.csv` | 가져온 페이지에는 있으나 현행 협회 목록에 없는 49행: 과거·합병 추정 보험사, DART 업종 목록의 비보험 법인, KIDI '공영보험'의 사회보험 기관. 제외 사유를 남기려고 둔 파일이며 분모가 아니다 |
-| `sources.csv` | 사용한 모든 페이지(목록 출처, 탐색용 페이지, 회사 홈페이지·공시 페이지) 75건과 응답 본문 sha256. 2026-11-10 감독당국 재조회 9건 포함 |
-| `survey_2026-10-09.csv` | V0 응답 기록 66건의 원래 SHA-256, 접근 목적과 기관 ID 매핑. 첫 조사에서 기록된 연결을 재생하는 목록 |
-| `survey_2026-10-09_recovered.csv`, `originals/` | 공개 보관소와 발행기관에서 찾은 동일 바이트 응답 29건의 출처와 SHA-256 이름을 가진 본문 |
+| `sources.csv` | 근거로 등록한 응답 75건과 응답 본문 SHA-256. 목록 출처, 일부 탐색용 페이지, 회사 홈페이지·공시 페이지와 2026-11-10 감독당국 재조회 9건 포함 |
 | `source_fetch_hosts.json` | `verify_sources.py detect`의 명시적 호스트 허용 목록. HTTPS·같은 출처 리다이렉트·robots 제한을 함께 적용한다 |
 | `access_log.csv` | 기록한 요청 112건(실패 포함)과 결과 분류. 2026-11-10 감독당국 재조회 14건 포함 |
+| `product_discovery.json` | 2026-11-19(KST) 재조회에서 확인한 출처별 DiscoveryManifest와 상품·특약 관측행, ExpectedDocument 후보 |
 | `authority_crosscheck_2026-11-10.csv` | FISIS·파인 보험회사 목록과 `insurers.csv`·`excluded_or_historical.csv`의 기관별 대조 결과 57행 및 조회 출처 ID |
 
 `excluded_or_historical.csv` 49행도 `entity_evidence`로 정규화했다(`two_or_more_sources` 2, `one_source` 47). 기관 ID·출처·관측 시각·제외 사유는 보존한다. 제외 기록에는 공시 보관·상품 목록 추적 열을 추가하지 않는다. 이 파일은 현행 보험사 분모가 아니며, 과거 계약 약관의 대상 여부는 아래 알려진 공백 4번대로 미확정이다. 재생성은 `python3 tools/registry_normalize.py`, 정정·회귀 증거는 [Audit 2 기록](../../docs/blueprint/audits/2026-10-27_registry_excluded_not_normalized.md)을 따른다.
@@ -41,7 +44,7 @@
 
 ## 범위 (ADR-0018, 2026-10-10)
 
-기관 분모는 `insurers.csv`와 `cooperatives_and_others.csv`의 `scope=included`이자 `in_denominator=true`인 행으로 만든다. `scope=excluded`는 V0 기관 분모 제외이며, 두 원장의 `scope_adr`는 결정 근거 `ADR-0018`을 담는다. `excluded_or_historical.csv`의 `scope=excluded`는 현행 기관 분모에 대한 표시이며 과거 계약의 약관 수집 범위는 공백 4번에 기록되어 있다. 우체국보험(`public-epost`)의 `sector=other`와 `in_current_assoc_list=false`는 기관 분류와 협회 소속을 나타낸다. 기관 분모는 보험사 53곳과 우체국보험 1곳, 총 54곳이다.
+기관 분모는 `insurers.csv`와 `cooperatives_and_others.csv`의 행 중 `in_denominator`가 소문자 `true`인 행으로 만든다. `false`는 제외이며, `scope_adr`는 각 행의 결정 근거 `ADR-0018`을 담는다. 우체국보험(`public-epost`)의 `sector=other`, `in_current_assoc_list=false`는 기관 분류와 협회 소속을 나타낸다. 기관 분모는 보험사 53곳과 우체국보험 1곳, 총 54곳이다.
 
 저장소 루트에서 `python3 -I tools/registry_check.py --denominator`를 실행하면 검증을 통과한 기관 ID를 한 줄에 하나씩 출력한다. CI의 기본 검사도 두 열의 누락과 ADR-0018에 어긋나는 값을 거부한다. 상품·특약·판매본의 열거는 T-DT-04에서 진행한다.
 
@@ -59,7 +62,7 @@
 ## 방법
 
 1. 목록 출처를 가져와 회사명을 파싱했다(python3 stdlib, 정규식).
-2. 최초 조사에서는 기관마다 출처별 표기(예: KLIA "iM라이프생명", KIDI "DGB생명", DART "아이엠라이프생명보험")를 수작업 매핑표로 묶었다. 저장소에는 첫 조사 CSV의 기관 ID와 출처 연결을 재구성한 매핑을 둔다. 아래 재현 명령은 이 연결과 후속 FISIS 대조를 합산한다.
+2. 회사마다 출처별 표기(예: KLIA "iM라이프생명", KIDI "DGB생명", DART "아이엠라이프생명보험")를 수작업 매핑표로 묶었다. 빌드 스크립트는 매핑한 표기가 실제로 파싱된 목록에 있는지 검사하고, 없으면 실패한다. 그래서 출처에 없는 회사가 들어갈 수 없다.
 3. 근거 등급은 출처를 발행한 **기관 단위**로 판정한다. KLIA·KNIA의 회원사 목록과 공시실은 각각 협회 1곳으로 센다. 보험사 원장에 연결한 FISIS와 기존 DART 출처는 금융감독원 1곳으로 센다.
    - `two_or_more_sources`: 서로 다른 기관 2곳 이상에 있음.
    - `one_source`: 1곳에만 있음.
@@ -143,7 +146,7 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 - `registry_table=insurers.csv`, `registry_id=insurer_id`로 조인한 보험사 53/53곳의 `listed_in`에 각 기관의 `fisis_source_id`를 반영했다. FISIS·파인·DART는 금융감독원 1곳에 해당하므로 한 번만 센다. 기존 KNIA 단일 출처 10곳을 포함해 53곳 모두 `two_or_more_sources`다. [Audit 8 원장 반영 증거](../../docs/blueprint/audits/2026-12-03_registry_fisis_recheck.md).
 - `fisis_source_id`는 생명·손해보험 조회 1건, `fine_source_ids`는 해당 분류에서 조회한 전체 페이지를 세미콜론으로 연결한다. 파인 근거는 분류 단위이며 개별 기관의 페이지 번호는 미확인이라 `fine_source_ids`는 대조표에서 추적한다. 기관 ID가 비면 해당 사이트의 출처 참조도 비운다. 각 참조를 `sources.csv`의 URL·시각·응답 SHA-256과 `access_log.csv`의 정상 조회 기록으로 추적한다. `python3 -I tools/registry_check.py`가 이 연결과 53곳의 양쪽 목록 ID를 검사한다.
 - 동경해상일동화재보험은 파인이 현행 외국손해보험회사로 조회하므로 현행 기관 편입 여부가 미확정이다. 젠워스는 FISIS에만 있으므로 기관 편입 근거를 따로 확인해야 한다(공백 10).
-- 이 대조는 기관 목록에 한정된다. 상품 목록은 53곳 모두 `unqueried`다. 상품·특약·판매본 분모 열거는 T-DT-04의 실데이터 관문 D-04·O19를 따른다(공백 7).
+- 이 대조는 기관 목록에 한정된다. 상품·특약·판매본 목록이 아니며 당시 상품 목록은 53곳 모두 `unqueried`였다. `entity_evidence` 값은 당시 대조에서 다시 계산하지 않았다. 상품·특약·판매본 분모 열거는 T-DT-04의 실데이터 관문 D-04·O19를 따른다(공백 7). 이후에는 아래 초기 상품 목록 관측을 따른다. 회귀 검증은 `tools/tests/test_registry_authority_crosscheck.py`·`test_registry_crosscheck_note.py`에 있다([Audit 5 기록](../../docs/blueprint/audits/2026-11-10_registry_readme_sync.md)).
 
 ## 알려진 공백
 
@@ -152,33 +155,60 @@ CI 원장 검사기는 기관 CSV의 `disclosure_status=archived`를 파일·행
 4. **판매중지 상품의 분모**(ADR-0004: 판매 중지 포함)는 과거 회사를 포함할 수 있다. MG손보와 캐롯처럼 사라졌거나 이전된 회사의 기존 계약 약관을 어느 회사 공시실에서 찾을지는 아직 정하지 않았다.
 5. **외국 재보험사와 기업보험 지점 8곳의 근거는 원래 KNIA 비회원 목록뿐이었다.** 2026-11-10 FISIS·파인 조회에서는 8곳 모두 기관으로 확인됐다. 다만 SCOR는 한글 정식명이 없고, 법인인지 지점인지도 대부분 추정이다. 재보험사는 개인 상품공시 대상이 아니라고 보고 공시실을 탐색하지 않았으며, 이 가정도 확인이 필요하다.
 6. **영문명(`name_en`)은 대부분 비어 있다.** 출처에 영문 표기가 있는 경우(Munich Re, Hannover Re, SCOR, RGA)만 채웠다.
-7. **공시실 URL 45곳이 비어 있다**(53곳 중 `archived` 0, `failed` 31, `blocked` 3, `unqueried` 19. `unqueried`는 접근 확인 후 보관 전 8곳과 미조회 11곳). SPA, 해외 IP 차단, 연결 거부가 원인이다. 국내 IP의 렌더링 브라우저나 XHR 분석이 필요하다. 국내 IP 수집 실행 환경은 열린 관문 O19(결정 원장 §3)이고, T-DT-04의 실데이터 관문(`decision_gates.real_data`: D-04, O19)이다. 그 전의 결과는 상품·문서 분모(09 P01·P02) 증거가 아니다.
+7. **공시실 URL 45곳이 비어 있다**(53곳 중 `archived` 0, `failed` 31, `blocked` 3, `unqueried` 19. `unqueried`는 접근 확인 후 보관 전 8곳과 미조회 11곳). SPA, 해외 IP 차단, 연결 거부가 원인이다. 국내 IP의 렌더링 브라우저나 XHR 분석이 필요하다. 국내 IP 수집 실행 환경은 T-DT-04의 열린 실데이터 관문 O19(결정 원장 §3)이다. 09 P01·P02의 전체 분모와 확보율은 이 관문을 따른다.
 8. **명칭 변경과 합병 이력(기관 별칭)은 확보하지 못했다.** KLIA 회원사변천과정은 JS로 렌더링되고, KNIA에는 해당 페이지를 찾지 못했다.
 9. **공제는 KIDI 링크 목록 한 곳에만 근거한다.** 군인공제회 등 KIDI에 없는 공제는 조사하지 않았다. 공제는 ADR-0018로 범위·확보율 분모에서 제외됐으므로 공제 상품공시 URL은 탐색하지 않는다. 정규화기가 유지하는 `product_list_status`와 사유 코드는 행의 조사 상태를 기록한다. 분모 편입은 `in_denominator`로 판단한다.
 10. **KNIA 비회원사 목록 밖의 소형·신설 보험사가 더 있을 수 있다.** 2026-11-10 교차검증에서 FISIS에만 있는 젠워스 모기지 인슈어런스 코퍼레이션 한국지점과 파인에만 있는 동경해상일동화재보험(주)서울지점을 확인했다. 전자는 두 registry CSV 어디에도 없고, 후자는 `excluded_or_historical.csv`의 Aioi 영문명과 같은 기관으로 추정된다. 두 기관을 `insurers.csv` 분모에 넣을지는 편입 근거와 동경해상일동=Aioi 중복 여부를 확인한 뒤 결정한다.
 
-## 이번 단계에서 열거하지 않은 것
+## 초기 상품 목록 관측 (2026-11-19 KST)
 
-- **회사별 상품·특약·판매 버전은 전혀 열거하지 않았다.** 이 디렉터리는 분모의 최상위인 회사 축뿐이다. 상품 단위 `DiscoveryManifest`와 `ExpectedDocument`(약관·사업방법서·상품요약서·보험료 공시)는 아직 없다.
-- 공시실 페이지 안의 상품 목록, 페이지 수, 판매중/판매중지 구분도 수집하지 않았다. 접근성만 확인했다.
-- 참고: 여러 회사 공시 메뉴에 **'보호금융상품등록부'**가 있었다(AIA, 카디프, 라이프플래닛, Chubb). 회사별 전 상품 목록의 교차검증 출처로 쓸 만한지 다음 단계에서 확인할 만하다.
-- 협회 상품비교공시(KLIA·KNIA 공시실)의 회사×상품 목록도 아직 가져오지 않았다.
+`product_discovery.json`에는 재조회의 출처·조회 조건·시각·페이지·본문 SHA-256·종료 근거와 차단 구간이 있다. 두 협회와 회사 원장의 확인된 공시 진입점 8곳을 대상으로 R2 없이 공개 목록 메타데이터를 조회했다. 이번 감사의 수락 범위는 허용된 목록을 종료까지 읽고 나머지에 접근 증거를 남기는 것이다. [감사 수락 범위](../../docs/decisions/audit7-enumerate-products-first-source.md).
+
+| 출처 | 관측 상품·특약 행 | ExpectedDocument 후보 | 범위·공백 |
+|---|---:|---:|---|
+| KLIA | 0 | 0 | robots.txt의 전체 금지로 비교공시 17개 조회 범위 차단 |
+| KNIA | 0 | 0 | robots.txt HTTP 403으로 비교공시 19개 조회 범위 차단 |
+| AIA생명 | 4,441 | 9,673 | 개인 판매·판매중지 및 별도 판매중지 특약 목록 |
+| BNP파리바카디프생명 | 183 | 549 | 판매·판매중지 × 두 상품군. 파일·개별 판매본 참조 미확인 |
+| 흥국화재 | 3,207 | 9,074 | 판매 장기·일반 전 페이지, 판매중지 장기 225쪽·일반 95쪽 |
+| 에이스아메리칸(Chubb) | 3,391 | 10,173 | 판매·판매중지 목록. 판매중지 2,972행 |
+| DB손해보험 | 0 | 0 | robots.txt의 공시 경로 금지 |
+| 처브라이프생명·교보라이프플래닛·미쓰이스미토모 한국지점 | 0 | 0 | robots.txt 연결 오류로 목록 보류 |
+| **합계** | **11,222** | **29,469** | 출처별 관측 행·문서 후보 수 |
+
+`source_products`는 출처별 상품·특약·판매기간 표기를 보존한다. 동일한 이름의 서로 다른 기간·출처 ID를 구분하며, 행 키는 시스템 상품·판매본의 정규 식별자가 아니다. 명시적으로 식별한 단체보험·퇴직연금·자동차보험을 제외했다. 일반보험의 개인 여부·특약 연결·판매본은 후속 검증이 남아 있다. 우체국보험, 진입점 미확보 45곳, 별도 역사 목록은 이번 조사 대상 밖이다.
+
+`expected_documents`는 `source_product_id`로 행에, `pages`로 해당 DiscoveryManifest 페이지에 연결한다. 문서 역할과 공개 참조를 기록하고, 참조가 없는 기대 문서는 `reference_unresolved`로 표시한다. 예를 들어 카디프의 상품 목록은 판매본 파일을 돌려주지 않아 문서 역할별 후보만 생성했다. 문서 요청 전이므로 모든 행은 `acquisition_status=unqueried`다. 전체 상품·특약·판매본 분모, 문서 확보율과 09 P01·P02의 완료는 별도 증거로 판정한다.
+
+초기 실행과 회귀 시험은 [Audit 7 증거](../../docs/blueprint/audits/2026-11-18_enumerate_products_first_source.md)를 따른다.
 
 ## 재현
 
-첫 조사에서 사용한 HTML·JSON 응답 본문과 당시 파서는 세션의 임시 영역에 있었다. 66개 응답 중 동일한 해시를 공유하는 두 쌍이 있어 고유 해시는 64개다. 공개 보관소와 발행기관에서 최초 SHA-256과 일치하는 응답 23건을 [복원](survey_2026-10-09_recovered.csv)했다. DART 목록 5건과 업종 트리의 타임아웃 부분 응답이 포함된다. 기관 목록 HTML 5건을 포함해 43건의 본문은 미확보다. 최초 관측 시각은 `sources.csv`의 `retrieved_at`을 따른다.
+2026-10-09 기관 조사 원문 HTML은 저장소 밖(scratchpad의 `registry_raw/`)에만 있었다. 출처 판정은 `sources.csv`의 `retrieved_at` 기준이다. 초기 상품 목록의 관측 시각과 응답 해시는 별도 스냅샷에 있다. 나중에 같은 URL을 조회하면 응답과 해시가 달라질 수 있다.
 
 ```sh
-python3 -I tools/registry_check.py
-python3 -I tools/registry_check.py --mapping
-python3 -I tools/registry_check.py --denominator
-python3 -I tools/registry_check.py --verify-originals data/registry/originals
-python3 -I tools/registry_check.py --mapping-from-originals data/registry/originals
+python3 tools/enumerate_products.py --check
+python3 -m unittest discover -s tools/tests -p test_product_discovery.py -v
 ```
 
-`--mapping`은 [첫 조사 매핑](survey_2026-10-09.csv)과 FISIS 대조표에서 118개 기관 행의 `listed_in`을 재생한다. 첫 조사 매핑을 구성한 출처와 접근 목적은 각각 `sources.csv`, `access_log.csv`에서 대조한다. CI 기본 명령은 이 연결을 확인하고, 시드 외의 모든 기관과 분모에 포함된 기관에 목록 출처를 요구한다. 동일 발행기관의 목록은 `entity_evidence`를 판정할 때 하나로 센다. [검사 코드](../../tools/registry_map.py)는 최초 원장 `7c23ca44`를 바탕으로 66건의 관측과 기관 연결을 각각 고정된 SHA-256과 비교한다. 복원 목록 행과 파일을 함께 지워도 실패하며, 복원한 DART 목록의 기관 연결은 HTML에서 다시 산출해 원장과 대조한다.
+수동 재조회는 `network_enabled=true`와 운영자 연락처를 포함한 crawler JSON 설정으로 실행한다. 출력 경로는 명시하며, 보존된 관측 스냅샷을 대체하기 전에 조회 상태와 행을 검토한다. 아래에서 `crawler.json`은 수동 실행용 설정 파일이다.
 
-원본 사본은 SHA-256을 파일명으로 둔 디렉터리로 전달한다. `--verify-originals`는 66개 응답의 파일 누락과 해시 불일치를 보고한다. `--mapping-from-originals`는 그 검증을 통과한 목록 HTML에서 기관명과 별칭을 읽어 기관 ID에 연결한다. 기록된 연결과 비교하여 누락 또는 추가 연결을 보고하며, 일치하면 FISIS 대조를 반영한 CSV를 출력한다. 저장소에 있는 원본만 전달하면 두 명령 모두 우체국보험의 유일한 목록 출처인 KIDI 응답을 포함해 미확보 37건을 보고하며 종료 코드 1을 반환한다. [복원 검증 기록](../../docs/blueprint/audits/2026-12-04_registry_check_tool.md#5차-재검토)
+```sh
+ONJEON_CRAWLER_ALLOW_NETWORK=1 python3 tools/enumerate_products.py --config crawler.json --snapshot product-discovery-new.json --max-pages 500
+```
+
+승인한 스냅샷을 `data/registry/product_discovery.json`에 옮긴 뒤 `python3 tools/enumerate_products.py --sync-registry`로 확인된 8곳의 `insurers.csv` 요약을 갱신한다. `--check`는 스냅샷 형식·출처·행 연결과 요약 일치를 로컬에서 검증한다.
+
+## 소비: 기관 분모 적재 (T-DT-04)
+
+`services/collect/src/adapters/registry.rs`가 이 디렉터리의 CSV를 읽어 기관 분모를 만든다(파일은 읽기 전용 입력이며 이 과제는 어떤 CSV도 수정하지 않는다). 범위 매핑:
+
+- `insurers.csv` 53행 → 분모 기관(보험사). `public-epost`(우체국보험) → 분모 기관(공공기관으로 유형 구분).
+- `coop-*`·`seed-coop-nh`(공제)·`public-ksure`(한국무역보험공사) → 분모에서 제외, 사유(`cooperative_out_of_scope`·`non_personal_lines`)와 출처(`data/registry/<파일>#<id>`)를 기록(ADR-0018 §4).
+- `entity_evidence=seed` 행 → `seed_not_listed`로 제외(위 "seed는 분모에 넣지 않는다").
+- `excluded_or_historical.csv` → 분모가 아니며 `historical_or_non_insurer` 제외 기록으로만 남는다.
+
+알 수 없는 어휘값은 기본값으로 처리하지 않고 적재를 실패시킨다(vocabulary 규칙 4). 적재된 분모는 `ProgressTable`의 기관 진행표로 만들어지고, 문서 종류별 확보·미확보(사유)는 `progress.rs`가 따로 센다.
 
 ## 전체 대상 추적 열 (정규화 후 추가)
 
@@ -188,18 +218,21 @@ python3 -I tools/registry_check.py --mapping-from-originals data/registry/origin
 | `disclosure_access`, `home_access` | `host_access` | 이 환경에서의 접근 결과. 원문은 `*_detail` |
 | `disclosure_status` | `acquisition_status` | 공시 원문 보관 상태. 접근 확인만으로 `archived`가 되지 않으며 현재 `failed`·`blocked`·`unqueried`만 있음 |
 | `disclosure_gap_reason` | - | 보관 전 또는 접근하지 못한 이유. `unqueried`의 접근 확인 후 보관 전·미조회를 구별 |
-| `product_list_status` | `acquisition_status` | 이 회사의 상품·특약 목록 열거 여부. 현재 전부 `unqueried` |
-| `product_list_reason` | - | 열거하지 않은 이유. 설계 검증 표본과 무관하게 전 대상을 추적한다 |
-| `product_list_reason_codes` | - | `unqueried`인 동안의 사유 코드(`;` 구분, `tools/registry_normalize.py`가 계산). 아래 표 |
+| `product_list_status` | `acquisition_status` | 기관 전체 상품·특약 목록의 확보 상태. 초기 목록의 부분 관측은 별도 사유로 기록 |
+| `product_list_reason` | - | 전체 목록의 미확정 또는 미확보 사유. 초기 조회는 출처별 스냅샷에 연결한다 |
+| `product_list_reason_codes` | - | 사유 코드(`;` 구분). 초기 조회분은 스냅샷에서 계산하며 미조회분은 정규화기가 계산 |
 
 | 사유 코드 | 붙는 행 | 뜻 |
 |---|---|---|
-| `awaiting_T-DT-04` | `unqueried` 전부 | 상품·특약 목록 열거는 T-DT-04 몫이고 아직 실행 전 |
+| `awaiting_T-DT-04` | `unqueried` 전부 | 이 기관의 상품·특약 목록은 아직 조회 전 |
 | `awaiting_domestic_env` | `unqueried` 전부 | 실데이터 열거는 국내 IP 수집 실행 환경(O19) 준비 전 |
 | `disclosure_entry_missing` | `disclosure_url`이 없거나 `disclosure_access`가 `reachable`이 아닌 행 | 접근 가능한 공시 진입점을 확보하지 못함. 원문 보관 상태와 별개 |
 | `foreign_sandbox_geo_blocked` | `home_access` 또는 `disclosure_access`가 `geo_blocked`인 행 | 해외 IP 샌드박스에서 해외 IP 차단 |
+| `initial_discovery_partial` | 후보가 있는 4곳 | 기관 전체 목록은 미확정(`failed`) |
+| `initial_discovery_failed` | 후보 없이 오류가 난 3곳 | `failed` |
+| `initial_discovery_blocked` | 조회 범위가 모두 차단된 1곳 | `blocked` |
 
-현재 `insurers.csv` 53행 모두 `unqueried`이고, 45행에 `disclosure_entry_missing`, 그중 3행에 `foreign_sandbox_geo_blocked`가 붙는다. 우체국보험도 `unqueried`이며 `disclosure_entry_missing`이 붙어 있다. 이 수치와 코드 규칙은 `tools/tests/test_registry_denominator.py`가 실제 CSV로 검사한다.
+현재 `insurers.csv`는 `unqueried` 45곳, `failed` 7곳, `blocked` 1곳이다. `unqueried` 45행에 `disclosure_entry_missing`, 그중 3행에 `foreign_sandbox_geo_blocked`가 붙는다. 우체국보험도 `unqueried`이며 `disclosure_entry_missing`이 붙어 있다. 출처별 관측 성공은 초기 스냅샷의 manifest가 나타낸다. `tools/tests/test_registry_denominator.py`가 실제 CSV의 수치와 코드 규칙을 검사한다.
 
 전 보험사·전 상품·전 특약이 확정 범위다(ADR-0004·0013). 설계 검증 표본(`docs/blueprint/validation/`)은 이 목록의 일부만 쓰지만 범위를 줄이는 것이 아니다. 이 표의 모든 행이 수집·처리될 때까지 상태와 사유를 갱신한다.
 

@@ -1,0 +1,58 @@
+Audit 9 R2 ledger rotation, fix round 2
+2026-12-03 | Python 3.13.5 | boto3 1.43.100 | Rust 1.98.1
+
+Local HTTPS deadline regression
+
+The fixture redirects after two seconds, then streams a 100-byte test PDF one byte
+at a time with a 40 ms pause between bytes. The server records the first write.
+The test observes TimeoutExpired from the actual subprocess running the fetch
+with a five-second timeout. It also checks both request paths, the fetch_failed
+report, exit code 1 and the absence of cache or archive writes.
+
+Controls using the same loopback test, with changes applied in memory
+
+* Delaying report() by three seconds, after fetch had returned, made the test
+  at c06723f0 fail its seven-second limit (8.006 seconds). The revised test
+  passed with the same delay.
+* Giving the worker eight seconds let it complete the redirected PDF. The
+  revised test failed because it observed zero worker expirations.
+
+$ python3 -m unittest discover -s tools/tests -p 'test_verify_sources_fetch.py' -v
+Ran 34 tests in 15.322s
+OK
+
+$ python3 -m unittest discover -s tools/tests -p 'test_r2_archive_preflight.py' -v
+Ran 15 tests in 2.570s
+OK (includes 31 fixture days, settlement collisions and checkpoint recovery)
+
+$ python3 -m unittest discover -s tools/tests -p 'test_r2_checkpoint.py' -k test_verify_copy_cli_sends_first_archive_request_after_checkpoint_settlement -v
+Ran 1 test in 5.584s
+OK (loopback S3)
+
+$ python3 -I tools/r2_budget.py daily-admissions --job infra/r2/jobs/initial-119.json --runs-per-day 3
+{"workload_runs": 93, "checkpoint_runs": 3, "required_admissions": 96, "job_admissions_per_month": 20, "global_admissions_per_month": 100}
+Exit 4 as expected. The initial job cannot fund daily verification.
+
+Offline Rust suites (passed / failed / ignored, including doctests)
+
+$ CARGO_TARGET_DIR="$PWD/target/round2-cargo" cargo test --all --locked --offline
+568 / 0 / 1
+$ cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+2 / 0 / 0
+$ cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+4 / 0 / 0
+$ cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
+4 / 0 / 0
+
+$ python3 -I -m unittest discover -s infra/compose/tests -v
+Ran 41 tests in 0.799s
+OK (skipped=1, ShellCheck unavailable)
+
+$ CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target/round2-cargo" python3 -m unittest discover -s tools/daemon/runner_verify/tests -v
+Ran 84 tests in 204.557s
+OK
+
+$ CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target/round2-cargo" python3 -m unittest discover -s tools/tests -v
+Ran 1918 tests in 374.480s
+OK (skipped=6)
+Five tests require archived originals. One targets an older botocore.

@@ -63,23 +63,20 @@ class Element:
 
 
 class _Parser(HTMLParser):
-    def __init__(self, allow_duplicate_attributes):
+    def __init__(self, max_nodes):
         super().__init__(convert_charrefs=True)
         self.root = Element("root", closed=True)
         self.stack = [self.root]
         self.count = 0
-        self.allow_duplicate_attributes = allow_duplicate_attributes
+        self.max_nodes = max_nodes
 
     def handle_starttag(self, tag, attrs):
         self.count += 1
-        if self.count > MAX_NODES or len(self.stack) >= MAX_DEPTH:
+        if self.count > self.max_nodes or len(self.stack) >= MAX_DEPTH:
             raise ParseError("html_structure_limit")
-        attributes = dict(attrs)
-        if len(attributes) != len(attrs):
-            if not self.allow_duplicate_attributes:
-                raise ParseError("duplicate_attributes")
-            attributes = dict(reversed(attrs))
-        node = Element(tag, attributes, closed=tag in VOID)
+        if len(dict(attrs)) != len(attrs):
+            raise ParseError("duplicate_attributes")
+        node = Element(tag, dict(attrs), closed=tag in VOID)
         self.stack[-1].children.append(node)
         if tag not in VOID:
             self.stack.append(node)
@@ -100,12 +97,14 @@ class _Parser(HTMLParser):
         self.stack[-1].children.append(data)
 
 
-def parse_html(page_bytes, encoding="utf-8", *, allow_duplicate_attributes=False):
+def parse_html(page_bytes, encoding="utf-8", *, max_bytes=None, max_nodes=None):
     if not isinstance(page_bytes, bytes):
         raise TypeError("page_bytes must be bytes")
-    if len(page_bytes) > MAX_HTML_BYTES:
+    if max_bytes is None:
+        max_bytes = MAX_HTML_BYTES
+    if len(page_bytes) > max_bytes:
         raise ParseError("html_size_limit")
-    parser = _Parser(allow_duplicate_attributes)
+    parser = _Parser(MAX_NODES if max_nodes is None else max_nodes)
     decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
     try:
         for offset in range(0, len(page_bytes), 16384):

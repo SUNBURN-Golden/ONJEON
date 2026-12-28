@@ -25,6 +25,23 @@ class BlueprintDecisionIds(unittest.TestCase):
         self.ledger = LEDGER.read_text(encoding="utf-8")
         self.ids = [f"BP-D-{i:02}" for i in range(1, 25)]
 
+    def test_d04_reconfirmation_does_not_authorize_other_gates(self):
+        registry = json.loads((BUNDLE / "tasks.json").read_text(encoding="utf-8"))
+        index = registry["decision_index"]
+        current = index["D-04"]
+        self.assertEqual(current["status"], "scope_resolved")
+        self.assertEqual(current["record_ref"], "docs/decisions/DEC-D-04.md")
+        self.assertIn("2026-11-10", (ROOT / current["record_ref"]).read_text(encoding="utf-8"))
+        tasks = {t["id"]: t for t in registry["tasks"]}
+        for task in ("T-DT-01", "T-OP-02", "T-DT-04", "T-OP-04"):
+            with self.subTest(task=task):
+                self.assertIn("DEC-D-04", tasks[task]["notes"])
+                for phase in PHASES:
+                    self.assertNotIn("D-04", tasks[task]["decision_gates"][phase])
+        self.assertIn("O19", tasks["T-DT-04"]["decision_gates"]["real_data"])
+        self.assertIn("O14", tasks["T-OP-04"]["decision_gates"]["merge"])
+        self.assertIn("D-02", tasks["T-OP-02"]["decision_gates"]["merge"])
+
     def test_all_directions_have_unique_namespaced_ids(self):
         section = self.ledger.split("## 1. ", 1)[1].split("### 1.1 ", 1)[0].split("## 2. ", 1)[0]
         ids = re.findall(r"^\| (BP-D-\d+|D\d+|D-\d+) \|", section, re.M)

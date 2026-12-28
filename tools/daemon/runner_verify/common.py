@@ -8,10 +8,12 @@ Credential TTLs still use real time. Every shift is written to the report.
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import time
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
@@ -99,9 +101,37 @@ def file_lock(path, shared=False):
     fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
-        yield
+        yield fd
     finally:
         os.close(fd)
+
+
+_LEASE_FENCES = ContextVar("lease_fences", default=())
+
+
+@contextlib.contextmanager
+def lease_fence(store_dir, task_id):
+    """Serialize a task's ref update with its lease changes, including unscoped store transactions."""
+    store_dir = Path(store_dir)
+    held = _LEASE_FENCES.get()
+    for directory, task, fds in held:
+        if directory == store_dir and (task is None or task == task_id):
+            yield fds  # A state commit and its post-commit cleanup share the task fence.
+            return
+    with contextlib.ExitStack() as locks:
+        fds = (locks.enter_context(file_lock(store_dir / "lease-fence.lock", shared=task_id is not None)),)
+        if task_id is not None:
+            name = hashlib.sha256(task_id.encode()).hexdigest()
+            fds += (locks.enter_context(file_lock(store_dir / f"lease-{name}.lock")),)
+        token = _LEASE_FENCES.set((*held, (store_dir, task_id, fds)))
+        try:
+            yield fds
+        finally:
+            _LEASE_FENCES.reset(token)
+
+
+def token_fence(remote_dir, token_sha):
+    return file_lock(Path(remote_dir) / f"token-{token_sha}.lock")
 
 
 def append_jsonl(path, record):

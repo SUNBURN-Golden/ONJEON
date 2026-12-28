@@ -1,52 +1,38 @@
-"""robots.txt policy over bytes supplied by the injected transport.
+"""robots.txt policy over bytes supplied by the injected transport (stdlib urllib.robotparser logic).
 
-Group selection and rule matching follow RFC 9309: matching groups
-are combined, the longest matching rule wins, Allow wins a tie, and `*` and a trailing `$` work.
+Parsing and group selection are stdlib (RobotFileParser.parse / Entry.applies_to). Rule matching is RFC 9309
+instead of the stdlib's first-match-wins with literal paths: the longest matching rule wins, Allow wins a tie,
+`*` and a trailing `$` work (stdlib would silently ignore `Disallow: /*.pdf$`, the unsafe direction).
 
 Outcomes per host (RFC 9309, plus the project rule "when in doubt, do not fetch"):
   200            parse; Disallow/Allow honoured for our product token; Crawl-delay returned (else None)
-  partial, non-plain-text, unsupported-charset/non-UTF-8, or encoded 2xx policies: defer as robots_unreachable
-  remaining 2xx  treated as 200
-  4xx except 401/403/429   complete response => robots.txt not found (everything allowed);
-                 incomplete or unreadable body => defer as robots_unreachable
-  429            rate limited: host DEFERRED, reason robots_rate_limited
+  other 2xx      treated as 200
+  4xx except 401/403/429   robots.txt not found => everything allowed
+  429            rate limited: host DEFERRED for the rest of the UTC day, reason robots_rate_limited
   2xx larger than the cap with nothing parseable (declared Content-Length too big, or no full line
                  within the cap): host DEFERRED, reason robots_too_large (never "allow everything")
   401, 403       host BLOCKED: deferred for the rest of the UTC day, reason robots_forbidden
   5xx, timeout, network error, bad/cross-host redirect, 1xx/other => host DEFERRED for the rest of the UTC
                  day; the host is never fetched meanwhile
-  429, 503       hold lasts until the later of UTC day end and Retry-After
 A parsed robots.txt is cached for ttl_s (default 24h) by origin; deferral is per host name. Time comes from
 the injected clock (epoch seconds). The robots.txt request itself is made through the transport the caller
 supplies, once per origin per TTL (cached in between); PoliteFetcher supplies a budgeted request callback.
-Not a limiter, not thread-safe by itself (an RLock serialises check()).
+Each hostname has its own lock for cache checks and refreshes across its origins.
 """
-import re
 import threading
 import time
 from dataclasses import dataclass
-from string import ascii_letters, digits
 from typing import Callable, Dict, Mapping, Optional, Tuple
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
 
-from .transport import BodyTooLargeError, NetworkDisabledError, Transport, TransportError, retry_after_until
+from .transport import BodyTooLargeError, NetworkDisabledError, Transport, TransportError
 from .useragent import PRODUCT_NAME, build_user_agent
 
 DAY_S = 86400
 ROBOTS_MAX_BYTES = 512 * 1024  # RFC 9309: parse at least the first 500 KiB
 MAX_REDIRECTS = 5
 ROBOTS_ACCEPT = {"Accept": "text/plain"}
-UNRESERVED = frozenset(ascii_letters + digits + "-._~")
-URI_SAFE = ":/?#[]@!&'()+,;=%"  # Preserve delimiters and escapes, excluding robots operators.
-ESCAPED_OCTET = re.compile(r"%([0-9a-fA-F]{2})")
-_HEADER_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
-_QUOTED_STRING = r'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*"'
-_MEDIA_TYPE_RE = re.compile(rf"[ \t]*(?P<type>{_HEADER_TOKEN})/(?P<subtype>{_HEADER_TOKEN})")
-_MEDIA_PARAM_RE = re.compile(
-    rf"[ \t]*;[ \t]*(?:(?P<name>{_HEADER_TOKEN})=(?P<value>{_HEADER_TOKEN}|{_QUOTED_STRING}))?"
-)
-SUPPORTED_CHARSETS = frozenset({"utf-8", "utf8", "us-ascii", "ascii"})
-Rule = Tuple[str, bool]  # normalized path pattern, allowance
 
 
 @dataclass(frozen=True)
@@ -65,24 +51,39 @@ class RobotsDecision:
 @dataclass
 class _Entry:
     fetched_at: float
-    rulelines: Tuple[Rule, ...]
+    parser: Optional[RobotFileParser]  # None => no robots.txt (4xx): allow all
     crawl_delay: Optional[float]
     reason: str
 
 
+class _HostState:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.entries: Dict[Tuple[str, int], _Entry] = {}
+        self.deferred: Optional[RobotsDecision] = None
+
+    def deferral(self, now: float) -> Optional[RobotsDecision]:
+        if self.deferred is not None and now >= self.deferred.deferred_until:
+            self.deferred = None
+        return self.deferred
+
+    def defer(self, now: float, reason: str, blocked: bool = False) -> RobotsDecision:
+        until = (int(now // DAY_S) + 1) * DAY_S
+        self.deferred = RobotsDecision(False, reason, deferred_until=until, blocked=blocked)
+        self.entries.clear()
+        return self.deferred
+
+
 class RobotsCache:
     def __init__(self, transport: Transport, user_agent: str, *, ttl_s: float = DAY_S,
-                 clock: Callable[[], float] = time.time, timeout_s: float = 20.0,
-                 follow_redirects: bool = True):
+                 clock: Callable[[], float] = time.time, timeout_s: float = 20.0):
         self._transport = transport
         self._ua = user_agent
         self._ttl = ttl_s
         self._clock = clock
         self._timeout = timeout_s
-        self._follow_redirects = follow_redirects
-        self._entries: Dict[Tuple[str, str, int], _Entry] = {}
-        self._deferred: Dict[str, Tuple[float, str, bool]] = {}
-        self._lock = threading.RLock()
+        self._hosts: Dict[str, _HostState] = {}
+        self._hosts_lock = threading.Lock()
 
     @classmethod
     def from_config(cls, transport: Transport, config, clock: Callable[[], float] = time.time) -> "RobotsCache":
@@ -101,163 +102,69 @@ class RobotsCache:
             return RobotsDecision(False, "bad_url")
         if parts.scheme not in ("http", "https") or not host:
             return RobotsDecision(False, "unsupported_scheme")
-        origin = (parts.scheme, host.lower(), port or (443 if parts.scheme == "https" else 80))
-        with self._lock:
+        host = host.lower()
+        origin = (parts.scheme, port or (443 if parts.scheme == "https" else 80))
+        with self._hosts_lock:
+            state = self._hosts.get(host)
+            if state is None:
+                self._hosts[host] = state = _HostState()
+        with state.lock:
             now = self._clock()
-            hit = self._deferral(origin[1], now)
+            hit = state.deferral(now)
             if hit:
                 return hit
-            entry = self._entries.get(origin)
+            entry = state.entries.get(origin)
             if entry is None or now - entry.fetched_at >= self._ttl:
-                entry = self._fetch(origin, now, headers, request)
-                if entry is None:
-                    return self._deferral(origin[1], now)
-            if not _can_fetch(entry.rulelines, url):
+                result = self._fetch(host, origin, state, now, headers, request)
+                if isinstance(result, RobotsDecision):
+                    return result
+                state.entries[origin] = entry = result
+            if entry.parser is None:
+                return RobotsDecision(True, entry.reason, None)
+            if not _can_fetch(entry.parser, url):
                 return RobotsDecision(False, "robots_disallow", entry.crawl_delay)
-            return RobotsDecision(True, entry.reason, entry.crawl_delay)
+            return RobotsDecision(True, "ok", entry.crawl_delay)
 
     def crawl_delay(self, url: str) -> Optional[float]:
         return self.check(url).crawl_delay
 
-    def _deferral(self, host: str, now: float) -> Optional[RobotsDecision]:
-        d = self._deferred.get(host)
-        if d is None:
-            return None
-        until, reason, blocked = d
-        if now >= until:
-            del self._deferred[host]
-            return None
-        return RobotsDecision(False, reason, None, until, blocked)
-
-    def _defer(self, host: str, now: float, reason: str, blocked: bool = False,
-               retry_until: Optional[float] = None) -> None:
-        until = (int(now // DAY_S) + 1) * DAY_S
-        if retry_until is not None:
-            until = max(until, retry_until)
-        self._deferred[host] = (until, reason, blocked)
-        for key in [k for k in self._entries if k[1] == host]:
-            del self._entries[key]
-
-    def _fetch(self, origin, now: float, headers: Optional[Mapping[str, str]] = None, request=None) -> Optional[_Entry]:
-        scheme, host, port = origin
+    def _fetch(self, host, origin, state, now, headers, request) -> _Entry | RobotsDecision:
+        scheme, port = origin
         authority = f"[{host}]" if ":" in host else host
         default_port = 443 if scheme == "https" else 80
         url = f"{scheme}://{authority}{'' if port == default_port else f':{port}'}/robots.txt"
         req_headers = dict(headers or {})
         req_headers.update(ROBOTS_ACCEPT)
-        charset = None
         try:
             for _ in range(MAX_REDIRECTS + 1):
                 with (request or self._transport.request)(url, req_headers, self._timeout, ROBOTS_MAX_BYTES) as resp:
                     status = resp.status
-                    if status in (429, 503):
-                        received_at = self._clock()
-                        reason = "robots_rate_limited" if status == 429 else "robots_server_error"
-                        retry_until = retry_after_until(resp.headers.get("retry-after"), received_at)
-                        self._defer(host, received_at, reason, retry_until=retry_until)
-                        return None
                     if 300 <= status < 400:
-                        if not self._follow_redirects:
-                            self._defer(host, now, "robots_redirect_refused")
-                            return None
                         target = urljoin(url, resp.headers.get("location", ""))
                         t = urlsplit(target)
                         if t.scheme not in ("http", "https") or (t.hostname or "").lower() != host:
-                            self._defer(host, now, "robots_redirect_refused")
-                            return None
+                            return state.defer(now, "robots_redirect_refused")
                         url = target
                         continue
-                    success = 200 <= status < 300
-                    if success:
-                        usable, charset = _policy_charset(resp.headers)
-                        if status == 206 or not usable:
-                            self._defer(host, now, "robots_unreachable")
-                            return None
-                        body = _read_capped(resp)
-                    elif 400 <= status < 500 and status not in (401, 403):
-                        for _ in resp.body_iter:
-                            pass
-                        body = b""
-                    else:
-                        body = b""
+                    body = _read_capped(resp) if 200 <= status < 300 else b""
                 break
             else:
-                self._defer(host, now, "robots_redirect_refused")
-                return None
+                return state.defer(now, "robots_redirect_refused")
         except NetworkDisabledError:
             raise
         except (TransportError, OSError):
-            self._defer(host, now, "robots_unreachable")
-            return None
+            return state.defer(now, "robots_unreachable")
         if status in (401, 403):
-            self._defer(host, now, "robots_forbidden", blocked=True)
-            return None
+            return state.defer(now, "robots_forbidden", blocked=True)
+        if status == 429:
+            return state.defer(now, "robots_rate_limited")
         if 400 <= status < 500:
-            entry = _Entry(now, (), None, "robots_not_found")
-        elif 200 <= status < 300:
+            return _Entry(now, None, None, "robots_not_found")
+        if 200 <= status < 300:
             if body is None:  # over the cap and nothing usable: we cannot know the rules, so do not fetch
-                self._defer(host, now, "robots_too_large")
-                return None
-            text = _decode_policy(body, charset)
-            if text is None:
-                self._defer(host, now, "robots_unreachable")
-                return None
-            # A challenge can be served as text/plain or without a Content-Type header.
-            if any(line.lstrip(" \t").startswith("<") for line in re.split(r"\r\n?|\n", text)):
-                self._defer(host, now, "robots_unreachable")
-                return None
-            entry = _parse(now, text)
-        else:  # 5xx, 1xx, anything unexpected
-            self._defer(host, now, "robots_server_error")
-            return None
-        self._entries[origin] = entry
-        return entry
-
-
-def _policy_charset(headers: Mapping[str, str]) -> Tuple[bool, Optional[str]]:
-    """Validate 2xx robots policy headers per RFC 9309 §2.3 and return (usable, declared_charset)."""
-    if "content-range" in headers:
-        return False, None
-    encoding = headers.get("content-encoding", "identity").strip(" \t").lower()
-    if encoding != "identity":
-        return False, None
-    if "content-type" not in headers:
-        return True, None
-    content_type = headers["content-type"]
-    match = _MEDIA_TYPE_RE.match(content_type)
-    if match is None or (match.group("type").lower(), match.group("subtype").lower()) != ("text", "plain"):
-        return False, None
-    pos = match.end()
-    charset = None
-    while pos < len(content_type):
-        param = _MEDIA_PARAM_RE.match(content_type, pos)
-        if param is None:
-            if content_type[pos:].strip(" \t") == "":
-                break
-            return False, None
-        pos = param.end()
-        name = param.group("name")
-        if name is None or name.lower() != "charset":
-            continue
-        raw = param.group("value")
-        value = re.sub(r"\\(.)", r"\1", raw[1:-1]) if raw.startswith('"') else raw
-        value = value.lower()
-        if value not in SUPPORTED_CHARSETS or (charset is not None and charset != value):
-            return False, None
-        charset = value
-    return True, charset
-
-
-def _decode_policy(body: bytes, charset: Optional[str]) -> Optional[str]:
-    """Decode a UTF-8/ASCII robots policy strictly; return None for unsupported or unreadable bytes."""
-    if b"\x00" in body:
-        return None
-    if charset in ("ascii", "us-ascii") and not body.isascii():
-        return None
-    try:
-        return body.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return None
+                return state.defer(now, "robots_too_large")
+            return _parse(now, body)
+        return state.defer(now, "robots_server_error")  # 5xx, 1xx, anything unexpected
 
 
 def _read_capped(resp) -> Optional[bytes]:
@@ -276,62 +183,33 @@ def _read_capped(resp) -> Optional[bytes]:
     return bytes(buf)
 
 
-def _normalize_path(value: str, *, rule: bool = False) -> str:
-    """Normalize URI octets, treating * and trailing $ as operators only in rules."""
-    def normalize_escape(match: re.Match) -> str:
-        octet = chr(int(match[1], 16))
-        return octet if octet in UNRESERVED else match[0].upper()
-
-    anchor = rule and value.endswith("$")
-    if anchor:
-        value = value[:-1]
-    safe = URI_SAFE + "*" if rule else URI_SAFE
-    normalized = ESCAPED_OCTET.sub(normalize_escape, quote(value, safe=safe))
-    return normalized + "$" if anchor else normalized
+def _parse(now: float, body: bytes) -> _Entry:
+    rp = RobotFileParser()
+    rp.parse(body.decode("utf-8-sig", errors="replace").splitlines())
+    delay = rp.crawl_delay(PRODUCT_NAME)
+    return _Entry(now, rp, float(delay) if delay is not None else None, "ok")
 
 
-def _parse(now: float, text: str) -> _Entry:
-    groups = []
-    agents, rules, delay = set(), [], None
-    for line in re.split(r"\r\n?|\n", text):
-        name, colon, value = line.partition("#")[0].partition(":")
-        if not colon:
-            continue
-        name, value = name.strip(" \t").lower(), value.strip(" \t")
-        if name == "user-agent" and value:
-            if rules:
-                groups.append((agents, rules, delay))
-                agents, rules, delay = set(), [], None
-            agents.add(value.lower())
-        elif agents and name in ("allow", "disallow"):
-            rules.append((_normalize_path(value, rule=True), name == "allow"))
-        elif agents and name == "crawl-delay" and value.isascii() and value.isdigit():
-            # Extension records do not mark the end of a user-agent list.
-            delay = max(delay or 0, float(value))
-    if agents:
-        groups.append((agents, rules, delay))
-
-    token = PRODUCT_NAME.lower()
-    selected = [(rules, delay) for agents, rules, delay in groups if token in agents]
-    if not selected:
-        selected = [(rules, delay) for agents, rules, delay in groups if "*" in agents]
-    rulelines = tuple(rule for rules, _ in selected for rule in rules)
-    delay = max((delay for _, delay in selected if delay is not None), default=None)
-    return _Entry(now, rulelines, delay, "ok")
+def _group(rp: RobotFileParser):
+    for entry in rp.entries:
+        if entry.applies_to(PRODUCT_NAME):
+            return entry
+    return rp.default_entry
 
 
-def _can_fetch(rulelines: Tuple[Rule, ...], url: str) -> bool:
-    if not rulelines:
+def _can_fetch(rp: RobotFileParser, url: str) -> bool:
+    group = _group(rp)
+    if group is None:
         return True
     parts = urlsplit(url)
-    target = (parts.path or "/") + (f"?{parts.query}" if "?" in url.partition("#")[0] else "")
-    path = _normalize_path(target)
+    path = unquote(parts.path or "/") + (f"?{unquote(parts.query)}" if parts.query else "")
     best_len, allowed = -1, True
-    for pattern, allowance in rulelines:
+    for rule in group.rulelines:
+        pattern = unquote(rule.path)  # RuleLine re-quotes its path (turning * and $ into %2A, %24)
         if not pattern or not _matches(pattern, path):
             continue  # an empty Disallow/Allow matches nothing
-        if len(pattern) > best_len or (len(pattern) == best_len and allowance):
-            best_len, allowed = len(pattern), allowance
+        if len(pattern) > best_len or (len(pattern) == best_len and rule.allowance):
+            best_len, allowed = len(pattern), rule.allowance
     return allowed
 
 

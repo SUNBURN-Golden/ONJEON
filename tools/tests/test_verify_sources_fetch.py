@@ -1,14 +1,13 @@
-"""Detect source admission through the shared crawler transport.
+"""Bounded source admission and redirect handling before permanent writes.
 
 Only loopback sockets and temporary local archives are used; no insurer or R2 access.
 """
-import argparse
+import base64
 import csv
 import functools
-import gzip
 import io
 import json
-import os
+import re
 import ssl
 import subprocess
 import sys
@@ -17,23 +16,209 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.request
+import zlib
 from email.message import Message
-from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import verify_sources as vs
-from crawler import transport
-from crawler.useragent import build_user_agent
 
 
-PDF = b"%PDF-1.7\nnew disclosure bytes\n%%EOF"
+def _build_valid_pdf(text=b"new disclosure bytes", version=b"1.7", *,
+                     catalog_dict=b"<< /Type /Catalog /Pages 2 0 R >>",
+                     pages_dict=b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                     page_dict=None, root_key=b"/Root"):
+    escaped = text.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+    stream = b"BT /F1 12 Tf 72 720 Td (" + escaped + b") Tj ET\n"
+    if page_dict is None:
+        page_dict = (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+        )
+    objs = [
+        b"1 0 obj\n" + catalog_dict + b"\nendobj\n",
+        b"2 0 obj\n" + pages_dict + b"\nendobj\n",
+        b"3 0 obj\n" + page_dict + b"\nendobj\n",
+        b"4 0 obj\n<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"endstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-" + version + b"\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode())
+    for off in offsets:
+        out.extend(f"{off:010d} 00000 n \n".encode())
+    out.extend(
+        b"trailer\n<< /Size " + str(len(objs) + 1).encode() + b" " + root_key + b" 1 0 R >>\n"
+        + f"startxref\n{xref_pos}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def _build_valid_pdf15_xref_stream(*, catalog_bytes=b"<< /Type /Catalog /Pages 2 0 R >>",
+                                   pages_bytes=b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                                   header_override=None, filter_decl=b"/Filter /FlateDecode",
+                                   encode_objstm=None, corrupt_objstm_zlib=False,
+                                   truncate_objstm_zlib=0, objstm_type=b"/ObjStm",
+                                   xref_type=b"/XRef", include_page_in_objstm=False):
+    page_dict = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 6 0 R >> >> /Contents 4 0 R >>"
+    )
+    if include_page_in_objstm:
+        off2 = len(catalog_bytes) + 1
+        off3 = off2 + len(pages_bytes) + 1
+        header = header_override if header_override is not None else f"1 0 2 {off2} 3 {off3} ".encode()
+        raw_objstm = header + catalog_bytes + b"\n" + pages_bytes + b"\n" + page_dict
+        n_objs = 3
+    else:
+        header = header_override if header_override is not None else f"1 0 2 {len(catalog_bytes) + 1} ".encode()
+        raw_objstm = header + catalog_bytes + b"\n" + pages_bytes
+        n_objs = 2
+    objstm_comp = encode_objstm(raw_objstm) if encode_objstm is not None else zlib.compress(raw_objstm)
+    if corrupt_objstm_zlib:
+        objstm_comp = objstm_comp[:5] + bytes([objstm_comp[5] ^ 0xFF]) + objstm_comp[6:]
+    if truncate_objstm_zlib:
+        objstm_comp = objstm_comp[:-truncate_objstm_zlib]
+    page_stream = b"BT /F1 12 Tf 72 720 Td (pdf15 xref stream) Tj ET\n"
+    objs = {}
+    if not include_page_in_objstm:
+        objs[3] = b"3 0 obj\n" + page_dict + b"\nendobj\n"
+    objs[4] = (
+        b"4 0 obj\n<< /Length " + str(len(page_stream)).encode() + b" >>\nstream\n"
+        + page_stream + b"endstream\nendobj\n"
+    )
+    flt_part = (b" " + filter_decl) if filter_decl else b""
+    objs[5] = (
+        b"5 0 obj\n<< /Type " + objstm_type + b" /N " + str(n_objs).encode()
+        + b" /First " + str(len(header)).encode() + flt_part
+        + b" /Length " + str(len(objstm_comp)).encode()
+        + b" >>\nstream\n" + objstm_comp + b"\nendstream\nendobj\n"
+    )
+    objs[6] = b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for num in sorted(objs):
+        offsets[num] = len(out)
+        out.extend(objs[num])
+    xref_pos = len(out)
+    offsets[7] = xref_pos
+    row3 = bytes([2, 0, 5, 2]) if include_page_in_objstm else (bytes([1]) + offsets[3].to_bytes(2, "big") + b"\x00")
+    rows = [
+        bytes([0, 0, 0, 255]),
+        bytes([2, 0, 5, 0]),
+        bytes([2, 0, 5, 1]),
+        row3,
+        bytes([1]) + offsets[4].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[5].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[6].to_bytes(2, "big") + b"\x00",
+        bytes([1]) + offsets[7].to_bytes(2, "big") + b"\x00",
+    ]
+    png_rows = bytearray()
+    prev = bytes(4)
+    for row in rows:
+        png_rows.append(2)
+        for a, b in zip(row, prev):
+            png_rows.append((a - b) & 0xFF)
+        prev = row
+    xref_comp = zlib.compress(bytes(png_rows))
+    out.extend(
+        b"7 0 obj\n<< /Type " + xref_type + b" /Size 8 /Root 1 0 R /W [1 2 1] /Filter /FlateDecode "
+        + f"/DecodeParms << /Predictor 12 /Columns 4 >> /Length {len(xref_comp)} >>\nstream\n".encode()
+        + xref_comp + b"\nendstream\nendobj\n"
+        + f"startxref\n{xref_pos}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def _build_valid_incremental_pdf():
+    base = _build_valid_pdf(b"incremental v1")
+    prev_off = int(re.search(rb"startxref\n(\d+)\n%%EOF", base).group(1))
+    out = bytearray(base)
+    info_off = len(out)
+    out.extend(b"6 0 obj\n<< /Title (Updated) >>\nendobj\n")
+    xref2_off = len(out)
+    out.extend(
+        f"xref\n6 1\n{info_off:010d} 00000 n \n"
+        f"trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R /Prev {prev_off} >>\n"
+        f"startxref\n{xref2_off}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def _build_split_multibyte_geoblock(encoding, window_bytes, meta=False):
+    head = f"<meta charset='{encoding}'>" if meta else ""
+    prefix = f"<html>{head}<p>해외 IP에서는 접속이 제한됩니다.</p><p>".encode(encoding)
+    char = "가".encode(encoding)
+    # Place a multibyte character so its first byte lands at index window_bytes - 1.
+    pad_len = window_bytes - 1 - len(prefix)
+    assert pad_len >= 0
+    return prefix + (b"a" * pad_len) + char + b"</p></html>"
+
+
+PDF = _build_valid_pdf()
+PDF_ESCAPED_CATALOG = _build_valid_pdf(
+    b"escaped catalog disclosure", catalog_dict=b"<< /Type /Cata#6Cog /Pages 2 0 R >>",
+)
+PDF15_CORRUPT_CATALOG = _build_valid_pdf15_xref_stream(catalog_bytes=b"corrupt catalog bytes")
+PDF15_CORRUPT_ZLIB = _build_valid_pdf15_xref_stream(corrupt_objstm_zlib=True)
 HTML = b"<html><title>Disclosure</title><a href='/login'>Login</a><table><tr><td>123</td></tr></table></html>"
-CONTACT = "archive@example.org"
-SOURCE_URL = "https://www.kyobo.com/start"
+XHTML = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Disclosure</title></head>'
+    b'<body><a href="/login">Login</a><table><tr><td>123</td></tr></table></body></html>'
+)
 WAF = b"<html><title>Access Denied</title><p>Your IP has been blocked</p></html>"
+GEO_BLOCK = "<html><title>공지</title><p>해외&nbsp;<b>IP</b>에서의 접속이 제한됩니다.</p></html>".encode("euc-kr")
+GEO_BLOCK_PLAIN = "<html><title>안내</title><p>해외 IP에서는 접속이 제한됩니다</p></html>".encode("utf-8")
+GEO_BLOCK_BUTTON_HTML = (
+    "<html><head><title>안내</title></head>"
+    "<body><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>"
+).encode("utf-8")
+GEO_BLOCK_BUTTON_XHTML = (
+    '<?xml version="1.0" encoding="utf-8"?>'
+    '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+    '<body><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>'
+).encode("utf-8")
+GEO_BLOCK_EUCKR_CUT = _build_split_multibyte_geoblock("euc-kr", vs.HTML_CHECK_BYTES)
+XML_ERROR_BODY = b'<body xmlns="urn:example:status"><error>temporarily unavailable</error></body>'
+DISCLOSURE_FOOTER_LINK = (
+    "<html><head><title>보험료 공시</title></head><body>"
+    "<table><tr><th>상품</th><th>월 보험료</th></tr><tr><td>암보험</td><td>33,240원</td></tr></table>"
+    "<div class='footer'><a href='/notice/outage'>서비스 중단 안내</a></div>"
+    "</body></html>"
+).encode("utf-8")
+RECORDED_NOTICE = "<html><title>안내</title><p>고객센터에 문의해 주세요.</p></html>".encode()
+
+
+MAINTENANCE_HTML = (
+    "<html><title>Disclosure</title><a href='/login'>Login</a>"
+    "<h1>상품 공시</h1>"
+    "<p>해외에서 발생한 사고에 대한 보장 범위는 상품별로 제한됩니다.</p>"
+    "<p>해외 IP 접속을 제한하지 않습니다.</p>"
+    "<p>해외 IP 접속 제한이 없습니다.</p>"
+    "<table><tr><td>123</td></tr></table>"
+    "<footer><a href='/notices/maintenance'>시스템 점검 안내</a></footer></html>"
+).encode()
+GEO_BLOCK_CP949 = (
+    "<html><meta charset='cp949'><title>접속 안내</title>"
+    "<p>해외&nbsp;<b>IP</b> 접속을 제한하고 있습니다.</p></html>"
+).encode("cp949")
+
+
+def _cp949_block_at_boundary(window):
+    prefix = GEO_BLOCK_CP949.removesuffix(b"</html>") + b"<p>"
+    return prefix.ljust(window - 1) + "힣</p></html>".encode("cp949")
+
+
+GEO_BLOCK_SCAN_BOUNDARY = _cp949_block_at_boundary(64 * 1024)
+OUTAGE = "<html><title>안내</title><h1>대국민 서비스 일시 중단 안내</h1></html>".encode()
 
 
 class SourceHostRegistry(unittest.TestCase):
@@ -62,7 +247,7 @@ class SourceHostRegistry(unittest.TestCase):
             url = f"https://{host}/www.kyobo.com?next=https://www.kyobo.com/"
             with self.subTest(host=host), \
                     mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
-                    mock.patch.object(transport, "_build_opener", side_effect=AssertionError("opener built")), \
+                    mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")), \
                     mock.patch.object(vs.time, "sleep") as sleep:
                 with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: host"):
                     vs.fetch(url)
@@ -97,94 +282,188 @@ class SourceHostRegistry(unittest.TestCase):
 
 
 class Response(io.BytesIO):
-    def __init__(self, body, mime="application/pdf", status=200, length=None):
+    def __init__(self, body, mime="application/pdf", url="https://www.kyobo.com/final", status=200, length=None):
         super().__init__(body)
         self.headers = Message()
         if mime is not None:
             self.headers["Content-Type"] = mime
         if length is not None:
             self.headers["Content-Length"] = str(length)
-        self.status = status
+        self.url, self.status = url, status
         self.read_sizes = []
+
+    def geturl(self):
+        return self.url
 
     def read(self, size=-1):
         self.read_sizes.append(size)
         return super().read(size)
 
 
-class URLAdmission(unittest.TestCase):
+class RedirectPolicy(unittest.TestCase):
+    def test_redirect_bodies_are_closed_unread_for_every_code_and_length(self):
+        for code in (301, 302, 303, 307, 308):
+            for length in (None, "invalid", 1, vs.MAX_FETCH_BYTES + 1):
+                with self.subTest(code=code, length=length):
+                    req = urllib.request.Request("https://www.kyobo.com/start")
+                    req.timeout = 120
+                    response = Response(b"untrusted redirect body", length=length)
+                    headers = Message()
+                    headers["Location"] = "/document"
+                    handler = vs.PolicyRedirectHandler()
+                    handler.parent = mock.Mock()
+                    handler.parent.open.return_value = sentinel = object()
+                    result = getattr(handler, f"http_error_{code}")(req, response, code, "redirect", headers)
+                    self.assertIs(result, sentinel)
+                    self.assertTrue(response.closed)
+                    self.assertEqual(response.read_sizes, [])
+                    redirected = handler.parent.open.call_args.args[0]
+                    self.assertEqual(redirected.full_url, "https://www.kyobo.com/document")
+                    self.assertEqual(redirected.redirect_dict, {redirected.full_url: 1})
+
+    def test_redirect_bodies_close_on_rejection_without_opening_target(self):
+        for code in (301, 302, 303, 307, 308):
+            for target in ("//other.org/document", "http://www.kyobo.com/document", "file:///tmp/document"):
+                with self.subTest(code=code, target=target):
+                    req = urllib.request.Request("https://www.kyobo.com/start")
+                    response = Response(b"untrusted redirect body")
+                    headers = Message()
+                    headers["Location"] = target
+                    handler = vs.PolicyRedirectHandler()
+                    handler.parent = mock.Mock()
+                    with self.assertRaises((vs.FetchRejected, urllib.error.HTTPError)):
+                        getattr(handler, f"http_error_{code}")(req, response, code, "redirect", headers)
+                    handler.parent.open.assert_not_called()
+                    self.assertTrue(response.closed)
+                    self.assertEqual(response.read_sizes, [])
+
+    def test_every_redirect_code_refuses_cross_origin_before_standard_handler(self):
+        source = urllib.request.Request("https://www.kyobo.com/source")
+        targets = (
+            "https://other.org/file", "https://sub.www.kyobo.com/file", "https://www.kyobo.com.evil.org/file",
+            "https://www.kbinsure.co.kr/file",  # Registered, but a different origin is still refused.
+            "http://www.kyobo.com/file", "https://www.kyobo.com:444/file", "ftp://www.kyobo.com/file",
+            "file:///tmp/document", "https://user@www.kyobo.com/file", "https://www.kyobo.com:bad/file",
+        )
+        for code in (301, 302, 303, 307, 308):
+            for target in targets:
+                with self.subTest(code=code, target=target), mock.patch.object(
+                        urllib.request.HTTPRedirectHandler, "redirect_request") as follow:
+                    fp = mock.Mock()
+                    with self.assertRaises(vs.FetchRejected):
+                        vs.PolicyRedirectHandler().redirect_request(source, fp, code, "redirect", {}, target)
+                    follow.assert_not_called()
+                    fp.close.assert_called_once()
+
+    def test_same_origin_and_default_port_are_allowed(self):
+        for code in (301, 302, 303, 307, 308):
+            for target in ("https://www.kyobo.com/new?version=2", "https://WWW.KYOBO.com:443/new"):
+                with self.subTest(code=code, target=target):
+                    req = urllib.request.Request("https://www.kyobo.com/start")
+                    new = vs.PolicyRedirectHandler().redirect_request(req, None, code, "redirect", {}, target)
+                    self.assertEqual(new.full_url, target)
+
+    def test_same_origin_redirect_still_requires_registered_host(self):
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code), mock.patch.object(
+                    urllib.request.HTTPRedirectHandler, "redirect_request") as follow:
+                req = urllib.request.Request("https://example.org/start")
+                response = Response(b"untrusted redirect body")
+                with self.assertRaisesRegex(vs.FetchRejected, "url_disallowed: host"):
+                    vs.PolicyRedirectHandler().redirect_request(
+                        req, response, code, "redirect", {}, "https://example.org/document")
+                follow.assert_not_called()
+                self.assertTrue(response.closed)
+                self.assertEqual(response.read_sizes, [])
+
     def test_non_https_and_credentialed_initial_urls_never_open(self):
         for url in ("http://www.kyobo.com/file", "file:///tmp/document", "ftp://www.kyobo.com/file",
                     "https://user:pass@www.kyobo.com/file", "https:///file", "https://www.kyobo.com:0/file",
-                    " https://www.kyobo.com/file", "https://www.kyobo.com/\nfile", "data:text/plain,body",
-                    "https://[broken/"):
+                    " https://www.kyobo.com/file", "https://www.kyobo.com/\nfile", "data:text/plain,body"):
             with self.subTest(url=url), \
                     mock.patch.object(vs.subprocess, "run", side_effect=AssertionError("worker started")) as run, \
-                    mock.patch.object(transport, "_build_opener", side_effect=AssertionError("opener built")):
+                    mock.patch.object(vs.urllib.request, "build_opener", side_effect=AssertionError("opener built")):
                 with self.assertRaises(vs.FetchRejected):
                     vs.fetch(url)
                 run.assert_not_called()
 
     def test_worker_entry_point_revalidates_source_url(self):
         command = [sys.executable, "-I", str(Path(vs.__file__).resolve()), "--fetch-worker"]
-        for url in ("file:///must-not-read", "ftp://www.kyobo.com/file", "data:text/plain,body", "https://localhost/"):
+        for url in ("file:///must-not-read", "data:text/plain,body", "https://localhost/"):
             with self.subTest(url=url):
-                proc = subprocess.run(command, input=json.dumps([url, 1, 1024, "html", [0, 0]]).encode(),
+                proc = subprocess.run(command, input=json.dumps([url, 1, 1024, "html"]).encode(),
                                       capture_output=True, check=True, timeout=5)
                 metadata = json.loads(proc.stdout)
                 self.assertEqual(metadata["error"], "FetchRejected")
                 self.assertTrue(metadata["detail"].startswith("url_disallowed:"))
 
 
-class ResponseAdmission(unittest.TestCase):
-    def setUp(self):
-        patch = mock.patch.dict(os.environ, {vs.CONTACT_ENV: CONTACT, transport.ENV_ALLOW_NETWORK: "1"})
-        patch.start()
-        self.addCleanup(patch.stop)
+class PDFStreamDecoding(unittest.TestCase):
+    @staticmethod
+    def pack_bits(bits):
+        bits += "0" * (-len(bits) % 8)
+        return int(bits, 2).to_bytes(len(bits) // 8, "big")
 
+    def pack_codes(self, *codes):
+        return self.pack_bits("".join(f"{code:09b}" for code in codes))
+
+    def test_lzw_dictionary_reset_and_output_limit(self):
+        data = self.pack_codes(256, 65, 66, 258, 260, 256, 67, 257, 68)
+        self.assertEqual(vs._decode_pdf_lzw(data, 8), b"ABABABAC")
+        self.assertIsNone(vs._decode_pdf_lzw(data, 7))
+        self.assertIsNone(vs._decode_pdf_lzw(self.pack_codes(65, 66, 256, 258), 8))
+
+    def test_lzw_repeated_clear_codes(self):
+        # Eight 9-bit codes end on a byte boundary.
+        clears = self.pack_codes(*([256] * 8)) * 4096
+        self.assertEqual(vs._decode_pdf_lzw(clears + self.pack_codes(257), 0), b"")
+
+    def test_lzw_code_width_change(self):
+        for early_change in (0, 1):
+            with self.subTest(early_change=early_change):
+                count = 255 - early_change
+                bits = f"{65:09b}" * count + f"{66:010b}{257:010b}"
+                data = self.pack_bits(bits)
+                self.assertEqual(vs._decode_pdf_lzw(data, count + 1, early_change),
+                                 b"A" * count + b"B")
+
+    def test_empty_predictor_stream_row_limit(self):
+        for predictor in (2, 12):
+            for flt, empty in ((b"/FlateDecode", zlib.compress(b"")),
+                               (b"/LZWDecode", self.pack_codes(257))):
+                with self.subTest(predictor=predictor, flt=flt):
+                    entries = vs._parse_pdf_dict(
+                        b"<< /Filter %s /DecodeParms << /Predictor %d /Columns 3 /Colors 2 >> >>"
+                        % (flt, predictor)
+                    )
+                    self.assertIsNone(vs._decode_pdf_stream(entries, empty, 5))
+                    self.assertEqual(vs._decode_pdf_stream(entries, empty, 6), b"")
+
+    def test_empty_png_predictor_skips_row_allocation(self):
+        self.assertEqual(vs._undo_png_predictor(b"", sys.maxsize + 1), b"")
+
+    def test_filter_chain_limit(self):
+        data = b"x"
+        for depth in range(1, 10):
+            data = zlib.compress(data)
+            if depth >= 8:
+                entries = vs._parse_pdf_dict(b"<< /Filter [" + b"/FlateDecode " * depth + b"] >>")
+                self.assertEqual(vs._decode_pdf_stream(entries, data, 1),
+                                 b"x" if depth == 8 else None)
+
+
+class ResponseAdmission(unittest.TestCase):
     def fetch_with(self, response, **kwargs):
-        robots = Response(b"", status=404)
         opener = mock.Mock()
-        opener.open.side_effect = [robots, response]
-        with mock.patch.object(transport, "_build_opener", return_value=opener), \
+        opener.open.return_value = response
+        with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(vs.time, "sleep") as sleep:
             try:
-                return vs._fetch_https(SOURCE_URL, **kwargs)
+                return vs._fetch_https("https://www.kyobo.com/start", **kwargs)
             finally:
-                self.assertEqual([c.args[0].full_url for c in opener.open.call_args_list],
-                                 ["https://www.kyobo.com/robots.txt", SOURCE_URL])
+                opener.open.assert_called_once()
                 sleep.assert_not_called()
-                self.assertTrue(robots.closed)
                 self.assertTrue(response.closed)
-
-    def test_invalid_contact_never_opens_a_connection(self):
-        for contact in ("", "Mozilla/5.0", "not a public contact", "a" * 201):
-            with self.subTest(contact=contact), mock.patch.dict(os.environ, {vs.CONTACT_ENV: contact}), \
-                    mock.patch.object(transport, "_build_opener") as build:
-                with self.assertRaisesRegex(vs.FetchRejected, "crawler_contact"):
-                    vs._fetch_https(SOURCE_URL)
-                build.assert_not_called()
-
-    def test_non_loopback_needs_explicit_network_opt_in(self):
-        with mock.patch.dict(os.environ, {transport.ENV_ALLOW_NETWORK: ""}), \
-                mock.patch.object(transport, "_build_opener") as build:
-            with self.assertRaisesRegex(vs.FetchRejected, transport.ENV_ALLOW_NETWORK):
-                vs._fetch_https(SOURCE_URL)
-            build.return_value.open.assert_not_called()
-
-    def test_redirect_bodies_close_unread_and_targets_are_never_opened(self):
-        for code in (301, 302, 303, 304, 307, 308):
-            for target in (None, "/document", "https://www.kbinsure.co.kr/file",
-                           "https://pub.insure.or.kr/file", "http://www.kyobo.com/file",
-                           "ftp://www.kyobo.com/file", "file:///must-not-read"):
-                with self.subTest(code=code, target=target):
-                    response = Response(b"redirect body", status=code, length=vs.MAX_FETCH_BYTES + 1)
-                    if target is not None:
-                        response.headers["Location"] = target
-                    with self.assertRaisesRegex(vs.FetchRejected, "redirect_disallowed") as error:
-                        self.fetch_with(response)
-                    self.assertEqual((error.exception.final_url, error.exception.http_status), (SOURCE_URL, code))
-                    self.assertEqual(response.read_sizes, [])
 
     def test_pdf_aliases_and_generic_download_mimes_require_pdf_signature(self):
         for fmt in ("pdf", "text_pdf", "scanned_pdf"):
@@ -192,7 +471,7 @@ class ResponseAdmission(unittest.TestCase):
                          "Application/PDF; charset=binary"):
                 with self.subTest(fmt=fmt, mime=mime):
                     result = self.fetch_with(Response(PDF, mime), expected_format=fmt)
-                    self.assertEqual(result, (PDF, mime.split(";")[0].lower(), SOURCE_URL, 200))
+                    self.assertEqual(result, (PDF, mime.split(";")[0].lower(), "https://www.kyobo.com/final"))
 
     def test_mismatched_or_missing_mime_is_rejected_unread(self):
         for fmt, mime in (("pdf", "text/html"), ("pdf", "text/plain"), ("pdf", None),
@@ -204,16 +483,207 @@ class ResponseAdmission(unittest.TestCase):
                     self.fetch_with(response, expected_format=fmt)
                 self.assertEqual(response.read_sizes, [])
 
+    def test_conflicting_or_malformed_single_content_type_header_is_rejected_unread(self):
+        for fmt, mime in (
+            ("html", "text/html; charset=utf-8, application/xml"),
+            ("html", 'text/html; charset="utf-8", application/xml'),
+            ("html", "text/html; charset=utf-8, text/html"),
+            ("html", "text/html, application/xml"),
+            ("html", "text/html; charset=utf-8; charset=euc-kr"),
+            ("html", "text/html; charset=utf-8; garbage"),
+            ("html", 'text/html; charset="unterminated'),
+            ("html", "text/html; charset=utf-8\r\nX-Injected: 1"),
+            ("pdf", "application/pdf; charset=binary, text/html"),
+            ("pdf", "application/pdf, text/html"),
+        ):
+            with self.subTest(fmt=fmt, mime=mime):
+                response = Response(HTML if fmt == "html" else PDF, mime)
+                with self.assertRaisesRegex(vs.FetchRejected, "content_type_mismatch"):
+                    self.fetch_with(response, expected_format=fmt)
+                self.assertEqual(response.read_sizes, [])
+
+    def test_valid_rfc9110_content_type_parameters_are_admitted(self):
+        for fmt, body, mime, expected_ctype in (
+            ("pdf", PDF, 'application/pdf; name="a, b.pdf"', "application/pdf"),
+            ("html", HTML, "text/html; charset=euc-kr;", "text/html"),
+            ("html", HTML, 'text/html; charset="utf-8"', "text/html"),
+            ("html", XHTML, "application/xhtml+xml; charset=utf-8", "application/xhtml+xml"),
+        ):
+            with self.subTest(mime=mime):
+                got_body, got_ctype, _ = self.fetch_with(Response(body, mime), expected_format=fmt)
+                self.assertEqual((got_body, got_ctype), (body, expected_ctype))
+
     def test_empty_wrong_signature_and_truncated_bodies_are_rejected(self):
         for body, mime, fmt, length, reason in (
             (b"", "application/pdf", "pdf", None, "empty_body"),
             (WAF, "application/pdf", "pdf", None, "wrong_signature"),
             (WAF, "application/octet-stream", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.7\n", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.7\nnew disclosure bytes\n%%EOF", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-12345", "application/pdf", "pdf", None, "wrong_signature"),
+            (b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF[:-10], "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Pages 2 0 R", b"/Other 2 0 R"), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Type /Catalog", b"/Type /NotCat "), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"/Count 1", b"/Count 0"), "application/pdf", "pdf", None, "wrong_signature"),
+            (PDF.replace(b"startxref\n", b"startxref\n999999\n%"), "application/pdf", "pdf", None, "wrong_signature"),
             (PDF, "text/html", "html", None, "wrong_signature"),
             (PDF, "application/pdf", "pdf", len(PDF) + 1, "length_mismatch"),
         ):
-            with self.subTest(reason=reason, mime=mime), self.assertRaisesRegex(vs.FetchRejected, reason):
+            with self.subTest(reason=reason, mime=mime, body=body[:40]), \
+                    self.assertRaisesRegex(vs.FetchRejected, reason):
                 self.fetch_with(Response(body, mime, length=length), expected_format=fmt)
+
+    def test_valid_pdf_variants_are_admitted(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures/crawler"
+        for name, pdf in (
+            ("pdf17", PDF),
+            ("pdf17_escaped_catalog", PDF_ESCAPED_CATALOG),
+            ("pdf17_all_escaped_names", _build_valid_pdf(
+                b"all escaped",
+                catalog_dict=b"<< /#54ype /Cata#6c#6fg /P#61ges 2 0 R >>",
+                pages_dict=b"<< /#54ype /P#61ges /K#69ds [3 0 R] /C#6Funt 1 >>",
+                page_dict=(
+                    b"<< /#54ype /P#61ge /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+                ),
+                root_key=b"/#52oot",
+            )),
+            ("pdf15_xref_stream_objstm", _build_valid_pdf15_xref_stream()),
+            ("pdf15_all_pages_in_objstm", _build_valid_pdf15_xref_stream(include_page_in_objstm=True)),
+            ("pdf15_uncompressed_objstm", _build_valid_pdf15_xref_stream(
+                filter_decl=b"", encode_objstm=lambda b: b,
+            )),
+            ("pdf15_a85_flate_chain", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter [/ASCII85Decode /FlateDecode]",
+                encode_objstm=lambda b: base64.a85encode(zlib.compress(b), adobe=False) + b"~>",
+            )),
+            ("pdf15_ascii_hex_objstm", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter /ASCIIHexDecode",
+                encode_objstm=lambda b: b.hex().encode() + b">",
+            )),
+            ("pdf15_escaped_names_in_objstm", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /#54ype /Cata#6Cog /P#61ges 2 0 R >>",
+                pages_bytes=b"<< /#54ype /P#61ges /K#69ds [3 0 R] /C#6Funt 1 >>",
+                filter_decl=b"/F#69lter /Flate#44ecode",
+                objstm_type=b"/Obj#53tm",
+                xref_type=b"/X#52ef",
+            )),
+            ("incremental_update", _build_valid_incremental_pdf()),
+            ("minimal_fixture", (fixtures / "minimal.pdf").read_bytes()),
+            ("adapter_fixture", (fixtures / "adapter_document.pdf").read_bytes()),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.fetch_with(Response(pdf, "application/pdf"), expected_format="pdf")[0], pdf)
+                if vs.shutil.which("pdftotext"):
+                    proc = subprocess.run(["pdftotext", "-", "-"], input=pdf, capture_output=True, timeout=10)
+                    self.assertEqual(proc.returncode, 0, (name, proc.stderr))
+
+    def test_corrupt_compressed_catalog_and_invalid_pdf_name_escapes_are_rejected(self):
+        cases = (
+            ("corrupt_objstm_zlib", PDF15_CORRUPT_ZLIB),
+            ("truncated_objstm_zlib", _build_valid_pdf15_xref_stream(truncate_objstm_zlib=2)),
+            ("unreadable_compressed_catalog", PDF15_CORRUPT_CATALOG),
+            ("compressed_catalog_wrong_type", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /NotCat /Pages 2 0 R >>",
+            )),
+            ("compressed_catalog_missing_pages", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /Catalog >>",
+            )),
+            ("compressed_catalog_dangling_pages", _build_valid_pdf15_xref_stream(
+                catalog_bytes=b"<< /Type /Catalog /Pages 99 0 R >>",
+            )),
+            ("compressed_pages_zero_count", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"<< /Type /Pages /Kids [3 0 R] /Count 0 >>",
+            )),
+            ("compressed_pages_empty_kids", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"<< /Type /Pages /Kids [] /Count 1 >>",
+            )),
+            ("compressed_pages_non_dict", _build_valid_pdf15_xref_stream(
+                pages_bytes=b"not a pages dict",
+            )),
+            ("objstm_wrong_header_objnum", _build_valid_pdf15_xref_stream(
+                header_override=b"99 0 2 34 ",
+            )),
+            ("objstm_out_of_bounds_offset", _build_valid_pdf15_xref_stream(
+                header_override=b"1 9999 2 34 ",
+            )),
+            ("objstm_unknown_filter", _build_valid_pdf15_xref_stream(
+                filter_decl=b"/Filter /BogusDecode",
+            )),
+            ("uncompressed_empty_kids", _build_valid_pdf(
+                pages_dict=b"<< /Type /Pages /Kids [] /Count 1 >>",
+            )),
+            ("uncompressed_dangling_page", _build_valid_pdf(
+                pages_dict=b"<< /Type /Pages /Kids [99 0 R] /Count 1 >>",
+            )),
+            ("double_escaped_hash_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#236Cog /Pages 2 0 R >>",
+            )),
+            ("trailing_space_escaped_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Catalog#20 /Pages 2 0 R >>",
+            )),
+            ("null_escaped_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#00log /Pages 2 0 R >>",
+            )),
+            ("malformed_hex_escape_catalog", _build_valid_pdf(
+                catalog_dict=b"<< /Type /Cata#ZZog /Pages 2 0 R >>",
+            )),
+        )
+        for name, pdf in cases:
+            with self.subTest(name=name), self.assertRaisesRegex(vs.FetchRejected, "wrong_signature"):
+                self.fetch_with(Response(pdf, "application/pdf"), expected_format="pdf")
+
+    def test_html_and_xhtml_mimes_require_valid_format(self):
+        for body, mime in (
+            (b"<", "text/html"),
+            (b"<html ", "text/html"),
+            (b"<!DOCTYPE html>", "text/html"),
+            (b"<!DOCTYPE xml><html></html>", "text/html"),
+            (b"plain text <html></html>", "text/html"),
+            (b"<html-like>text</html-like>", "text/html"),
+            (b"<error>Not available</error>", "text/html"),
+            (b'<?xml version="1.0"?><error><html></html></error>', "text/html"),
+            (b'<?xml version="1.0"?><body xmlns="urn:example:status">err</body>', "text/html"),
+            (XML_ERROR_BODY, "text/html"),
+            (b"<!-- <html>some text</html> -->", "text/html"),
+            (XML_ERROR_BODY, "application/xhtml+xml"),
+            (b'<html xmlns="urn:example:status"><p>err</p></html>', "application/xhtml+xml"),
+            (b"<html><body><p>missing xhtml namespace</p></body></html>", "application/xhtml+xml"),
+            (b'<html xmlns="http://www.w3.org/1999/xhtml"><p>unclosed</html>', "application/xhtml+xml"),
+            (b'<!DOCTYPE html [<!ENTITY x "boom">]><html xmlns="http://www.w3.org/1999/xhtml"><p>&x;</p></html>',
+             "application/xhtml+xml"),
+        ):
+            with self.subTest(body=body, mime=mime), self.assertRaisesRegex(vs.FetchRejected, "wrong_signature"):
+                self.fetch_with(Response(body, mime), expected_format="html")
+
+    def test_html_signature_accepts_bom_comments_doctype_fragments_and_xhtml(self):
+        xhtml_prefixed = (
+            b'<?xml version="1.0"?><xh:html xmlns:xh="http://www.w3.org/1999/xhtml">'
+            b"<xh:body><xh:p>Disclosure</xh:p></xh:body></xh:html>"
+        )
+        xhtml10 = (
+            b'<?xml version="1.0"?>'
+            b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+            b'"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><p>hello&nbsp;disclosure</p></html>'
+        )
+        xhtml_euckr = (
+            '<?xml version="1.0" encoding="euc-kr"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><p>공시 내용</p></html>'
+        ).encode("euc-kr")
+        html_with_svg = b'<html><body><svg xmlns="http://www.w3.org/2000/svg"/><p>Disclosure</p></body></html>'
+        for body, mime in ((b"\xef\xbb\xbf \n<!-- note -->\n<!DOCTYPE HTML><html></html>", "text/html"),
+                           (b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"/>',
+                            "application/xhtml+xml"),
+                           (XHTML, "application/xhtml+xml"),
+                           (xhtml_prefixed, "application/xhtml+xml"),
+                           (xhtml10, "application/xhtml+xml"),
+                           (xhtml_euckr, "application/xhtml+xml; charset=euc-kr"),
+                           (html_with_svg, "text/html"),
+                           (b"<table><tr><td>Disclosure</td></tr></table>", "text/html")):
+            with self.subTest(body=body, mime=mime):
+                self.assertEqual(self.fetch_with(Response(body, mime), expected_format="html")[0], body)
 
     def test_known_200_waf_challenge_and_login_html_are_rejected(self):
         pages = [WAF, b"<html><title>Just a moment...</title></html>",
@@ -231,54 +701,213 @@ class ResponseAdmission(unittest.TestCase):
         for page in pages:
             with self.subTest(page=page), self.assertRaisesRegex(vs.FetchRejected, "block_page") as raised:
                 self.fetch_with(Response(page, "text/html"), expected_format="html")
-            self.assertEqual((raised.exception.final_url, raised.exception.http_status), (SOURCE_URL, 200))
+            self.assertEqual(raised.exception.final_url, "https://www.kyobo.com/final")
 
-    def test_public_html_navigation_and_binary_pdf_words_are_not_block_pages(self):
-        for mime in ("text/html; charset=utf-8", "application/xhtml+xml"):
+    def test_200_geo_block_and_outage_html_are_rejected(self):
+        for page, mime, reason in (
+            (GEO_BLOCK_CP949, "text/html; charset=cp949", "geographic access restriction"),
+            (b"<title>Geo-blocked</title>", "text/html", "geographic access restriction"),
+            (b"<p>This site is not available in your region.</p>", "text/html", "geographic access restriction"),
+            (b"<p>Access from your location is restricted.</p>", "text/html", "geographic access restriction"),
+            ("<p>해외에서의 접속이 불가합니다.</p>".encode(), "text/html", "geographic access restriction"),
+            ("<p>해외 IP에서는 접속이 허용되지 않습니다.</p>".encode(), "text/html",
+             "geographic access restriction"),
+            ("<p>해외 IP 접속은 보안 정책에 따라 제한됩니다.</p>".encode(), "text/html",
+             "geographic access restriction"),
+            ("<p>국내에서만 접속할 수 있습니다.</p>".encode(), "text/html", "geographic access restriction"),
+            ("<p>해외 IP는 보안 정책에 따라 차단됩니다.</p>".encode(), "text/html", "geographic access restriction"),
+            (OUTAGE, "text/html", "service interruption"),
+            (b'<html xmlns="http://www.w3.org/1999/xhtml"><title>Scheduled Maintenance</title></html>',
+             "application/xhtml+xml", "service interruption"),
+            ("<h1>시스템 점검 안내</h1>".encode("euc-kr"), "text/html", "service interruption"),
+            ("<h1>시스템&nbsp;<b>점검</b> 안내</h1>".encode(), "text/html", "service interruption"),
+        ):
+            with self.subTest(page=page), self.assertRaisesRegex(vs.FetchRejected, f"block_page: {reason}"):
+                self.fetch_with(Response(page, mime), expected_format="html")
+
+    def test_cp949_geo_block_at_scan_boundary(self):
+        for window in (64 * 1024, vs.HTML_CHECK_BYTES):
+            page = _cp949_block_at_boundary(window)
+            with self.subTest(window=window), mock.patch.object(vs, "HTML_CHECK_BYTES", window):
+                with self.assertRaisesRegex(vs.FetchRejected, "block_page: geographic access restriction"):
+                    self.fetch_with(Response(page, "text/html"), expected_format="html")
+
+    def test_public_html_with_login_and_maintenance_links_and_pdf_with_markers_are_admitted(self):
+        xhtml = MAINTENANCE_HTML.replace(b"<html>", b'<html xmlns="http://www.w3.org/1999/xhtml">')
+        for mime, body in (("text/html; charset=utf-8", MAINTENANCE_HTML), ("application/xhtml+xml", xhtml)):
             with self.subTest(mime=mime):
-                self.assertEqual(self.fetch_with(Response(HTML, mime), expected_format="html")[0], HTML)
-        pdf = PDF + b" captcha access denied login required"
+                self.assertEqual(self.fetch_with(Response(body, mime), expected_format="html")[0], body)
+        pdf = _build_valid_pdf(b"captcha access denied login required scheduled maintenance" + GEO_BLOCK_CP949)
         self.assertEqual(self.fetch_with(Response(pdf))[0], pdf)
 
-    def test_non_200_responses_are_not_read_or_retried(self):
-        for status in (204, 206, 403, 404, 503):
-            with self.subTest(status=status):
-                response = Response(PDF, status=status)
-                with self.assertRaisesRegex(vs.FetchRejected, "unexpected_status") as error:
+    def test_geographic_denial_and_outage_notices_are_rejected(self):
+        xhtml_cdata_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml">'
+            '<p><![CDATA[해외 IP에서는 접속이 제한됩니다.]]></p></html>'
+        ).encode("utf-8")
+        xhtml_title_link_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+            '<body><a href="/">해외 IP에서는 접속이 제한됩니다.</a></body></html>'
+        ).encode("utf-8")
+        xhtml_heading_button_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>안내</title></head>'
+            '<body><h1>알림</h1><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>'
+        ).encode("utf-8")
+        xhtml_title_nbsp_geo = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+            '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>해외&nbsp;IP 차단 안내</title></head>'
+            '<body><p>고객센터</p></body></html>'
+        ).encode("utf-8")
+        cases = (
+            (GEO_BLOCK, "text/html"),
+            (GEO_BLOCK_PLAIN, "text/html"),
+            (GEO_BLOCK_BUTTON_HTML, "text/html"),
+            (GEO_BLOCK_BUTTON_XHTML, "application/xhtml+xml"),
+            ("<html><head><title>안내</title></head><body><a href='/'>해외 IP에서는 접속이 제한됩니다.</a></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><footer>서비스 중단 안내</footer></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><nav>서비스 중단 안내</nav></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><select><option>해외 IP에서는 접속이 제한됩니다.</option></select></body></html>".encode(),
+             "text/html"),
+            ("<html><head><title>안내</title></head><body><h1>알림</h1><button>해외 IP에서는 접속이 제한됩니다.</button></body></html>".encode(),
+             "text/html"),
+            ("<html><p>해외 IP에서는 접속이 제한됩니다.</p></html>".encode("euc-kr"), "text/html"),
+            ("<html><p>해외에서는 접속이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP에서는 이용이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP에서는 본 홈페이지를 이용하실 수 없습니다.</p></html>".encode(), "text/html"),
+            ("<html><title>안내</title><div class='header'><a href='/'>홈</div>"
+             "<p>해외 IP에서는 접속이 제한됩니다.</p></html>".encode(), "text/html"),
+            ("<html><p>해외 IP 대역에서의 접속이 차단되었습니다.</p></html>".encode(), "text/html"),
+            ("<html><p>국외에서 접속할 수 없습니다.</p></html>".encode(), "text/html"),
+            ("<html><p>국내 IP에서만 접속 가능합니다.</p></html>".encode(), "text/html"),
+            ("<title>해외 IP 차단 안내</title>".encode(), "text/html"),
+            ("<title>해외 IP 접속 차단</title>".encode(), "text/html"),
+            ("<html><p>서비스 중단 안내</p></html>".encode(), "text/html"),
+            ("<html><title>서비스 중단 안내</title><p>점검 중입니다.</p></html>".encode(), "text/html"),
+            ("<html><header><h1>서비스 중단 안내</h1></header></html>".encode(), "text/html"),
+            ("<html><body><a href='/'>서비스 중단 안내</a></body></html>".encode(), "text/html"),
+            (b"<html><p>This site is not available in your region.</p></html>", "text/html"),
+            (b"<html><p>Access from outside Korea is blocked.</p></html>", "text/html"),
+            (xhtml_cdata_geo, "application/xhtml+xml"),
+            (xhtml_title_link_geo, "application/xhtml+xml"),
+            (xhtml_heading_button_geo, "application/xhtml+xml"),
+            (xhtml_title_nbsp_geo, "application/xhtml+xml"),
+        )
+        for body, mime in cases:
+            with self.subTest(body=body, mime=mime), self.assertRaisesRegex(vs.FetchRejected, "block_page"):
+                self.fetch_with(Response(body, mime), expected_format="html")
+
+    def test_split_multibyte_character_at_window_edge_does_not_garble_geoblock(self):
+        cases = (
+            ("euc-kr", 64 * 1024, False, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, False, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, True, "text/html"),
+            ("euc-kr", vs.HTML_CHECK_BYTES, False, "text/html; charset=euc-kr"),
+            ("utf-8", vs.HTML_CHECK_BYTES, False, "text/html; charset=utf-8"),
+        )
+        for enc, window, meta, mime in cases:
+            body = _build_split_multibyte_geoblock(enc, window, meta=meta)
+            with self.subTest(enc=enc, window=window, meta=meta, mime=mime), \
+                    mock.patch.object(vs, "HTML_CHECK_BYTES", window), \
+                    self.assertRaisesRegex(vs.FetchRejected, "block_page"):
+                self.fetch_with(Response(body, mime), expected_format="html")
+
+    def test_recorded_notice_registry_is_required_for_html(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "sources.csv"
+            for content in (None, "unexpected,columns\nfoo,bar\n"):
+                with self.subTest(content=content), mock.patch.object(vs, "SOURCE_RESPONSE_REGISTRY", path):
+                    if content is not None:
+                        path.write_text(content, encoding="utf-8")
+                    with self.assertRaisesRegex(vs.FetchRejected, "notice_registry_unavailable") as raised:
+                        self.fetch_with(Response(HTML, "text/html"), expected_format="html")
+                    self.assertEqual(raised.exception.final_url, "https://www.kyobo.com/final")
+
+    def test_public_html_navigation_and_binary_pdf_words_are_not_block_pages(self):
+        self.assertEqual(self.fetch_with(Response(HTML, "text/html; charset=utf-8"), expected_format="html")[0], HTML)
+        self.assertEqual(self.fetch_with(Response(XHTML, "application/xhtml+xml"), expected_format="html")[0], XHTML)
+        pdf = _build_valid_pdf(b"captcha access denied login required")
+        self.assertEqual(self.fetch_with(Response(pdf))[0], pdf)
+        disclosures = (
+            "<html><p>해외 IP 차단 서비스 가입 안내</p><p>해외 접속 시 유의사항</p></html>".encode(),
+            "<html><p>해외 거주자는 가입이 제한됩니다.</p><p>해외 치료비는 보장이 제한됩니다.</p></html>".encode(),
+            DISCLOSURE_FOOTER_LINK,
+            (
+                "<html><head><title>보험료 공시</title></head><body>"
+                "<table><tr><th>상품</th><th>보험료</th></tr><tr><td>암보험</td><td>33,240원</td></tr></table>"
+                "<footer><a href='/notice/outage'>서비스 중단 안내</a>"
+                "<a href='/notice/check'>서비스 점검</a>"
+                "<a href='/notice/geo'>해외 IP 차단 안내</a></footer>"
+                "</body></html>"
+            ).encode("utf-8"),
+            (
+                "<html><head><title>보험료 공시</title></head><body>"
+                "<nav><a href='/outage'><span>서비스 중단 안내</span></a></nav>"
+                "<table><tr><td>암보험</td><td>33,240원</td></tr></table>"
+                "<button type='button'>해외 IP 차단 안내</button>"
+                "<footer>정기 서비스 점검 예정</footer>"
+                "</body></html>"
+            ).encode("utf-8"),
+        )
+        for disclosure in disclosures:
+            with self.subTest(disclosure=disclosure[:80]):
+                self.assertEqual(self.fetch_with(Response(disclosure, "text/html"), expected_format="html")[0], disclosure)
+        xhtml_disclosure_button = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>보험료 공시</title></head><body>'
+            '<table><tr><td>암보험</td><td>33,240원</td></tr></table>'
+            '<button type="button">해외 IP 차단 안내</button>'
+            '<footer><a href="/notice/outage">서비스 중단 안내</a></footer>'
+            '</body></html>'
+        ).encode("utf-8")
+        self.assertEqual(
+            self.fetch_with(Response(xhtml_disclosure_button, "application/xhtml+xml"), expected_format="html")[0],
+            xhtml_disclosure_button,
+        )
+
+    def test_maintenance_text_in_body_auxiliary_heading_or_heading_link_is_admitted(self):
+        for notice in ("<p>시스템 점검 안내는 별도의 공지를 참고하십시오.</p>",
+                       "<footer><h1>시스템 점검 안내</h1></footer>",
+                       "<h1><a href='/notices/maintenance'>시스템 점검 안내</a></h1>"):
+            with self.subTest(notice=notice):
+                page = MAINTENANCE_HTML.replace(b"<footer>", notice.encode() + b"<footer>")
+                self.assertEqual(self.fetch_with(Response(page, "text/html"), expected_format="html")[0], page)
+
+    def test_unexpected_success_status_and_final_origin_are_refused_unread(self):
+        for status, url, reason in ((204, "https://www.kyobo.com/final", "unexpected_status"),
+                                    (206, "https://www.kyobo.com/final", "unexpected_status"),
+                                    (200, "https://example.org/final", "redirect_disallowed"),
+                                    (200, "https://www.kbinsure.co.kr/final", "redirect_disallowed"),
+                                    (200, "http://www.kyobo.com/final", "redirect_disallowed")):
+            with self.subTest(status=status, url=url):
+                response = Response(PDF, url=url, status=status)
+                with self.assertRaisesRegex(vs.FetchRejected, reason):
                     self.fetch_with(response)
-                self.assertEqual((error.exception.final_url, error.exception.http_status), (SOURCE_URL, status))
-                self.assertIsNone(error.exception.deferred_until)
                 self.assertEqual(response.read_sizes, [])
 
-    def test_document_rate_limit_honors_retry_after_without_reading_or_retrying(self):
-        for status, header, until in (
-            (429, "600", 86_900),
-            (503, formatdate(86_900, usegmt=True), 86_900),
-            (429, None, 86_400),
-            (429, "invalid", 86_400),
-            (429, "0", 86_400),
-            (429, formatdate(86_299, usegmt=True), 86_400),
-        ):
-            with self.subTest(status=status, header=header), mock.patch.object(vs.time, "time", return_value=86_300):
-                response = Response(PDF, status=status)
-                if header is not None:
-                    response.headers["Retry-After"] = header
-                with self.assertRaisesRegex(vs.FetchRejected, f"^rate_limited: {status}$") as error:
-                    self.fetch_with(response)
-                self.assertEqual((error.exception.final_url, error.exception.http_status), (SOURCE_URL, status))
-                self.assertEqual(error.exception.deferred_until, until)
-                self.assertEqual(response.read_sizes, [])
-
-    def test_body_at_the_cap_is_returned(self):
-        self.assertEqual(self.fetch_with(Response(PDF), max_bytes=len(PDF))[0], PDF)
-
-    def test_size_limit_is_bounded_with_missing_or_understated_length(self):
-        for length in (None, 1):
+    def test_size_limit_is_bounded_with_missing_false_or_malformed_length(self):
+        for length in (None, 1, "invalid"):
             with self.subTest(length=length):
                 response = Response(PDF * 20, length=length)
-                with self.assertRaisesRegex(vs.FetchRejected, "too_large"):
+                with self.assertRaises(vs.FetchTooLarge):
                     self.fetch_with(response, max_bytes=10)
                 self.assertEqual(sum(response.read_sizes), 11)
+
+    def test_ambiguous_framing_does_not_start_a_stream(self):
+        for key, value in (("Content-Length", "2"), ("Transfer-Encoding", "chunked"),
+                           ("Content-Encoding", "gzip")):
+            response = Response(PDF, length=len(PDF))
+            response.headers[key] = value
+            with self.subTest(key=key), self.assertRaises(vs.FetchRejected):
+                self.fetch_with(response)
+            self.assertEqual(response.read_sizes, [])
 
     def test_size_limit_cannot_be_disabled_or_raised(self):
         for cap in (0, -1, True, vs.MAX_FETCH_BYTES + 1):
@@ -288,18 +917,18 @@ class ResponseAdmission(unittest.TestCase):
                 run.assert_not_called()
 
     def test_default_cap_rejects_declared_oversize_without_reading(self):
-        self.assertEqual(vs.MAX_FETCH_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(vs.MAX_FETCH_BYTES, 256 * 1024 * 1024)
         response = Response(PDF, length=vs.MAX_FETCH_BYTES + 1)
-        with self.assertRaisesRegex(vs.FetchRejected, "too_large"):
+        with self.assertRaises(vs.FetchTooLarge):
             self.fetch_with(response)
         self.assertEqual(response.read_sizes, [])
 
     def test_streaming_cap_applies_across_multiple_chunks(self):
-        cap = transport.CHUNK_BYTES + len(PDF)
+        cap = 1024 * 1024 + len(PDF)
         response = Response(PDF + b"x" * (cap + 100))
-        with self.assertRaisesRegex(vs.FetchRejected, "too_large"):
+        with self.assertRaises(vs.FetchTooLarge):
             self.fetch_with(response, max_bytes=cap)
-        self.assertEqual(response.read_sizes, [transport.CHUNK_BYTES, len(PDF) + 1])
+        self.assertEqual(response.read_sizes, [1024 * 1024, len(PDF) + 1])
         self.assertEqual(sum(response.read_sizes), cap + 1)
 
     def test_unsupported_expectation_never_opens(self):
@@ -315,147 +944,34 @@ class ResponseAdmission(unittest.TestCase):
                     vs.fetch("https://www.kyobo.com/start", attempts=attempts)
                 run.assert_not_called()
 
-    def test_only_document_connection_errors_retry_after_robots_and_its_crawl_delay(self):
-        robots = Response(b"User-agent: *\nCrawl-delay: 5\n", "text/plain")
+    def test_network_failures_are_retried_but_http_errors_are_not(self):
         opener = mock.Mock()
-        opener.open.side_effect = [robots, urllib.error.URLError("offline"), Response(PDF)]
-        with mock.patch.object(transport, "_build_opener", return_value=opener), \
+        opener.open.side_effect = [urllib.error.URLError("offline"), Response(PDF)]
+        with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
                 mock.patch.object(vs.time, "sleep") as sleep:
-            self.assertEqual(vs._fetch_https(SOURCE_URL)[0], PDF)
-        self.assertEqual([c.args[0].full_url for c in opener.open.call_args_list],
-                         ["https://www.kyobo.com/robots.txt", SOURCE_URL, SOURCE_URL])
+            self.assertEqual(vs._fetch_https("https://www.kyobo.com/start")[0], PDF)
+        self.assertEqual(opener.open.call_count, 2)
         self.assertTrue(all(c.kwargs["timeout"] == vs.FETCH_SOCKET_TIMEOUT_SECONDS
-                            for c in opener.open.call_args_list[1:]))
-        self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(5)])
-
-    def test_previous_crawl_delay_is_used_even_when_another_origin_has_no_policy(self):
-        opener = mock.Mock()
-        opener.open.side_effect = [Response(b"", status=404), Response(PDF)]
-        url = "https://www.kyobo.com:8443/document"
-        calls = mock.Mock()
-        calls.attach_mock(opener.open, "open")
-        with mock.patch.object(transport, "_build_opener", return_value=opener), \
-                mock.patch.object(vs.time, "monotonic", return_value=10), \
-                mock.patch.object(vs.time, "sleep", calls.sleep):
-            self.assertEqual(vs._fetch_https(url, pacing=(5, 12))[0], PDF)
-        self.assertEqual([call[0] for call in calls.mock_calls], ["sleep", "open", "sleep", "open"])
-        self.assertEqual(calls.sleep.call_args_list, [mock.call(2), mock.call(5)])
-
-
-class HostDeferrals(unittest.TestCase):
-    def test_deferral_is_host_scoped_and_expires_at_the_recorded_time(self):
-        deferrals = {"www.kyobo.com": (86400, "robots_rate_limited")}
-
-        def worker(command, *, input, stdout, **kwargs):
-            url = json.loads(input)[0]
-            result = {"content_type": "application/pdf", "final_url": url, "http_status": 200}
-            stdout.write(json.dumps(result).encode() + b"\n" + PDF)
-
-        with mock.patch.object(vs.subprocess, "run", side_effect=worker) as run, \
-                mock.patch.object(vs.time, "time", return_value=86399) as clock:
-            with self.assertRaisesRegex(vs.FetchRejected, "robots_rate_limited"):
-                vs.fetch(SOURCE_URL, robots_deferrals=deferrals)
-            run.assert_not_called()
-            self.assertEqual(vs.fetch("https://www.kbinsure.co.kr/document", robots_deferrals=deferrals)[0], PDF)
-            clock.return_value = 86400
-            self.assertEqual(vs.fetch(SOURCE_URL, robots_deferrals=deferrals)[0], PDF)
-            self.assertEqual(run.call_count, 2)
-
-    def test_document_deferral_survives_worker_deadline_after_response_headers(self):
-        def worker(command, *, stdout, timeout, **kwargs):
-            metadata = {"response": {"final_url": SOURCE_URL, "http_status": 429},
-                        "deferral": [86_900, "rate_limited: 429"]}
-            stdout.write(json.dumps(metadata).encode() + b"\n")
-            raise subprocess.TimeoutExpired(command, timeout)
-
-        deferrals = {}
-        with mock.patch.object(vs.subprocess, "run", side_effect=worker) as run, \
-                mock.patch.object(vs.time, "time", return_value=86_401):
-            with self.assertRaisesRegex(vs.FetchRejected, "deadline_exceeded") as error:
-                vs.fetch(SOURCE_URL, robots_deferrals=deferrals)
-            self.assertEqual((error.exception.final_url, error.exception.http_status), (SOURCE_URL, 429))
-            with self.assertRaisesRegex(vs.FetchRejected, "rate_limited: 429") as suppressed:
-                vs.fetch("https://www.kyobo.com:8443/later", robots_deferrals=deferrals)
-            self.assertIsNone(suppressed.exception.final_url)
-            self.assertIsNone(suppressed.exception.http_status)
-            run.assert_called_once()
-
-    def test_robots_retry_after_survives_in_the_parent_across_utc_midnight(self):
-        def worker(command, *, input, stdout, **kwargs):
-            vs._fetch_worker(io.BytesIO(input), stdout)
-
-        robots_cache = functools.partial(vs.RobotsCache, clock=lambda: vs.time.time())
-        for status, value, reason in (
-            (429, "600", "robots_rate_limited"),
-            (503, formatdate(86_900, usegmt=True), "robots_server_error"),
-        ):
-            robots = Response(b"wait", "text/plain", status)
-            robots.headers["Retry-After"] = value
-            opener = mock.Mock()
-            opener.open.side_effect = [robots, Response(b"", status=404), Response(PDF)]
-            deferrals = {}
-            with self.subTest(status=status), mock.patch.object(vs.subprocess, "run", side_effect=worker) as run, \
-                    mock.patch.object(vs.time, "time", return_value=86_300) as clock, \
-                    mock.patch.object(vs, "RobotsCache", robots_cache), \
-                    mock.patch.object(transport, "_build_opener", return_value=opener), \
-                    mock.patch.dict(os.environ, {vs.CONTACT_ENV: CONTACT, transport.ENV_ALLOW_NETWORK: "1"}):
-                with self.assertRaisesRegex(vs.FetchRejected, reason) as error:
-                    vs.fetch(SOURCE_URL, robots_deferrals=deferrals)
-                self.assertEqual(error.exception.deferred_until, 86_900)
-                self.assertEqual(robots.read_sizes, [])
-
-                clock.return_value = 86_401
-                with self.assertRaisesRegex(vs.FetchRejected, reason):
-                    vs.fetch("https://www.kyobo.com:8443/later", robots_deferrals=deferrals)
-                run.assert_called_once()
-                opener.open.assert_called_once()
-
-                clock.return_value = 86_900
-                self.assertEqual(vs.fetch(SOURCE_URL, robots_deferrals=deferrals)[0], PDF)
-                self.assertEqual(run.call_count, 2)
-
-    def test_crawl_delay_survives_worker_timeout_and_only_applies_to_that_host(self):
-        url_other = "https://www.kbinsure.co.kr/document"
-        url_same = "https://www.kyobo.com:8443/later"
-
-        def worker(command, *, input, stdout, timeout, **kwargs):
-            url, _, _, _, pacing = json.loads(input)
-            self.assertEqual(pacing, [5, 105] if url == url_same else [0, 0])
-            if url == SOURCE_URL:
-                stdout.write(b'{"crawl_delay": 5}\n')
-            elif url == url_other:
-                result = {"content_type": "application/pdf", "final_url": url, "http_status": 200}
-                stdout.write(json.dumps(result).encode() + b"\n" + PDF)
-                return
-            raise subprocess.TimeoutExpired(command, timeout)
-
-        host_pacing = {}
-        with mock.patch.object(vs.subprocess, "run", side_effect=worker), \
-                mock.patch.object(vs.time, "monotonic", return_value=100) as clock:
-            with self.assertRaisesRegex(vs.FetchRejected, "deadline_exceeded"):
-                vs.fetch(SOURCE_URL, host_pacing=host_pacing)
-            clock.return_value = 102
-            self.assertEqual(vs.fetch(url_other, host_pacing=host_pacing)[0], PDF)
-            with self.assertRaisesRegex(vs.FetchRejected, "deadline_exceeded"):
-                vs.fetch(url_same, host_pacing=host_pacing)
-            self.assertEqual(host_pacing, {"www.kyobo.com": (5, 105)})
+                            for c in opener.open.call_args_list))
+        sleep.assert_called_once_with(2)
+        opener.reset_mock()
+        opener.open.side_effect = urllib.error.HTTPError("https://www.kyobo.com/start", 403, "denied", {}, None)
+        with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener), \
+                mock.patch.object(vs.time, "sleep") as sleep:
+            with self.assertRaises(urllib.error.HTTPError):
+                vs._fetch_https("https://www.kyobo.com/start")
+        opener.open.assert_called_once()
+        sleep.assert_not_called()
 
 
 class DetectLocalHTTPS(unittest.TestCase):
-    # The robots and document header delays each fit within the deadline. Their sum
+    # The redirect and final header delays each fit within the deadline. Their sum
     # exceeds it, with room before the second request for startup and both TLS connections.
-    SHARED_DEADLINE_SECONDS = 5
-    ROBOTS_DELAY_SECONDS = 2
+    REDIRECT_DEADLINE_SECONDS = 5
+    REDIRECT_DELAY_SECONDS = 2
     FINAL_HEADERS_DELAY_SECONDS = 4
 
     def setUp(self):
-        self.robots_status = 200
-        self.robots_body = b"User-agent: *\nDisallow:\n"
-        self.robots_delay = 0
-        self.robots_length = None
-        self.robots_range = None
-        self.robots_raw_response = None
-        self.server.test = self
         # Loopback hosts are admitted only in this isolated test registry.
         policy_dir = tempfile.TemporaryDirectory()
         self.addCleanup(policy_dir.cleanup)
@@ -468,94 +984,77 @@ class DetectLocalHTTPS(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.requests = []
-        cls.request_headers = []
-        cls.request_times = []
+        cls.drip_started = threading.Event()
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
-                cls.request_times.append(time.monotonic())
                 cls.requests.append(self.path)
-                cls.request_headers.append(self.headers)
-                if self.path == "/robots.txt":
-                    if self.server.test.robots_delay:
-                        time.sleep(self.server.test.robots_delay)
-                    raw_response = self.server.test.robots_raw_response
-                    if raw_response is not None:
-                        self.wfile.write(raw_response)
-                        self.close_connection = True
-                        return
-                    status = self.server.test.robots_status
-                    if not status:
-                        self.close_connection = True
-                        return
-                    body = self.server.test.robots_body
-                    length = self.server.test.robots_length
-                    self.send_response(status)
-                    self.send_header("Content-Type", "text/plain")
-                    self.send_header("Content-Length", str(len(body) if length is None else length))
-                    if status == 302:
-                        self.send_header("Location", "/must-not-fetch")
-                    if self.server.test.robots_range is not None:
-                        self.send_header("Content-Range", self.server.test.robots_range)
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
-                if self.path == "/rate-limit":
-                    self.send_response(429)
-                    self.send_header("Retry-After", "600")
-                    self.end_headers()
-                    return
                 if self.path == "/disconnect":
                     self.close_connection = True
                     return
+                if self.path in ("/slow-redirect", "/slow-redirect-then-pdf"):
+                    time.sleep(cls.REDIRECT_DELAY_SECONDS)
                 if self.path == "/slow-pdf":
                     time.sleep(cls.FINAL_HEADERS_DELAY_SECONDS)
-                targets = {"/start": "/must-not-fetch",
-                           "/redirect-body": "/must-not-fetch",
+                targets = {"/start": "/middle", "/middle": "/document?edition=2",
+                           "/slow-redirect": "/drip",
+                           "/slow-redirect-then-pdf": "/slow-pdf",
+                           "/redirect-body": "/document", "/chain-external": "/external",
                            "/relative-external": f"//localhost:{self.server.server_port}/must-not-fetch",
                            "/robots-redirect": "https://pub.insure.or.kr/must-not-fetch",
-                           "/downgrade": f"http://127.0.0.1:{self.server.server_port}/must-not-fetch"}
+                           "/denied-start": "/denied",
+                           "/downgrade": f"http://127.0.0.1:{self.server.server_port}/must-not-fetch",
+                           "/external": f"http://localhost:{self.server.server_port}/must-not-fetch",
+                           "/loop": "/loop"}
                 if self.path in targets:
                     self.send_response(302)
                     self.send_header("Location", targets[self.path])
                     if self.path == "/redirect-body":
+                        # Never send this body: following the redirect must not wait
+                        # for or buffer its declared bytes, even at the default cap.
                         self.send_header("Content-Length", str(vs.MAX_FETCH_BYTES + 1))
                     self.end_headers()
                     return
-                mime = "text/html" if self.path in ("/waf", "/public") else "application/pdf"
-                body = WAF if self.path in ("/waf", "/fake-pdf") else HTML if self.path == "/public" else PDF
+                mime, body = {
+                    "/waf": ("text/html", WAF),
+                    "/public-maintenance": ("text/html", MAINTENANCE_HTML),
+                    "/geo-block-cp949": ("text/html", GEO_BLOCK_CP949),
+                    "/geo-block-scan-boundary": ("text/html", GEO_BLOCK_SCAN_BOUNDARY),
+                    "/outage": ("text/html", OUTAGE),
+                    "/geo-block": ("text/html", GEO_BLOCK),
+                    "/geo-block-plain": ("text/html; charset=utf-8", GEO_BLOCK_PLAIN),
+                    "/geo-block-button-html": ("text/html; charset=utf-8", GEO_BLOCK_BUTTON_HTML),
+                    "/geo-block-button-xhtml": ("application/xhtml+xml; charset=utf-8", GEO_BLOCK_BUTTON_XHTML),
+                    "/geo-block-euckr-cut": ("text/html", GEO_BLOCK_EUCKR_CUT),
+                    "/notice": ("text/html", RECORDED_NOTICE),
+                    "/public": ("text/html", HTML),
+                    "/public-xhtml": ("application/xhtml+xml; charset=utf-8", XHTML),
+                    "/disclosure-footer-link": ("text/html; charset=utf-8", DISCLOSURE_FOOTER_LINK),
+                    "/missing-mime": (None, HTML),
+                    "/duplicate-mime": ("text/html", HTML),
+                    "/comma-mime": ("text/html; charset=utf-8, application/xml", HTML),
+                    "/fake-html": ("text/html", b"<error>Temporary response</error>"),
+                    "/xml-error-xhtml": ("application/xhtml+xml", XML_ERROR_BODY),
+                    "/fake-pdf": ("application/pdf", WAF),
+                    "/header-only-pdf": ("application/pdf", b"%PDF-1.7\n"),
+                    "/fake-eof-pdf": ("application/pdf", b"%PDF-1.7\nnew disclosure bytes\n%%EOF"),
+                    "/pdf15-corrupt-catalog": ("application/pdf", PDF15_CORRUPT_CATALOG),
+                    "/pdf15-corrupt-zlib": ("application/pdf", PDF15_CORRUPT_ZLIB),
+                    "/pdf-escaped-catalog": ("application/pdf", PDF_ESCAPED_CATALOG),
+                }.get(self.path, ("application/pdf", PDF))
                 if self.path == "/drip":
-                    body = PDF + b" " * 100
+                    # Four seconds of body data fits by itself, but follows a two-second redirect.
+                    body = PDF.ljust(100)
                 self.send_response(403 if self.path == "/denied" else 200)
-                self.send_header("Content-Type", mime)
+                if mime is not None:
+                    self.send_header("Content-Type", mime)
+                if self.path == "/duplicate-mime":
+                    self.send_header("Content-Type", "application/xml")
                 if self.path == "/declared-large":
                     self.send_header("Content-Length", "100000")
-                elif self.path in ("/repeated-length", "/truncated-repeated-length"):
-                    length = str(len(body) + (self.path == "/truncated-repeated-length"))
-                    self.send_header("Content-Length", length)
-                    self.send_header("Content-Length", length)
-                elif self.path in ("/chunked", "/chunked-ows", "/multi-chunk", "/truncated-chunked",
-                                   "/bad-chunk-delimiter", "/bad-multi-chunk-delimiter", "/bad-chunk-size"):
-                    self.send_header("Transfer-Encoding",
-                                     "chunked \t" if self.path == "/chunked-ows" else "chunked")
-                    head, tail = body[:10], body[10:]
-                    if self.path in ("/chunked", "/chunked-ows"):
-                        body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
-                    elif self.path == "/multi-chunk":
-                        body = (f"{len(head):x};ext=1\r\n".encode() + head + b"\r\n"
-                                + f"{len(tail):x}\r\n".encode() + tail + b"\r\n0\r\nX-Test: ok\r\n\r\n")
-                    elif self.path == "/truncated-chunked":
-                        body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n"
-                    elif self.path == "/bad-chunk-delimiter":
-                        body = f"{len(body):x}\r\n".encode() + body + b"XX0\r\n\r\n"
-                    elif self.path == "/bad-multi-chunk-delimiter":
-                        body = (f"{len(head):x}\r\n".encode() + head + b"XX"
-                                + f"{len(tail):x}\r\n".encode() + tail + b"\r\n0\r\n\r\n")
-                    elif self.path == "/bad-chunk-size":
-                        body = f"{len(body):x}\n".encode() + body + b"\r\n0\r\n\r\n"
                 elif self.path != "/streamed-large":
                     self.send_header("Content-Length", str(len(body)))
                 try:
@@ -563,6 +1062,7 @@ class DetectLocalHTTPS(unittest.TestCase):
                     if self.path == "/drip":
                         for value in body:
                             self.wfile.write(bytes([value]))
+                            cls.drip_started.set()
                             time.sleep(0.04)
                     else:
                         self.wfile.write(body)
@@ -595,17 +1095,14 @@ class DetectLocalHTTPS(unittest.TestCase):
         cls.worker.join()
 
     def run_detect(self, root, path, fmt="text_pdf", cap=vs.MAX_FETCH_BYTES, baseline="0" * 64):
-        code, results = self.run_detect_rows(root, [
-            {"sample_id": "source", "url": self.origin + path, "format": fmt,
-             "cache_path": "source/document", "sha256": baseline},
-        ], cap)
-        return code, results[0]
-
-    def run_detect_rows(self, root, rows, cap=vs.MAX_FETCH_BYTES):
-        args = argparse.Namespace(raw=(root / "archive").as_uri(), out=str(root / "downloads"),
-                                  archive_new=True, endpoint_url=None, report=str(root / "report.json"))
+        report = root / "report.json"
+        argv = ["verify_sources.py", "detect", "--raw", (root / "archive").as_uri(),
+                "--out", str(root / "downloads"), "--archive-new", "--report", str(report)]
+        row = {"sample_id": "source", "url": self.origin + path, "format": fmt,
+               "cache_path": "source/document", "sha256": baseline}
         bounded_fetch = functools.partial(vs.fetch, max_bytes=cap)
         run = subprocess.run
+        self.worker_timeouts = []
 
         def run_worker(command, **kwargs):
             self.assertEqual(command, [sys.executable, "-I", str(Path(vs.__file__).resolve()), "--fetch-worker"])
@@ -613,32 +1110,41 @@ class DetectLocalHTTPS(unittest.TestCase):
             script = ("import sys; from pathlib import Path; "
                       "sys.path.insert(0, sys.argv[1]); import verify_sources as vs; "
                       "vs.SOURCE_HOST_REGISTRY = Path(sys.argv[2]); "
+                      "vs.SOURCE_RESPONSE_REGISTRY = Path(sys.argv[3]); "
                       "vs._fetch_worker(sys.stdin.buffer, sys.stdout.buffer)")
-            return run([sys.executable, "-I", "-c", script, str(vs.ROOT / "tools"), str(self.policy)], **kwargs)
+            try:
+                return run([sys.executable, "-I", "-c", script, str(vs.ROOT / "tools"), str(self.policy),
+                            str(vs.SOURCE_RESPONSE_REGISTRY)], **kwargs)
+            except subprocess.TimeoutExpired:
+                self.worker_timeouts.append(kwargs["timeout"])
+                raise
 
-        with mock.patch.object(vs, "rows", return_value=rows), \
+        with mock.patch.object(vs, "rows", return_value=[row]), \
                 mock.patch.object(vs, "fetch", bounded_fetch), \
                 mock.patch.object(vs.subprocess, "run", side_effect=run_worker), \
                 mock.patch.object(vs, "tool_version", return_value=None), \
-                mock.patch.dict("os.environ", {"SSL_CERT_FILE": str(self.cert), vs.CONTACT_ENV: CONTACT,
-                                               "https_proxy": "http://127.0.0.1:1", "no_proxy": ""}), \
+                mock.patch.object(vs.shutil, "which", return_value="pdftotext"), \
+                mock.patch.dict("os.environ", {"SSL_CERT_FILE": str(self.cert), "no_proxy": "127.0.0.1,localhost"}), \
+                mock.patch.object(sys, "argv", argv), \
                 mock.patch("sys.stdout", new_callable=io.StringIO):
-            code = vs.cmd_detect(args)
-        return code, json.loads(Path(args.report).read_text())["results"]
+            code = vs.main()
+        return code, json.loads(report.read_text())["results"][0]
 
-    def test_deadline_covers_robots_then_continuously_streamed_body(self):
-        deadline = self.SHARED_DEADLINE_SECONDS
-        self.robots_delay = self.ROBOTS_DELAY_SECONDS
+    def test_deadline_covers_redirect_then_continuously_streamed_body(self):
+        deadline = self.REDIRECT_DEADLINE_SECONDS
         with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
             root = Path(d)
+            self.drip_started.clear()
             start = time.monotonic()
             before = len(self.requests)
-            code, result = self.run_detect(root, "/drip")
+            code, result = self.run_detect(root, "/slow-redirect")
             self.assertLess(time.monotonic() - start, deadline + 2)
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/drip"])
+            self.assertEqual(self.requests[before:], ["/slow-redirect", "/drip"])
+            self.assertTrue(self.drip_started.is_set())
+            # Observe expiration at the fetch boundary. Report generation has its own tool calls.
+            self.assertEqual(self.worker_timeouts, [deadline])
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
-            self.assertEqual((result["final_url"], result["http_status"]), (self.origin + "/drip", 200))
             self.assertFalse((root / "downloads").exists())
             self.assertFalse((root / "archive").exists())
 
@@ -648,324 +1154,34 @@ class DetectLocalHTTPS(unittest.TestCase):
             code, result = self.run_detect(Path(d), "/disconnect")
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/disconnect"])
-            self.assertIsNone(result["final_url"])
-            self.assertIsNone(result["http_status"])
+            self.assertEqual(self.requests[before:], ["/disconnect"])
 
-    def test_robots_does_not_reset_deadline_for_document_headers(self):
-        deadline = self.SHARED_DEADLINE_SECONDS
-        self.robots_delay = self.ROBOTS_DELAY_SECONDS
+    def test_redirect_does_not_reset_deadline_for_final_response_headers(self):
+        deadline = self.REDIRECT_DEADLINE_SECONDS
         with tempfile.TemporaryDirectory() as d, mock.patch.object(vs, "FETCH_DEADLINE_SECONDS", deadline):
             root = Path(d)
             before = len(self.requests)
-            code, result = self.run_detect(root, "/slow-pdf")
+            code, result = self.run_detect(root, "/slow-redirect-then-pdf")
             self.assertEqual((code, result["status"]), (1, "fetch_failed"))
             self.assertTrue(result["detail"].startswith("deadline_exceeded:"), result)
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/slow-pdf"])
-            self.assertIsNone(result["final_url"])
-            self.assertIsNone(result["http_status"])
+            self.assertEqual(self.requests[before:], ["/slow-redirect-then-pdf", "/slow-pdf"])
             self.assertFalse((root / "downloads").exists())
             self.assertFalse((root / "archive").exists())
 
-    def test_live_robots_precedes_document_and_both_send_honest_ua_without_proxy(self):
+    def test_redirect_chain_records_final_url_in_report_and_actual_archive(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            before = len(self.requests)
-            code, result = self.run_detect(root, "/document?edition=2#page=1")
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/document?edition=2"])
-            robots_headers, document_headers = self.request_headers[before:]
-            for headers in (robots_headers, document_headers):
-                self.assertEqual(headers["User-Agent"], build_user_agent(CONTACT))
-            self.assertEqual(robots_headers["Accept"], "text/plain")
-            self.assertEqual((code, result["status"], result["http_status"]), (0, "changed", 200))
-            self.assertEqual(result["requested_url"], self.origin + "/document?edition=2#page=1")
+            code, result = self.run_detect(root, "/start")
+            self.assertEqual((code, result["status"]), (0, "changed"))
+            self.assertEqual(result["requested_url"], self.origin + "/start")
             self.assertEqual(result["url"], self.origin + "/document?edition=2")
             self.assertEqual(result["final_url"], result["url"])
             self.assertEqual((root / "downloads/source/document").read_bytes(), PDF)
             observation = json.loads((root / "archive" / result["observation"]).read_text())
-            for key in ("url", "final_url", "requested_url", "http_status"):
-                self.assertEqual(observation[key], result[key])
+            self.assertEqual(observation["url"], result["final_url"])
+            self.assertEqual(observation["final_url"], result["final_url"])
+            self.assertEqual(observation["requested_url"], result["requested_url"])
             self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), PDF)
-
-    def test_robots_disallow_redirect_forbidden_and_unreachable_only_request_robots(self):
-        for status, body, reason in (
-            (200, b"User-agent: *\nAllow: /\n\nUser-agent: ONJEON-SourceArchiver\nDisallow: /*.pdf$\n",
-             "robots_disallow"),
-            (302, b"redirect", "robots_redirect_refused"),
-            (401, b"denied", "robots_forbidden"),
-            (403, b"denied", "robots_forbidden"),
-            (429, b"wait", "robots_rate_limited"),
-            (503, b"outage", "robots_server_error"),
-            (0, b"", "robots_unreachable"),
-        ):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as d:
-                root = Path(d)
-                self.robots_status, self.robots_body = status, body
-                before = len(self.requests)
-                code, result = self.run_detect(root, "/document.pdf")
-                self.assertEqual((code, result["status"], result["detail"]), (1, "fetch_failed", reason))
-                self.assertEqual(self.requests[before:], ["/robots.txt"])
-                self.assertIsNone(result["final_url"])
-                self.assertIsNone(result["http_status"])
-                self.assertFalse((root / "downloads").exists())
-                self.assertFalse((root / "archive").exists())
-
-    def test_missing_robots_permits_document_request(self):
-        for name, raw in (
-            ("complete html 404",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 22\r\n\r\n<html>not found</html>"),
-            ("empty 404",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n\r\n"),
-            ("complete chunked 404",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
-             b"9\r\nNot Found\r\n0\r\n\r\n"),
-            ("complete chunked 404 with trailing ows",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked \t\r\n\r\n"
-             b"9\r\nNot Found\r\n0\r\n\r\n"),
-            ("clean 204 without framing headers",
-             b"HTTP/1.1 204 No Content\r\n\r\n"),
-        ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
-                self.robots_raw_response = raw
-                before = len(self.requests)
-                code, result = self.run_detect(Path(d), "/document")
-                self.assertEqual((code, result["http_status"]), (0, 200))
-                self.assertEqual(self.requests[before:], ["/robots.txt", "/document"])
-
-    def test_incomplete_404_robots_response_never_authorizes_document_request(self):
-        for name, raw in (
-            ("truncated declared length",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
-            ("truncated chunked trailer",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
-             b"9\r\nNot Found\r\n0\r\n"),
-            ("malformed chunk delimiter",
-             b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
-             b"9\r\nNot FoundXX0\r\n\r\n"),
-            ("malformed header drops subsequent content-length",
-             b"HTTP/1.1 404 Not Found\r\nBadHeaderLine\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
-            ("space before colon drops subsequent content-length",
-             b"HTTP/1.1 404 Not Found\r\nX-Space : 1\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
-            ("obs-fold header in truncated 404",
-             b"HTTP/1.1 404 Not Found\r\nX-Ok: 1\r\n obs-fold\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
-            ("bare cr in header drops subsequent content-length",
-             b"HTTP/1.1 404 Not Found\r\nX-Ok: a\rb\r\nContent-Length: 40\r\n\r\n<html>not found</html>"),
-        ):
-            with self.subTest(name=name):
-                self.assert_robots_response_defers_host(raw)
-
-    def test_crawl_delay_spaces_all_requests_across_same_host_samples(self):
-        self.robots_body = b"User-agent: *\nCrawl-delay: 1\n"
-        rows = [{"sample_id": f"source_{i}", "url": f"{self.origin}/document-{i}", "format": "text_pdf",
-                 "cache_path": f"source/document-{i}", "sha256": "0" * 64}
-                for i in range(2)]
-        with tempfile.TemporaryDirectory() as d:
-            before = len(self.requests)
-            code, results = self.run_detect_rows(Path(d), rows)
-            self.assertEqual((code, [r["http_status"] for r in results]), (0, [200, 200]))
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/document-0", "/robots.txt", "/document-1"])
-            times = self.request_times[before:]
-            for previous, current in zip(times, times[1:]):
-                self.assertGreaterEqual(current - previous, 1)
-
-    def test_robots_rate_limit_defers_all_later_samples_on_the_host(self):
-        self.robots_status = 429
-        origins = (self.origin, self.origin, "https://127.0.0.1:1")
-        rows = [{"sample_id": f"source-{i}", "url": f"{origin}/document-{i}", "format": "text_pdf",
-                 "cache_path": f"source/document-{i}", "sha256": "0" * 64}
-                for i, origin in enumerate(origins)]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = len(self.requests)
-            code, results = self.run_detect_rows(root, rows)
-            self.assertEqual(self.requests[before:], ["/robots.txt"])
-            self.assertEqual(code, 1)
-            self.assertEqual(len(results), len(rows))
-            for result in results:
-                self.assertEqual((result["status"], result["detail"]), ("fetch_failed", "robots_rate_limited"))
-                self.assertIsNone(result["http_status"])
-                self.assertIsNone(result["final_url"])
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def test_document_rate_limit_stops_later_robots_and_document_requests_on_host(self):
-        urls = (self.origin + "/rate-limit", self.origin + "/document", "https://127.0.0.1:1/document")
-        rows = [{"sample_id": f"source-{i}", "url": url, "format": "text_pdf",
-                 "cache_path": f"source/document-{i}", "sha256": "0" * 64}
-                for i, url in enumerate(urls)]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = len(self.requests)
-            code, results = self.run_detect_rows(root, rows)
-            self.assertEqual(self.requests[before:], ["/robots.txt", "/rate-limit"])
-            self.assertEqual(code, 1)
-            self.assertEqual([(r["status"], r["detail"]) for r in results], [("fetch_failed", "rate_limited: 429")] * 3)
-            self.assertEqual((results[0]["final_url"], results[0]["http_status"]), (urls[0], 429))
-            for result in results[1:]:
-                self.assertIsNone(result["http_status"])
-                self.assertIsNone(result["final_url"])
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def test_incomplete_robots_response_never_authorizes_document_request(self):
-        self.robots_length = len(self.robots_body) + len(b"Disallow: /document\n")
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = len(self.requests)
-            code, result = self.run_detect(root, "/document")
-            self.assertEqual(self.requests[before:], ["/robots.txt"])
-            self.assertEqual((code, result["status"], result["detail"]), (1, "fetch_failed", "robots_unreachable"))
-            self.assertIsNone(result["final_url"])
-            self.assertIsNone(result["http_status"])
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def test_partial_robots_response_with_correct_message_length_never_authorizes_document(self):
-        self.robots_status = 206
-        length = len(self.robots_body)
-        self.robots_range = f"bytes 0-{length - 1}/{length + len(b'Disallow: /document') + 1}"
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = len(self.requests)
-            code, result = self.run_detect(root, "/document")
-            self.assertEqual(self.requests[before:], ["/robots.txt"])
-            self.assertEqual((code, result["status"], result["detail"]), (1, "fetch_failed", "robots_unreachable"))
-            self.assertIsNone(result["final_url"])
-            self.assertIsNone(result["http_status"])
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def assert_robots_response_defers_host(self, raw_response, paths=("/document-0", "/document-1")):
-        self.robots_raw_response = raw_response
-        rows = [{"sample_id": f"source_{i}", "url": f"{self.origin}{path}", "format": "text_pdf",
-                 "cache_path": f"source/document-{i}", "sha256": "0" * 64} for i, path in enumerate(paths)]
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            before = len(self.requests)
-            code, results = self.run_detect_rows(root, rows)
-            self.assertEqual(self.requests[before:], ["/robots.txt"])
-            self.assertEqual(code, 1)
-            self.assertEqual(len(results), len(rows))
-            for result in results:
-                self.assertEqual((result["status"], result["detail"]), ("fetch_failed", "robots_unreachable"))
-                self.assertIsNone(result["final_url"])
-                self.assertIsNone(result["http_status"])
-            self.assertFalse((root / "downloads").exists())
-            self.assertFalse((root / "archive").exists())
-
-    def test_unusable_robots_response_never_authorizes_document_request(self):
-        compressed_policy = gzip.compress(b"User-agent: *\nDisallow: /document\n", mtime=0)
-        disguised_html = b"\xef\xbb\xbf  \n<!DOCTYPE html><html><h1>Verify you are human</h1></html>"
-        disallow_start = "User-agent: *\nDisallow: /start\n"
-        utf16_bom = disallow_start.encode("utf-16")
-        utf16_le = disallow_start.encode("utf-16-le")
-        utf16_be = disallow_start.encode("utf-16-be")
-        euc_kr = "User-agent: *\n# 금지\nDisallow: /start\n".encode("euc-kr")
-        for name, headers, body in (
-            ("HTML challenge", b"Content-Type: text/html; charset=utf-8\r\n", WAF),
-            ("HTML declared plain text", b"Content-Type: text/plain\r\n", disguised_html),
-            ("HTML without content type", b"", disguised_html),
-            ("gzip policy", b"Content-Type: text/plain\r\nContent-Encoding: gzip\r\n", compressed_policy),
-            ("UTF-16 policy with declared charset", b"Content-Type: text/plain; charset=utf-16\r\n", utf16_bom),
-            ("UTF-16LE policy with quoted charset", b'Content-Type: text/plain; charset="UTF-16LE"\r\n', utf16_le),
-            ("UTF-16 policy without charset", b"Content-Type: text/plain\r\n", utf16_bom),
-            ("UTF-16LE policy without BOM or charset", b"Content-Type: text/plain\r\n", utf16_le),
-            ("UTF-16BE policy without BOM or charset", b"Content-Type: text/plain\r\n", utf16_be),
-            ("UTF-16 policy mislabeled UTF-8", b"Content-Type: text/plain; charset=utf-8\r\n", utf16_bom),
-            ("EUC-KR policy with declared charset", b"Content-Type: text/plain; charset=euc-kr\r\n", euc_kr),
-            ("EUC-KR policy without charset", b"Content-Type: text/plain\r\n", euc_kr),
-        ):
-            with self.subTest(name=name):
-                self.assert_robots_response_defers_host(
-                    b"HTTP/1.1 200 OK\r\n" + headers + f"Content-Length: {len(body)}\r\n\r\n".encode() + body,
-                    paths=("/start", "/document-1"),
-                )
-
-    def test_malformed_204_robots_response_never_authorizes_document_request(self):
-        disallow_start = b"User-agent: *\nDisallow: /start\n"
-        for name, raw in (
-            ("204 with nonzero content-length",
-             b"HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\n"
-             + f"Content-Length: {len(disallow_start)}\r\n\r\n".encode() + disallow_start),
-            ("204 with zero content-length",
-             b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"),
-            ("204 with transfer-encoding",
-             b"HTTP/1.1 204 No Content\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
-        ):
-            with self.subTest(name=name):
-                self.assert_robots_response_defers_host(raw, paths=("/start", "/document-1"))
-
-    def test_interrupted_robots_headers_never_authorize_document_request(self):
-        for headers in (b"", b"Content-Type: text/plain\r\n", b"Content-Length: 0\r\n\r"):
-            with self.subTest(headers=headers):
-                self.assert_robots_response_defers_host(b"HTTP/1.1 200 OK\r\n" + headers)
-
-    def test_interrupted_chunked_robots_response_never_authorizes_document_request(self):
-        policy = b"User-agent: *\nAllow: /\n"
-        head = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
-        prefix = head + f"{len(policy):x}\r\n".encode() + policy + b"\r\n"
-        first, rest = policy[:14], policy[14:]
-        for name, raw in (
-            ("missing zero chunk", prefix),
-            ("missing final crlf", prefix + b"0\r\n"),
-            ("trailer without final crlf", prefix + b"0\r\nX-Test: example\r\n"),
-            ("incomplete final crlf", prefix + b"0\r\n\r"),
-            ("malformed delimiter after single chunk", head + f"{len(policy):x}\r\n".encode() + policy + b"XX0\r\n\r\n"),
-            ("double lf after single chunk", head + f"{len(policy):x}\r\n".encode() + policy + b"\n\n0\r\n\r\n"),
-            ("malformed delimiter between chunks",
-             head + f"{len(first):x}\r\n".encode() + first + b"XX" + f"{len(rest):x}\r\n".encode() + rest + b"\r\n0\r\n\r\n"),
-            ("bare lf after chunk size", head + f"{len(policy):x}\n".encode() + policy + b"\r\n0\r\n\r\n"),
-            ("non-field trailer line", prefix + b"0\r\nnot-a-header\r\n\r\n"),
-            ("truncated chunk data", head + f"{len(policy):x}\r\n".encode() + first),
-        ):
-            with self.subTest(name=name):
-                self.assert_robots_response_defers_host(raw)
-
-    def test_complete_chunked_robots_policy_is_honored(self):
-        disallow = b"\xef\xbb\xbf# comment\nUser-agent: *\nDisallow: /document\n"
-        allow = b"User-agent: *\nAllow: /\n"
-        for name, te_header, policy, expected_requests, expected_code, expected_status, expected_detail in (
-            ("standard chunked disallow", b"Transfer-Encoding: chunked\r\n", disallow,
-             ["/robots.txt"], 1, "fetch_failed", "robots_disallow"),
-            ("trailing ows chunked disallow", b"Transfer-Encoding: chunked \t\r\n", disallow,
-             ["/robots.txt"], 1, "fetch_failed", "robots_disallow"),
-            ("trailing ows chunked allow", b"Transfer-Encoding: \t CHUNKED \t\r\n", allow,
-             ["/robots.txt", "/document"], 0, "changed", None),
-        ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
-                self.robots_raw_response = (
-                    b"HTTP/1.1 200 OK\r\nContent-Type: Text/Plain; charset=utf-8\r\n"
-                    b"Content-Encoding: identity\r\n" + te_header + b"\r\n"
-                    + f"{len(policy):x}\r\n".encode() + policy + b"\r\n0\r\nX-Test: example\r\n\r\n"
-                )
-                before = len(self.requests)
-                code, result = self.run_detect(Path(d), "/document")
-                self.assertEqual(self.requests[before:], expected_requests)
-                self.assertEqual((code, result["status"]), (expected_code, expected_status))
-                if expected_detail is not None:
-                    self.assertEqual(result["detail"], expected_detail)
-                else:
-                    self.assertEqual(result["http_status"], 200)
-
-    def test_robots_rules_disallow_document_request(self):
-        for path, body in (
-            ("/document", b"User-agent: ONJEON-SourceArchiver\nAllow: /\n\n"
-             b"User-agent: onjeon-sourcearchiver\nDisallow: /document\n"),
-            ("/parts%2fmanual", b"User-agent: *\nDisallow: /parts%2Fmanual\nAllow: /parts/manual\n"),
-            ("/file-with-a-*.pdf", b"User-agent: *\nDisallow: /file-with-a-%2A.pdf\n"),
-            ("/document?price=$", b"User-agent: *\nDisallow: /document?price=%24$\n"),
-            ("/document", b"User-agent: ONJEON-SourceArchiver\nCrawl-delay: 0\n"
-             b"User-agent: OtherBot\nDisallow: /document\n"),
-        ):
-            with self.subTest(path=path, robots=body), tempfile.TemporaryDirectory() as d:
-                root = Path(d)
-                self.robots_body = body
-                before = len(self.requests)
-                code, result = self.run_detect(root, path)
-                self.assertEqual(self.requests[before:], ["/robots.txt"])
-                self.assertEqual((code, result["status"], result["detail"]), (1, "fetch_failed", "robots_disallow"))
-                self.assertFalse((root / "downloads").exists())
-                self.assertFalse((root / "archive").exists())
 
     def test_initial_http_url_fails_without_request_cache_or_archive(self):
         with tempfile.TemporaryDirectory() as d:
@@ -994,35 +1210,58 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertFalse((root / "archive").exists())
                 self.assertNotIn("sha256_now", result)
 
-    def test_redirect_and_http_error_record_responding_url_without_following_or_writing(self):
-        for path, status in (("/start", 302), ("/redirect-body", 302), ("/denied", 403)):
-            with self.subTest(path=path), tempfile.TemporaryDirectory() as d:
-                root = Path(d)
-                before = len(self.requests)
-                code, result = self.run_detect(root, path, cap=len(PDF))
-                self.assertEqual(self.requests[before:], ["/robots.txt", path])
-                self.assertEqual((code, result["status"], result["http_status"]), (1, "fetch_failed", status))
-                self.assertEqual(result["requested_url"], self.origin + path)
-                self.assertEqual(result["url"], self.origin + path)
-                self.assertEqual(result["final_url"], result["url"])
-                self.assertFalse((root / "downloads").exists())
-                self.assertFalse((root / "archive").exists())
+    def test_redirected_http_error_records_final_url_without_archiving(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            code, result = self.run_detect(root, "/denied-start")
+            self.assertEqual((code, result["status"]), (1, "fetch_failed"))
+            self.assertEqual(result["requested_url"], self.origin + "/denied-start")
+            self.assertEqual(result["url"], self.origin + "/denied")
+            self.assertEqual(result["final_url"], result["url"])
+            self.assertFalse((root / "downloads").exists())
+            self.assertEqual(list((root / "archive").rglob("*")), [])
+
+    def test_redirect_body_is_ignored_and_only_final_document_is_archived(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            code, result = self.run_detect(root, "/redirect-body", cap=len(PDF))
+            self.assertEqual((code, result["status"]), (0, "changed"))
+            self.assertEqual(result["final_url"], self.origin + "/document")
+            self.assertEqual((root / "downloads/source/document").read_bytes(), PDF)
+            observation = json.loads((root / "archive" / result["observation"]).read_text())
+            self.assertEqual(observation["bytes"], len(PDF))
+            self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), PDF)
 
     def test_rejected_fetch_never_changes_cache_or_permanent_archive(self):
         for path, fmt, cap, reason in (
+            ("/external", "text_pdf", vs.MAX_FETCH_BYTES, "redirect_disallowed"),
+            ("/chain-external", "text_pdf", vs.MAX_FETCH_BYTES, "redirect_disallowed"),
             ("/relative-external", "text_pdf", vs.MAX_FETCH_BYTES, "redirect_disallowed"),
-            ("/robots-redirect", "text_pdf", vs.MAX_FETCH_BYTES, "redirect_disallowed"),
+            ("/robots-redirect", "text_pdf", vs.MAX_FETCH_BYTES, "robots_disallow"),
             ("/downgrade", "text_pdf", vs.MAX_FETCH_BYTES, "redirect_disallowed"),
+            ("/loop", "text_pdf", vs.MAX_FETCH_BYTES, "HTTPError"),
             ("/waf", "text_pdf", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
             ("/waf", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-cp949", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
+            ("/geo-block-scan-boundary", "html", vs.MAX_FETCH_BYTES, "block_page: geographic access restriction"),
+            ("/outage", "html", vs.MAX_FETCH_BYTES, "block_page: service interruption"),
+            ("/geo-block", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-plain", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-button-html", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-button-xhtml", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/geo-block-euckr-cut", "html", vs.MAX_FETCH_BYTES, "block_page"),
+            ("/missing-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
+            ("/duplicate-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
+            ("/comma-mime", "html", vs.MAX_FETCH_BYTES, "content_type_mismatch"),
+            ("/fake-html", "html", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/xml-error-xhtml", "html", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/fake-pdf", "scanned_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/header-only-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/fake-eof-pdf", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/pdf15-corrupt-catalog", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
+            ("/pdf15-corrupt-zlib", "text_pdf", vs.MAX_FETCH_BYTES, "wrong_signature"),
             ("/declared-large", "text_pdf", 10, "too_large"),
             ("/streamed-large", "text_pdf", 10, "too_large"),
-            ("/truncated-repeated-length", "text_pdf", vs.MAX_FETCH_BYTES, "length_mismatch"),
-            ("/truncated-chunked", "text_pdf", vs.MAX_FETCH_BYTES, "length_mismatch"),
-            ("/bad-chunk-delimiter", "text_pdf", vs.MAX_FETCH_BYTES, "length_mismatch"),
-            ("/bad-multi-chunk-delimiter", "text_pdf", vs.MAX_FETCH_BYTES, "length_mismatch"),
-            ("/bad-chunk-size", "text_pdf", vs.MAX_FETCH_BYTES, "length_mismatch"),
         ):
             with self.subTest(path=path, fmt=fmt), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
@@ -1033,11 +1272,21 @@ class DetectLocalHTTPS(unittest.TestCase):
                 marker.parent.mkdir()
                 marker.write_bytes(b"prior archive")
                 before = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                request_start = len(self.requests)
                 code, result = self.run_detect(root, path, fmt, cap)
                 self.assertEqual((code, result["status"]), (1, "fetch_failed"))
                 self.assertTrue(result["detail"].startswith(reason), result)
-                self.assertEqual(result["final_url"], self.origin + path)
-                self.assertEqual(result["http_status"], 302 if reason == "redirect_disallowed" else 200)
+                self.assertEqual(result["baseline_sha256"], "0" * 64)
+                if reason.partition(":")[0] in ("content_type_mismatch", "block_page", "wrong_signature", "too_large"):
+                    self.assertEqual(result["final_url"], self.origin + path)
+                if reason.startswith("block_page:"):
+                    self.assertEqual(self.requests[request_start:], [path])
+                if path in ("/geo-block", "/geo-block-plain", "/geo-block-button-html",
+                            "/geo-block-button-xhtml", "/geo-block-euckr-cut",
+                            "/missing-mime", "/duplicate-mime", "/comma-mime",
+                            "/fake-html", "/xml-error-xhtml", "/header-only-pdf",
+                            "/fake-eof-pdf", "/pdf15-corrupt-catalog", "/pdf15-corrupt-zlib"):
+                    self.assertEqual(self.requests.count(path), 1)
                 for key in ("sha256_now", "archived_object", "observation"):
                     self.assertNotIn(key, result)
                 after = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*")
@@ -1045,16 +1294,76 @@ class DetectLocalHTTPS(unittest.TestCase):
                 self.assertEqual(before, after)
         self.assertNotIn("/must-not-fetch", self.requests)
 
+    def test_block_pages_are_rejected_even_if_the_baseline_matches(self):
+        for path, body in (("/geo-block-cp949", GEO_BLOCK_CP949), ("/outage", OUTAGE)):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                baseline = vs.sa.sha256_bytes(body)
+                code, result = self.run_detect(root, path, "html", baseline=baseline)
+                self.assertEqual((code, result["status"]), (1, "fetch_failed"))
+                self.assertEqual(result["baseline_sha256"], baseline)
+                self.assertTrue(result["detail"].startswith("block_page:"), result)
+                self.assertNotIn("sha256_now", result)
+                self.assertFalse((root / "downloads").exists())
+                self.assertEqual(list((root / "archive").rglob("*")), [])
+
+    def test_recorded_200_notices_are_rejected_even_when_baseline_matches(self):
+        good_digest, notice_digest = map(vs.sa.sha256_bytes, (HTML, RECORDED_NOTICE))
+        for status in ("200_geoblock_notice", "200_service_outage_notice"):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                registry = root / "sources.csv"
+                with registry.open("w", encoding="utf-8", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["http_status", "sha256"])
+                    writer.writerow([status, notice_digest])
+                    writer.writerow(["200", good_digest])
+                with mock.patch.object(vs, "SOURCE_RESPONSE_REGISTRY", registry):
+                    code, good = self.run_detect(root, "/public", "html")
+                    self.assertEqual((code, good["status"]), (0, "changed"))
+                    observation = json.loads((root / "archive" / good["observation"]).read_text())
+                    self.assertEqual(observation["sha256"], good_digest)
+                    self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), HTML)
+                    before = {p: p.read_bytes() for p in (root / "archive").rglob("*") if p.is_file()}
+
+                    code, rejected = self.run_detect(root, "/notice", "html", baseline=notice_digest)
+                    self.assertEqual((code, rejected["status"]), (1, "fetch_failed"))
+                    self.assertEqual(rejected["detail"], "block_page: matches a recorded HTTP 200 notice")
+                    self.assertEqual(rejected["baseline_sha256"], notice_digest)
+                    self.assertEqual(rejected["final_url"], self.origin + "/notice")
+                    self.assertNotIn("sha256_now", rejected)
+                    self.assertNotIn("observation", rejected)
+                    self.assertEqual((root / "downloads/source/document").read_bytes(), HTML)
+                    after = {p: p.read_bytes() for p in (root / "archive").rglob("*") if p.is_file()}
+                    self.assertEqual(after, before)
+
     def test_admitted_pdf_unchanged_and_public_html_still_archive(self):
-        for path, fmt, body in (("/document", "text_pdf", PDF), ("/public", "html", HTML),
-                                ("/repeated-length", "text_pdf", PDF), ("/chunked", "text_pdf", PDF),
-                                ("/chunked-ows", "text_pdf", PDF), ("/multi-chunk", "text_pdf", PDF)):
+        for path, fmt, body in (("/document", "text_pdf", PDF),
+                                ("/pdf-escaped-catalog", "text_pdf", PDF_ESCAPED_CATALOG),
+                                ("/public", "html", HTML),
+                                ("/public-maintenance", "html", MAINTENANCE_HTML),
+                                ("/public-xhtml", "html", XHTML),
+                                ("/disclosure-footer-link", "html", DISCLOSURE_FOOTER_LINK)):
             with self.subTest(path=path, fmt=fmt), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 code, result = self.run_detect(root, path, fmt, baseline=vs.sa.sha256_bytes(body))
                 self.assertEqual((code, result["status"]), (0, "unchanged_bytes"))
                 self.assertEqual((root / "downloads/source/document").read_bytes(), body)
                 self.assertIn("observation", result)
+                observation = json.loads((root / "archive" / result["observation"]).read_text())
+                self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), body)
+
+    def test_changed_public_html_with_maintenance_link_is_archived_as_new_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            baseline = vs.sa.sha256_bytes(MAINTENANCE_HTML.replace(b"123", b"122"))
+            code, result = self.run_detect(root, "/public-maintenance", "html", baseline=baseline)
+            self.assertEqual((code, result["status"]), (0, "changed"))
+            self.assertEqual(result["sha256_now"], vs.sa.sha256_bytes(MAINTENANCE_HTML))
+            self.assertEqual((root / "downloads/source/document").read_bytes(), MAINTENANCE_HTML)
+            observation = json.loads((root / "archive" / result["observation"]).read_text())
+            self.assertEqual(observation["detect_status"], "changed")
+            self.assertEqual((root / "archive" / observation["object_key"]).read_bytes(), MAINTENANCE_HTML)
 
 
 if __name__ == "__main__":

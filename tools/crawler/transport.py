@@ -2,30 +2,30 @@
 
 Transport.request(url, headers, timeout, max_bytes) -> Response(status, headers, body_iter).
 UrllibTransport (stdlib) rules:
-- any non-loopback host is refused BEFORE a socket is opened unless config.network_enabled is true AND
-  the environment has ONJEON_CRAWLER_ALLOW_NETWORK=1. Loopback means a literal 127.0.0.0/8 or ::1
-  address (no DNS lookup is ever needed to decide).
+- all requests need config.network_enabled and ONJEON_CRAWLER_ALLOW_NETWORK=1 before DNS or TCP.
+  Every resolved address must be global unicast. TCP uses those exact addresses without resolving again.
 - the only headers sent are User-Agent (the configured honest one), Accept, and the conditional headers
   If-None-Match / If-Modified-Since; anything else a caller passes is an error, never silently sent.
 - redirects are NOT followed: a 3xx is returned and the caller validates the target (same host).
   Non-2xx statuses are returned as responses, not raised.
 - environment proxies are ignored (an explicit empty proxy handler); there is no proxy support.
+- timeout is one monotonic budget for DNS, connection, and header and body reads.
+- system DNS lookups run in bounded daemon threads because the system call cannot be interrupted.
 - the body is streamed in bounded chunks and never exceeds max_bytes (BodyTooLargeError).
-- a response header section must have valid RFC 9112 status and header field lines and end with a
-  blank line before any status is returned; leading and trailing OWS are trimmed from field values.
-- invalid body framing (including Content-Length or Transfer-Encoding on 1xx/204 responses) and
-  length mismatches fail the stream (BodyFramingError).
 """
 import abc
-import email.utils
 import http.client
+import io
 import ipaddress
 import math
 import os
-import re
+import socket
+import threading
+import time
 import urllib.request
+from concurrent.futures import Future
 from dataclasses import dataclass, field
-from datetime import timezone
+from functools import partial
 from typing import Callable, Iterator, Mapping, Optional
 from urllib.parse import urlsplit
 
@@ -36,6 +36,28 @@ ENV_ALLOW_NETWORK = "ONJEON_CRAWLER_ALLOW_NETWORK"
 CHUNK_BYTES = 64 * 1024
 ALLOWED_REQUEST_HEADERS = frozenset({"accept", "if-none-match", "if-modified-since"})
 DEFAULT_ACCEPT = "*/*"
+# Bound lookups even after their callers time out and release their host reservations.
+_DNS_SLOTS = threading.BoundedSemaphore(16)
+
+# Use the IANA special-purpose registries for the crawler's destination policy.
+# The ipaddress classification tables differ between Python patch releases.
+_NON_GLOBAL_IPV4 = tuple(ipaddress.IPv4Network(prefix) for prefix in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+))
+_GLOBAL_IPV4_ANYCAST = frozenset(map(ipaddress.IPv4Address, ("192.0.0.9", "192.0.0.10")))
+
+# Within IANA's IPv6 global unicast space, exclude non-global and deprecated prefixes.
+_IPV6_GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+_NON_GLOBAL_IPV6 = tuple(ipaddress.IPv6Network(prefix) for prefix in (
+    "2001::/23", "2001:db8::/32", "2002::/16", "3ffe::/16", "3fff::/20",
+))
+# Globally reachable assignments within the otherwise non-global 2001::/23.
+_GLOBAL_IPV6_PROTOCOL_ASSIGNMENTS = tuple(ipaddress.IPv6Network(prefix) for prefix in (
+    "2001:1::1/128", "2001:1::2/128", "2001:1::3/128", "2001:3::/32",
+    "2001:4:112::/48", "2001:20::/28", "2001:30::/28",
+))
 
 
 class TransportError(Exception):
@@ -43,19 +65,15 @@ class TransportError(Exception):
 
 
 class NetworkDisabledError(TransportError):
-    """A non-loopback request was refused before any socket was opened."""
+    """The network gate refused the request before DNS or TCP."""
 
 
 class RefusedRequestError(TransportError):
-    """The request itself is refused before any socket opens (bad URL, credentials, scheme)."""
+    """The request was refused before TCP (invalid URL, credentials, or destination)."""
 
 
 class BodyTooLargeError(TransportError):
     """The body exceeded max_bytes; no byte beyond the cap was yielded."""
-
-
-class BodyFramingError(TransportError):
-    """The response body has invalid framing or does not match its declared length."""
 
 
 @dataclass
@@ -89,32 +107,7 @@ class Transport(abc.ABC):
         """GET url. Never follows redirects. body_iter yields at most max_bytes in total."""
 
 
-def retry_after_until(value: Optional[str], now: float) -> Optional[float]:
-    """Return the deadline from a Retry-After delay in seconds or HTTP date."""
-    if not value:
-        return None
-    value = value.strip()
-    try:
-        if value.isascii() and value.isdigit():
-            return now + int(value)
-        date = email.utils.parsedate_to_datetime(value)
-        if date.tzinfo is None:
-            date = date.replace(tzinfo=timezone.utc)
-        return date.timestamp()
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
-
-
-def is_loopback_host(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _split(url: str):
+def _validate_url(url: str) -> None:
     try:
         parts = urlsplit(url)
         host, _ = parts.hostname, parts.port
@@ -124,188 +117,135 @@ def _split(url: str):
         raise RefusedRequestError("only absolute http(s) URLs are supported")
     if parts.username is not None or parts.password is not None:
         raise RefusedRequestError("URLs with credentials are refused")
-    return parts, host
 
 
-_TOKEN = rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
-_QUOTED_STRING = rb'"(?:[\t \x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t \x21-\x7e\x80-\xff])*"'
-_CHUNK_EXT = (
-    rb"(?:[ \t]*;[ \t]*" + _TOKEN
-    + rb"(?:[ \t]*=[ \t]*(?:" + _TOKEN + rb"|" + _QUOTED_STRING + rb"))?)*"
-)
-_CHUNK_SIZE_LINE_RE = re.compile(rb"([0-9A-Fa-f]+)" + _CHUNK_EXT)
-_FIELD_LINE_RE = re.compile(_TOKEN + rb":[\t \x21-\x7e\x80-\xff]*")
-_STATUS_LINE_RE = re.compile(rb"(HTTP/[0-9]\.[0-9]) ([1-9][0-9]{2})(?: ([\t \x21-\x7e\x80-\xff]*))?")
-_MAX_INTERIM_RESPONSES = 16
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("request deadline exceeded")
+    return remaining
 
 
-class _CompleteHTTPResponse(http.client.HTTPResponse):
-    def _read_status(self):
-        line = self.fp.readline(http.client._MAXLINE + 1)
-        if len(line) > http.client._MAXLINE:
-            self._close_conn()
-            raise http.client.LineTooLong("status line")
-        if not line:
-            self._close_conn()
-            raise http.client.RemoteDisconnected("Remote end closed connection without response")
-        if not line.endswith(b"\n"):
-            self._close_conn()
-            raise http.client.BadStatusLine(line.decode("iso-8859-1"))
-        raw = line[:-2] if line.endswith(b"\r\n") else line[:-1]
-        match = _STATUS_LINE_RE.fullmatch(raw)
-        if match is None:
-            self._close_conn()
-            raise http.client.BadStatusLine(line.decode("iso-8859-1"))
-        version = match.group(1).decode("ascii")
-        status = int(match.group(2))
-        reason = (match.group(3) or b"").decode("iso-8859-1").strip(" \t")
-        return version, status, reason
+def _resolve(address, deadline):
+    slots = _DNS_SLOTS
+    result = Future()
 
-    def _read_headers_strict(self) -> http.client.HTTPMessage:
-        # RFC 9112 §5.1: validate every field-line and trim leading/trailing OWS from values so
-        # malformed lines can never hide later headers and legal OWS never breaks framing checks.
-        headers = http.client.HTTPMessage()
-        for _ in range(http.client._MAXHEADERS + 1):
-            line = self.fp.readline(http.client._MAXLINE + 1)
-            if len(line) > http.client._MAXLINE:
-                self._close_conn()
-                raise http.client.LineTooLong("header line")
-            if line in (b"\r\n", b"\n"):
-                return headers
-            if not line.endswith(b"\n"):
-                self._close_conn()
-                raise http.client.HTTPException("incomplete response headers")
-            raw = line[:-2] if line.endswith(b"\r\n") else line[:-1]
-            if _FIELD_LINE_RE.fullmatch(raw) is None:
-                self._close_conn()
-                raise http.client.HTTPException("malformed response header")
-            name, value = raw.split(b":", 1)
-            headers[name.decode("ascii")] = value.decode("iso-8859-1").strip(" \t")
-        self._close_conn()
-        raise http.client.HTTPException(f"got more than {http.client._MAXHEADERS} headers")
-
-    def begin(self) -> None:
-        if self.headers is not None:
-            return
-
-        for _ in range(_MAX_INTERIM_RESPONSES):
-            version, status, reason = self._read_status()
-            if status != http.client.CONTINUE:
-                break
-            skipped = self._read_headers_strict()
-            if skipped.get("content-length") is not None or skipped.get("transfer-encoding") is not None:
-                self._close_conn()
-                raise http.client.HTTPException("invalid framing header in 100 Continue response")
+    def lookup():
+        try:
+            _remaining(deadline)
+            candidates = socket.getaddrinfo(*address, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+        except BaseException as exc:
+            result.set_exception(exc)
         else:
-            self._close_conn()
-            raise http.client.HTTPException("too many 100 Continue responses")
+            result.set_result(candidates)
+        finally:
+            slots.release()
 
-        self.code = self.status = status
-        self.reason = reason
-        if version in ("HTTP/1.0", "HTTP/0.9"):
-            self.version = 10
-        elif version.startswith("HTTP/1."):
-            self.version = 11
-        else:
-            self._close_conn()
-            raise http.client.UnknownProtocol(version)
+    worker = threading.Thread(target=lookup, name="crawler-dns", daemon=True)
+    if not slots.acquire(timeout=_remaining(deadline)):
+        raise TimeoutError("request deadline exceeded")
+    try:
+        worker.start()
+    except BaseException:
+        slots.release()
+        raise
+    candidates = result.result(timeout=_remaining(deadline))
+    _remaining(deadline)
+    return candidates
 
-        self.headers = self.msg = self._read_headers_strict()
 
-        te_values = self.headers.get_all("transfer-encoding")
-        if te_values and len(te_values) == 1 and te_values[0].lower() == "chunked":
-            self.chunked = True
-            self.chunk_left = None
-        else:
-            self.chunked = False
+def _is_global_unicast(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id is not None:
+            return False
+        mapped = ip.ipv4_mapped
+        if mapped is None:
+            return ip in _IPV6_GLOBAL_UNICAST and (
+                any(ip in network for network in _GLOBAL_IPV6_PROTOCOL_ASSIGNMENTS)
+                or not any(ip in network for network in _NON_GLOBAL_IPV6)
+            )
+        ip = mapped
+    return ip in _GLOBAL_IPV4_ANYCAST or not any(ip in network for network in _NON_GLOBAL_IPV4)
 
-        self.will_close = self._check_close()
 
-        self.length = None
-        cl_values = self.headers.get_all("content-length")
-        if cl_values and not self.chunked:
+class _DeadlineReader(io.RawIOBase):
+    """Apply the remaining budget to every receive, even inside a buffered read or readline."""
+
+    def __init__(self, raw, sock, deadline):
+        self._raw = raw
+        self._sock = sock
+        self._deadline = deadline
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        self._sock.settimeout(_remaining(self._deadline))
+        return self._raw.readinto(buffer)
+
+    def close(self):
+        self._raw.close()
+        super().close()
+
+
+class _DeadlineConnection:
+    def __init__(self, *args, deadline, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._deadline = deadline
+        self._create_connection = self._connect_global
+
+    def _connect_global(self, address, _timeout, _source_address):
+        candidates = _resolve(address, self._deadline)
+        if not candidates or any(
+            family not in (socket.AF_INET, socket.AF_INET6) or not _is_global_unicast(endpoint[0])
+            for family, _, _, _, endpoint in candidates
+        ):
+            raise RefusedRequestError("destination did not resolve exclusively to global unicast addresses")
+
+        for family, kind, protocol, _, endpoint in candidates:
+            timeout = _remaining(self._deadline)
+            sock = None
             try:
-                self.length = _declared_length(", ".join(cl_values))
-            except BodyFramingError:
-                self.length = None
+                sock = socket.socket(family, kind, protocol)
+                sock.settimeout(timeout)
+                sock.connect(endpoint)
+                sock.settimeout(_remaining(self._deadline))  # limit TLS handshake too
+                return sock
+            except OSError as exc:
+                if sock is not None:
+                    sock.close()
+                last_error = exc
+        raise last_error
 
-        if (status == http.client.NO_CONTENT or status == http.client.NOT_MODIFIED or
-                100 <= status < 200 or self._method == "HEAD"):
-            self.chunked = False
-            self.length = 0
+    def connect(self):
+        super().connect()
+        self.sock.settimeout(_remaining(self._deadline))  # budget for sending the request
 
-        if not self.will_close and not self.chunked and self.length is None:
-            self.will_close = True
-
-    def _get_chunk_left(self):
-        # http.client discards the two bytes after each data chunk without checking for CRLF.
-        chunk_left = self.chunk_left
-        if not chunk_left:
-            if chunk_left is not None:
-                try:
-                    crlf = self._safe_read(2)
-                except http.client.IncompleteRead:
-                    self._close_conn()
-                    raise BodyFramingError("incomplete chunk terminator") from None
-                if crlf != b"\r\n":
-                    self._close_conn()
-                    raise BodyFramingError("invalid chunk terminator")
-            chunk_left = self._read_next_chunk_size()
-            if chunk_left == 0:
-                self._read_and_discard_trailer()
-                self._close_conn()
-                chunk_left = None
-            self.chunk_left = chunk_left
-        return chunk_left
-
-    def _read_next_chunk_size(self) -> int:
-        # RFC 9112 §7.1: chunk-size [ chunk-ext ] CRLF with 1*HEXDIG (reject bare LF, signs, 0x, _).
-        line = self.fp.readline(http.client._MAXLINE + 1)
-        if len(line) > http.client._MAXLINE:
-            self._close_conn()
-            raise BodyFramingError("chunk size line too long")
-        if not line.endswith(b"\r\n"):
-            self._close_conn()
-            raise BodyFramingError("invalid chunk size line")
-        match = _CHUNK_SIZE_LINE_RE.fullmatch(line[:-2])
-        if match is None:
-            self._close_conn()
-            raise BodyFramingError("invalid chunk size")
-        digits = match.group(1).lstrip(b"0") or b"0"
-        return int(digits, 16) if len(digits) <= 15 else 1 << 62
-
-    def _read_and_discard_trailer(self) -> None:
-        # RFC 9112 §7.1: *( field-line CRLF ) CRLF. http.client tolerates EOF and malformed trailers.
-        for _ in range(http.client._MAXHEADERS + 1):
-            line = self.fp.readline(http.client._MAXLINE + 1)
-            if len(line) > http.client._MAXLINE:
-                self._close_conn()
-                raise BodyFramingError("chunked trailer line too long")
-            if line == b"\r\n":
-                return
-            if not line.endswith(b"\r\n") or _FIELD_LINE_RE.fullmatch(line[:-2]) is None:
-                self._close_conn()
-                raise BodyFramingError("invalid chunked trailer section")
-        self._close_conn()
-        raise BodyFramingError("too many chunked trailer lines")
+    def response_class(self, sock, *args, **kwargs):
+        response = http.client.HTTPResponse(sock, *args, **kwargs)
+        # Keep the socket file's lifetime management and put the deadline under its buffering.
+        raw = response.fp.detach()
+        response.fp = io.BufferedReader(_DeadlineReader(raw, sock, self._deadline))
+        return response
 
 
-class _HTTPConnection(http.client.HTTPConnection):
-    response_class = _CompleteHTTPResponse
+class _HTTPConnection(_DeadlineConnection, http.client.HTTPConnection):
+    pass
 
 
-class _HTTPSConnection(http.client.HTTPSConnection):
-    response_class = _CompleteHTTPResponse
+class _HTTPSConnection(_DeadlineConnection, http.client.HTTPSConnection):
+    pass
 
 
 class _HTTPHandler(urllib.request.HTTPHandler):
     def http_open(self, req):
-        return self.do_open(_HTTPConnection, req)
+        return self.do_open(partial(_HTTPConnection, deadline=req.deadline), req)
 
 
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_HTTPSConnection, req, context=self._context)
+        return self.do_open(partial(_HTTPSConnection, deadline=req.deadline), req, context=self._context)
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -326,10 +266,8 @@ class UrllibTransport(Transport):
         self._opener = _build_opener()
 
     def check_destination(self, url: str) -> None:
-        """Raise NetworkDisabledError unless the URL may be requested. Opens no socket."""
-        _, host = _split(url)
-        if is_loopback_host(host):
-            return
+        """Validate the URL and network gate. Address validation happens at connect time."""
+        _validate_url(url)
         if not self._config.network_enabled:
             raise NetworkDisabledError("network access is disabled in the crawler config")
         if os.environ.get(ENV_ALLOW_NETWORK) != "1":
@@ -347,15 +285,33 @@ class UrllibTransport(Transport):
         return out
 
     def request(self, url: str, headers: Optional[Mapping[str, str]], timeout: float, max_bytes: int) -> Response:
+        return self._request(url, headers, timeout, max_bytes)
+
+    def request_listing(self, url, headers, timeout, max_bytes, *, data, content_type):
+        """POST a fixed, read-only listing query selected by a source adapter."""
+        if (not isinstance(data, bytes) or not 0 < len(data) <= 4096
+                or content_type not in ("application/json", "application/x-www-form-urlencoded")):
+            raise ValueError("invalid listing request body")
+        return self._request(url, headers, timeout, max_bytes, data, content_type)
+
+    def _request(self, url, headers, timeout, max_bytes, data=None, content_type=None):
         self.check_destination(url)
         req_headers = self.build_headers(headers)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be a positive number")
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 0 < max_bytes <= self._config.object_cap_bytes:
             raise ValueError("max_bytes must be between 1 and config.object_cap_bytes")
-        req = urllib.request.Request(url, headers=req_headers, method="GET")
+        if content_type:
+            req_headers["Content-Type"] = content_type
+        req = urllib.request.Request(url, data=data, headers=req_headers)
+        req.deadline = deadline = time.monotonic() + timeout
         try:
             resp = self._opener.open(req, timeout=timeout)
+            try:
+                _remaining(deadline)
+            except TimeoutError:
+                resp.close()
+                raise
         except (OSError, http.client.HTTPException) as e:  # URLError, timeouts, TLS failures
             detail = type(e).__name__
             inner = getattr(e, "reason", None)  # URLError wraps the real OSError
@@ -365,57 +321,35 @@ class UrllibTransport(Transport):
         hdrs = {}
         for k, v in resp.headers.items():
             k = k.lower()
-            v = v.strip(" \t")
             hdrs[k] = f"{hdrs[k]}, {v}" if k in hdrs else v
-        return Response(resp.status, hdrs, _stream(resp, hdrs, max_bytes), resp.close)
+        return Response(resp.status, hdrs, _stream(resp, hdrs.get("content-length"), max_bytes, deadline), resp.close)
 
 
 def _declared_length(value: Optional[str]) -> Optional[int]:
-    """RFC 9112 allows repeated Content-Length values only when all are valid and equal."""
-    if value is None:
+    """Parse Content-Length; anything unparsable (non-ASCII digits, absurd length) counts as unknown."""
+    if not value:
         return None
-    values = [part.strip(" \t") for part in value.split(",")]
-    if any(not (part.isascii() and part.isdigit()) for part in values):
-        raise BodyFramingError("invalid Content-Length")
-    lengths = {part.lstrip("0") or "0" for part in values}
-    if len(lengths) != 1:
-        raise BodyFramingError("conflicting Content-Length values")
-    value, = lengths
-    # Any larger value is already over every supported cap. Avoid unbounded int conversion.
+    value = value.strip()
+    if not (value.isascii() and value.isdigit()):
+        return None
     return int(value) if len(value) <= 18 else 1 << 62
 
 
-def _stream(resp, headers: Mapping[str, str], max_bytes: int) -> Iterator[bytes]:
+def _stream(resp, content_length: Optional[str], max_bytes: int, deadline: float) -> Iterator[bytes]:
     try:
-        content_length = headers.get("content-length")
-        transfer_encoding = headers.get("transfer-encoding")
-        if 100 <= resp.status < 200 or resp.status == 204:
-            if content_length is not None:
-                raise BodyFramingError("Content-Length is not allowed on 1xx or 204 responses")
-            if transfer_encoding is not None:
-                raise BodyFramingError("Transfer-Encoding is not allowed on 1xx or 204 responses")
-            return
-        if transfer_encoding is not None:
-            if content_length is not None:
-                raise BodyFramingError("both Transfer-Encoding and Content-Length are present")
-            if transfer_encoding.strip(" \t").lower() != "chunked":
-                raise BodyFramingError("unsupported Transfer-Encoding")
         declared = _declared_length(content_length)
-        if resp.status == 304:
-            return  # 304 carries no body, though a valid Content-Length may describe the representation.
         if declared is not None and declared > max_bytes:
             raise BodyTooLargeError("declared Content-Length exceeds the cap")
         total = 0
-        while True:
+        # HTTPResponse can finish framing during the last read that returned data.
+        while not resp.isclosed():
             try:
+                _remaining(deadline)
                 chunk = resp.read(min(CHUNK_BYTES, max_bytes - total + 1))
-            except http.client.IncompleteRead:
-                raise BodyFramingError("incomplete response body") from None
+                _remaining(deadline)
             except (OSError, http.client.HTTPException) as e:
                 raise TransportError(f"read failed: {type(e).__name__}") from None
             if not chunk:
-                if declared is not None and total != declared:
-                    raise BodyFramingError("response body does not match Content-Length")
                 return
             total += len(chunk)
             if total > max_bytes:

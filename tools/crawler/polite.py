@@ -12,7 +12,8 @@ Rules:
   stop immediately with a typed Outcome: no retry, no header change, no alternate path;
 - a body stream that fails inside the marker prefix is the same class of failure as request()
   raising (classified the same way, retried only if transient); past the prefix a TransportError
-  reaches the body consumer, so a truncated body is never reported as a successful fetch;
+  reaches the body consumer. Callers that opt into buffering the bounded response get the
+  same retry handling for failures after the prefix;
 - a refusal before the wire (NetworkDisabledError, RefusedRequestError, or a caller-side error
   like a disallowed header) is not a billable request and never leaks the host reservation;
 - robots wire requests share the page limiter and source budget through an injected request
@@ -28,10 +29,12 @@ js_shell, redirect_loop, not_checked); the daily-cap outcome's kind is "deferred
 reason is rate_limited (a self-imposed limit, not the host's).
 Body inspection works on a bounded prefix (BODY_PREFIX_BYTES) so memory stays small.
 """
+import email.utils
 import random
 import threading
 import time
 from dataclasses import dataclass
+from datetime import timezone
 from typing import Callable, Dict, Iterable, Iterator, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -39,7 +42,7 @@ from .config import CrawlerConfig
 from .hostlimit import HostAtCapError, HostBusyError, HostRateLimiter
 from .robots import RobotsCache, RobotsDecision
 from .transport import (BodyTooLargeError, NetworkDisabledError, RefusedRequestError, Response,
-                        Transport, TransportError, retry_after_until)
+                        Transport, TransportError)
 
 DAY_S = 86400
 BODY_PREFIX_BYTES = 32 * 1024
@@ -182,6 +185,8 @@ class PoliteFetcher:
         headers: Optional[Mapping[str, str]] = None,
         timeout: Optional[float] = None,
         max_bytes: Optional[int] = None,
+        *,
+        buffer_body: bool = False,
     ) -> Outcome:
         if not isinstance(url, str) or not url:
             return Outcome("blocked", "not_checked", url or "")
@@ -262,6 +267,19 @@ class PoliteFetcher:
                         response.close()
                     finally:
                         self._limiter.release(host)
+
+            if buffer_body and outcome.kind == "success":
+                # The body iterator holds the reservation until it finishes or
+                # raises. Retry a failed read under the same attempt budget.
+                try:
+                    body = b"".join(outcome.body_iter)
+                except TransportError as exc:
+                    kind, reason, retryable = _classify_transport_error(exc)
+                    if retryable and attempt < self._config.max_attempts:
+                        kind = "retry"
+                    outcome = Outcome(kind, reason, url, status=response.status, attempts=attempt)
+                else:
+                    outcome.body_iter = iter((body,))
 
             if outcome.kind == "retry":
                 if attempt == self._config.max_attempts:
@@ -361,7 +379,7 @@ class PoliteFetcher:
         count, last_day = self._host_429_day.get(host, (0, 0.0))
         if last_day != day_start:
             count = 0
-        retry_after = retry_after_until(response.headers.get("retry-after"), now)
+        retry_after = _parse_retry_after(response.headers.get("retry-after"), now)
         if response.status == 429 and count >= 1:
             # A second 429 the same UTC day: stop the host for the rest of the day — and never
             # less than the Retry-After the server just sent, even when it lands past midnight.
@@ -536,6 +554,24 @@ def _day_end(now: float) -> float:
 def _backoff(attempts_so_far: int, rng: Callable[[], float]) -> float:
     """Exponential backoff: 2**attempts_so_far seconds + injected jitter."""
     return (2 ** attempts_so_far) + rng()
+
+
+def _parse_retry_after(value: Optional[str], now: float) -> Optional[float]:
+    """Retry-After as an absolute epoch: delta-seconds or HTTP-date (GMT; naive treated as UTC)."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return now + int(value)
+    try:
+        dt = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
 
 
 def _classify_transport_error(exc: TransportError) -> Tuple[str, str, bool]:

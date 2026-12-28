@@ -415,6 +415,8 @@ def source_origin(url):
     try:
         origin = sm.https_origin(url)
     except ValueError as e:
+        if str(e) == "ambiguous HTTPS authority":
+            raise FetchRejected("url_disallowed: host is ambiguous") from e
         raise FetchRejected("url_disallowed: invalid source URL") from e
     if origin[1] not in registered_source_hosts():
         raise FetchRejected("url_disallowed: host is not in the source host registry")

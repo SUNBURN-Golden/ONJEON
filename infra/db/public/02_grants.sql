@@ -26,4 +26,10 @@ GRANT SELECT ON release_manifest, terms_edition, terms_lineage, node, clause, do
                 premium_observation, conflict, conflict_member, gap, code_system TO personal;
 
 -- 임시 테이블로 가드 함수가 읽는 표를 가리지 못하게 한다(가드 함수도 search_path를 고정한다).
-DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database()); END $$;
+-- 데이터베이스 기본 권한(CONNECT·TEMPORARY)을 PUBLIC에서 회수하고 CONNECT는 네 그룹 역할에만 연다: 서비스 계정은 역할의 구성원으로 접속한다(README).
+-- TEMPORARY는 어떤 역할에도 주지 않는다(슈퍼유저·DB 소유자는 여전히 임시 표를 만들 수 있다). 개인 영역 DB의 02_grants.sql도 같은 회수를 한다.
+DO $$
+BEGIN
+  EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO data_writer, knowledge_writer, criteria_writer, personal', current_database());
+END $$;

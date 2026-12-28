@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the three generated clients: Rust (cargo), TypeScript (tsc), Dart (dart analyze).
+# Build and test the three generated clients: Rust, TypeScript and Dart.
 #
 #   bash packages/schemas/codegen/build_check.sh           # a missing TypeScript/Dart toolchain is reported as SKIPPED
 #   ONJ_REQUIRE_TOOLCHAINS=1 bash .../build_check.sh       # CI: a missing toolchain is a failure
@@ -15,12 +15,13 @@ failed=0; skipped=0
 echo "== generated files are up to date"
 python3 -I "$here/gen.py" --check || failed=1
 
-echo "== Rust: cargo build -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
-(cd "$repo" && cargo build -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
-(cd "$repo" && cargo build -p onjeon-api-types --quiet && cargo build -p onjeon-api-types --features skeleton --quiet) \
+echo "== Rust: cargo build --locked -p onjeon-contracts -p onjeon-api-types (default and --features skeleton)"
+(cd "$repo" && cargo build --locked -p onjeon-contracts --quiet) && echo "Rust: built" || { echo "Rust: FAILED"; failed=1; }
+(cd "$repo" && cargo build --locked -p onjeon-api-types --quiet \
+  && cargo build --locked -p onjeon-api-types --features skeleton --quiet) \
   && echo "Rust API: built (default and skeleton feature)" || { echo "Rust API: FAILED"; failed=1; }
 
-echo "== TypeScript: tsc --noEmit"
+echo "== TypeScript: tsc + Node fixture decoding"
 tsc_cmd=()
 if [ -n "${TSC:-}" ]; then read -r -a tsc_cmd <<<"$TSC"
 elif command -v tsc >/dev/null 2>&1; then tsc_cmd=(tsc)
@@ -33,11 +34,32 @@ else
   mkdir -p "$ts_scratch/ts" "$ts_scratch/ts-api"
   cp -R "$here/generated/ts/." "$ts_scratch/ts/"
   cp -R "$here/generated/ts-api/." "$ts_scratch/ts-api/"
-  python3 -I "$here/ts_fixtures.py" "$ts_scratch/ts"   # every fixture as a typed constant + two expected type errors
-  if "${tsc_cmd[@]}" -p "$ts_scratch/ts/tsconfig.json"; then echo "TypeScript: built, fixtures type-check (${tsc_cmd[*]} $("${tsc_cmd[@]}" --version))"
+  # Check both typed fixtures and expected type errors.
+  if python3 -I "$here/ts_fixtures.py" "$ts_scratch/ts" \
+      && "${tsc_cmd[@]}" -p "$ts_scratch/ts/tsconfig.json"; then
+    echo "TypeScript: built, fixtures type-check ($("${tsc_cmd[@]}" --version))"
+    if ! command -v node >/dev/null 2>&1; then
+      echo "TypeScript runtime: SKIPPED (no node)"; skipped=1
+    elif "${tsc_cmd[@]}" -p "$ts_scratch/ts/tsconfig.json" --noEmit false \
+        --module Node16 --moduleResolution Node16 --outDir "$ts_scratch/ts-runtime" \
+        && node "$here/tests/ts_roundtrip.cjs" "$ts_scratch/ts-runtime/index.js" "$here/tests/fixtures" "$here/../vocabulary.json"; then
+      echo "TypeScript runtime: fixture decoding, vocabulary parity and rejection tests passed"
+    else
+      echo "TypeScript runtime: FAILED"; failed=1
+    fi
   else echo "TypeScript: FAILED"; failed=1; fi
-  python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api"   # API fixtures + release_id, enum and skeleton-export errors
-  if "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+  if python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api" \
+      && "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then
+    echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+    if ! command -v node >/dev/null 2>&1; then
+      echo "TypeScript API runtime: SKIPPED (no node)"; skipped=1
+    elif "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json" --noEmit false \
+        --module Node16 --moduleResolution Node16 --outDir "$ts_scratch/api-runtime" \
+        && node "$here/tests/ts_api_roundtrip.cjs" "$ts_scratch/api-runtime" "$here/tests/api_fixtures"; then
+      echo "TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed"
+    else
+      echo "TypeScript API runtime: FAILED"; failed=1
+    fi
   else echo "TypeScript API: FAILED"; failed=1; fi
   rm -rf "$ts_scratch"
 fi
@@ -47,8 +69,10 @@ if command -v dart >/dev/null 2>&1; then
   scratch="$(mktemp -d)"
   cp -R "$here/generated/dart/." "$scratch/"   # pub writes .dart_tool/pubspec.lock; keep them out of the repo
   mkdir -p "$scratch/bin" && cp "$here/tests/dart_roundtrip.dart" "$scratch/bin/roundtrip.dart"
-  if (cd "$scratch" && dart pub get --offline >/dev/null 2>&1; dart analyze --fatal-infos --fatal-warnings . && dart run bin/roundtrip.dart "$here/tests/fixtures"); then
-    echo "Dart: analyzed and round-tripped ($(dart --version 2>&1))"
+  if (cd "$scratch" && dart pub get --offline >/dev/null 2>&1 \
+      && dart analyze --fatal-infos --fatal-warnings . \
+      && dart run bin/roundtrip.dart "$here/tests/fixtures" "$here/../vocabulary.json"); then
+    echo "Dart: analyzed, round-tripped and checked vocabulary ($(dart --version 2>&1))"
   else echo "Dart: FAILED"; failed=1; fi
   rm -rf "$scratch"
   api_scratch="$(mktemp -d)"

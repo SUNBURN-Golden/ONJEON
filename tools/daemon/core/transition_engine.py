@@ -4,8 +4,8 @@ Everything a row does comes from its own fields: cond, guard, side_effects (in o
 effects run before any cond of the event is looked at, once), return_code, on_cond_fail. noop_rules decide
 which events are noops. Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
 runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48). A failure that only waits is marked
-`guard_wait` in the outcome; the caller's transaction is then discarded (operations.issue_lease.on_guard_wait,
-engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
+`guard_wait` in the outcome when the row has no explicit on_cond_fail fallback; the caller's transaction is then
+discarded (operations.issue_lease.on_guard_wait, engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
 
 No caller names the destination: rows that share (from, event) are told apart by their cond (merged -> audit_queued /
 done on impl_counter_incremented: event.docs_only, audit2-daemon-docs-pr-never-done).
@@ -43,9 +43,19 @@ def _noop_rule(core, d, task_id, name, payload, envelope):
     return None
 
 
-def _guard_on_fail(core, d, task_id, gr, out, event):
+def require_event_preparation(core, d, task_id, name, payload):
+    state = d["tasks"][task_id]["task_state"]["state"]
+    for tr in core.rules.transitions:
+        if tr["event"] == name and tr["from"] in (state, "*"):
+            reason = _issue_reason(tr)
+            if reason is not None and payload.get("reason") in (None, reason):
+                core.require_lease_preparation(task_id)
+                return
+
+
+def _guard_on_fail(core, d, task_id, gr, out, event, tr, payload, envelope):
     """lease_guards[].on_fail of the guards that failed. emit_event runs only in its states and only when the
-    guards it depends on passed; everything else waits (no record beyond the diagnostic)."""
+    guards it depends on passed; otherwise the row fallback runs, or the event waits."""
     state = d["tasks"][task_id]["task_state"]["state"]
     passed = {n for n, ok in gr.items if ok}
     for guard in core.rules.view["lease_guards"]:
@@ -59,7 +69,20 @@ def _guard_on_fail(core, d, task_id, gr, out, event):
             payload[k] = gr.missing_fields if v == guard["check_function"] + ".missing_fields" else v
         out["emitted"].append(apply_event(core, d, task_id, on_fail["event"], payload))
         return
+    if _on_cond_fail(core, d, task_id, tr, payload, envelope, out):
+        return
     out["guard_wait"] = {"event": event, "failed": gr.failed}  # every failed guard waits: nothing of this event may be kept
+
+
+def _on_cond_fail(core, d, task_id, tr, payload, envelope, out):
+    """A row's explicit fallback follows guard-specific events and precedes a generic wait."""
+    emit = (tr or {}).get("on_cond_fail")
+    if not emit:
+        return False
+    ctx = core.ctx(d, task_id, event=payload, envelope=envelope)
+    args = {k: ctx.value(v) for k, v in (emit.get("args") or {}).items()}
+    out["emitted"].append(apply_event(core, d, task_id, emit["emit"], args, envelope))
+    return True
 
 
 def try_event(core, d, task_id, name, payload=None):
@@ -74,7 +97,7 @@ def try_event(core, d, task_id, name, payload=None):
     return None
 
 
-def settle_secrets(core, d):
+def settle_secrets(core, d, scope):
     """journal_text hits queued by the recorder become secret_detected in the states the scan names."""
     hits = d.pop("secret_hits", [])
     if not hits:
@@ -83,8 +106,14 @@ def settle_secrets(core, d):
     event = core.rules.get("preserve_manifest.secret_patterns.on_match.event")
     totals = {}
     for h in hits:
-        if h["task_id"] in d["tasks"]:
-            totals[h["task_id"]] = totals.get(h["task_id"], 0) + h["match_count"]
+        task_id = h["task_id"]
+        if task_id not in d["tasks"]:
+            continue
+        if scope is not None and task_id != scope:
+            # A secret event can revoke a lease. Keep it for a transaction with the right task scope.
+            d.setdefault("secret_hits", []).append(h)
+        else:
+            totals[task_id] = totals.get(task_id, 0) + h["match_count"]
     for task_id, n in totals.items():
         if d["tasks"][task_id]["task_state"]["state"] in spec["states"]:
             apply_event(core, d, task_id, event, secret_scan.event_payload(core.rules, "journal_text", n))
@@ -121,6 +150,8 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
         if name == "unmapped_condition":
             raise SpecGap("unmapped_condition has no row")
         return apply_event(core, d, task_id, "unmapped_condition", {"original_event": name}, envelope)
+    if core._issues_lease(name):
+        require_event_preparation(core, d, task_id, name, payload)
     # order=before_cond effects: once per distinct effect, before any cond of this event is evaluated
     pre, seen = [], set()
     for tr in cands:
@@ -145,7 +176,7 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
             if not gr.all_pass:
                 core.rec.diagnostic(d, task_id, "guard_failed", event=name, guard=tr["guard"], failed=gr.failed)
                 out["rejected"] = ("guard", gr.failed)
-                _guard_on_fail(core, d, task_id, gr, out, name)
+                _guard_on_fail(core, d, task_id, gr, out, name, tr, payload, envelope)
                 return out
         if not ok:
             if first_fail is None:
@@ -157,20 +188,24 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     core.rec.diagnostic(d, task_id, "cond_not_met", event=name, state=ts["state"], cond=recs)
     out["rejected"] = ("cond", recs)
     if guard_fail is not None:
-        _guard_on_fail(core, d, task_id, guard_fail, out, name)
+        _guard_on_fail(core, d, task_id, guard_fail, out, name, tr, payload, envelope)
         return out
-    if tr is not None and tr.get("on_cond_fail"):
-        emit = tr["on_cond_fail"]
-        ctx = core.ctx(d, task_id, event=payload, envelope=envelope)
-        args = {k: ctx.value(v) for k, v in (emit.get("args") or {}).items()}
-        out["emitted"].append(apply_event(core, d, task_id, emit["emit"], args, envelope))
+    _on_cond_fail(core, d, task_id, tr, payload, envelope, out)
     return out
 
 
-def _apply(core, d, task_id, tr, recs, payload, envelope, out):
+def apply_restart(core, d, pending, path, out):
+    _apply(core, d, pending["task_id"], pending["tr"], pending["recs"], pending["payload"],
+           None, out, restart_cleanup={"path": path})
+
+
+def _apply(core, d, task_id, tr, recs, payload, envelope, out, restart_cleanup=None):
     t = d["tasks"][task_id]
     ts = t["task_state"]
     frm, to, name = ts["state"], tr["to"], tr["event"]
+    if name == "daemon_restart_during_handoff" and restart_cleanup is None:
+        out["restart_cleanup"] = effects.stage_restart_cleanup(core, d, task_id, tr, payload, recs)
+        return
     effs = tr.get("side_effects", [])
     issues = any(e["id"] == "issue_lease" for e in effs)
     out["applied"] = True
@@ -179,7 +214,7 @@ def _apply(core, d, task_id, tr, recs, payload, envelope, out):
         # a row that issues a lease gets its transition record and its new state from issue_lease (effects_atomic)
         core.rec.transition(d, task_id, frm, to, name, recs)
         ts["state"] = to
-    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs)
+    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs, restart_cleanup=restart_cleanup)
     effects.run_effects(core, d, task_id, effs, env, skip_before_cond=True)
     code = tr.get("return_code")
     if code and not any(e["id"] == "record_r_code" for e in effs):

@@ -459,6 +459,9 @@ class FetchTooLarge(Exception):
 
 def read_capped(r, max_bytes):
     """Read at most max_bytes from a response; a larger body (declared or streamed) raises FetchTooLarge."""
+    lengths = r.headers.get_all("Content-Length", []) if hasattr(r.headers, "get_all") else []
+    if len(lengths) > 1 or (lengths and r.headers.get("Transfer-Encoding") is not None):
+        raise FetchRejected("length_mismatch: ambiguous HTTP framing")
     declared = r.headers.get("Content-Length")
     if declared and declared.isdigit() and int(declared) > max_bytes:
         raise FetchTooLarge(f"Content-Length {declared} exceeds {max_bytes} bytes")
@@ -2179,6 +2182,9 @@ def _fetch_https(url, attempts=3, max_bytes=MAX_FETCH_BYTES, *, expected_format=
                     ctype, charset = parse_content_type(r.headers.get_all("Content-Type", []))
                     if ctype not in SOURCE_MIMES[kind]:
                         raise FetchRejected(f"content_type_mismatch: expected {kind}, received {ctype}")
+                    coding = r.headers.get_all("Content-Encoding", [])
+                    if coding and [c.strip().lower() for c in coding] != ["identity"]:
+                        raise FetchRejected("unsupported content encoding")
                     body = read_capped(r, max_bytes)
                     check_source_body(body, kind, content_type=ctype, charset=charset)
                 except (FetchRejected, FetchTooLarge) as e:

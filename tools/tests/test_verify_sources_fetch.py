@@ -900,6 +900,15 @@ class ResponseAdmission(unittest.TestCase):
                     self.fetch_with(response, max_bytes=10)
                 self.assertEqual(sum(response.read_sizes), 11)
 
+    def test_ambiguous_framing_does_not_start_a_stream(self):
+        for key, value in (("Content-Length", "2"), ("Transfer-Encoding", "chunked"),
+                           ("Content-Encoding", "gzip")):
+            response = Response(PDF, length=len(PDF))
+            response.headers[key] = value
+            with self.subTest(key=key), self.assertRaises(vs.FetchRejected):
+                self.fetch_with(response)
+            self.assertEqual(response.read_sizes, [])
+
     def test_size_limit_cannot_be_disabled_or_raised(self):
         for cap in (0, -1, True, vs.MAX_FETCH_BYTES + 1):
             with self.subTest(cap=cap), mock.patch.object(vs.subprocess, "run") as run:

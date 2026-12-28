@@ -16,13 +16,13 @@ Outcomes per host (RFC 9309, plus the project rule "when in doubt, do not fetch"
                  day; the host is never fetched meanwhile
 A parsed robots.txt is cached for ttl_s (default 24h) by origin; deferral is per host name. Time comes from
 the injected clock (epoch seconds). The robots.txt request itself is made through the transport the caller
-supplies; the caller's rate limiter should account for it. Not a limiter, not thread-safe by itself
-(an RLock serialises check()).
+supplies, once per origin per TTL (cached in between); PoliteFetcher supplies a budgeted request callback.
+Each hostname has its own lock for cache checks and refreshes across its origins.
 """
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Mapping, Optional, Tuple
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -56,6 +56,24 @@ class _Entry:
     reason: str
 
 
+class _HostState:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.entries: Dict[Tuple[str, int], _Entry] = {}
+        self.deferred: Optional[RobotsDecision] = None
+
+    def deferral(self, now: float) -> Optional[RobotsDecision]:
+        if self.deferred is not None and now >= self.deferred.deferred_until:
+            self.deferred = None
+        return self.deferred
+
+    def defer(self, now: float, reason: str, blocked: bool = False) -> RobotsDecision:
+        until = (int(now // DAY_S) + 1) * DAY_S
+        self.deferred = RobotsDecision(False, reason, deferred_until=until, blocked=blocked)
+        self.entries.clear()
+        return self.deferred
+
+
 class RobotsCache:
     def __init__(self, transport: Transport, user_agent: str, *, ttl_s: float = DAY_S,
                  clock: Callable[[], float] = time.time, timeout_s: float = 20.0):
@@ -64,16 +82,19 @@ class RobotsCache:
         self._ttl = ttl_s
         self._clock = clock
         self._timeout = timeout_s
-        self._entries: Dict[Tuple[str, str, int], _Entry] = {}
-        self._deferred: Dict[str, Tuple[float, str, bool]] = {}
-        self._lock = threading.RLock()
+        self._hosts: Dict[str, _HostState] = {}
+        self._hosts_lock = threading.Lock()
 
     @classmethod
     def from_config(cls, transport: Transport, config, clock: Callable[[], float] = time.time) -> "RobotsCache":
         return cls(transport, build_user_agent(config), ttl_s=config.robots_cache_ttl_s, clock=clock)
 
-    def check(self, url: str) -> RobotsDecision:
-        """May we fetch `url`? Fetches robots.txt for its origin when not cached (or older than the TTL)."""
+    def check(self, url: str, headers: Optional[Mapping[str, str]] = None, *, request=None) -> RobotsDecision:
+        """May we fetch `url`? Fetches robots.txt for its origin when not cached (or older than the TTL).
+
+        `headers` are forwarded to the robots.txt request so every sub-request of one fetch carries
+        identical headers; Accept stays text/plain (a robots.txt is always wanted as plain text).
+        """
         parts = urlsplit(url)
         try:
             host, port = parts.hostname, parts.port
@@ -81,17 +102,23 @@ class RobotsCache:
             return RobotsDecision(False, "bad_url")
         if parts.scheme not in ("http", "https") or not host:
             return RobotsDecision(False, "unsupported_scheme")
-        origin = (parts.scheme, host.lower(), port or (443 if parts.scheme == "https" else 80))
-        with self._lock:
+        host = host.lower()
+        origin = (parts.scheme, port or (443 if parts.scheme == "https" else 80))
+        with self._hosts_lock:
+            state = self._hosts.get(host)
+            if state is None:
+                self._hosts[host] = state = _HostState()
+        with state.lock:
             now = self._clock()
-            hit = self._deferral(origin[1], now)
+            hit = state.deferral(now)
             if hit:
                 return hit
-            entry = self._entries.get(origin)
+            entry = state.entries.get(origin)
             if entry is None or now - entry.fetched_at >= self._ttl:
-                entry = self._fetch(origin, now)
-                if entry is None:
-                    return self._deferral(origin[1], now)
+                result = self._fetch(host, origin, state, now, headers, request)
+                if isinstance(result, RobotsDecision):
+                    return result
+                state.entries[origin] = entry = result
             if entry.parser is None:
                 return RobotsDecision(True, entry.reason, None)
             if not _can_fetch(entry.parser, url):
@@ -101,67 +128,43 @@ class RobotsCache:
     def crawl_delay(self, url: str) -> Optional[float]:
         return self.check(url).crawl_delay
 
-    def _deferral(self, host: str, now: float) -> Optional[RobotsDecision]:
-        d = self._deferred.get(host)
-        if d is None:
-            return None
-        until, reason, blocked = d
-        if now >= until:
-            del self._deferred[host]
-            return None
-        return RobotsDecision(False, reason, None, until, blocked)
-
-    def _defer(self, host: str, now: float, reason: str, blocked: bool = False) -> None:
-        until = (int(now // DAY_S) + 1) * DAY_S
-        self._deferred[host] = (until, reason, blocked)
-        for key in [k for k in self._entries if k[1] == host]:
-            del self._entries[key]
-
-    def _fetch(self, origin, now: float) -> Optional[_Entry]:
-        scheme, host, port = origin
+    def _fetch(self, host, origin, state, now, headers, request) -> _Entry | RobotsDecision:
+        scheme, port = origin
         authority = f"[{host}]" if ":" in host else host
         default_port = 443 if scheme == "https" else 80
         url = f"{scheme}://{authority}{'' if port == default_port else f':{port}'}/robots.txt"
+        req_headers = dict(headers or {})
+        req_headers.update(ROBOTS_ACCEPT)
         try:
             for _ in range(MAX_REDIRECTS + 1):
-                with self._transport.request(url, ROBOTS_ACCEPT, self._timeout, ROBOTS_MAX_BYTES) as resp:
+                with (request or self._transport.request)(url, req_headers, self._timeout, ROBOTS_MAX_BYTES) as resp:
                     status = resp.status
                     if 300 <= status < 400:
                         target = urljoin(url, resp.headers.get("location", ""))
                         t = urlsplit(target)
                         if t.scheme not in ("http", "https") or (t.hostname or "").lower() != host:
-                            self._defer(host, now, "robots_redirect_refused")
-                            return None
+                            return state.defer(now, "robots_redirect_refused")
                         url = target
                         continue
                     body = _read_capped(resp) if 200 <= status < 300 else b""
                 break
             else:
-                self._defer(host, now, "robots_redirect_refused")
-                return None
+                return state.defer(now, "robots_redirect_refused")
         except NetworkDisabledError:
             raise
         except (TransportError, OSError):
-            self._defer(host, now, "robots_unreachable")
-            return None
+            return state.defer(now, "robots_unreachable")
         if status in (401, 403):
-            self._defer(host, now, "robots_forbidden", blocked=True)
-            return None
+            return state.defer(now, "robots_forbidden", blocked=True)
         if status == 429:
-            self._defer(host, now, "robots_rate_limited")
-            return None
+            return state.defer(now, "robots_rate_limited")
         if 400 <= status < 500:
-            entry = _Entry(now, None, None, "robots_not_found")
-        elif 200 <= status < 300:
+            return _Entry(now, None, None, "robots_not_found")
+        if 200 <= status < 300:
             if body is None:  # over the cap and nothing usable: we cannot know the rules, so do not fetch
-                self._defer(host, now, "robots_too_large")
-                return None
-            entry = _parse(now, body)
-        else:  # 5xx, 1xx, anything unexpected
-            self._defer(host, now, "robots_server_error")
-            return None
-        self._entries[origin] = entry
-        return entry
+                return state.defer(now, "robots_too_large")
+            return _parse(now, body)
+        return state.defer(now, "robots_server_error")  # 5xx, 1xx, anything unexpected
 
 
 def _read_capped(resp) -> Optional[bytes]:

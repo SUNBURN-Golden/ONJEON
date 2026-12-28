@@ -1,0 +1,17 @@
+# Audit 9 결정 — 09 행 완료 증거와 과제·시험·어휘 연결
+
+Decided by Claude (ONJEON autoloop, 2026-12-08); reversible.
+
+**Decision:** 09_제품목적_대응표의 행별 완료 증거와 구현 과제·수락 시험·어휘를 일치시킨다. (1) P01의 Q10 완료 증거에 입력 단계 과제 `T-TW-01`을 연결한다. (2) P02가 인용하는 `acquisition-reason-not-counted`(T-DT-04)와 `coverage-status-counts-acquired-only`(T-AP-04)의 소유 과제가 행에 남아 있는지 정적으로 검사한다. (3) P03의 담보 상세 릴리스·정정 표시에 모바일 상세 과제 `T-MB-02`를 추가한다. (4) P14의 S1 (b) 실제 데이터 관문 증거에 `T-OP-02`를 추가한다. (5) P17의 필요성 판단 흐름 시험을 `need-flow-keep-addnone-hold-unknown`에서 `need-flow-keep-addnone-hold-reviewadd`로 이름을 바꾸고, 어휘 정본 `need_verdict`의 네 결과(`keep`·`no_add`·`hold`·`review_add`)를 모두 검사한다. `unknown`은 결과가 아니라 이유의 `statement_kind`로만 남긴다. (6) P10과 판정기의 가입내역 상태를 어휘 정본 `policy_holdings_status`의 다섯 값(`confirmed`·`pending_confirmation`·`none_declared`·`unknown`·`skipped`)으로 맞추고, 판정기가 어휘 JSON에서 상태 목록을 읽게 한다. `pending_confirmation`은 계산 결과로 쓰지 않는다. 새 정적 검사기 `tools/ci/check_row_task_links.py`가 이 연결을 검사한다.
+
+**Why:** Audit 9 finding은 행의 완료 증거가 가리키는 과제·시험이 그 행의 구현 작업 목록에 없거나, 시험 이름·가입내역 상태 수가 어휘 정본과 다르다고 지적했다. P01의 Q10 E2E는 `T-TW-01`의 입력 단계 시험이 구현하는데 행에 없었고, P03은 화면 열에 담보 상세의 릴리스·정정 표시를 두고도 모바일 상세 과제를 빼고 있었으며, P14는 S1 (b) 관문 증거를 `T-OP-02` 없이 주장했다. P17의 시험 이름과 설명은 `unknown`을 네 번째 결과처럼 썼지만 정본 `need_verdict`의 네 번째 값은 `review_add`이고 `unknown`은 `statement_kind`다. P10은 "네 가지"라고 썼지만 정본은 다섯 값을 정의하며, 판정기는 그중 `pending_confirmation`을 빼고 네 상태만 요구했다. 이런 불일치는 실제 증거가 없어도 행이 닫힐 수 있는 계획 결함이므로, 행·과제·시험·어휘를 한 번에 대조하는 검사를 추가한다.
+
+**Options:** ['행 문구만 고치고 검사기는 두지 않는다. 기각: 같은 불일치가 다시 생겨도 CI가 잡지 못한다.', 'P17의 기존 시험 ID를 유지하고 설명만 고친다. 기각: ID가 `unknown`을 결과로 계속 가리켜 어휘 정본과 이름이 어긋난다.', '행 연결을 고치고, Q10·인용 시험 소유자·need_verdict·가입내역 상태 수를 검사하는 정적 검사기를 CI에 넣는다. 채택.']
+
+**적용 및 검증.** [09](../../docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 P01·P03·P10·P14·P17과 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `home`·`my-design`·`need-result-reasons` 기능 및 `T-AP-09`, [03_작업명세](../../docs/blueprint/proposals/설계검토_결과/03_작업명세.md)·[07_수정대응표](../../docs/blueprint/proposals/설계검토_결과/07_수정대응표.md)·[08_요구추적표](../../docs/blueprint/proposals/설계검토_결과/08_요구추적표.md)·[spec_check](../../docs/blueprint/proposals/설계검토_결과/검증/spec_check.py)의 같은 시험 ID를 갱신했다. [판정기](../../tools/release_readiness/check.py)는 `packages/schemas/vocabulary.json`의 `policy_holdings_status`에서 P10 상태를 만들고, [README](../../tools/release_readiness/README.md)와 [회귀 시험](../../tools/tests/test_release_readiness.py)도 다섯 상태를 쓴다. [BLUEPRINT](../../docs/BLUEPRINT.md)·[REQUIREMENTS](../../docs/blueprint/REQUIREMENTS.md)·[SYSTEM_CONTRACT](../../docs/blueprint/SYSTEM_CONTRACT.md)·[ADR-0023](../../docs/decisions/ADR-0023-제품-완료-증거의-출처.md)의 "네 상태" 문구를 다섯 상태로 고쳤다.
+
+[검사기](../../tools/ci/check_row_task_links.py)는 `ROW-EVIDENCE-TASK`·`ROW-EVIDENCE-TEST`·`ROW-Q10`·`ROW-NEED-VERDICT`·`ROW-HOLDINGS-STATES` 다섯 규칙과 8개 변이 selftest를 가진다. [회귀 시험](../../tools/tests/test_audit9_row_task_links.py)은 실제 행·과제·어휘와 변이를 대조하고, [CI](../../.github/workflows/ci.yml) `design-specs`가 selftest와 본 검사를 실행한다. [감리 기록](../blueprint/audits/2026-12-08_row_task_mismatch.md) · [실행 기록](../../tools/evidence/audit9-09-row-task-mismatch/README.md).
+
+이 결정은 계획·수락 기준과 정적 검사만 바꾼다. 실제 Q10 E2E, 모바일 릴리스·정정 표시, S1 (b) 관문, 필요성 판단 흐름, 가입내역 다섯 상태 화면을 실행하거나 관찰하지 않았고 P01·P03·P10·P14·P17을 닫지 않는다. 등록부가 비어 있으므로 판정기는 계속 P01~P20을 open으로 보고한다.
+
+**Revisit if:** `T-TW-01`이 Q10 입력 단계 시험을 다른 과제로 옮기거나, `policy_holdings_status` 정본에 값이 추가·삭제되거나, S1 (b) 관문 증거가 `T-OP-02`가 아닌 다른 과제로 이동하거나, `need_verdict` 정본 값이 바뀔 때.

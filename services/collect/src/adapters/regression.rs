@@ -69,12 +69,67 @@ fn run(plan: &ListPlan, fixture: &FixtureOnly) -> DiscoveryManifest {
     )
 }
 
-fn lifeplanet_entry() -> DenomEntry {
+fn registry_lifeplanet_entry() -> DenomEntry {
     registry()
         .in_scope
         .into_iter()
         .find(|e| e.row.insurer_id == "life-kyobo-lifeplanet")
         .unwrap()
+}
+
+// Only this owned in-memory input models archived disclosure evidence. No
+// registry writes, no transport and no claim that any source was collected.
+fn lifeplanet_entry() -> DenomEntry {
+    let mut fixture = registry_lifeplanet_entry();
+    fixture.row.disclosure_status = Some(AcquisitionStatus::Archived);
+    fixture.row.disclosure_gap_reason.clear();
+    fixture.row.notes = "fixture_only: archived disclosure".into();
+    let adapter = InsurerAdapter::for_entry(&fixture);
+    // Plan-driven tests must exercise both endpoints and all four plans per list.
+    assert_eq!(adapter.plans(&fixture).len(), 8);
+    fixture
+}
+
+#[test]
+fn adapters_registry_unqueried_lifeplanet_has_no_plans() {
+    use onjeon_contracts::HostAccess;
+
+    let entry = registry_lifeplanet_entry();
+    let row = &entry.row;
+    assert_eq!(row.disclosure_status, Some(AcquisitionStatus::Unqueried));
+    assert_eq!(row.disclosure_access, HostAccess::Reachable);
+    assert!(!row.disclosure_gap_reason.is_empty());
+    let adapter = InsurerAdapter::for_entry(&entry);
+    assert!(adapter.plans(&entry).is_empty());
+    assert!(adapter.manifest().inventory_entrypoints.is_empty());
+}
+
+#[test]
+fn adapters_fixture_only_lifeplanet_keeps_all_entry_gates() {
+    fn assert_no_plans(entry: &DenomEntry) {
+        assert!(InsurerAdapter::for_entry(entry).plans(entry).is_empty());
+    }
+
+    let fixture = lifeplanet_entry();
+    let mut other = fixture.clone();
+    other.row.insurer_id = "fixture_only_other".into();
+    assert_no_plans(&other);
+    let mut changed = fixture.clone();
+    changed.row.disclosure_url.push_str("?fixture_only");
+    assert_no_plans(&changed);
+    let mut inaccessible = fixture.clone();
+    inaccessible.row.disclosure_access = onjeon_contracts::HostAccess::NotChecked;
+    assert_no_plans(&inaccessible);
+    for status in [
+        None,
+        Some(AcquisitionStatus::Unqueried),
+        Some(AcquisitionStatus::Failed),
+        Some(AcquisitionStatus::Blocked),
+    ] {
+        let mut without_archive = fixture.clone();
+        without_archive.row.disclosure_status = status;
+        assert_no_plans(&without_archive);
+    }
 }
 
 fn complete() -> Termination {
@@ -1078,4 +1133,138 @@ fn adapters_scope_role_progress_preserves_every_hold_block_and_reason_in_either_
         assert!(issues.iter().any(|i| i.progress.gaps == block.gaps));
         assert!(table.coverage_of(id)[&DocRole::Terms].rate().is_none());
     }
+}
+
+/// T-DT-04 / history-editions-enumerated. Different responses per endpoint.
+/// All source rows and labels are fixture_only. No live calls or product decisions.
+#[test]
+fn adapters_history_editions_enumerated() {
+    use onjeon_contracts::{SaleStatus, ValueState};
+
+    let entry = lifeplanet_entry();
+    let plans = InsurerAdapter::for_entry(&entry).plans(&entry);
+    let lists: Vec<_> = plans
+        .iter()
+        .filter(|p| p.scope.axis == "product_list")
+        .collect();
+    assert_eq!(lists.len(), 2);
+    let current = fixture_only(
+        r#"<html><script>var result = {"outData":{"prdList":[
+            {"prdCd":"fixture_only_A","prdNm":"fixture_only_same","saleStYmd":"20240101","saleEdYmd":"99991231"},
+            {"prdCd":"fixture_only_X","prdNm":"fixture_only_other","saleStYmd":"20220101","saleEdYmd":"20221231","status":"판매중지"},
+            {"prdCd":"fixture_only_C","prdNm":"fixture_only_both","saleStYmd":"20210101","saleEdYmd":"20211231"}
+        ]}}; </script></html>"#,
+    );
+    let past = fixture_only(
+        r#"<html><script>var result = {"outData":{"prdList":[
+            {"prdCd":"fixture_only_A","prdNm":"fixture_only_same","saleStYmd":"20200101","saleEdYmd":"20231231"},
+            {"prdCd":"fixture_only_B","prdNm":"fixture_only_same","saleStYmd":"20120101","saleEdYmd":"20151231"},
+            {"prdCd":"fixture_only_S","prdNm":"fixture_only_open","saleStYmd":"20160101","saleEdYmd":"99999999"},
+            {"prdCd":"fixture_only_C","prdNm":"fixture_only_both","saleStYmd":"20210101","saleEdYmd":"20211231"}
+        ]}}; </script></html>"#,
+    );
+    let mut manifests = Vec::new();
+    for plan in lists {
+        let response = match plan.scope.sale_status.as_deref() {
+            Some("selling") => {
+                assert!(plan.entrypoint.ends_with("/HPDA11S0.dev"));
+                &current
+            }
+            Some("stopped") => {
+                assert!(plan.entrypoint.ends_with("/HPDA21S0.dev"));
+                &past
+            }
+            _ => panic!("unexpected fixture_only sale scope"),
+        };
+        let manifest = run(plan, response);
+        assert!(exploration_state_of(&manifest.termination).reached_evidence());
+        assert!(manifest.gaps.is_empty());
+        manifests.push(manifest);
+    }
+    assert!(current
+        .requests
+        .borrow()
+        .iter()
+        .any(|u| u.ends_with("/HPDA11S0.dev")));
+    assert!(past
+        .requests
+        .borrow()
+        .iter()
+        .any(|u| u.ends_with("/HPDA21S0.dev")));
+    let denom = registry();
+    let mut first = ProgressTable::from_discoveries(&denom, &manifests).unwrap();
+    manifests.reverse();
+    let mut second = ProgressTable::from_discoveries(&denom, &manifests).unwrap();
+    for m in &manifests {
+        second.apply_discovery(m).unwrap();
+    }
+    let row = first.row_mut(&entry.row.insurer_id).unwrap();
+    let repeated = second.row_mut(&entry.row.insurer_id).unwrap();
+    assert_eq!(row.edition_evidence, repeated.edition_evidence);
+    assert_eq!(row.edition_evidence.len(), 6);
+    assert_eq!(row.product_candidates.len(), 6);
+    assert_eq!(row.discovered_products.len(), 6);
+    assert!(row.items.is_empty());
+    let mut versions = std::collections::BTreeSet::new();
+    let mut historical_only = false;
+    let mut conflicts = std::collections::BTreeSet::new();
+    for (id, item) in &row.product_candidates {
+        let seen = &row.edition_evidence[id];
+        let (sale, state) = seen.sale_assessment();
+        assert_eq!(sale, SaleStatus::Unknown);
+        assert!(!seen.page_refs.is_empty());
+        let code = item.product_code.as_str();
+        if code == "fixture_only_A" {
+            versions.insert(item.sale_from.as_str());
+        }
+        if code == "fixture_only_B" {
+            assert!(seen.lists.contains("stopped"));
+            assert!(!seen.lists.contains("selling"));
+            historical_only = true;
+        }
+        if code == "fixture_only_C" {
+            assert_eq!(seen.lists.len(), 2);
+            assert_eq!(seen.page_refs.len(), 2);
+        }
+        if state == ValueState::Conflicting {
+            conflicts.insert(code);
+        } else {
+            assert_eq!(state, ValueState::NotFound);
+        }
+    }
+    assert!(historical_only);
+    assert_eq!(
+        versions,
+        std::collections::BTreeSet::from(["20200101", "20240101"])
+    );
+    assert_eq!(
+        conflicts,
+        std::collections::BTreeSet::from(["fixture_only_C", "fixture_only_S", "fixture_only_X"])
+    );
+}
+
+#[test]
+fn adapters_denominator_matches_registry_ids_not_just_count() {
+    use std::collections::BTreeSet;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/registry");
+    let mut expected = BTreeSet::new();
+    for file in ["insurers.csv", "cooperatives_and_others.csv"] {
+        for row in read_csv(&dir.join(file)).unwrap() {
+            match row["in_denominator"].as_str() {
+                "true" => assert!(expected.insert(row["insurer_id"].clone())),
+                "false" => {}
+                _ => panic!("unexpected in_denominator value"),
+            }
+        }
+    }
+    let denom = registry();
+    let selected: BTreeSet<_> = denom
+        .in_scope
+        .iter()
+        .map(|item| item.row.insurer_id.clone())
+        .collect();
+    assert_eq!(selected.len(), denom.in_scope.len());
+    assert_eq!(expected.len(), 54);
+    assert_eq!(selected, expected);
 }

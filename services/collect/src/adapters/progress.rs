@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use onjeon_contracts::{AcquisitionStatus, DocRole};
+use onjeon_contracts::{AcquisitionStatus, DocRole, SaleStatus, ValueState};
 
 use super::manifest::{GapRecord, ProductCandidate, ScopeDesc, DENOMINATOR_DOC_ROLES};
 use super::registry::{DenomEntry, InstitutionKind};
@@ -73,6 +73,8 @@ pub struct InstitutionProgress {
     pub discovered_products: BTreeSet<String>,
     /// Structured metadata and document edges, also populated by document-first runs.
     pub product_candidates: BTreeMap<String, ProductCandidate>,
+    /// Source observations of each product-list row, keyed by candidate_id.
+    pub edition_evidence: BTreeMap<String, EditionEvidence>,
     pub items: Vec<DenominatorItem>,
     /// All unresolved scopes for each role; no scope's reason replaces another's.
     pub unknown_denominators: BTreeMap<DocRole, Vec<ScopeIssue>>,
@@ -98,6 +100,63 @@ pub struct ScopeProgress {
 pub struct ScopeIssue {
     pub scope: ProgressScope,
     pub progress: ScopeProgress,
+}
+
+/// One observation key is a candidate id from a complete source row. A name or
+/// product code never serves as a cross-edition identity. Preserve each listing's
+/// page hash even when the same row appears under more than one list scope.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct EditionEvidence {
+    pub lists: BTreeSet<String>,
+    pub page_refs: BTreeSet<(String, String)>,
+    pub displayed: BTreeSet<SaleStatus>,
+    pub open_ended: bool,
+}
+
+impl EditionEvidence {
+    fn record(&mut self, scope: &ScopeDesc, manifest_id: &str, candidate: &ProductCandidate) {
+        self.page_refs
+            .insert((manifest_id.into(), candidate.source_page_hash.clone()));
+        if let Some(list) = &scope.sale_status {
+            self.lists.insert(list.clone());
+        }
+        self.open_ended |= matches!(candidate.sale_to.as_str(), "99999999" | "99991231");
+        // Retain raw metadata on ProductCandidate. Do not guess numeric source codes.
+        for key in ["sale_status", "lCode", "status"] {
+            let Some(text) = candidate.source_metadata.get(key).and_then(|v| v.as_str()) else {
+                continue;
+            };
+            match text.trim() {
+                "판매 중" | "판매중" | "on_sale" => {
+                    self.displayed.insert(SaleStatus::OnSale);
+                }
+                "판매 중지" | "판매중지" | "discontinued" => {
+                    self.displayed.insert(SaleStatus::Discontinued);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A list observation is never a verified sale status. A contradiction
+    /// is a value-state finding and must not become a new sale-status code.
+    pub fn sale_assessment(&self) -> (SaleStatus, ValueState) {
+        let selling = self.lists.contains("selling");
+        let stopped = self.lists.contains("stopped");
+        let active_label = self.displayed.contains(&SaleStatus::OnSale);
+        let ended_label = self.displayed.contains(&SaleStatus::Discontinued);
+        let conflict = (selling && stopped)
+            || (selling && ended_label)
+            || (stopped && active_label)
+            || (active_label && ended_label)
+            || (self.open_ended && (stopped || ended_label));
+        let value_state = if conflict {
+            ValueState::Conflicting
+        } else {
+            ValueState::NotFound
+        };
+        (SaleStatus::Unknown, value_state)
+    }
 }
 
 impl InstitutionProgress {
@@ -262,6 +321,7 @@ impl ProgressTable {
                 scope_progress: BTreeMap::new(),
                 discovered_products: BTreeSet::new(),
                 product_candidates: BTreeMap::new(),
+                edition_evidence: BTreeMap::new(),
                 items: Vec::new(),
                 unknown_denominators: BTreeMap::new(),
             };
@@ -336,6 +396,12 @@ impl ProgressTable {
         let state = super::enumerate::exploration_state_of(&manifest.termination);
         row.update_scope_state(&manifest.scope, &state, &manifest.gaps);
         for candidate in &manifest.product_candidates {
+            if manifest.scope.axis == "product_list" {
+                row.edition_evidence
+                    .entry(candidate.candidate_id.clone())
+                    .or_default()
+                    .record(&manifest.scope, &manifest.manifest_id, candidate);
+            }
             row.product_candidates
                 .insert(candidate.candidate_id.clone(), candidate.clone());
         }

@@ -25,12 +25,144 @@ fn golden_table_matches_expert_expectations() {
 
 #[test]
 fn same_input_gives_byte_identical_output() {
-    let rule = Rule::from_json(&rule_json()).unwrap();
     for case in cases() {
-        let a = serde_json::to_string(&rule.evaluate(&case["inputs"]).unwrap()).unwrap();
-        let b = serde_json::to_string(&rule.evaluate(&case["inputs"]).unwrap()).unwrap();
-        assert_eq!(a, b, "result must be reproducible for {}", case["id"]);
+        assert_reproducible(
+            &rule_json(),
+            &rule_json(),
+            &case["inputs"],
+            case["id"].as_str().unwrap(),
+        );
     }
+}
+
+/// Write raw JSON rather than rebuilding a Map: the default BTreeMap would sort a
+/// reversed insertion sequence before it ever reached the rule/input loader.
+/// Object keys are permuted recursively, including objects inside arrays; array
+/// elements retain their order because expression operand order is meaningful.
+fn ordered_json(value: &J, reverse: bool) -> String {
+    match value {
+        J::Object(map) => {
+            let mut keys: Vec<_> = map.keys().collect();
+            keys.sort();
+            if reverse {
+                keys.reverse();
+            }
+            let entries: Vec<_> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(key).unwrap(),
+                        ordered_json(&map[key], reverse)
+                    )
+                })
+                .collect();
+            format!("{{{}}}", entries.join(","))
+        }
+        J::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|v| ordered_json(v, reverse))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        _ => serde_json::to_string(value).unwrap(),
+    }
+}
+
+fn result_bytes(rule: &Rule, inputs: &J) -> Vec<u8> {
+    // Compare the entire public result: trace, blockers, versions, evidence and both
+    // hashes as well as eligibility/payout. `observe` deliberately omits audit fields.
+    serde_json::to_vec(&rule.evaluate(inputs).unwrap()).unwrap()
+}
+
+fn assert_reproducible(source: &J, reloaded: &J, inputs: &J, id: &str) {
+    let rule = Rule::from_json(source).unwrap();
+    let expected = result_bytes(&rule, inputs);
+    let result: J = serde_json::from_slice(&expected).unwrap();
+    assert_eq!(
+        result["engine_version"], "0.2.2+snapshot-json-1",
+        "{id}: serialized engine version"
+    );
+    assert_eq!(
+        expected,
+        result_bytes(&rule, inputs),
+        "{id}: repeat evaluation"
+    );
+    assert_eq!(source, reloaded, "{id}: disk reload changed source");
+    assert_eq!(
+        expected,
+        result_bytes(&Rule::from_json(reloaded).unwrap(), inputs),
+        "{id}: reload"
+    );
+
+    // Exercise rule and input ordering independently, so coupled order-dependent
+    // bugs cannot cancel each other out. Parse fresh JSON and load a fresh Rule.
+    assert_ne!(
+        ordered_json(source, false),
+        ordered_json(source, true),
+        "{id}: rule permutation must change wire bytes"
+    );
+    // The synthetic all-unknown case has no keys to permute.
+    if inputs.as_object().unwrap().len() > 1 {
+        assert_ne!(
+            ordered_json(inputs, false),
+            ordered_json(inputs, true),
+            "{id}: input permutation must change wire bytes"
+        );
+    }
+    for reverse_rule in [false, true] {
+        for reverse_input in [false, true] {
+            let rule_json: J = serde_json::from_str(&ordered_json(reloaded, reverse_rule)).unwrap();
+            let input_json: J = serde_json::from_str(&ordered_json(inputs, reverse_input)).unwrap();
+            assert_eq!(
+                &rule_json, source,
+                "{id}: permutation must preserve rule values"
+            );
+            assert_eq!(
+                &input_json, inputs,
+                "{id}: permutation must preserve input values"
+            );
+            assert_eq!(
+                expected,
+                result_bytes(&Rule::from_json(&rule_json).unwrap(), &input_json),
+                "{id}: rule reversed={reverse_rule}, input reversed={reverse_input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn real_results_are_byte_identical_after_disk_reload_and_key_permutation() {
+    let rules = real_rules();
+    assert_eq!(
+        rules.keys().map(String::as_str).collect::<Vec<_>>(),
+        REAL_RULE_IDS,
+        "real rule inventory must stay at seven audited rules"
+    );
+    let mut per_rule = std::collections::BTreeMap::<String, usize>::new();
+    for (case, rule_id, inputs) in real_cases() {
+        // Read the fixture files again, rather than clone or re-evaluate the Rule.
+        let reloaded = real_rules();
+        assert_reproducible(
+            rules[&rule_id].source_json(),
+            reloaded[&rule_id].source_json(),
+            &inputs,
+            case["id"].as_str().unwrap(),
+        );
+        *per_rule.entry(rule_id).or_default() += 1;
+    }
+    assert_eq!(
+        per_rule.keys().collect::<Vec<_>>(),
+        rules.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        per_rule.values().sum::<usize>(),
+        REAL_CASE_COUNT,
+        "all real cases must execute"
+    );
+    println!("I18 reloaded/key-permuted cases by rule: {per_rule:?}; 4 independent order combinations per case");
 }
 
 #[test]
@@ -67,20 +199,57 @@ fn pinned_hash(file: &str) -> String {
         .to_string()
 }
 
+fn pinned_cases() -> serde_json::Map<String, J> {
+    let golden = load_json(&fixtures_dir().join("fixture-rule-001.golden.json"));
+    let mut pinned = golden["cases"]
+        .as_object()
+        .expect("golden cases object")
+        .clone();
+    // Keep the shared traces intact and extend them for the mutation suite's rounding case.
+    let rounding: J = serde_json::from_str(include_str!(
+        "fixtures/fixture-rule-001.rounding.golden.json"
+    ))
+    .expect("rounding golden fixture");
+    for (id, value) in rounding["cases"]
+        .as_object()
+        .expect("rounding cases object")
+    {
+        assert!(
+            pinned.insert(id.clone(), value.clone()).is_none(),
+            "{id}: duplicate golden pin"
+        );
+    }
+    // The shared fixture records the legacy display-based hash. This engine-owned
+    // pin set replaces only hashes for the intentional snapshot-json-1 migration.
+    let current: J = serde_json::from_str(include_str!(
+        "fixtures/fixture-rule-001.snapshot-json-1.hashes.json"
+    ))
+    .expect("canonical snapshot hash pins");
+    let hashes = current["hashes"].as_object().expect("hashes object");
+    assert_eq!(
+        pinned.keys().collect::<std::collections::BTreeSet<_>>(),
+        hashes.keys().collect::<std::collections::BTreeSet<_>>()
+    );
+    for (id, value) in &mut pinned {
+        value["input_snapshot_hash"] = hashes[id].clone();
+    }
+    pinned
+}
+
 /// The golden table also pins the audit fields: per-case `trace` and `input_snapshot_hash`
-/// (in `fixture-rule-001.golden.json`) and the rule's `rule_content_hash`
+/// (traces in the shared/local golden fixtures, hashes in the snapshot-json-1 pin set)
+/// and `rule_content_hash`
 /// (in `fixture-rule-001.content_hash`). `expect` stays outcome-only.
 #[test]
 fn golden_table_pins_trace_and_hashes() {
     let rule = Rule::from_json(&rule_json()).unwrap();
-    let golden = load_json(&fixtures_dir().join("fixture-rule-001.golden.json"));
-    let pinned = golden["cases"].as_object().expect("golden cases object");
+    let pinned = pinned_cases();
     let rule_hash = pinned_hash("fixture-rule-001.content_hash");
     let all = cases();
     assert_eq!(
         pinned.len(),
         all.len(),
-        "golden.json must pin exactly the cases in cases.json"
+        "golden fixtures must pin exactly the cases in cases.json"
     );
     let mut failures = Vec::new();
     for case in &all {
@@ -107,11 +276,11 @@ fn golden_table_pins_trace_and_hashes() {
 
 #[test]
 fn pinned_input_snapshot_hashes_are_distinct_per_distinct_input() {
-    let golden = load_json(&fixtures_dir().join("fixture-rule-001.golden.json"));
+    let pinned = pinned_cases();
     let mut by_hash: std::collections::BTreeMap<String, String> = Default::default();
     for case in cases() {
         let id = case["id"].as_str().unwrap().to_string();
-        let h = golden["cases"][&id]["input_snapshot_hash"]
+        let h = pinned[&id]["input_snapshot_hash"]
             .as_str()
             .unwrap_or_else(|| panic!("{id}: missing pinned input_snapshot_hash"))
             .to_string();
@@ -128,30 +297,75 @@ fn pinned_input_snapshot_hashes_are_distinct_per_distinct_input() {
     }
 }
 
-/// Every real rule's `rule_content_hash` is pinned in `real.content_hashes.json`, so an edit to
-/// a published-style rule cannot change what a result claims to have run without a visible diff.
+/// Pin the shared snapshots and their engine-owned revisions independently.
 #[test]
 fn real_rule_content_hashes_are_pinned() {
-    let pinned = load_json(&fixtures_dir().join("real.content_hashes.json"));
-    let pinned = pinned["hashes"].as_object().expect("hashes object");
+    let shared_pins = load_json(&fixtures_dir().join("real.content_hashes.json"));
+    let revision_pins = load_json(&engine_fixtures_dir().join("real.content_hashes.json"));
+    let shared_pins = shared_pins["hashes"]
+        .as_object()
+        .expect("shared hashes object");
+    let revision_pins = revision_pins["hashes"]
+        .as_object()
+        .expect("revision hashes object");
+    let originals = real_rules_in(&real_dir());
     let rules = real_rules();
-    let have: Vec<&String> = rules.keys().collect();
-    let want: Vec<&String> = pinned.keys().collect();
     assert_eq!(
-        have, want,
-        "pinned set must equal the rules in fixtures/rules/real"
+        rules.keys().map(String::as_str).collect::<Vec<_>>(),
+        REAL_RULE_IDS,
+        "real rule inventory must stay at seven audited rules"
     );
+    assert_eq!(
+        originals.keys().collect::<Vec<_>>(),
+        shared_pins.keys().collect::<Vec<_>>(),
+        "every shared rule must have a pinned hash"
+    );
+    assert_eq!(
+        rules
+            .iter()
+            .filter_map(|(id, rule)| {
+                (rule.rule_version() != originals[id].rule_version()).then_some(id)
+            })
+            .collect::<Vec<_>>(),
+        revision_pins.keys().collect::<Vec<_>>(),
+        "every revised rule must have a pinned hash"
+    );
+    for (id, original) in &originals {
+        assert_eq!(
+            Some(original.content_hash()),
+            shared_pins[id].as_str(),
+            "{id}: shared rule hash"
+        );
+    }
+    let pinned = |id: &str| revision_pins.get(id).unwrap_or(&shared_pins[id]).as_str();
     for (id, rule) in &rules {
         assert_eq!(
             Some(rule.content_hash()),
-            pinned[id].as_str(),
+            pinned(id),
             "{id}: rule_content_hash changed; update real.content_hashes.json only if intended"
         );
-        // The result reports the same hash that is pinned.
-        let case = real_cases().into_iter().find(|(_, r, _)| r == id);
-        if let Some((_, _, inputs)) = case {
-            let got = observe_full(rule, &inputs);
-            assert_eq!(got["rule_content_hash"], pinned[id], "{id}");
-        }
     }
+    // Check every result, including unknown/not-payable paths. Missing cases must
+    // fail coverage rather than silently skip a rule through `if let Some`.
+    let mut per_rule = std::collections::BTreeMap::<String, usize>::new();
+    for (case, id, inputs) in real_cases() {
+        let got = rules[&id].evaluate(&inputs).unwrap();
+        assert_eq!(
+            Some(got.rule_content_hash.as_str()),
+            pinned(&id),
+            "{id}/{}: result hash",
+            case["id"]
+        );
+        *per_rule.entry(id).or_default() += 1;
+    }
+    assert_eq!(
+        per_rule.keys().collect::<Vec<_>>(),
+        rules.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        per_rule.values().sum::<usize>(),
+        REAL_CASE_COUNT,
+        "all real cases must execute"
+    );
+    println!("Pinned content hashes checked on every result: {per_rule:?}");
 }

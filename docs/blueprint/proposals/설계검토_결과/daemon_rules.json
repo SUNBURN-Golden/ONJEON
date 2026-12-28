@@ -1,5 +1,5 @@
 {
-  "_status": "설계 담당 검토용 묶음(수정판 2026-10-13, 사용자 검토 ffbcaf6(F07·F08·F09·F10), 독립 재검토 9554c96(R04·R05), e02755a(S02·S03), 10f470c(T02·T03·T04), 12c1726(U02 복구 실패 뒤 재발급 규칙 통일·모의 코어 계약 core_contract), 모의 코어가 만든 명세 공백 G29~G50 해소(07 §1f, t_op_00_followups) 반영). 채택된 정본이 아니다. 데몬 규칙 초안. 어떤 실행기·스케줄러·자동 병합에도 연결하지 않았다",
+  "_status": "설계 담당 검토용 묶음(수정판 2026-10-13, 사용자 검토 ffbcaf6(F07·F08·F09·F10), 독립 재검토 9554c96(R04·R05), e02755a(S02·S03), 10f470c(T02·T03·T04), 12c1726(U02 복구 실패 뒤 재발급 규칙 통일·모의 코어 계약 core_contract), 모의 코어가 만든 명세 공백 G29~G50 해소(07 §1f, t_op_00_followups) 반영). 과제 실행·완료 기준으로 채택(사용자 결정 2026-10-13, docs/decisions/DEC-BUNDLE-STATUS.md). 09·tasks.json은 BLUEPRINT 하위 계약으로 한정 채택(ADR-0019). 09는 제품 완료 증거 기준, tasks.json은 데몬 작업 소스·개별 수락 기준이다. 상위 계약을 우선한다. 묶음의 나머지(01~08, 온톨로지 제안, U-01~U-04, A-01)와 common_done_criteria, daemon_rules.json은 이번 정본 채택 대상이 아니다. 나머지 정본 반영은 D-21 경로(새 ADR)와 PR별 작성 계열 밖 독립 리뷰를 따른다(docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md). 데몬 규칙. 어떤 실행기·스케줄러·자동 병합에도 연결하지 않았다",
   "_author": "설계 담당 역할(Fable)로 지정된 하위 에이전트. 자기 보고 모델명은 증명이 아니다",
   "_decided_by": "역할·전환 정책은 사용자 결정 2026-10-12(U-04, 운영 규칙 1~8). 상태 기계·사건·신호·봉투·잠금·펜싱은 설계 담당 판단(감리 대상)",
   "schema": "onjeon-daemon-rules-0.3",
@@ -299,11 +299,13 @@
       ".venv/",
       "__pycache__/",
       ".env",
+      ".env.*",
       "*.pem",
       "*.key",
       "*credentials*",
       "*secret*"
     ],
+    "_exclude_matching": "Case-insensitive basename globs at any depth; trailing / matches directory components. .env.* includes local and production variants.",
     "empty_dirs": "Git 트리는 빈 디렉터리를 담지 않는다. 보존 대상 아님",
     "compare": "quiescent_tree_oid(confirm_quiescent의 마지막 git_write_tree_oid 결과) == commit.tree_oid(보존 커밋의 tree). 같은 함수·같은 includes/excludes로 계산한 OID끼리만 비교한다. 다른 해시(파일 목록 SHA-256 등)는 쓰지 않는다",
     "used_by": [
@@ -316,10 +318,14 @@
     "secret_patterns": {
       "patterns": [
         "cfut_[A-Za-z0-9_\\-]{20,}",
-        "AKIA[0-9A-Z]{16}",
+        "(?:AKIA|ASIA)[0-9A-Z]{16}",
         "-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        "(?i)(api[_-]?key|secret|token|password)\\s*[:=]\\s*['\\\"]?[A-Za-z0-9_\\-]{16,}",
-        "ghp_[A-Za-z0-9]{36}",
+        "(?i)(?:api[_-]?key|secret(?:[_-]access[_-]key)?|access[_-]key[_-]id|token|password)['\"]?\\s*[:=]\\s*['\"]?[A-Za-z0-9_/+~=-]{16,}",
+        "(?:ghp_|ghs_)[A-Za-z0-9]{36}",
+        "github_pat_[A-Za-z0-9_]{82}",
+        "(?i)\\bBearer[ \\t]+[A-Za-z0-9._~+/-]{16,}=*",
+        "(?i)(?:r2|s3|aws|cloudflare|cf)[_-]?(?:secret[_-]?access[_-]?key|access[_-]?key(?:[_-]?id)?)['\"]?\\s*[:=]\\s*['\"]?(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
+        "(?<![A-Za-z0-9_])(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{32})(?![A-Za-z0-9_])",
         "xox[baprs]-[A-Za-z0-9-]{10,}"
       ],
       "scan": [
@@ -335,6 +341,7 @@
           "id": "result_envelope",
           "target": "string values of result, signal and heartbeat envelopes",
           "at": "accept_envelope.before_inbox_seen",
+          "after_check": "current_lease_rules",
           "states": [
             "building"
           ]
@@ -638,7 +645,8 @@
     "switch_signal_during_handoff",
     "envelope_rejected_invalid",
     "owner_stop_ignored_during_handoff",
-    "owner_stop_already_requested"
+    "owner_stop_already_requested",
+    "event_after_terminal_state"
   ],
   "_noop_note": "noop_events는 상태를 바꾸지 않고 '수신·무시' 기록만 남긴다(event-duplicate-noop). 순서가 뒤바뀐 사건(예: review_approved가 ci_passed보다 먼저)은 보류 큐에 두었다가 적용 조건이 맞을 때 처리하고, SHA가 맞지 않으면 무효(R-04)로 기록한다(event-out-of-order). 전이표 밖 조건만 unmapped_condition으로 반송한다. late_envelope_rejected(R04②): lease_id가 현재 임대가 아니거나 토큰이 현재보다 작은 결과 봉투·푸시·PR 갱신·전환 신호는 거부하고 R-11을 기록만 한다. 현재 과제의 상태를 바꾸지 않는다(late-result-rejected). fence_violation 전이는 lease_id·토큰이 현재 임대인 봉투가 펜싱 규칙을 어긴 경우에만 쓴다. envelope_duplicate_delivery(S03): 같은 임대 세대에서 같은 멱등 키의 봉투가 다시 오면 상태를 바꾸지 않고 수신·무시 기록만 남긴다(duplicate-delivery-noop). 이전 세대 키로 온 늦은 봉투는 late_envelope_rejected와 같은 처리다",
   "record_separation": {
@@ -698,8 +706,20 @@
       "from": "blocked",
       "to": "queued",
       "event": "prereqs_satisfied",
-      "when": "all(prereq_tasks.state in post_merge_states) and all(decision_gates.start ⊆ decisions_recorded). 이미 완료된 선행(done 포함)도 충족으로 센다",
-      "by": "daemon"
+      "when": "all(prereq_tasks.state in post_merge_states) and all(decision_gates.start ⊆ decisions_recorded). 이미 완료된 선행(done 포함)도 충족으로 센다. 두 조건 모두 cond로 코어가 검사한다: 선행 과제는 prereq_tasks_in(post_merge_states)(audit2-spec-check-reads-prose-when), 시작 관문은 task.decision_gates.start(audit1-start-gates-enforcement). 관측 계층은 같은 함수로 선행이 찼을 때만 사건을 일으킨다. decision_gates.start가 목록이 아니면(null·누락) 평가할 수 없으므로 blocked에 남는다",
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "prereq_tasks_in(post_merge_states)",
+          "op": "==",
+          "value": true
+        },
+        {
+          "field": "task.decision_gates.start",
+          "op": "subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "queued",
@@ -1019,7 +1039,14 @@
           }
         }
       ],
-      "return_code": "R-01"
+      "return_code": "R-01",
+      "cond": [
+        {
+          "field": "result_scope_valid",
+          "op": "==",
+          "value": false
+        }
+      ]
     },
     {
       "from": "building",
@@ -1082,7 +1109,7 @@
       "from": "building",
       "to": "building",
       "event": "result_failed_tests",
-      "when": "result_envelope.status == failed_tests and consecutive_failed_tests < 3 → 같은 작성자 재임대(issue_lease, 새 토큰, lease_guards). 3회면 returned(R-06)",
+      "when": "result_envelope.status == failed_tests and consecutive_failed_tests < 3 → 같은 작성자 재임대(issue_lease, 새 토큰, lease_guards). 3회면 returned(R-06). 재임대 가드가 wait이면 on_cond_fail로 unmapped_condition → returned(R-03), 현재 임대 폐기. 지시 봉투 검증 실패의 envelope_invalid(R-13)가 우선",
       "by": "daemon",
       "guard": "lease_guards",
       "side_effects": [
@@ -1117,7 +1144,14 @@
           "op": "all_pass",
           "value": true
         }
-      ]
+      ],
+      "on_cond_fail": {
+        "emit": "unmapped_condition",
+        "args": {
+          "original_event": "result_failed_tests",
+          "reason": "retry_lease_guard_failed"
+        }
+      }
     },
     {
       "from": "building",
@@ -2203,6 +2237,18 @@
             "set": 0
           }
         }
+      ],
+      "cond": [
+        {
+          "field": "result_scope_valid",
+          "op": "==",
+          "value": true
+        },
+        {
+          "field": "envelope.pr_body",
+          "op": "has_fields",
+          "value": "core_contract.operations.accept_envelope.pr_body_required_fields"
+        }
       ]
     },
     {
@@ -2340,28 +2386,56 @@
       "to": "merge_wait",
       "event": "audit_not_required",
       "when": "immediate_audit_required(pr) == false and decision_gates.merge ⊆ decisions_recorded → reason = ready",
-      "by": "daemon"
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "task.decision_gates.merge",
+          "op": "subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "review_approved",
       "to": "merge_wait",
       "event": "decision_pending",
       "when": "immediate_audit_required(pr) == false and decision_gates.merge ⊄ decisions_recorded → reason = decision_pending",
-      "by": "daemon"
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "task.decision_gates.merge",
+          "op": "not_subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "audit_pending",
       "to": "merge_wait",
       "event": "audit_pass",
       "when": "audit_result.verdict == pass and audit_result.sha == pr.head_sha and decision_gates.merge ⊆ decisions_recorded → reason = ready",
-      "by": "auditor"
+      "by": "auditor",
+      "cond": [
+        {
+          "field": "task.decision_gates.merge",
+          "op": "subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "audit_pending",
       "to": "merge_wait",
       "event": "decision_pending",
       "when": "audit_result.verdict == pass and audit_result.sha == pr.head_sha and decision_gates.merge ⊄ decisions_recorded → reason = decision_pending",
-      "by": "auditor"
+      "by": "auditor",
+      "cond": [
+        {
+          "field": "task.decision_gates.merge",
+          "op": "not_subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "audit_pending",
@@ -2396,7 +2470,14 @@
       "to": "merge_wait",
       "event": "decision_recorded",
       "when": "reason == decision_pending and decision_gates.merge ⊆ decisions_recorded → reason = ready (사유 갱신)",
-      "by": "daemon"
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "task.decision_gates.merge",
+          "op": "subset_of",
+          "value": "task_state.decisions_recorded"
+        }
+      ]
     },
     {
       "from": "merge_wait",
@@ -2491,15 +2572,29 @@
       "from": "merged",
       "to": "audit_queued",
       "event": "impl_counter_incremented",
-      "when": "pr is implementation PR → merged_impl_counter += 1. docs-only PR은 done으로 바로",
-      "by": "daemon"
+      "when": "pr is implementation PR → merged_impl_counter += 1. docs-only PR은 done으로 바로. 두 행은 cond event.docs_only로 배타다(값이 없으면 구현 PR로 세어 감리를 거친다)",
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "event.docs_only",
+          "op": "!=",
+          "value": true
+        }
+      ]
     },
     {
       "from": "merged",
       "to": "done",
       "event": "impl_counter_incremented",
       "when": "pr is docs_only (변경 경로가 docs/** 뿐 또는 label docs-only) → 카운터를 올리지 않고 완료",
-      "by": "daemon"
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "event.docs_only",
+          "op": "==",
+          "value": true
+        }
+      ]
     },
     {
       "from": "audit_queued",
@@ -2587,7 +2682,7 @@
       "from": "*",
       "to": "returned",
       "event": "unmapped_condition",
-      "when": "표에 없는 조건이고 활성 임대가 있으면(leased·building·handoff) 임대를 끝내고 반송한다(G37). R-03",
+      "when": "표에 없는 조건이고 활성 임대가 있으면(leased·building·handoff) 임대를 끝내고 반송한다(G37). R-03. 종료 상태(done·cancelled)에는 적용하지 않는다(audit2-daemon-wildcard-from-terminal): 그 상태의 표에 없는 사건은 noop_rules의 event_after_terminal_state로 기록만 한다",
       "by": "daemon",
       "side_effects": [
         {
@@ -2618,6 +2713,14 @@
           "field": "lease_record.status",
           "op": "==",
           "value": "active"
+        },
+        {
+          "field": "task_state.state",
+          "op": "not_in",
+          "value": [
+            "done",
+            "cancelled"
+          ]
         }
       ]
     },
@@ -2625,7 +2728,7 @@
       "from": "*",
       "to": "returned",
       "event": "unmapped_condition",
-      "when": "표에 없는 조건이고 활성 임대가 없으면(lease_record.status != active, 임대가 없을 때 포함) (R-03). 임대를 끝낼 것이 없다. 활성 행과 cond가 배타라 행 순서와 무관하다",
+      "when": "표에 없는 조건이고 활성 임대가 없으면(lease_record.status != active, 임대가 없을 때 포함) (R-03). 임대를 끝낼 것이 없다. 활성 행과 cond가 배타라 행 순서와 무관하다. 종료 상태(done·cancelled)에는 적용하지 않는다: 끝난 과제를 반송하면 post_merge_states에서 빠져 후속 과제가 막힌다",
       "by": "daemon",
       "side_effects": [
         {
@@ -2641,6 +2744,14 @@
           "field": "lease_record.status",
           "op": "!=",
           "value": "active"
+        },
+        {
+          "field": "task_state.state",
+          "op": "not_in",
+          "value": [
+            "done",
+            "cancelled"
+          ]
         }
       ]
     },
@@ -2818,8 +2929,12 @@
       "infra/db/**",
       "infra/r2/**",
       "tools/r2_budget.py",
-      "infra/ci/**"
+      "infra/ci/**",
+      "tools/daemon/**",
+      "daemon_rules.json",
+      "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
     ],
+    "_immediate_audit_paths_note": "audit6-daemon-scope-from-real-diff: 데몬 자신(tools/daemon/**)과 데몬 규칙 파일을 바꾸는 PR은 즉시 감리 대상이다. 규칙 파일이 docs/** 아래에 있어도 docs-only로 감리를 건너뛰지 않는다. 패턴 읽기는 conflict_match(G29)와 같다: 글자 그대로의 경로 또는 <dir>/**. 글롭 없는 basename(daemon_rules.json)은 루트의 그 파일에만 일치하므로, 현재 정본 위치의 전체 경로도 함께 적는다. changed_paths는 빌더 봉투의 touched_paths가 아니라 Git 어댑터의 실제 diff에서 계산한다(core/observation.py)",
     "design_change_audit": "01~07 문서의 구조·계약을 바꾸는 PR, T-box(C-20) 변경, D-09·D-10·D-15 확정 시, 과제 취소로 선행 목록을 바꿀 때",
     "stage_gate_audit": [
       "S0",
@@ -2935,6 +3050,7 @@
       ],
       "optional": [
         "pr_number",
+        "pr_body",
         "verdict_question",
         "handoff_record"
       ],
@@ -3353,6 +3469,14 @@
               "field": "lease_record.status",
               "op": "==",
               "value": "active"
+            },
+            {
+              "field": "task_state.state",
+              "op": "not_in",
+              "value": [
+                "done",
+                "cancelled"
+              ]
             }
           ],
           "complement_row_cond": [
@@ -3360,6 +3484,14 @@
               "field": "lease_record.status",
               "op": "!=",
               "value": "active"
+            },
+            {
+              "field": "task_state.state",
+              "op": "not_in",
+              "value": [
+                "done",
+                "cancelled"
+              ]
             }
           ],
           "complement_row_effects": [
@@ -3468,7 +3600,7 @@
     },
     {
       "code": "R-03",
-      "when": "전환 신호가 허용·금지 어느 목록에도 없음 / 전이표에 없는 조건",
+      "when": "전환 신호가 허용·금지 어느 목록에도 없음 / 전이표에 없는 조건 / failed_tests 재임대 가드 실패(on_cond_fail)",
       "to": "user"
     },
     {
@@ -3518,7 +3650,7 @@
     },
     {
       "code": "R-13",
-      "when": "지시 봉투 검증 실패: real_data_allowed 누락, canon_change 과제의 canon_change_approval 누락·decision_ref 미기록·scope_paths 범위 밖, canon_change 없는 과제에 approval 있음, envelope_id 없음. 봉투 미발송",
+      "when": "지시 봉투 검증 실패: real_data_allowed 누락, canon_change 과제의 canon_change_approval 누락·decision_ref 미기록·scope_paths 범위 밖, canon_change 없는 과제에 approval 있음, envelope_id 없음. 봉투 미발송. 봉투로만 오는 사건(result_*·switch_signal·first_heartbeat·heartbeat)이나 core_contract.operations.handle_event.without_envelope 밖의 사건이 봉투 없이 들어옴(envelope_rejected_invalid, 상태 불변)",
       "to": "user"
     },
     {
@@ -3539,7 +3671,7 @@
     ],
     "log_redaction": "봉투·로그에 비밀값 패턴 검출 시 R-10"
   },
-  "_cond_note": "transitions[].cond는 모의 코어가 읽는 구조화 조건이다. 술어 {field, op, value}: op ∈ {==, !=, <, <=, >, >=, in, not_in, all_pass, any, all}. field는 core_contract.store 경로·clock.now·event/envelope/request/report/signal 페이로드 경로·count(...)·coalesce(a, b) 식, value는 상수 또는 다른 경로/식(숫자 필드는 숫자). side_effects는 [{id, args}](core_contract.expected_outputs.side_effect_ids). order=before_cond 인 부수 효과는 cond 평가 전에 적용한다(attempt_counting). return_code는 반송 전이의 R 코드(G05). on_cond_fail은 cond가 거짓일 때 대신 일으킬 사건(G18). cond가 없는 전이는 사건 발생만으로 from/to/event대로 옮긴다. 자연어 when은 코어가 읽지 않는다. 예외는 하나뿐이다: noop_rules[].when은 값이 {field, op, value} 술어 목록이고 코어가 읽는다(G33, core_contract.condition_keys). 값이 문자열인 when은 설명이다. G49: op에 subset_of·is_bool·is_list가 더해진다(core_contract.predicate_ops).",
+  "_cond_note": "transitions[].cond는 모의 코어가 읽는 구조화 조건이다. 술어 {field, op, value}: op ∈ {==, !=, <, <=, >, >=, in, not_in, all_pass, any, all}. field는 core_contract.store 경로·clock.now·event/envelope/request/report/signal 페이로드 경로·count(...)·coalesce(a, b) 식, value는 상수 또는 다른 경로/식(숫자 필드는 숫자). side_effects는 [{id, args}](core_contract.expected_outputs.side_effect_ids). order=before_cond 인 부수 효과는 cond 평가 전에 적용한다(attempt_counting). return_code는 반송 전이의 R 코드(G05). on_cond_fail은 다른 후보 행도 적용되지 않을 때 대신 일으킬 사건(G18). 가드 자체의 emit_event가 우선하고, 없으면 행의 on_cond_fail, 그것도 없으면 wait 롤백이다(Audit 3). cond가 없는 전이는 사건 발생만으로 from/to/event대로 옮긴다. 자연어 when은 코어가 읽지 않는다. 결정 게이트 중 start는 blocked→queued(prereqs_satisfied)의 cond(task.decision_gates.start subset_of task_state.decisions_recorded)로 코어가 강제한다(audit1-start-gates-enforcement). start가 목록이 아니면 subset_of가 거짓이라 blocked에 남는다. 선행 과제도 같은 행의 cond prereq_tasks_in(post_merge_states)로 코어가 강제하고, 병합 관문(decision_gates.merge)은 merge_wait로 들어가는 행(review_approved·audit_pending → merge_wait, merge_wait 사유 갱신)의 cond(task.decision_gates.merge subset_of / not_subset_of task_state.decisions_recorded)로 강제한다(audit2-spec-check-reads-prose-when). spec_check.py는 이 cond·guard·side_effects만 보고 when 문장은 보지 않는다. 예외는 하나뿐이다: noop_rules[].when은 값이 {field, op, value} 술어 목록이고 코어가 읽는다(G33, core_contract.condition_keys). 값이 문자열인 when은 설명이다. G49: op에 subset_of·is_bool·is_list가 더해진다(core_contract.predicate_ops).",
   "state_integrity": {
     "_note": "U02. 정상 임대 만료와 상태 손상을 구분한다. 재시작 복구와 outbox 재발송은 이 분류를 먼저 거친다",
     "normal_expiry": {
@@ -3943,8 +4075,6 @@
           "lease_generation",
           "fencing_token",
           "envelope_id",
-          "via",
-          "branch",
           "sha"
         ],
         "pr_update_requested": [
@@ -3952,7 +4082,6 @@
           "lease_generation",
           "fencing_token",
           "envelope_id",
-          "via",
           "pr_number"
         ],
         "state_corrupted": [
@@ -3976,6 +4105,9 @@
         "secret_detected": [
           "scan_id",
           "match_count"
+        ],
+        "impl_counter_incremented": [
+          "docs_only"
         ],
         "owner_stop": [
           "stop_ref"
@@ -4045,7 +4177,17 @@
         ],
         "errors": [
           "precondition_failed → 발급 없음, store 불변"
-        ]
+        ],
+        "on_guard_wait": {
+          "transaction": "rollback",
+          "keep_diagnostics": [
+            "guard_failed",
+            "cond_not_met"
+          ],
+          "diagnostic": "guard_wait_rolled_back",
+          "result": "guard_wait",
+          "_rule": "발급 행(guard lease_guards 또는 cond lease_guards all_pass)의 가드가 거짓이고 그 on_fail이 사건을 하나도 내지 않으며(전부 wait) 행에 on_cond_fail이 없으면 그 사건의 트랜잭션 전체를 버린다. 시험 실패 재임대는 행의 on_cond_fail로 즉시 returned(R-03)이므로 이 대기 롤백에 해당하지 않는다(Audit 3). before_cond 카운터(consecutive_failed_tests), inbox_seen 표시, 가드 평가가 만든 다음 세대 사용량 슬롯, 결과의 사용량 기록이 모두 남지 않는다. keep_diagnostics의 진단만 새 트랜잭션에 다시 쓰고 diagnostic 하나를 더한다. 결과는 accepted 거짓·reason result다. 봉투는 보지 않은 것으로 남으므로 같은 봉투의 재전달은 가드가 풀린 뒤 처음 받는 것처럼 처리된다(audit2-daemon-guard-fail-partial-commit). emit_event(envelope_invalid)가 난 거절은 전이이므로 커밋한다"
+        }
       },
       "resend_outbox": {
         "trigger": [
@@ -4145,8 +4287,21 @@
         ],
         "on_pass": [
           "send(outbox.envelope_id 그대로)",
-          "outbox.status = sent, sent_at = now"
+          "outbox.status = sent, sent_at = now (mark_sent의 compare-and-set: 표시 트랜잭션에서 그 행이 아직 pending일 때만)"
         ],
+        "mark_sent": {
+          "compare_and_set": "pending",
+          "set": {
+            "status": "sent",
+            "sent_at": "clock.now"
+          },
+          "on_conflict": {
+            "writes": [],
+            "diagnostic": "outbox_not_pending_at_mark",
+            "result": "not_marked"
+          },
+          "_rule": "발송과 표시는 두 트랜잭션이다. 그 사이 만료·취소·손상이 행을 void로 바꾸었거나 다른 발송이 먼저 sent로 표시했으면, 표시 트랜잭션에서 checks[compare_and_set]이 거짓이 되고 행은 그대로 둔다(void를 sent로 덮지 않는다). 이미 나간 봉투의 임대는 끝났으므로 빌더의 수신 측 검증(lease_invalid)이나 accept_envelope의 검사가 그 봉투로 온 보고를 late_envelope_rejected(R-11)로 막는다"
+        },
         "on_fail": {
           "not_pending": {
             "effects": [],
@@ -4266,6 +4421,51 @@
               "value": "fence_violation_report"
             },
             "fail_key": "current_lease_violation"
+          },
+          {
+            "id": "result_scope",
+            "pred": {
+              "field": "any",
+              "op": "==",
+              "value": [
+                {
+                  "field": "envelope.kind",
+                  "op": "!=",
+                  "value": "result"
+                },
+                {
+                  "field": "result_scope_valid",
+                  "op": "==",
+                  "value": true
+                }
+              ]
+            },
+            "fail_key": "out_of_scope"
+          },
+          {
+            "id": "pr_body_fields",
+            "pred": {
+              "field": "any",
+              "op": "==",
+              "value": [
+                {
+                  "field": "envelope.kind",
+                  "op": "!=",
+                  "value": "result"
+                },
+                {
+                  "field": "envelope.status",
+                  "op": "!=",
+                  "value": "pr_opened"
+                },
+                {
+                  "field": "envelope.pr_body",
+                  "op": "has_fields",
+                  "value": "core_contract.operations.accept_envelope.pr_body_required_fields"
+                }
+              ]
+            },
+            "fail_key": "pr_body_missing"
           }
         ],
         "on_fail": {
@@ -4289,6 +4489,14 @@
           "current_lease_violation": {
             "transition_event": "fence_violation",
             "return_code": "R-11"
+          },
+          "out_of_scope": {
+            "transition_event": "result_out_of_scope",
+            "return_code": "R-01"
+          },
+          "pr_body_missing": {
+            "noop_event": "envelope_rejected_invalid",
+            "return_code": "R-09"
           }
         },
         "on_pass": [
@@ -4331,7 +4539,14 @@
           "after": "required_present",
           "fail_key": "required_missing",
           "rule": "a value outside field_value_sets is treated like a missing field (R-13)"
-        }
+        },
+        "pr_body_required_fields": [
+          "task_id",
+          "authors",
+          "target_sha",
+          "test_log_ref"
+        ],
+        "_result_gates_note": "audit3-daemon-gate-touched-paths: result_scope_valid는 gate_evaluator의 경로 술어다. touched_paths는 목록이어야 하며 경로 정규화·allowed_paths·forbidden_paths·승인 정본 예외를 적용한다. R-01은 returned로 전이하고 R-09는 같은 작성자 수정을 위해 상태·임대·inbox_seen을 유지한다. pr_body는 어댑터가 PR 본문에서 읽은 필드 사전이며 has_fields는 빈 값·공백·잘못된 자료형을 거부한다. 실제 Git 호스트 본문 조회·출처 인증은 이 코어가 하지 않는다."
       },
       "receiver_validation": {
         "by": "빌더 어댑터(모의 빌더)",
@@ -4418,6 +4633,15 @@
         ],
         "checks": [
           {
+            "id": "required_present",
+            "pred": {
+              "field": "request.required",
+              "op": "all_present",
+              "value": true
+            },
+            "fail_key": "required_missing"
+          },
+          {
             "id": "lease_matches",
             "pred": {
               "field": "all",
@@ -4441,6 +4665,15 @@
               ]
             },
             "fail_key": "late"
+          },
+          {
+            "id": "not_seen",
+            "pred": {
+              "field": "inbox_seen[key]",
+              "op": "==",
+              "value": null
+            },
+            "fail_key": "duplicate"
           },
           {
             "id": "lease_active",
@@ -4470,6 +4703,15 @@
               "value": "daemon"
             },
             "fail_key": "current_lease_violation"
+          },
+          {
+            "id": "push_refspec",
+            "pred": {
+              "field": "push_refspec_valid",
+              "op": "==",
+              "value": true
+            },
+            "fail_key": "invalid_refspec"
           }
         ],
         "on_fail": {
@@ -4482,6 +4724,18 @@
             "transition_event": "fence_violation",
             "return_code": "R-11",
             "write": "거부"
+          },
+          "required_missing": {
+            "noop_event": "envelope_rejected_invalid",
+            "return_code": "R-13"
+          },
+          "invalid_refspec": {
+            "noop_event": "envelope_rejected_invalid",
+            "return_code": "R-13"
+          },
+          "duplicate": {
+            "noop_event": "envelope_duplicate_delivery",
+            "return_code": null
           }
         },
         "on_pass": [
@@ -4495,7 +4749,73 @@
             "id": "record_transition"
           }
         ],
-        "_note": "G26. concurrency.fencing.checked_at의 push·pr_update 검사 연산"
+        "_note": "G26. push·pr_update는 accept_envelope.idempotency_key_fields의 키(기존 envelope_kind=signal)를 공유한다. 코어는 두 요청의 via를 daemon으로 설정하고, push의 branch는 트랜잭션에서 읽은 임대 기록에서 가져온다. 이전 요청 형식에 들어 있는 두 필드는 무시한다(audit8-daemon-fenced-write-binding). required_present → lease_matches → not_seen → lease_active → via_daemon → push_refspec 순서로 검사한다. push_refspec는 push 요청에만 적용하며 sha의 40자리 소문자 16진수 형식과 내부 branch의 임대 기록 일치를 검사한다. SHA 검증 실패 또는 임대 브랜치 누락은 무효 봉투(R-13)로 거부하고 inbox_seen을 점유하지 않으며 상태를 바꾸지 않는다. 푸시 어댑터는 자격 조회 전에 sha·현재 임대의 작업 브랜치·내부 branch의 일치를 확인하고, 임대에서 읽은 브랜치로 만든 refspec을 -- 뒤에 전달한다. 검사 통과 뒤 inbox_seen·execute_write intent·전이 기록을 같은 트랜잭션으로 커밋하고, execute_write의 원격 호출은 커밋 뒤 트랜잭션 밖에서 한다. 발송 직전 커밋된 상태 사본으로 not_seen 이외의 검사를 재평가한다. 그 전에 임대가 교체·종료·만료되면 원격 호출 없이 R-11로 거부한다. 원격 호출 동안 저장소 잠금을 잡지 않는다. 원격 자격은 요청 lease_id와 일치해야 하며, 시험 원격의 수신 hook은 푸시 수락 시 현재 활성·미만료 임대와 브랜치를 다시 확인한다. 완료 기록은 원격 호출이 정상 반환한 뒤 별도 트랜잭션으로 남긴다. 커밋 뒤 중단·원격 오류는 키를 유지하며 자동 재실행하지 않는다. 원격 결과 대조·재개와 exactly-once 전달 보장은 이 연산에 없다(audit3-daemon-fenced-write-dedupe, fix round 1).",
+        "required_fields": [
+          "lease_id",
+          "lease_generation",
+          "fencing_token",
+          "envelope_id"
+        ]
+      },
+      "handle_event": {
+        "inputs": [
+          "event(events_in.schema)"
+        ],
+        "routes": {
+          "daemon_restart": "restart_recovery",
+          "fence_violation": "accept_envelope",
+          "push_requested": "fenced_write",
+          "pr_update_requested": "fenced_write"
+        },
+        "without_envelope": [
+            "prereqs_satisfied",
+            "builder_available",
+            "lease_granted",
+            "lease_expired",
+            "heartbeat_missed_twice",
+            "hard_stop_deadline",
+            "ci_failed",
+            "ci_passed",
+            "reviewer_assigned",
+            "reviewer_unavailable",
+            "reviewer_available",
+            "review_changes_requested",
+            "review_approved",
+            "head_sha_changed",
+            "audit_required",
+            "audit_not_required",
+            "auditor_available",
+            "auditor_unavailable",
+            "audit_pass",
+            "audit_changes_requested",
+            "decision_pending",
+            "decision_recorded",
+            "pr_merged_observed",
+            "impl_counter_incremented",
+            "batch_audit_pass",
+            "merged_without_valid_approval",
+            "owner_resolved",
+            "owner_cancelled",
+            "owner_stop",
+            "recovery_decision",
+            "quiescence_failed",
+            "index_lock",
+            "disk_full",
+            "preserve_commit_ok",
+            "preserve_commit_failed",
+            "preserve_push_ok",
+            "preserve_push_failed",
+            "preserved",
+            "no_builder",
+            "daemon_restart_during_handoff",
+            "secret_detected"
+        ],
+        "on_reject": {
+          "noop_event": "envelope_rejected_invalid",
+          "return_code": "R-13",
+          "reason": "envelope_required"
+        },
+        "_note": "audit2-daemon-handle-event-fencing. 봉투·요청 없이 들어오는 사건의 입구. routes의 사건은 그 연산(봉투 검사·펜싱 쓰기·재시작 복구)으로 보낸다. without_envelope은 봉투 없이 전이표에 닿아도 되는 사건의 허용 목록이다: 선행·배정·임대 발급(가드가 막는다), 시계 사건(행의 cond가 clock.now를 읽는다), CI·리뷰·감리·병합·결정 관측, 담당자 조치, 인계 단계의 결과, 인계 중 비밀값 검출. 목록 밖의 이름(result_*·switch_signal·first_heartbeat·heartbeat처럼 accept_envelope으로만 오는 사건, 코어가 스스로 내는 envelope_invalid·unmapped_condition·state_corrupted, 목록에 없는 이름)은 on_reject: 봉투 필수 필드가 모두 없는 봉투와 같이 envelope_rejected_invalid(R-13)로 기록만 하고 상태·임대는 바꾸지 않는다. 이전 판은 이름 검사 없이 전이표를 적용해 봉투 없는 result_pr_opened가 임대·토큰 검사 없이 building→pr_open을 만들었다"
       },
       "hard_stop": {
         "trigger_events": {
@@ -4849,7 +5169,10 @@
       "hard_stop.{grace_s,trigger}",
       "preserve_manifest.{function,excludes,secret_patterns}",
       "envelopes.*.required",
-      "state_integrity",
+      "state_integrity.normal_expiry.detect",
+      "state_integrity.normal_expiry.events_by_state",
+      "state_integrity.normal_expiry.events",
+      "state_integrity.corruption",
       "usage_recording",
       "return_codes[].code"
     ],
@@ -4872,7 +5195,8 @@
         "all_pass",
         "all_present",
         "any",
-        "all"
+        "all",
+        "has_fields"
       ],
       "added_by_G49": {
         "subset_of": "left list is a subset of right list",
@@ -5061,6 +5385,21 @@
       ],
       "noop_event": "owner_stop_already_requested",
       "note": "G50: 이미 stop을 요청한 building에서 다시 온 중단 지시는 기록만 한다. 기한(stop_requested_at + grace_s)을 늘리지도, 임대를 R-03으로 끝내지도 않는다. 기한이 지나면 hard_stop_deadline(R-07)이 끝낸다"
+    },
+    {
+      "event": "unmapped_condition",
+      "when": [
+        {
+          "field": "task_state.state",
+          "op": "in",
+          "value": [
+            "done",
+            "cancelled"
+          ]
+        }
+      ],
+      "noop_event": "event_after_terminal_state",
+      "note": "audit2-daemon-wildcard-from-terminal: 종료 상태(done·cancelled, 나가는 전이 행이 없는 상태)에서 표에 없는 사건(다시 전달된 pr_merged_observed·병합 관측 등)은 기록만 한다. 반송하지 않는다. 반송하면 done 과제가 post_merge_states에서 빠져 후속 과제의 선행 조건이 깨진다. * → returned unmapped_condition 두 행의 cond(task_state.state not_in)와 같은 목록이다"
     }
   ],
   "t_op_00_followups": {

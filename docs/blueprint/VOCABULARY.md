@@ -1,6 +1,6 @@
 # 상태 어휘 (생성 문서)
 
-버전 1.6.0 | 2026-10-17 | 정본: `packages/schemas/vocabulary.json`
+버전 1.10.1 | 2026-12-23 | 정본: `packages/schemas/vocabulary.json`
 
 > 이 문서는 `python3 tools/vocab_check.py --write`로 생성한다. 직접 고치지 않는다.
 
@@ -13,6 +13,8 @@
 - 새 값은 이 파일에 먼저 추가하고 docs/blueprint/VOCABULARY.md를 다시 생성한다.
 
 ## 축 목록
+
+전체 51개 축.
 
 | 축 | 이름 | 적용 대상 | 계층 |
 |---|---|---|---|
@@ -37,7 +39,9 @@
 | `tri` | 3값 | 규칙 엔진의 조건 | L6 |
 | `payout` | 지급 판정 | EvaluationResult | L6-L8 |
 | `amount_kind` | 금액 형태 | EvaluationResult의 금액 | L6-L8 |
+| `calculation_issue_code` | 금액 계산 보류 사유 | EvaluationResult.amount_issues | L6-L9 |
 | `price_basis` | 가격 근거 | PremiumObservation | L3-L9 |
+| `derivation_kind` | 가격 파생 방식 | PremiumObservation, 가격 표시 | L3-L9 |
 | `price_unavailable_reason` | 가격 미확인 사유 | 비교 기준 안에서 가격이 없을 때 | L5-L9 |
 | `freshness` | 최신성 | 소스, 가격, 릴리스 | L0-L9 |
 | `policy_holdings_status` | 가입내역 상태 | 프로필 | 개인 영역, L8 |
@@ -61,6 +65,10 @@
 | `knowledge_freshness` | 지식 최신성 | result_state(뷰모델 공통 필드) | L4 |
 | `need_verdict` | 필요성 판단 결과 | need_result.verdict | L4 |
 | `criterion_source_kind` | 기준 출처 종류 | criterion_version.sources[].evidence_kind | L2 |
+| `input_type` | 규칙 입력 타입 | Rule.inputs (InputType) | L6 |
+| `rounding` | 규칙 금액 반올림 | Rule DSL rounding parameters (Rounding) | L6 |
+| `duration_unit` | 규칙 날짜 기간 단위 | Rule DSL date_add.unit (DurUnit) | L6 |
+| `rule_operator` | 규칙 DSL 연산자 | Rule.eligibility, Rule.amount expression objects | L6 |
 
 ## `acquisition_status` 수집 상태
 
@@ -118,7 +126,7 @@
 | 저장값 | 개념 | 화면 문구 | 폐기된 표기 | 수집 상태로 |
 |---|---|---|---|---|
 | `not_checked` | 요청하지 않음 | (화면에 직접 표시 안 함) | - | `unqueried` |
-| `reachable` | 정상 응답, 내용 확인 | (화면에 직접 표시 안 함) | - | `archived` |
+| `reachable` | 정상 응답, 내용 확인 | (화면에 직접 표시 안 함) | - | `unqueried` |
 | `js_shell` | 정상 응답이지만 JS 로더뿐이라 정적 수집 불가 | (화면에 직접 표시 안 함) | 200_js_shell | `failed` |
 | `geo_blocked` | 해외 IP 차단 안내 | (화면에 직접 표시 안 함) | 200_geoblock_notice | `blocked` |
 | `service_outage` | 점검·장애 안내 | (화면에 직접 표시 안 함) | 200_service_outage_notice | `failed` |
@@ -323,6 +331,14 @@ Kleene 3값 논리
 | `range` | 반올림 미지정 등으로 하한~상한 | (화면에 직접 표시 안 함) | - |
 | `unknown` | 금액을 정할 수 없음 | 금액 확인 필요 | - |
 
+## `calculation_issue_code` 금액 계산 보류 사유
+
+값이 주어졌으나 연산의 결과를 정할 수 없는 이유
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `zero_denominator` | 분모가 0으로 확인돼 나눗셈의 결과를 정할 수 없음 | 나눌 기준이 0이라 금액을 계산할 수 없어요 | - |
+
 ## `price_basis` 가격 근거
 
 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
@@ -335,6 +351,17 @@ Kleene 3값 논리
 | `quoted` | 개인 견적(스켈레톤) | 내 견적 | personal_quote |
 
 쓰지 않는 값: estimated, estimated_range
+
+## `derivation_kind` 가격 파생 방식
+
+가격 근거(price_basis)와 별개로, 표시 금액을 어떤 계산으로 얻었는지 기록한다. 원문이 직접 공시한 값은 none이며, 파생값은 입력·계산·반올림을 재현할 수 있어야 한다. 연납÷12는 monthly로 저장하지 않는다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `none` | 계산 변환 없이 원문이 직접 공시한 값 | (화면에 직접 표시 안 함) | - |
+| `rate_table_reproduction` | 공개 요율표·산식 전체를 확보해 원문의 계산을 그대로 재현. 요율표 재현 산출물과 재현 기록이 필요하다 | 요율표 재현 | - |
+| `period_total_over_count` | 원문이 공시한 기간 합계를 같은 주기의 납입 횟수로 나눈 값. 나누어떨어지지 않으면 선언한 반올림이 필요하며, 주기·횟수·반올림이 모두 확인될 때만 같은 주기 비교에 쓴다 | 공시 예시에서 계산 | - |
+| `annual_over_12` | 연납 보험료를 12로 나눈 월평균. 월납이 아니므로 월납과 정렬·합산하지 않고 비교 자격을 두지 않는다 | 월평균(연납÷12) | - |
 
 ## `price_unavailable_reason` 가격 미확인 사유
 
@@ -468,11 +495,11 @@ Kleene 3값 논리
 
 ## `publication_state` 규칙 공개 상태
 
-합성 픽스처와 실제 규칙을 구분
+규칙의 공개 상태. 원문 출처(합성·실제 조항)를 구분하는 축이 아님
 
 | 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
 |---|---|---|---|
-| `fixture_only` | 합성 규칙. 근거·릴리스 없이 허용 | (화면에 직접 표시 안 함) | - |
+| `fixture_only` | 시험·설계 검증 전용 규칙. 합성 규칙과 실제 조항 기반 검증 규칙을 포함하며 서비스 데이터가 아님. 근거·릴리스 없이 허용 | (화면에 직접 표시 안 함) | - |
 | `candidate` | 후보 릴리스 | (화면에 직접 표시 안 함) | - |
 | `released` | 공개 릴리스 | (화면에 직접 표시 안 함) | published |
 
@@ -608,6 +635,76 @@ Kleene 3값 논리
 | `regulator_notice` | 감독 고시 | 감독 고시 | - |
 | `terms_fact` | 약관 사실 | 약관 내용 | - |
 | `editorial` | 온전의 편집 판단. 참고 통계로 표시하지 않는다 | 온전의 판단 | - |
+
+## `input_type` 규칙 입력 타입
+
+규칙 DSL 입력 선언의 타입. rule-0.1은 앞의 다섯 타입, rule-0.2는 class_money_list도 허용한다. 알 수 없는 타입은 로드에서 거부한다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `bool` | 참·거짓 입력 | (화면에 직접 표시 안 함) | - |
+| `int` | 정수 입력 | (화면에 직접 표시 안 함) | - |
+| `money_krw` | 정수 원 금액 입력 | (화면에 직접 표시 안 함) | - |
+| `date` | 달력 날짜 입력 | (화면에 직접 표시 안 함) | - |
+| `string` | 문자열 입력 | (화면에 직접 표시 안 함) | - |
+| `class_money_list` | rule-0.2: class별 금액 사건 목록. krw가 null이면 그 항목의 금액은 모름 | (화면에 직접 표시 안 함) | - |
+
+## `rounding` 규칙 금액 반올림
+
+multiply_rate·pro_rata·divide_count의 명시적 반올림 방식. 양의 정수 원 단위 unit과 함께 필수다. rule-0.1과 rule-0.2에서 같은 값을 쓴다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `floor` | 지정 단위로 내림 | (화면에 직접 표시 안 함) | - |
+| `ceil` | 지정 단위로 올림 | (화면에 직접 표시 안 함) | - |
+| `half_up` | 가장 가까운 지정 단위로 반올림하며 정확한 절반은 올림 | (화면에 직접 표시 안 함) | - |
+| `half_even` | 가장 가까운 지정 단위로 반올림하며 정확한 절반은 짝수 배수로 반올림 | (화면에 직접 표시 안 함) | - |
+| `unspecified` | 원문에 반올림 방식이 없음. 내림~올림 범위를 보존하며 두 값이 같으면 정확한 금액으로 축약 | (화면에 직접 표시 안 함) | - |
+
+## `duration_unit` 규칙 날짜 기간 단위
+
+date_add의 달력 기간 단위. rule-0.1과 rule-0.2에서 같은 값을 쓴다. calendar_month·calendar_year는 month_end=clamp가 필수이고 day에는 month_end를 허용하지 않는다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `day` | 일 단위 날짜 이동 | (화면에 직접 표시 안 함) | - |
+| `calendar_month` | 달력 월 단위 날짜 이동. 대상 월에 같은 일이 없으면 말일로 맞춤 | (화면에 직접 표시 안 함) | - |
+| `calendar_year` | 달력 년 단위 날짜 이동. 대상 년에 같은 월일이 없으면 해당 월 말일로 맞춤 | (화면에 직접 표시 안 함) | - |
+
+## `rule_operator` 규칙 DSL 연산자
+
+규칙 로더가 허용하는 식 객체의 키. 리터럴 생성자·input·세 키 if 형식도 포함하며 then·else는 if의 구조 키다. rule-0.2 전용 여섯 연산은 각 정의에 표시한다. multiply 등 목록 밖 키는 로드에서 거부한다
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `all` | 불리언 식 목록의 3값 논리 AND | (화면에 직접 표시 안 함) | - |
+| `any` | 불리언 식 목록의 3값 논리 OR | (화면에 직접 표시 안 함) | - |
+| `not` | 불리언 식의 3값 논리 부정 | (화면에 직접 표시 안 함) | - |
+| `eq` | 같은 타입인 두 값의 같음 비교 | (화면에 직접 표시 안 함) | - |
+| `ne` | 같은 타입인 두 값의 다름 비교 | (화면에 직접 표시 안 함) | - |
+| `lt` | 같은 타입인 두 값의 미만 비교 | (화면에 직접 표시 안 함) | - |
+| `lte` | 같은 타입인 두 값의 이하 비교 | (화면에 직접 표시 안 함) | - |
+| `gt` | 같은 타입인 두 값의 초과 비교 | (화면에 직접 표시 안 함) | - |
+| `gte` | 같은 타입인 두 값의 이상 비교 | (화면에 직접 표시 안 함) | - |
+| `if` | if·then·else 세 키 객체의 조건 분기. 두 가지의 타입이 같아야 한다 | (화면에 직접 표시 안 함) | - |
+| `input` | 선언된 입력 이름 참조 | (화면에 직접 표시 안 함) | - |
+| `str` | 명시적 문자열 리터럴. rule-0.1·rule-0.2에서 JSON 문자열만 허용하며 입력 이름 조회·요율 변환·공백 제거·유니코드 정규화를 하지 않는다 | (화면에 직접 표시 안 함) | - |
+| `rate` | 음이 아닌 십진 문자열 요율 리터럴 | (화면에 직접 표시 안 함) | - |
+| `krw` | 음이 아닌 정수 원 금액 리터럴 | (화면에 직접 표시 안 함) | - |
+| `date` | 지원 범위 내 YYYY-MM-DD 날짜 리터럴 | (화면에 직접 표시 안 함) | - |
+| `multiply_rate` | 금액에 요율을 곱함. 반올림·원 단위를 명시 | (화면에 직접 표시 안 함) | - |
+| `add` | 금액 목록의 합 | (화면에 직접 표시 안 함) | - |
+| `min` | 금액 목록의 최솟값 | (화면에 직접 표시 안 함) | - |
+| `max` | 금액 목록의 최댓값 | (화면에 직접 표시 안 함) | - |
+| `apply_cap` | 금액에 상한 적용 | (화면에 직접 표시 안 함) | - |
+| `days_between` | 두 날짜 사이 일수. 시작일·종료일 포함 여부를 명시 | (화면에 직접 표시 안 함) | - |
+| `date_add` | 날짜에 명시된 단위의 기간을 더함 | (화면에 직접 표시 안 함) | - |
+| `multiply_count` | rule-0.2: 금액에 음이 아닌 정수 횟수를 곱함 | (화면에 직접 표시 안 함) | - |
+| `subtract_floor0` | rule-0.2: 두 금액의 차를 0 이상으로 제한 | (화면에 직접 표시 안 함) | - |
+| `pro_rata` | rule-0.2: 금액을 부분/전체 비율로 배분. 반올림·원 단위를 명시 | (화면에 직접 표시 안 함) | - |
+| `divide_count` | rule-0.2: 금액을 정수 횟수로 균등 배분. 반올림·원 단위를 명시 | (화면에 직접 표시 안 함) | - |
+| `anniversary_band` | rule-0.2: 두 날짜의 경과 만 연수와 명시적 경계 규칙으로 구간 요율 선택 | (화면에 직접 표시 안 함) | - |
+| `max_over` | rule-0.2: class_money_list에서 같은 class의 최고 금액을 고른 뒤 class 간 합산 | (화면에 직접 표시 안 함) | - |
 
 ## 시각 필드
 

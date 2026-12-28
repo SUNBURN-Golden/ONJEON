@@ -1,0 +1,62 @@
+$ python3 -I -m unittest discover -s tools/tests -p test_release_readiness.py -v
+test_all_covered_and_all_post_merge_states (test_release_readiness.ReleaseReadinessTests.test_all_covered_and_all_post_merge_states) ... ok
+test_all_tasks_in_a_row_are_required_and_repeated_headers_work (test_release_readiness.ReleaseReadinessTests.test_all_tasks_in_a_row_are_required_and_repeated_headers_work) ... ok
+test_boundary_run_must_use_the_reviewed_release (test_release_readiness.ReleaseReadinessTests.test_boundary_run_must_use_the_reviewed_release) ... ok
+test_decisions_require_production_real_providers_and_matching_run_evidence (test_release_readiness.ReleaseReadinessTests.test_decisions_require_production_real_providers_and_matching_run_evidence) ... ok
+test_empty_escaping_absolute_and_directory_artifacts (test_release_readiness.ReleaseReadinessTests.test_empty_escaping_absolute_and_directory_artifacts) ... ok
+test_empty_evidence_or_missing_directory_reports_20_open (test_release_readiness.ReleaseReadinessTests.test_empty_evidence_or_missing_directory_reports_20_open) ... ok
+test_empty_ledger_is_incomplete_and_missing_ledger_is_an_input_error (test_release_readiness.ReleaseReadinessTests.test_empty_ledger_is_incomplete_and_missing_ledger_is_an_input_error) ... ok
+test_environment_change_alone_cannot_promote_fixture_runs (test_release_readiness.ReleaseReadinessTests.test_environment_change_alone_cannot_promote_fixture_runs) ... ok
+test_every_linked_task_requires_post_merge (test_release_readiness.ReleaseReadinessTests.test_every_linked_task_requires_post_merge) ... ok
+test_evidence_directory_cannot_be_a_file (test_release_readiness.ReleaseReadinessTests.test_evidence_directory_cannot_be_a_file) ... ok
+test_fixture_evidence_failed_and_missing_named_tests (test_release_readiness.ReleaseReadinessTests.test_fixture_evidence_failed_and_missing_named_tests) ... ok
+test_historical_constraints_and_nonzero_hold_calls_cannot_close_p06 (test_release_readiness.ReleaseReadinessTests.test_historical_constraints_and_nonzero_hold_calls_cannot_close_p06) ... ok
+test_invalid_denominators_never_pass (test_release_readiness.ReleaseReadinessTests.test_invalid_denominators_never_pass) ... ok
+test_invalid_inputs_exit_2_without_success_counts (test_release_readiness.ReleaseReadinessTests.test_invalid_inputs_exit_2_without_success_counts) ... ok
+test_invalid_ledger_never_returns_passing_counts (test_release_readiness.ReleaseReadinessTests.test_invalid_ledger_never_returns_passing_counts) ... ok
+test_label_kinds_complete_needs_actual_basis_and_review_for_every_kind (test_release_readiness.ReleaseReadinessTests.test_label_kinds_complete_needs_actual_basis_and_review_for_every_kind) ... ok
+test_legacy_states_and_contract_prose_cannot_supply_or_override_ledger_state (test_release_readiness.ReleaseReadinessTests.test_legacy_states_and_contract_prose_cannot_supply_or_override_ledger_state) ... ok
+test_live_contract_empty_evidence_and_default_purpose (test_release_readiness.ReleaseReadinessTests.test_live_contract_empty_evidence_and_default_purpose) ... ok
+test_malformed_and_duplicate_execution_records_are_incomplete (test_release_readiness.ReleaseReadinessTests.test_malformed_and_duplicate_execution_records_are_incomplete) ... ok
+test_missing_row_record_and_reference_lists (test_release_readiness.ReleaseReadinessTests.test_missing_row_record_and_reference_lists) ... ok
+test_origin_must_reference_the_required_tests_usable_execution_log (test_release_readiness.ReleaseReadinessTests.test_origin_must_reference_the_required_tests_usable_execution_log) ... ok
+test_post_merge_task_requires_both_sha_and_evidence (test_release_readiness.ReleaseReadinessTests.test_post_merge_task_requires_both_sha_and_evidence) ... ok
+test_purpose_rows_all_closed_every_row_requires_evidence_and_logs (test_release_readiness.ReleaseReadinessTests.test_purpose_rows_all_closed_every_row_requires_evidence_and_logs) ... ok
+test_release_readiness_rejects_incomplete_feature (test_release_readiness.ReleaseReadinessTests.test_release_readiness_rejects_incomplete_feature) ... ok
+test_shared_private_sample_needs_approval_and_confirmed_snapshot (test_release_readiness.ReleaseReadinessTests.test_shared_private_sample_needs_approval_and_confirmed_snapshot) ... ok
+test_synthetic_or_unknown_input_never_counts_as_row_provenance (test_release_readiness.ReleaseReadinessTests.test_synthetic_or_unknown_input_never_counts_as_row_provenance) ... ok
+test_task_evidence_requires_a_nonempty_regular_file_inside_evidence (test_release_readiness.ReleaseReadinessTests.test_task_evidence_requires_a_nonempty_regular_file_inside_evidence) ... ok
+test_text_output_reports_both_gate_counts (test_release_readiness.ReleaseReadinessTests.test_text_output_reports_both_gate_counts) ... ok
+test_unsupported_exclusions_including_partial_scope_and_pending_gates (test_release_readiness.ReleaseReadinessTests.test_unsupported_exclusions_including_partial_scope_and_pending_gates) ... ok
+test_repository_scaffold_exists_and_starts_incomplete (test_release_readiness.RepositoryScaffoldTests.test_repository_scaffold_exists_and_starts_incomplete) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 12.447s
+
+OK
+exit 0
+
+$ python3 -m unittest discover -s tools/tests -p test_evidence_paths.py -k live_denominators -v
+test_live_denominators_can_reference_task_owned_artifacts_and_fail_if_removed (test_evidence_paths.EvidencePathTests.test_live_denominators_can_reference_task_owned_artifacts_and_fail_if_removed) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.058s
+
+OK
+exit 0
+
+$ python3 -I tools/ci/check_product_purpose.py
+product-purpose: 09 P01..P20 task links, row evidence owners and product-purpose test IDs registered on assigned tasks (static only)
+exit 0
+
+$ python3 -I tools/release_readiness/check.py
+P04: open: T-KN-05: not post_merge (state=missing); T-KN-08: not post_merge (state=missing); T-KN-04: not post_merge (state=missing); T-KN-01: not post_merge (state=missing); T-TW-03: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: label-kinds-complete; P04 origin: missing/unregistered origin evidence
+P06: open: T-KN-06: not post_merge (state=missing); T-KN-03: not post_merge (state=missing); T-OP-03: not post_merge (state=missing); T-KN-01: not post_merge (state=missing); T-KN-02: not post_merge (state=missing); T-KN-04: not post_merge (state=missing); T-WB-02: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: profile-historical-vs-service; P06 origin: missing/unregistered origin evidence
+P07: open: T-PS-01: not post_merge (state=missing); T-PS-02: not post_merge (state=missing); T-TW-06: not post_merge (state=missing); T-AP-05: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: partial-hold-independent-contract-kept; P07 origin: missing/unregistered origin evidence
+P08: open: T-AP-03: not post_merge (state=missing); T-TW-01: not post_merge (state=missing); T-TW-02: not post_merge (state=missing); T-TW-04: not post_merge (state=missing); T-MB-02: not post_merge (state=missing); T-MB-04: not post_merge (state=missing); T-CT-10: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: integration_test what_if_boundary_days; P08 origin: missing/unregistered origin evidence
+P10: open: T-AP-05: not post_merge (state=missing); T-PS-02: not post_merge (state=missing); T-TW-06: not post_merge (state=missing); T-MB-03: not post_merge (state=missing); missing release evidence environment (fixture/test evidence cannot close item); missing/invalid evidence references; missing acceptance_tests execution logs; missing acceptance test: integration_test home_states_4; P10 origin: missing/unregistered origin evidence
+purpose-rows-all-closed: open=20, closed=0, excluded=0
+release-readiness-rejects-incomplete: open=64, closed=0, excluded=0
+evidence coverage only; not T-OP-08 completion or release approval
+exit 1
+

@@ -47,6 +47,20 @@ class BlueprintDecisionIds(unittest.TestCase):
         ids = re.findall(r"^\| (BP-D-\d+|D\d+|D-\d+) \|", section, re.M)
         self.assertEqual(ids, self.ids)
 
+    def test_resolved_ids_never_grant_the_same_numbered_release_gate(self):
+        from tools.decision_status import resolve_decision_id
+        for number in range(1, 21):
+            old, gate = f"D{number:02}", f"D-{number:02}"
+            label = resolve_decision_id(old)
+            self.assertEqual(label, f"BP-D-{number:02}")
+            self.assertEqual(resolve_decision_id(label), label)
+            self.assertEqual(resolve_decision_id(gate), gate)
+            self.assertNotEqual(label, gate)
+            self.assertIn(f"| {old} | {label} |", self.ledger)
+        for bad in ("D8", "D008", "D 08", "BP-D-8", "D08 ", "D08-D-08"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                resolve_decision_id(bad)
+
     def test_legacy_mapping_is_complete_one_to_one(self):
         self.assertEqual(self.ledger.count(MAPPING_START), 1)
         self.assertEqual(self.ledger.count(MAPPING_END), 1)

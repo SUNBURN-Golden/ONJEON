@@ -61,7 +61,7 @@ class CiRustToolchain(unittest.TestCase):
 
     def test_ci_engine_runner_and_local_setup_pin_the_same_toolchain(self):
         expected = ci_toolchain()
-        for directory in (ROOT, ENGINE, RUNNER):
+        for directory in (ENGINE, RUNNER):
             with self.subTest(directory=directory):
                 pin = (directory / "rust-toolchain.toml").read_text(encoding="utf-8")
                 channel, = re.findall(r'(?m)^channel = "([^"]+)"$', pin)
@@ -69,6 +69,7 @@ class CiRustToolchain(unittest.TestCase):
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
         self.assertIn(f"rustup toolchain install {expected} --profile minimal", readme)
+        self.assertIn(f'rustup override set --path "$PWD" {expected}', readme)
 
     @unittest.skipUnless(shutil.which("rustup") and shutil.which("cargo"), "Rust tools not installed")
     def test_engine_cargo_uses_pin_without_global_default(self):
@@ -84,10 +85,11 @@ class CiRustToolchain(unittest.TestCase):
         channel = ci_toolchain()
         with isolated_rustup(channel) as (_, env):
             # An isolated rustup home has the installed toolchain but no default.
-            selected = subprocess.run(["cargo", "--version"], cwd=ROOT, env=env,
-                                      capture_output=True, text=True, timeout=30)
-            self.assertEqual(selected.returncode, 0, selected.stderr)
-            self.assertIn(f"cargo {channel} ", selected.stdout)
+            missing = subprocess.run(["cargo", "--version"], cwd=ROOT, env=env,
+                                     capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("no default is configured", missing.stderr)
+            env["RUSTUP_TOOLCHAIN"] = channel
             result = subprocess.run(
                 ["cargo", "metadata", "--no-deps", "--format-version=1", "--locked", "--offline"],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
@@ -106,20 +108,15 @@ class CiRustToolchain(unittest.TestCase):
                 ["rustup", "override", "set", "--path", str(checkout), channel],
                 cwd=checkout, env=env, capture_output=True, text=True, check=True, timeout=30,
             )
-            # Both fixtures inherit the repository pin under target/. The version
-            # alone cannot distinguish the checkout override from that fallback.
-            for directory, source in ((checkout, checkout), (sibling, ROOT / "rust-toolchain.toml")):
-                with self.subTest(directory=directory):
-                    active = subprocess.run(
-                        ["rustup", "show", "active-toolchain"], cwd=directory, env=env,
-                        capture_output=True, text=True, check=True, timeout=30,
-                    )
-                    self.assertIn(f"'{source}'", active.stdout)
-                    selected = subprocess.run(
-                        ["cargo", "--version"], cwd=directory, env=env,
-                        capture_output=True, text=True, check=True, timeout=30,
-                    )
-                    self.assertIn(f"cargo {channel} ", selected.stdout)
+            # No environment pin or global default: plain Cargo uses only this directory's override.
+            selected = subprocess.run(["cargo", "--version"], cwd=checkout, env=env,
+                                      capture_output=True, text=True, timeout=30)
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            self.assertIn(f"cargo {channel} ", selected.stdout)
+            unrelated = subprocess.run(["cargo", "--version"], cwd=sibling, env=env,
+                                       capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(unrelated.returncode, 0)
+            self.assertIn("no default is configured", unrelated.stderr)
 
 
 if __name__ == "__main__":

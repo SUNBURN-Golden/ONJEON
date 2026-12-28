@@ -1,0 +1,67 @@
+Audit 9 / R2 ledger rotation / fix round 4
+
+Both reviewer reproductions use botocore against the loopback S3 stub. With
+the parent code at 42254ea4 loaded in memory, the interrupted publisher case
+returned exit 0 and the 2,001-checkpoint case tried Class A request nine
+against an admission limit of eight.
+
+test_metered_retry_rechecks_checkpoint_published_without_reservation
+  A writer wins sequence 5 and publishes checkpoint 5 after the retry's
+  checkpoint LIST has returned. The writer stops before recording maintenance.
+  The CLI detects the checkpoint after its own reservation at sequence 6,
+  never invokes the archive workload, settles that reservation as an error
+  at sequence 7 and returns 4. The next session settles repair at sequence 9.
+  A later session can open the archive and settle at sequence 11.
+
+test_preflight_rotates_with_2001_checkpoints_in_one_admission
+  Three checkpoint LIST pages and an 82-record tail. A cold start uses eight
+  Class A requests through the maintenance reservation. The exact checkpoint
+  GET follows its PUT without another LIST. After maintenance settlement,
+  the workload reads one checkpoint page for discovery and one for the final
+  check before archive access.
+
+test_preflight_resumes_checkpoint_discovery_in_a_fresh_admission
+  5,001 checkpoints and an 82-record tail. One admission scans three pages
+  and saves the last validated key. The next admission lists the remaining
+  three pages and rotates within its budget. No reservation is written for
+  the history scan.
+
+test_checkpoint_cache_pointer_must_resolve_in_the_ledger
+  A local cursor that points past the remote tip fails before reservation.
+  A fresh scan after discarding the cursor finds the checkpoint and rotates.
+
+test_checkpoint_saved_but_not_confirmed_is_settled_on_retry
+  The exact-key read-back fails after the checkpoint is written. A new
+  invocation settles maintenance for the saved checkpoint before verifying.
+
+The offline daily-admissions command for initial-119.json with --runs-per-day 3
+returned the expected exit 4. Ninety-three workload runs and three rotations
+need 96 admissions. The job allows 20 per UTC month. History preparation may
+use additional admissions. The lifetime job caps and the O17 scheduling gate
+are recorded in docs/decisions/audit9-r2-ledger-rotation-before-o17.md.
+
+Local project checks / 2026-12-04 KST / Python 3.13.5, boto3 1.43.100, Rust 1.98.1
+
+python3 -B -m unittest discover -s tools/tests -p 'test_r2*.py' -v
+  195 passed.
+CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$PWD/target/round2-cargo" python3 -B -m unittest discover -s tools/tests -v
+  1,932 ran in 285.241s with six skips and zero failures. Five skips needed
+  local archive inputs or pdftotext. One tests an older botocore without
+  conditional PUT. The prior ledger-list failure diagnostic is preserved.
+python3 -B -m unittest discover -s tools/daemon/runner_verify/tests
+  84 passed.
+python3 -B -m unittest discover -s tools/ci/tests
+  21 passed.
+python3 -I -B -m unittest discover -s infra/compose/tests
+  41 ran with one skip (ShellCheck unavailable).
+cargo test --all --locked --offline
+  568 passed including doctests, one ignored.
+cargo test --manifest-path packages/rules-engine/order-tests/Cargo.toml --locked --offline --target-dir target/order-tests
+  2 passed.
+cargo test --manifest-path services/scenario-api/Cargo.toml --locked --offline --target-dir target/scenario-api
+  4 passed.
+cargo test --manifest-path docs/blueprint/proposals/온톨로지/검증/runner/Cargo.toml --locked --offline --target-dir target/ontology
+  4 passed.
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+  Both passed.

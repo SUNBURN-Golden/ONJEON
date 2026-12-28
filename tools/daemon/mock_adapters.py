@@ -12,7 +12,8 @@ import threading
 
 from .core.ports import (
     BuilderPool, Catalog, Clock, CommitFailed, Credentials, Faults, Git, GuardChecks, IdSource, Ports,
-    ProcessControl, PushFailed, Remote, ReviewerPool, Sender, SimulatedCrash, SpecGap, Store, Worktree,
+    ProcessControl, PushFailed, QueryUnavailable, Remote, ReviewerPool, Sender, SimulatedCrash, SpecGap, Store,
+    Worktree,
 )
 
 
@@ -47,27 +48,23 @@ class MemoryStore(Store):
     def __init__(self):
         self._data = {"tasks": {}, "journal": []}
         self._lock = threading.RLock()
-        self._dispatching = False
+        self._handoff_locks = {}
+        self._lease_fences = {}
 
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, task_id=None, *, lease_changes=True):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("store mutation during remote dispatch")
             work = copy.deepcopy(self._data)
             yield work
             self._data = work  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
+    def handoff_lock(self, task_id):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("nested remote dispatch")
-            self._dispatching = True
-            try:
-                yield copy.deepcopy(self._data)
-            finally:
-                self._dispatching = False
+            return self._handoff_locks.setdefault(task_id, threading.Lock())
+
+    def lease_fence(self, task_id):
+        with self._lock:
+            return self._lease_fences.setdefault(task_id, threading.RLock())
 
     def snapshot(self):
         with self._lock:
@@ -124,14 +121,17 @@ class MockFaults(Faults):
 class MockCredentials(Credentials):
     def __init__(self):
         self.active = set()
+        self.leases = {}
         self.log = []
 
     def issue(self, name, task_id, lease_id):
         self.active.add((name, task_id))
+        self.leases[name, task_id] = lease_id
         self.log.append(("issue", name, task_id))
 
     def revoke(self, name, task_id, lease_id):
-        self.active.discard((name, task_id))
+        if lease_id is None or self.leases.get((name, task_id)) == lease_id:
+            self.active.discard((name, task_id))
         self.log.append(("revoke", name, task_id))
 
     def is_active(self, name, task_id):
@@ -209,6 +209,7 @@ class MockGit(Git):
         self.ignored_exclude_entries = [e for e in excludes if not pat.match(e)]
         self.commits = {}
         self.remote = {}
+        self.pr_diffs = {}  # (task_id, base_sha, head_sha) -> the commit's real changed paths (bench ground truth)
         self.injected = {}
         self.commit_count = 0
         self.push_count = 0
@@ -234,12 +235,13 @@ class MockGit(Git):
     def _excluded(self, rel, extra=()):
         if rel in extra:
             return True
-        parts = rel.split("/")
+        parts = rel.casefold().split("/")
         for pat in self.excludes:
+            pat = pat.casefold()
             if pat.endswith("/"):
                 if pat[:-1] in parts[:-1]:
                     return True
-            elif fnmatch.fnmatch(parts[-1], pat):
+            elif fnmatch.fnmatchcase(parts[-1], pat):
                 return True
         return False
 
@@ -344,6 +346,23 @@ class MockGit(Git):
     def base_sha(self, task_id):
         return "b" * 40
 
+    # --- the real PR diff (audit6-daemon-scope-from-real-diff). The registry is the mock world's ground truth:
+    # set_diff writes a commit's actual content, ensure_diff only synthesizes one when none exists yet (the mock
+    # builder's convenience). The core reads this, never the envelope's touched_paths, so a test can set a truth
+    # that differs from the builder's claim.
+    def set_diff(self, task_id, base_sha, head_sha, paths):
+        self.pr_diffs[(task_id, base_sha, head_sha)] = list(paths)
+
+    def ensure_diff(self, task_id, base_sha, head_sha, paths):
+        self.pr_diffs.setdefault((task_id, base_sha, head_sha), list(paths))
+
+    def changed_paths(self, task_id, base_sha, head_sha):
+        self._maybe_fail("changed_paths")
+        key = (task_id, base_sha, head_sha)
+        if key not in self.pr_diffs:
+            raise QueryUnavailable(f"no mock diff for {key}")
+        return list(self.pr_diffs[key])
+
 
 # ------------------------------------------------------------------ processes, sender, pool, guards
 class MockProc:
@@ -387,12 +406,17 @@ class MockProcessControl(ProcessControl):
     def spawn(self, proc):
         self.procs[proc.task_id] = proc
 
-    def alive_count(self, task_id):
+    def _proc(self, task_id, lease_id):
         p = self.procs.get(task_id)
+        if p and (lease_id is None or p.path.rsplit("/", 1)[-1] == lease_id):
+            return p
+
+    def alive_count(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         return 1 if p and p.alive else 0
 
-    def terminate_group(self, task_id):
-        p = self.procs.get(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         if p:
             p.kill()
 
@@ -512,11 +536,19 @@ class MockGuards(GuardChecks):
 
 
 class MockRemote(Remote):
-    def __init__(self):
+    def __init__(self, store, clock):
+        self.store, self.clock = store, clock
         self.writes = []
 
     def execute(self, kind, task_id, request):
-        self.writes.append((kind, task_id, request.get("lease_generation"), request.get("envelope_id")))
+        with self.store._lock:
+            lease = self.store.snapshot()["tasks"][task_id]["lease_record"] or {}
+            if (lease.get("status") != "active" or lease["expires_at"] < self.clock.now()
+                    or any(lease.get(key) != request[key] for key in ("lease_id", "lease_generation", "fencing_token"))
+                    or (kind == "push" and lease.get("branch") != request.get("branch"))):
+                return False
+            self.writes.append((kind, task_id, request["lease_generation"], request["envelope_id"]))
+            return True
 
 
 def build_ports(clock, tasks, builders, excludes):
@@ -525,8 +557,9 @@ def build_ports(clock, tasks, builders, excludes):
     proc = MockProcessControl(clock)
     pool = MockBuilderPool(builders)
     catalog = MockCatalog(tasks)
+    store = MemoryStore()
     return Ports(
-        clock=clock, store=MemoryStore(), sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
+        clock=clock, store=store, sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
         git=MockGit(wt, excludes), guards=MockGuards(pool), builders=pool,
-        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(), reviewers=MockReviewers(builders),
+        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(store, clock), reviewers=MockReviewers(builders),
     )

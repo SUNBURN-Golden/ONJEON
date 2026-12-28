@@ -1,0 +1,53 @@
+# Audit 8 수정 3차. 병합 구성의 Docker 실행 발췌
+2026-11-30 KST, Linux x86_64, Docker 29.9.1, Compose v5.8.1, SeaweedFS 4.48, AWS CLI 2.38.1
+$ ONJEON_SMOKE_LEGACY_PORT=18334 bash infra/compose/smoke.sh
+test_shellcheck (test_compose_static.Scripts.test_shellcheck) ... ok
+Ran 41 tests in 4.533s
+OK
+ok   갱신 뒤 공개 S3가 이전 호스트 포트를 유지한다
+ok   갱신 뒤 같은 프로젝트의 이전 s3-data가 남는다
+ok   public -> 172.18.0.2:8333 S3 connected
+ok   public -> 172.19.0.3:8333 S3 blocked (timeout)
+ok   public -> 172.18.0.2:9333 master connected
+ok   public -> 172.19.0.3:9333 master blocked (timeout)
+ok   public -> 172.18.0.2:8080 volume connected
+ok   public -> 172.19.0.3:8080 volume blocked (timeout)
+ok   public -> 172.18.0.2:8888 filer connected
+ok   public -> 172.19.0.3:8888 filer blocked (timeout)
+ok   private -> 172.19.0.3:8333 S3 connected
+ok   private -> 172.18.0.2:8333 S3 blocked (timeout)
+ok   private -> 172.19.0.3:9333 master connected
+ok   private -> 172.18.0.2:9333 master blocked (timeout)
+ok   private -> 172.19.0.3:8080 volume connected
+ok   private -> 172.18.0.2:8080 volume blocked (timeout)
+ok   private -> 172.19.0.3:8888 filer connected
+ok   private -> 172.18.0.2:8888 filer blocked (timeout)
+ok   공개 관리 신원의 원본 조건부 생성
+ok   거부: 공개 관리 신원의 원본 조건부 재쓰기(412)
+ok   거부: 공개 영역 신원의 원본 무조건 덮어쓰기(403)
+ok   거부: 공개 영역 신원의 새 원본 조건부 생성(403)
+ok   거부: 공개 영역 신원의 원본 삭제(403)
+ok   공개 영역 신원이 읽은 원본의 SHA-256 일치
+ok   공개 영역 신원이 원본 시험 키를 목록에서 찾는다
+ok   onjeon-derived-sources put/get (bytes match)
+ok   거부: http://s3-public:8333 bucket creation by the app identity (403)
+ok   onjeon-private-contracts put/get (bytes match)
+ok   거부: http://s3-private:8333 bucket creation by the app identity (403)
+ok   공개 관리 신원이 원본 시험 객체를 정리한다
+ok   일반 종료 뒤 이전 s3-data가 남는다
+ok   purge 뒤 다른 프로젝트의 s3-data가 남는다
+ok   내린 뒤 컨테이너·볼륨·네트워크가 남지 않았다
+LIVE: PASSED
+
+# 분리된 main(468dea4)에서 S3_API_PORT=18333을 유지하며 병합 구성으로 갱신
+FAIL 거부되어야 함: 공개 영역 신원의 원본 무조건 덮어쓰기(403)
+FAIL 거부되어야 함: 공개 영역 신원의 새 원본 조건부 생성(403)
+FAIL 거부되어야 함: 공개 영역 신원의 원본 삭제(403)
+ok   pre-merge Write makes the public probe fail
+ok   public store recreated on the same volume; private store kept
+ok   거부: 공개 영역 신원의 원본 무조건 덮어쓰기(403)
+ok   거부: 공개 영역 신원의 새 원본 조건부 생성(403)
+ok   거부: 공개 영역 신원의 원본 삭제(403)
+ok   공개 영역 신원이 읽은 원본의 SHA-256 일치
+ok   pre-merge raw fixture byte hash preserved after rollout
+ok   repeat up kept public store container and endpoint

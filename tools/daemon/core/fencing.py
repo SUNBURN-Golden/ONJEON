@@ -1,9 +1,12 @@
 """accept_envelope and fenced_write: ordered checks, then the noop kinds (late, duplicate, invalid) or the
 event transition. The checks, their fail keys and the on_fail table are all read from core_contract.operations."""
+import re
+
 from . import effects, envelope_validator as ev, observation, secret_scan, transition_engine, usage
 from .ports import SpecGap
 
 _SCANNED = ("result", "signal", "heartbeat")  # secret_patterns.scan[result_envelope].target
+_SHA40 = re.compile(r"[0-9a-f]{40}")
 
 
 def secret_scan_after(rules):
@@ -50,8 +53,8 @@ def _secret_check(core, d, task_id, msg_type, envelope):
             "secret_detected": n}
 
 
-def accept(core, d, task_id, msg_type, envelope):
-    """Run inside a transaction. Returns an outcome dict."""
+def check_envelope(core, d, task_id, msg_type, envelope):
+    """Run the ordered checks and record a rejection, without claiming an admissible envelope."""
     rules = core.rules
     t = d["tasks"][task_id]
     key = ev.dedup_key(rules, task_id, msg_type, envelope)
@@ -73,11 +76,23 @@ def accept(core, d, task_id, msg_type, envelope):
             continue
         fkey = check["fail_key"]
         return _report(core, d, task_id, spec["on_fail"][fkey], envelope, check["id"], fkey)
+
+
+def accept(core, d, task_id, msg_type, envelope):
+    """Recheck against the state in the transaction that claims the envelope."""
+    rejected = check_envelope(core, d, task_id, msg_type, envelope)
+    if rejected is not None:
+        return rejected
+    name = event_for(core, msg_type, envelope, task_id)
+    if msg_type == "result" and core._issues_lease(name):
+        # Prepare before result accounting, which can consume a one-shot adapter failure.
+        transition_engine.require_event_preparation(core, d, task_id, name, {})
+    t = d["tasks"][task_id]
+    key = ev.dedup_key(core.rules, task_id, msg_type, envelope)
     t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
     if msg_type == "result":
         usage.record_result(core, d, task_id, envelope)  # record_after_result: never stops anything
-    name = event_for(core, msg_type, envelope, task_id)
     res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
     if res["transition"] and res["transition"][1] == "pr_open":
         observation.on_pr_opened(core, d, task_id, envelope)
@@ -101,14 +116,24 @@ def reject_without_envelope(core, d, task_id, event, on_reject):
             "rejected": (on_reject["reason"], event)}
 
 
+def push_refspec_valid(request, lease):
+    """Validate the supplied SHA and recheck the bound branch against the current lease at dispatch."""
+    if request.get("kind") != "push":
+        return True
+    sha, branch = request.get("sha"), request.get("branch")
+    return (isinstance(sha, str) and _SHA40.fullmatch(sha) is not None
+            and isinstance(branch, str) and bool(lease.get("branch")) and branch == lease["branch"])
+
+
 def check_write(core, d, task_id, event, request, claimed=False):
     """Return the first failed check. Dispatch rechecks fencing, skipping only its already-claimed identity."""
     spec = core.rules.get("core_contract.operations.fenced_write")
     t = d["tasks"][task_id]
     key = ev.dedup_key(core.rules, task_id, event, request)
     funcs = {
-        "request.required": lambda _a: [f for f in spec["required_fields"] if request.get(f) is None],
+        "request.required": lambda _a: ev.invalid_fields(request, spec["required_fields"]),
         "inbox_seen[key]": lambda _a: t["inbox_seen"].get(key),
+        "push_refspec_valid": lambda _a: push_refspec_valid(request, t.get("lease_record") or {}),
     }
     ctx = core.ctx(d, task_id, envelope=request, funcs=funcs)
     for check in spec["checks"]:
@@ -127,15 +152,25 @@ def reject_write(core, d, task_id, request, check):
     return out
 
 
+def check_write_delivery(core, d, write, receiver_rejected_lease):
+    task_id, request = write["task_id"], write["request"]
+    check = check_write(core, d, task_id, write["event"], request, claimed=True)
+    if receiver_rejected_lease and (check is None or check["fail_key"] != "late"):
+        check = {"id": "receiver_lease", "fail_key": "late"}
+    return reject_write(core, d, task_id, request, check) if check else {}
+
+
 def fenced_write(core, d, task_id, event, kind, request):
     """Check and claim the request atomically; stage remote writes for after the store commit."""
     spec = core.rules.get("core_contract.operations.fenced_write")
-    request = dict(request)
-    request["kind"] = kind  # request.kind: push or pr_update (the event says which)
+    t = d["tasks"][task_id]
+    # The event and the stored lease define the write's routing metadata.
+    request = dict(request, kind=kind, via="daemon")
+    if kind == "push":
+        request["branch"] = (t["lease_record"] or {}).get("branch")
     failed = check_write(core, d, task_id, event, request)
     if failed:
         return reject_write(core, d, task_id, request, failed)
-    t = d["tasks"][task_id]
     key = ev.dedup_key(core.rules, task_id, event, request)
     t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": request["lease_generation"]}
     state = t["task_state"]["state"]

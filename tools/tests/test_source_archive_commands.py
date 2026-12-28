@@ -54,6 +54,25 @@ class ArchiveCommands(unittest.TestCase):
             code = sa.cmd_archive_samples(self.args)
         return code, json.loads(out.getvalue())
 
+    def test_archive_and_fetch_close_samples_on_success_and_header_error(self):
+        self.cache_original()
+        for valid in (True, False):
+            if not valid:
+                self.samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            for command in (sa.cmd_archive_samples, sa.cmd_fetch):
+                with self.subTest(command=command.__name__, valid=valid), \
+                        self.samples.open(encoding="utf-8", newline="") as sample_file, \
+                        mock.patch.object(sa, "SAMPLES", spec=Path) as sample_path, \
+                        redirect_stdout(io.StringIO()):
+                    # Keep the file alive so garbage collection cannot close it for the command.
+                    sample_path.open.return_value = sample_file
+                    if valid:
+                        self.assertEqual(command(self.args), 0)
+                    else:
+                        with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                            command(self.args)
+                    self.assertTrue(sample_file.closed)
+
     def test_archive_records_bytes_provenance_and_idempotent_rerun(self):
         self.cache_original()
         code, result = self.archive()
@@ -73,6 +92,67 @@ class ArchiveCommands(unittest.TestCase):
         self.assertEqual((rerun[0]["object"], rerun[0]["observation"]),
                          ("already_present", "already_present"))
         self.assertEqual(sa.listing_of(self.raw), before)
+
+    def test_cli_rejects_bad_cache_and_corrupt_store_through_archive_restore_lifecycle(self):
+        def invoke(*command):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(sys, "argv", ["source_archive.py", *command]), \
+                    redirect_stdout(out), redirect_stderr(err):
+                code = sa.main()
+            return code, out.getvalue(), err.getvalue()
+
+        archive = ("archive-samples", "--cache", self.args.cache, "--raw", self.args.raw)
+        fetch = ("fetch", "--raw", self.args.raw, "--out", self.args.out)
+        cache = self.cache_original()
+        rejected = b"X" * len(self.body)
+        cache.write_bytes(rejected)
+        code, out, err = invoke(*archive)
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)[0]["status"], "hash_differs_from_samples_csv")
+        self.assertEqual(err, "")
+        self.assertFalse(self.raw.root.exists())
+
+        # Repair the cache and retry through the same CLI path, then prove a bad
+        # rerun cannot add immutable objects or change the accepted provenance.
+        cache.write_bytes(self.body)
+        code, out, err = invoke(*archive)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)[0]["object"], "stored")
+        key = sa.object_key(self.row["sha256"])
+        self.assertEqual(self.raw.get(key), self.body)
+        self.assertEqual(self.raw.list("objects/"), [key])
+        observations = self.raw.list("observations/")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(json.loads(self.raw.get(observations[0]))["sha256"], self.row["sha256"])
+        accepted = {k: self.raw.get(k) for k in self.raw.list("")}
+        cache.write_bytes(rejected)
+        self.assertEqual(invoke(*archive)[0], 1)
+        self.assertEqual({k: self.raw.get(k) for k in self.raw.list("")}, accepted)
+
+        code, out, err = invoke(*fetch)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("restored originals", out)
+        dest = Path(self.args.out) / self.row["cache_path"]
+        self.assertEqual(dest.read_bytes(), self.body)
+
+        # Simulate external storage corruption, bypassing LocalStore's write-once
+        # API. A previous successful archive/restore must not authorize these bytes.
+        (self.raw.root / key).write_bytes(rejected)
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                if not existing:
+                    dest.unlink()
+                code, out, err = invoke(*fetch)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("sample: hash_mismatch", err)
+                self.assertIn(f"expected {self.row['sha256']}", err)
+                self.assertIn(f"downloaded {sa.sha256_bytes(rejected)}", err)
+                if existing:
+                    self.assertEqual(dest.read_bytes(), self.body)
+                else:
+                    self.assertFalse(dest.exists())
+        self.assertEqual(self.raw.get(observations[0]), accepted[observations[0]])
 
     def test_archive_preserves_derived_manifest_and_raw_link(self):
         self.cache_original()
@@ -124,6 +204,29 @@ class ArchiveCommands(unittest.TestCase):
         self.assertEqual(self.raw.list(""), [])
         self.assertEqual(self.derived.list(""), [])
 
+    def test_hash_differs_from_samples_csv_when_cached_originals_are_swapped(self):
+        other_body = b"<html>another filing</html>"
+        other = dict(self.row, sample_id="other", cache_path="nested/other.html",
+                     sha256=sa.sha256_bytes(other_body))
+        self.write_samples(self.row, other)
+        self.cache_original().write_bytes(other_body)
+        (self.cache / other["cache_path"]).write_bytes(self.body)
+        derived_src = self.root / "extracted"
+        (derived_src / "nested").mkdir(parents=True)
+        (derived_src / "nested/page.tables.txt").write_bytes(b"table cells")
+        self.args.derived = self.derived.root.as_uri()
+        self.args.derived_src = str(derived_src)
+
+        code, result = self.archive()
+
+        self.assertEqual(code, 1)
+        self.assertEqual(result, [
+            dict(sample_id="sample", status="hash_differs_from_samples_csv", sha256=other["sha256"]),
+            dict(sample_id="other", status="hash_differs_from_samples_csv", sha256=self.row["sha256"]),
+        ])
+        self.assertFalse(self.raw.root.exists())
+        self.assertFalse(self.derived.root.exists())
+
     def test_hash_mismatch_preserves_existing_archive_without_calling_put_raw(self):
         p = self.cache_original()
         self.assertEqual(self.archive()[0], 0)
@@ -133,6 +236,72 @@ class ArchiveCommands(unittest.TestCase):
             self.assertEqual(self.archive()[0], 1)
         put.assert_not_called()
         self.assertEqual({key: self.raw.get(key) for key in self.raw.list("")}, before)
+
+    def test_repaired_cache_archives_and_reruns_without_retaining_rejected_bytes(self):
+        p = self.cache_original()
+        rejected = b"unapproved cached original"
+        p.write_bytes(rejected)
+        src = self.root / "extracted" / "nested"
+        src.mkdir(parents=True)
+        (src / "page.tables.txt").write_bytes(b"table cells")
+        self.args.derived = self.derived.root.as_uri()
+        self.args.derived_src = str(src.parent)
+
+        code, result = self.archive()
+        self.assertEqual((code, result), (1, [dict(sample_id="sample",
+                         status="hash_differs_from_samples_csv", sha256=sa.sha256_bytes(rejected))]))
+        self.assertFalse(self.raw.root.exists())
+        self.assertFalse(self.derived.root.exists())
+
+        p.write_bytes(self.body)
+        code, result = self.archive()
+        self.assertEqual(code, 0)
+        self.assertEqual((result[0]["object"], result[0]["observation"]), ("stored", "stored"))
+        self.assertEqual(result[0]["derived"]["outputs"], 1)
+        self.assertEqual(self.raw.list("objects/"), [sa.object_key(self.row["sha256"])])
+        self.assertEqual(len(self.raw.list("observations/")), 1)
+        before = [{key: st.get(key) for key in st.list("")} for st in (self.raw, self.derived)]
+
+        # A later bad cache must preserve both stores byte for byte.
+        p.write_bytes(rejected)
+        self.assertEqual(self.archive()[0], 1)
+        self.assertEqual([{key: st.get(key) for key in st.list("")}
+                          for st in (self.raw, self.derived)], before)
+        p.write_bytes(self.body)
+        code, result = self.archive()
+        self.assertEqual(code, 0)
+        self.assertEqual((result[0]["object"], result[0]["observation"]),
+                         ("already_present", "already_present"))
+        self.assertEqual([{key: st.get(key) for key in st.list("")}
+                          for st in (self.raw, self.derived)], before)
+        self.assertFalse(self.raw.exists(sa.object_key(sa.sha256_bytes(rejected))))
+
+    def test_archive_uses_verified_snapshot_when_cache_changes_before_put(self):
+        original_content_type = sa.content_type_of
+        changed = b"unapproved replacement after verification"
+        for change in ("replace", "remove"):
+            with self.subTest(change=change):
+                p = self.cache_original()
+
+                def change_cache(path, fmt):
+                    # content_type_of runs between the hash check and put_raw.
+                    if change == "replace":
+                        p.write_bytes(changed)
+                    else:
+                        p.unlink()
+                    return original_content_type(path, fmt)
+
+                with mock.patch.object(sa, "content_type_of", side_effect=change_cache) as ctype:
+                    code, result = self.archive()
+                ctype.assert_called_once_with(p, self.row["format"])
+                self.assertEqual(code, 0)
+                self.assertEqual(result[0]["sha256"], self.row["sha256"])
+                self.assertEqual(self.raw.get(sa.object_key(self.row["sha256"])), self.body)
+                self.assertEqual(self.raw.list("objects/"), [sa.object_key(self.row["sha256"])])
+                observation = json.loads(self.raw.get(self.raw.list("observations/")[0]))
+                self.assertEqual(observation["sha256"], self.row["sha256"])
+                self.assertEqual(observation["bytes"], len(self.body))
+                self.assertFalse(self.raw.exists(sa.object_key(sa.sha256_bytes(changed))))
 
     def test_archive_conflicting_stored_object_aborts_without_observation(self):
         self.cache_original()
@@ -193,13 +362,17 @@ class ArchiveCommands(unittest.TestCase):
                 else:
                     self.assertFalse(Path(self.args.out).exists())
 
-    def test_fetch_stops_on_hash_mismatch_before_later_rows(self):
-        self.raw.put_new(sa.object_key(self.row["sha256"]), b"corrupt", "text/html")
-        later, _ = sa.put_raw(self.raw, b"later document", "application/pdf")
+    def test_fetch_rejects_bytes_for_another_row_and_stops_before_later_rows(self):
+        later_body = b"later document"
+        later, _ = sa.put_raw(self.raw, later_body, "application/pdf")
+        self.raw.put_new(sa.object_key(self.row["sha256"]), later_body, "text/html")
         self.write_samples(self.row, dict(self.row, sample_id="later", sha256=later,
                                          cache_path="later.pdf"))
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(sa.cmd_fetch(self.args), 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn(f"expected {self.row['sha256']}, downloaded {later}", err.getvalue())
         self.assertFalse(Path(self.args.out).exists())
 
     def observation_args(self, **overrides):

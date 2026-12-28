@@ -1,0 +1,27 @@
+Ran 33 tests in 1.709s
+OK
+ok   up.sh 두 번 실행
+-- 객체 저장소 영역 권한과 원본 덮어쓰기 방지
+ok   허용: 관리 신원의 원본 조건부 생성
+ok   거부: 관리 신원의 원본 조건부 재쓰기(412)
+ok   거부: 공개 영역 신원의 원본 무조건 덮어쓰기(403)
+ok   거부: 공개 영역 신원의 새 원본 조건부 생성(403)
+ok   거부: 공개 영역 신원의 원본 삭제(403)
+ok   공개 영역 신원이 읽은 원본 바이트가 그대로다
+ok   허용: 공개 영역 신원이 onjeon-derived-sources 에 쓴다
+ok   허용: 공개 영역 신원이 onjeon-derived-sources 를 읽는다
+ok   거부: 개인 영역 신원이 onjeon-raw-sources 에 쓴다
+ok   거부: 개인 영역 신원이 onjeon-raw-sources 를 읽는다
+ok   거부: 개인 영역 신원이 onjeon-derived-sources 에 쓴다
+ok   거부: 개인 영역 신원이 onjeon-derived-sources 를 읽는다
+ok   허용: 개인 영역 신원이 onjeon-private-contracts 에 쓴다
+ok   허용: 개인 영역 신원이 onjeon-private-contracts 를 읽는다
+ok   거부: 공개 영역 신원이 onjeon-private-contracts 에 쓴다
+ok   거부: 공개 영역 신원이 onjeon-private-contracts 를 읽는다
+ok   공개 영역 신원에게는 공개 버킷만 보인다
+ok   개인 영역 신원에게는 개인 버킷만 보인다
+ok   거부: 공개 영역 신원이 버킷을 만든다
+ok   거부: 개인 영역 신원이 버킷을 만든다
+ok   객체 저장소 권한 분리와 원본 보호
+ok   내린 뒤 컨테이너·볼륨·네트워크가 남지 않았다
+LIVE: PASSED

@@ -1,0 +1,41 @@
+test_a_directory_without_openapi_falls_back_to_the_json_types (test_compat.Diff.test_a_directory_without_openapi_falls_back_to_the_json_types)
+Older tags predate openapi/; the check must still read them, without the API axes. ... ok
+test_deleting_an_optional_field_is_breaking_too (test_compat.Diff.test_deleting_an_optional_field_is_breaking_too) ... ok
+test_enum_axis_removal_is_breaking (test_compat.Diff.test_enum_axis_removal_is_breaking) ... ok
+test_enum_value_addition_to_a_referenced_axis_is_breaking (test_compat.Diff.test_enum_value_addition_to_a_referenced_axis_is_breaking)
+The previous client decodes this axis, and its generated enum rejects unknown values. ... ok
+test_enum_value_addition_to_an_openapi_only_axis_is_breaking (test_compat.Diff.test_enum_value_addition_to_an_openapi_only_axis_is_breaking)
+`sale_status` is read by ProductListItem in public.v1.yaml, not by a JSON contract type. ... ok
+test_enum_value_addition_to_an_unreferenced_axis_is_compatible (test_compat.Diff.test_enum_value_addition_to_an_unreferenced_axis_is_compatible)
+No JSON or OpenAPI field of the previous model decodes this axis. ... ok
+test_enum_value_removal_is_breaking (test_compat.Diff.test_enum_value_removal_is_breaking) ... ok
+test_field_deletion_is_breaking (test_compat.Diff.test_field_deletion_is_breaking) ... ok
+test_identical_schemas_have_no_changes (test_compat.Diff.test_identical_schemas_have_no_changes) ... ok
+test_making_a_field_required_or_optional_is_breaking (test_compat.Diff.test_making_a_field_required_or_optional_is_breaking) ... ok
+test_nested_definition_field_deletion_is_breaking (test_compat.Diff.test_nested_definition_field_deletion_is_breaking) ... ok
+test_optional_field_addition_is_compatible (test_compat.Diff.test_optional_field_addition_is_compatible) ... ok
+test_required_field_addition_is_breaking (test_compat.Diff.test_required_field_addition_is_breaking) ... ok
+test_the_previous_model_includes_openapi_only_axes (test_compat.Diff.test_the_previous_model_includes_openapi_only_axes)
+API types are generated into the same clients, so their axes count as decoded. ... ok
+test_type_pattern_and_nullability_changes_are_breaking (test_compat.Diff.test_type_pattern_and_nullability_changes_are_breaking) ... ok
+test_type_removal_and_addition (test_compat.Diff.test_type_removal_and_addition) ... ok
+test_values_on_a_new_axis_are_compatible (test_compat.Diff.test_values_on_a_new_axis_are_compatible)
+A new axis has no field in the previous client, so its values cannot be decoded there. ... ok
+test_a_previous_client_rejects_a_document_with_the_new_enum_value (test_compat.Probe.test_a_previous_client_rejects_a_document_with_the_new_enum_value)
+The compatibility claim is about generated clients, so prove the old client throws. ... ok
+test_each_probe_directory_gets_its_own_crate_name (test_compat.Probe.test_each_probe_directory_gets_its_own_crate_name) ... ok
+test_enum_sample_fallbacks (test_compat.Probe.test_enum_sample_fallbacks) ... ok
+test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility (test_compat.Probe.test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility)
+The shared code only keeps direct probe callers from feeding an old client a value it ... ok
+test_probe_document_carries_a_new_value_in_a_new_optional_field (test_compat.Probe.test_probe_document_carries_a_new_value_in_a_new_optional_field)
+A compatible enum addition is exercised by the probe, not just classified. ... ok
+test_probe_fills_every_root_document_and_only_known_previous_types (test_compat.Probe.test_probe_fills_every_root_document_and_only_known_previous_types) ... ok
+test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins (test_compat.Probe.test_probe_lockfile_matches_its_manifest_and_preserves_the_workspace_pins) ... ok
+test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump (test_compat.Versions.test_an_enum_addition_to_a_referenced_axis_needs_the_0x_minor_bump)
+The breaking classification for a referenced-axis value addition uses the 0.x rule. ... ok
+test_version_rule (test_compat.Versions.test_version_rule) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 4.111s
+
+OK

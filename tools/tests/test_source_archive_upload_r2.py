@@ -70,7 +70,7 @@ class R2ArchiveSamples(unittest.TestCase):
 
     def archive(self):
         stores = {self.args.raw: self.raw, "s3://test-derived/archive": self.derived}
-        with mock.patch.object(sa, "store", side_effect=lambda target, endpoint: stores[target]), \
+        with mock.patch.object(sa, "store", side_effect=lambda target, endpoint, *, emulator: stores[target]), \
                 redirect_stdout(io.StringIO()) as out:
             code = sa.cmd_archive_samples(self.args)
         return code, json.loads(out.getvalue())

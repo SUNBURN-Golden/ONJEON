@@ -6,6 +6,7 @@ Registration is not completion evidence.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,14 +28,14 @@ class BodyCheck(unittest.TestCase):
             {"id": "T-AA-01"}, {"id": "T-OP-08"},
         ]}), encoding="utf-8")
 
-    def rules(self, body, head_ref=None):
-        return [f.rule for f in T.check(body, self.tasks, head_ref)]
+    def rules(self, body):
+        return [f.rule for f in T.check(body, self.tasks)]
 
     def test_accepts_an_existing_task_id(self):
         self.assertEqual([], self.rules("Agent node: `audit4-x`. Task T-AA-01."))
 
     def test_accepts_every_p_row_in_range(self):
-        for n in range(1, 20):
+        for n in range(1, 21):
             with self.subTest(row=f"P{n:02}"):
                 self.assertEqual([], self.rules(f"Closes P{n:02} evidence."))
                 self.assertEqual([], self.rules(f"Closes P{n:02}."))
@@ -69,9 +70,18 @@ class BodyCheck(unittest.TestCase):
                      "example-node",
                      "audit4",
                      "Xaudit4-example-node",
-                     "P00 P20", "T-aa-01"):
+                     "P00", "P21", "P200", "T-aa-01"):
             with self.subTest(body=body):
                 self.assertIn("PR-TRACE-MISSING", self.rules(body))
+
+    def test_decision_node_empty_builder_summary_requires_a_trace_handle(self):
+        evidence = ROOT / "tools/evidence/audit4-dec-record-authority"
+        body = (evidence / "failed-pr-body.md").read_text(encoding="utf-8")
+        # CI runs 41783150105, 41795070906 and 41802792915: spec and issue references do not
+        # identify the node. Fix the body, without exempting decision PRs.
+        self.assertEqual(["PR-TRACE-MISSING"], self.rules(body))
+        self.assertEqual([], self.rules("Node `audit4-dec-record-authority`\n\n" + body))
+        self.assertEqual([], self.rules((evidence / "pr-body.md").read_text(encoding="utf-8")))
 
     def test_rejects_a_task_id_that_is_not_in_tasks_json(self):
         self.assertEqual(["PR-TRACE-TASK"], self.rules("T-ZZ-99"))
@@ -83,23 +93,11 @@ class BodyCheck(unittest.TestCase):
         self.assertIn("PR-TRACE-MISSING", self.rules("XT-AA-01"))
         self.assertIn("PR-TRACE-MISSING", self.rules("T-AA-001"))
 
-    def test_accepts_a_trace_handle_from_the_head_branch(self):
-        # The orchestrator derives branch names from the node slug; an auto-generated
-        # body may omit it. Run 41809010985's body did exactly that.
-        for body, head_ref in (
-                ("Fixes a typo in the README.", "grokbot/onjeon-audit4-example-node"),
-                ("", "grokbot/onjeon-audit4-example-node"),
-                ("Fixes a typo in the README.", "feature/T-AA-01"),
-                ("", "pr/P04")):
-            with self.subTest(body=body, head_ref=head_ref):
-                self.assertEqual([], self.rules(body, head_ref))
-
-    def test_an_unrelated_head_branch_is_not_a_trace_handle(self):
-        self.assertIn("PR-TRACE-MISSING", self.rules("Fixes a typo.", "feature/typo"))
-        self.assertIn("PR-TRACE-MISSING", self.rules("", "grokbot/onjeon-typo"))
-
-    def test_a_task_id_in_the_head_branch_is_still_validated(self):
-        self.assertEqual(["PR-TRACE-TASK"], self.rules("", "feature/T-ZZ-99"))
+    def test_dec_record_id_is_not_mistaken_for_a_task_id(self):
+        # DEC-CANON-T-CT-02 ends in a hyphenated "T-CT-02"; that suffix is part of
+        # the decision-record ID, not a tasks.json task ID.
+        self.assertEqual([], self.rules("Node `audit4-x` DEC-CANON-T-CT-02"))
+        self.assertEqual(["PR-TRACE-TASK"], self.rules("T-ZZ-99"))
 
 
 class CommandLine(unittest.TestCase):
@@ -111,8 +109,7 @@ class CommandLine(unittest.TestCase):
             json.dumps({"tasks": [{"id": "T-AA-01"}]}), encoding="utf-8")
 
     def run_check(self, *args, env=None):
-        base = {k: v for k, v in os.environ.items()
-                if k not in ("PR_BODY", "PR_HEAD_REF", "GITHUB_HEAD_REF")}
+        base = {k: v for k, v in os.environ.items() if k != "PR_BODY"}
         base.update(env or {})
         return subprocess.run(
             [sys.executable, "-I", str(CI / "check_pr_body_traceability.py"),
@@ -132,69 +129,15 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(0, self.run_check(env={"PR_BODY": "P07"}).returncode)
         self.assertEqual(2, self.run_check().returncode)
 
-    def test_decision_node_body_requires_the_missing_trace_handle(self):
-        # Runs 41795807949 and 41804857097 supplied the same body without a node.
-        # Exercise PR_BODY as CI does and the supervisor's --body-file preflight.
-        evidence = ROOT / "tools/evidence/audit4-decision-id-collision/fix-round2"
-        before = (evidence / "pr-body-before.txt").read_text(encoding="utf-8")
-        after = (evidence / "pr-body.txt").read_text(encoding="utf-8")
-        trace = "Node `audit4-decision-id-collision`\n\n"
-        self.assertEqual(trace + before, after)
-        failed = self.run_check(env={"PR_BODY": before})
-        self.assertEqual(1, failed.returncode)
-        self.assertIn("PR-TRACE-MISSING", failed.stdout)
-        for round_name in ("fix-round2", "fix-round3"):
-            body_file = evidence.parent / round_name / "pr-body.txt"
-            body = body_file.read_text(encoding="utf-8")
-            with self.subTest(round=round_name):
-                self.assertTrue(body.startswith(trace))
-                for passed in (self.run_check(env={"PR_BODY": body}),
-                               self.run_check("--body-file", str(body_file))):
-                    self.assertEqual(0, passed.returncode, passed.stdout + passed.stderr)
-                # The node handle is essential: decision IDs and Refs #418 alone
-                # must not accidentally become an accepted traceability fallback.
-                removed = self.run_check(env={"PR_BODY": body[len(trace):]})
-                self.assertEqual(1, removed.returncode)
-                self.assertIn("PR-TRACE-MISSING", removed.stdout)
-                # Run 41809010985's body has no handle, but the orchestrator branch
-                # does. CI passes it as PR_HEAD_REF, so the pull request is traceable
-                # without editing the remote body.
-                traced = self.run_check(env={
-                    "PR_BODY": before,
-                    "PR_HEAD_REF": "grokbot/onjeon-audit4-decision-id-collision",
-                })
-                self.assertEqual(0, traced.returncode, traced.stdout + traced.stderr)
-                self.assertEqual(0, self.run_check(
-                    "--body", before,
-                    "--head-ref", "grokbot/onjeon-audit4-decision-id-collision").returncode)
-                unrelated = self.run_check(env={
-                    "PR_BODY": before, "PR_HEAD_REF": "grokbot/onjeon-unrelated-node"})
-                self.assertEqual(1, unrelated.returncode)
-                self.assertIn("PR-TRACE-MISSING", unrelated.stdout)
-
-    def test_github_head_ref_is_read_when_pr_head_ref_is_not_mapped(self):
-        # Run 41809010985 ran a workflow that passed only PR_BODY. GitHub still
-        # exports GITHUB_HEAD_REF for pull_request runs, so the branch handle is
-        # available without relying on the explicit mapping.
-        body = (ROOT / "tools/evidence/audit4-decision-id-collision/fix-round2"
-                / "pr-body-before.txt").read_text(encoding="utf-8")
-        traced = self.run_check(env={
-            "PR_BODY": body,
-            "GITHUB_HEAD_REF": "grokbot/onjeon-audit4-decision-id-collision",
-        })
-        self.assertEqual(0, traced.returncode, traced.stdout + traced.stderr)
-        # An empty explicit mapping falls through to the built-in variable.
-        fallthrough = self.run_check(env={
-            "PR_BODY": body,
-            "PR_HEAD_REF": "",
-            "GITHUB_HEAD_REF": "grokbot/onjeon-audit4-decision-id-collision",
-        })
-        self.assertEqual(0, fallthrough.returncode, fallthrough.stdout + fallthrough.stderr)
-        # An unrelated built-in branch is not a handle.
-        unrelated = self.run_check(env={
-            "PR_BODY": body, "GITHUB_HEAD_REF": "grokbot/onjeon-unrelated-node"})
-        self.assertEqual(1, unrelated.returncode)
-        self.assertIn("PR-TRACE-MISSING", unrelated.stdout)
+    def test_decision_node_bodies_through_ci_environment(self):
+        evidence = ROOT / "tools/evidence/audit4-dec-record-authority"
+        for filename, code in (("failed-pr-body.md", 1), ("pr-body.md", 0)):
+            with self.subTest(filename=filename):
+                body = (evidence / filename).read_text(encoding="utf-8")
+                result = self.run_check(env={"PR_BODY": body})
+                self.assertEqual(code, result.returncode, result.stdout + result.stderr)
+                if code:
+                    self.assertIn("PR-TRACE-MISSING", result.stdout)
 
     def test_bad_tasks_file_is_a_usage_error(self):
         (self.root / "tasks.json").write_text("{not json", encoding="utf-8")
@@ -204,15 +147,53 @@ class CommandLine(unittest.TestCase):
 class CiWiring(unittest.TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.guard = (ROOT / ".github/workflows/pr-traceability.yml").read_text(encoding="utf-8")
 
-    def test_pr_body_and_head_branch_are_passed_on_pull_requests_only(self):
-        self.assertIn("python3 -I tools/ci/check_pr_body_traceability.py", self.workflow)
-        self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", self.workflow)
-        self.assertIn("PR_HEAD_REF: ${{ github.head_ref }}", self.workflow)
-        self.assertIn("if: github.event_name == 'pull_request'", self.workflow)
+    def pull_request_block(self, workflow):
+        trigger = re.search(r"(?m)^on:\n((?:[ \t]+[^\n]*\n|\n)+)", workflow)
+        self.assertIsNotNone(trigger)
+        return trigger[1]
 
-    def test_selftest_runs_on_every_ci_event(self):
-        self.assertIn("check_pr_body_traceability.py --selftest", self.workflow)
+    def test_guard_runs_in_its_own_workflow_and_cannot_stop_the_test_job(self):
+        # The guard used to run before the tests inside `rules-engine`. A body with no
+        # trace handle then aborted that job before cargo/unittest ran. It now has its
+        # own workflow, so a body edit cannot suppress or replace the code/test job.
+        self.assertIn("python3 -I tools/ci/check_pr_body_traceability.py", self.guard)
+        self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", self.guard)
+        self.assertNotIn("check_pr_body_traceability.py", self.workflow)
+        self.assertNotIn("PR_BODY", self.workflow)
+
+    def test_guard_workflow_is_a_separate_check_without_heavy_steps(self):
+        self.assertIn("name: pr-traceability\n", self.guard)
+        self.assertIn("jobs:\n  pr-traceability:\n", self.guard)
+        self.assertNotIn("  rules-engine:\n", self.guard)
+        for heavy in ("cargo test", "cargo build", "unittest discover", "pip install"):
+            with self.subTest(command=heavy):
+                self.assertNotIn(heavy, self.guard)
+
+    def test_pr_edits_refresh_only_the_traceability_check(self):
+        # A corrected body must re-run the guard even when the head is unchanged. The
+        # code/test workflow keeps GitHub's default PR events and never hears an edit,
+        # so no green `rules-engine` check can be manufactured without running tests.
+        events = re.search(
+            r"(?m)^  pull_request:\n(?:    #[^\n]*\n)*    types: \[([^\]]+)\]$",
+            self.pull_request_block(self.guard),
+        )
+        self.assertIsNotNone(events, "the guard needs an explicit activity list")
+        self.assertEqual({event.strip() for event in events[1].split(",")},
+                         {"opened", "synchronize", "reopened", "edited"})
+        ci_pr = self.pull_request_block(self.workflow)
+        self.assertNotIn("types:", ci_pr)
+        self.assertNotRegex(ci_pr, r"\bedited\b")
+
+    def test_body_edit_cannot_skip_or_overwrite_the_test_job(self):
+        # No step- or job-level edit gating may remain: those are what let a later
+        # `edited` run report `rules-engine` green with every test step skipped.
+        self.assertNotIn("github.event.action", self.workflow)
+        self.assertNotIn("github.event.action", self.guard)
+
+    def test_selftest_runs_on_every_guard_event(self):
+        self.assertIn("check_pr_body_traceability.py --selftest", self.guard)
 
 
 class CanonicalPolicy(unittest.TestCase):
@@ -220,8 +201,7 @@ class CanonicalPolicy(unittest.TestCase):
         blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
         rules = blueprint.split("## 10. 드리프트 방지 규칙", 1)[1].split("## 11.", 1)[0]
         for text in ("`tasks.json` 과제 ID", "노드 ID와 사유", "09 P행",
-                     "`P01`~`P19`", "PR 머리 브랜치", "github.head_ref",
-                     "tools/ci/check_pr_body_traceability.py"):
+                     "`P01`~`P20`", "tools/ci/check_pr_body_traceability.py"):
             with self.subTest(text=text):
                 self.assertIn(text, rules)
 

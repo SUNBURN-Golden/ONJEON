@@ -119,12 +119,12 @@ def emit_types(model: Model, structs=None, imports: str | None = None, header: s
     return "".join(out)
 
 
-PARSER_HELPERS = '''
+READERS = '''
 type Reader<T> = (value: unknown, path: string) => T;
 
 const objectConstructorSource = Function.prototype.toString.call(Object);
 
-function readObject(value: unknown, path: string): Record<string, unknown> {
+export function readObject(value: unknown, path: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError(`${path}: expected an object`);
   }
@@ -143,11 +143,11 @@ function readObject(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function hasField(fields: Record<string, unknown>, key: string): boolean {
+export function hasField(fields: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(fields, key);
 }
 
-function readField<T>(fields: Record<string, unknown>, key: string, path: string, read: Reader<T>): T {
+export function readField<T>(fields: Record<string, unknown>, key: string, path: string, read: Reader<T>): T {
   const fieldPath = `${path}.${key}`;
   if (!hasField(fields, key)) {
     throw new TypeError(`${fieldPath}: missing required field`);
@@ -155,50 +155,50 @@ function readField<T>(fields: Record<string, unknown>, key: string, path: string
   return read(fields[key], fieldPath);
 }
 
-function readString(value: unknown, path: string): string {
+export function readString(value: unknown, path: string): string {
   if (typeof value !== "string") throw new TypeError(`${path}: expected a string`);
   return value;
 }
 
-function readInteger(value: unknown, path: string): number {
+export function readInteger(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isInteger(value)) {
     throw new TypeError(`${path}: expected an integer`);
   }
   return value;
 }
 
-function readNumber(value: unknown, path: string): number {
+export function readNumber(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new TypeError(`${path}: expected a finite number`);
   }
   return value;
 }
 
-function readBoolean(value: unknown, path: string): boolean {
+export function readBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${path}: expected a boolean`);
   return value;
 }
 
-const readAny: Reader<unknown> = (value) => value;
+export const readAny: Reader<unknown> = (value) => value;
 
-function arrayOf<T>(read: Reader<T>): Reader<T[]> {
+export function arrayOf<T>(read: Reader<T>): Reader<T[]> {
   return (value, path) => {
     if (!Array.isArray(value)) throw new TypeError(`${path}: expected an array`);
     return Array.from(value, (item, index) => read(item, `${path}[${index}]`));
   };
 }
 
-function mapOf<T>(read: Reader<T>): Reader<Record<string, T>> {
+export function mapOf<T>(read: Reader<T>): Reader<Record<string, T>> {
   return (value, path) => Object.fromEntries(
     Object.entries(readObject(value, path)).map(([key, item]) => [key, read(item, `${path}[${JSON.stringify(key)}]`)]),
   );
 }
 
-function nullable<T>(read: Reader<T>): Reader<T | null> {
+export function nullable<T>(read: Reader<T>): Reader<T | null> {
   return (value, path) => value === null ? null : read(value, path);
 }
 
-function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
+export function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
   return (value, path) => {
     try {
       return parse(value);
@@ -212,46 +212,56 @@ function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
 
 def reader(t: Type) -> str:
     if t.kind == "enum":
-        expr = f"vocabulary(parse{pascal(t.name)})"
+        expr = f"readers.vocabulary(parse{pascal(t.name)})"
     elif t.kind == "ref":
         expr = f"parse{t.name}"
     elif t.kind == "array":
-        expr = f"arrayOf({reader(t.item)})"
+        expr = f"readers.arrayOf({reader(t.item)})"
     elif t.kind == "map":
-        expr = f"mapOf({reader(t.item)})"
+        expr = f"readers.mapOf({reader(t.item)})"
     else:
-        expr = f"read{pascal(t.kind)}"
-    return f"nullable({expr})" if t.nullable and t.kind != "any" else expr
+        expr = f"readers.read{pascal(t.kind)}"
+    return f"readers.nullable({expr})" if t.nullable and t.kind != "any" else expr
 
 
-def emit_parsers(model: Model) -> str:
-    types = "".join(f"  {name},\n" for name in sorted(model.structs))
-    enums = "".join(f"  parse{name},\n" for name in sorted(pascal(a) for a in used_axes(model)))
-    out = [HEADER, f'\nimport type {{\n{types}}} from "./types";\n']
-    if enums:
-        out.append(f'import {{\n{enums}}} from "./vocabulary";\n')
-    out.append(PARSER_HELPERS)
-    for st in model.structs.values():
+def emit_struct_parsers(structs) -> str:
+    out = []
+    for st in structs:
         out.append(f'\n/** Decode a JSON value as {st.name}. Throws on invalid field types or enum values. */\n')
         out.append(f'export function parse{st.name}(value: unknown, path = "{st.name}"): {st.name} {{\n')
         if not st.fields:
-            out.append("  readObject(value, path);\n  return {};\n}\n")
+            out.append("  readers.readObject(value, path);\n  return {};\n}\n")
             continue
-        out.append("  const fields = readObject(value, path);\n")
+        out.append("  const fields = readers.readObject(value, path);\n")
         has_optional = any(not f.required for f in st.fields)
         out.append(f"  const result: {st.name} = {{\n" if has_optional else "  return {\n")
         for f in st.fields:
             if f.required:
-                out.append(f'    {f.name}: readField(fields, "{f.name}", path, {reader(f.type)}),\n')
+                out.append(f'    {f.name}: readers.readField(fields, "{f.name}", path, {reader(f.type)}),\n')
         out.append("  };\n")
         for f in st.fields:
             if not f.required:
-                out.append(f'  if (hasField(fields, "{f.name}")) {{\n')
+                out.append(f'  if (readers.hasField(fields, "{f.name}")) {{\n')
                 out.append(f'    result.{f.name} = {reader(f.type)}(fields.{f.name}, `${{path}}.{f.name}`);\n  }}\n')
         if has_optional:
             out.append("  return result;\n")
         out.append("}\n")
     return "".join(out)
+
+
+def named_import(names, module: str, *, type_only: bool = False) -> str:
+    members = "".join(f"  {name},\n" for name in sorted(names))
+    kind = "import type" if type_only else "import"
+    return f'{kind} {{\n{members}}} from "{module}";\n' if members else ""
+
+
+def emit_parsers(model: Model) -> str:
+    return (
+        HEADER + '\nimport * as readers from "./readers";\n'
+        + named_import(model.structs, "./types", type_only=True)
+        + named_import((f"parse{pascal(axis)}" for axis in used_axes(model)), "./vocabulary")
+        + emit_struct_parsers(model.structs.values())
+    )
 
 
 def emit_index() -> str:
@@ -264,7 +274,7 @@ def emit_tsconfig() -> str:
             "target": "ES2020", "module": "ES2020", "moduleResolution": "Bundler", "strict": True,
             "noUnusedLocals": True, "noEmit": True, "skipLibCheck": False, "types": [],
         },
-        "files": ["index.ts", "vocabulary.ts", "types.ts", "parsers.ts"],
+        "files": ["index.ts", "vocabulary.ts", "types.ts", "parsers.ts", "readers.ts"],
     }
     return json.dumps(cfg, indent=2) + "\n"
 
@@ -280,6 +290,7 @@ def emit(model: Model, version: str) -> dict:
         "vocabulary.ts": emit_vocabulary(model),
         "types.ts": emit_types(model),
         "parsers.ts": emit_parsers(model),
+        "readers.ts": HEADER + READERS,
         "index.ts": emit_index(),
         "tsconfig.json": emit_tsconfig(),
         "package.json": emit_package_json(version),

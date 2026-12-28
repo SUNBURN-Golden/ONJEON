@@ -34,6 +34,7 @@ else
   mkdir -p "$ts_scratch/ts" "$ts_scratch/ts-api"
   cp -R "$here/generated/ts/." "$ts_scratch/ts/"
   cp -R "$here/generated/ts-api/." "$ts_scratch/ts-api/"
+  # Check both typed fixtures and expected type errors.
   if python3 -I "$here/ts_fixtures.py" "$ts_scratch/ts" \
       && "${tsc_cmd[@]}" -p "$ts_scratch/ts/tsconfig.json"; then
     echo "TypeScript: built, fixtures type-check ($("${tsc_cmd[@]}" --version))"
@@ -47,8 +48,18 @@ else
       echo "TypeScript runtime: FAILED"; failed=1
     fi
   else echo "TypeScript: FAILED"; failed=1; fi
-  python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api"   # API fixtures + release_id, enum and skeleton-export errors
-  if "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+  if python3 -I "$here/ts_api_fixtures.py" "$ts_scratch/ts-api" \
+      && "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json"; then
+    echo "TypeScript API: built, fixtures type-check, skeleton not exported by index.ts"
+    if ! command -v node >/dev/null 2>&1; then
+      echo "TypeScript API runtime: SKIPPED (no node)"; skipped=1
+    elif "${tsc_cmd[@]}" -p "$ts_scratch/ts-api/tsconfig.json" --noEmit false \
+        --module Node16 --moduleResolution Node16 --outDir "$ts_scratch/api-runtime" \
+        && node "$here/tests/ts_api_roundtrip.cjs" "$ts_scratch/api-runtime" "$here/tests/api_fixtures"; then
+      echo "TypeScript API runtime: fixture decoding, rejection and skeleton export tests passed"
+    else
+      echo "TypeScript API runtime: FAILED"; failed=1
+    fi
   else echo "TypeScript API: FAILED"; failed=1; fi
   rm -rf "$ts_scratch"
 fi

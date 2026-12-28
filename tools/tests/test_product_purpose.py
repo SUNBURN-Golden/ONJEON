@@ -56,7 +56,7 @@ class ProductPurposeTests(unittest.TestCase):
     def test_required_ids_match_section_six(self):
         text = (P.C.ROOT / P.DEFAULT_PURPOSE).read_text(encoding="utf-8")
         section = text.split("## 6.", 1)[1].split("## 7.", 1)[0]
-        ids = set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section))
+        ids = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`", section))
         self.assertEqual(ids, P.REQUIRED_TEST_IDS)
 
     def test_registered_ids_and_shared_row_tasks_pass(self):
@@ -123,6 +123,10 @@ class ProductPurposeTests(unittest.TestCase):
             "T-AP-09": {"no-composite-score"},
             "T-KN-04": {"profile-historical-vs-service"},
             "T-WB-01": {"public-web-accessibility"},
+            "T-DT-04": {"acquisition-reason-not-counted", "history-editions-enumerated"},
+            "T-DT-07": {"denominator-two-path-survey", "denominator-agreement-not-completeness"},
+            "T-AP-04": {"coverage-status-counts-acquired-only", "coverage-denominator-basis-independent"},
+            "T-DT-05": {"daily-check-achievement-rate"},
         }
         self.assertLessEqual(P.REQUIRED_TEST_IDS, P.REQUIRED_TEST_OWNERS.keys())
         for owner, required in expected.items():
@@ -144,6 +148,10 @@ class ProductPurposeTests(unittest.TestCase):
         tasks = {t["id"]: t for t in json.loads((bundle / "tasks.json").read_text(encoding="utf-8"))["tasks"]}
         text = (bundle / "09_제품목적_대응표.md").read_text(encoding="utf-8")
         for row, owner, test_id in (
+            ("P01", "T-DT-04", "history-editions-enumerated"),
+            ("P01", "T-DT-07", "denominator-two-path-survey"),
+            ("P01", "T-DT-07", "denominator-agreement-not-completeness"),
+            ("P01", "T-AP-04", "coverage-denominator-basis-independent"),
             ("P02", "T-DT-04", "acquisition-reason-not-counted"),
             ("P02", "T-AP-04", "coverage-status-counts-acquired-only"),
             ("P06", "T-KN-04", "profile-historical-vs-service"),
@@ -198,7 +206,7 @@ class ProductPurposeTests(unittest.TestCase):
                          "늦은 쓰기 거부", "백업 복원 시 삭제 표시 재적용", "누출 시험", "롤백 리허설"):
             self.assertIn(evidence, privacy[7])
         for scope in ("첫 출시 기능 구현은 동결", "DEC-D-17", "합성 자료만", "O18 결정 전"):
-            self.assertIn(scope, privacy[-1])
+            self.assertIn(scope, privacy[10])
 
     def test_row_owner_cannot_be_replaced_by_another_registered_task(self):
         original = self.text

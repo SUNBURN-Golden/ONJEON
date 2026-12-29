@@ -1,0 +1,2 @@
+$ bash packages/schemas/codegen/gen.sh --check
+ok: 33 generated files are up to date

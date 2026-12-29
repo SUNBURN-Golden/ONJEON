@@ -53,8 +53,23 @@ def _secret_check(core, d, task_id, msg_type, envelope):
             "secret_detected": n}
 
 
-def accept(core, d, task_id, msg_type, envelope):
-    """Run inside a transaction. Returns an outcome dict."""
+def _receipt(core, d, task_id, name, envelope, *, record):
+    """Return (receipt, rejection) after scope validation. An invalid report may only test the row."""
+    if recovery.enforce_owner_stop(core, d, task_id):
+        spec = core.rules.get("core_contract.operations.accept_envelope")
+        return None, _report(core, d, task_id, spec["on_fail"]["expired"], envelope, "lease_active_unexpired", "expired")
+    res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope, record_receipt=record)
+    if res.get("noop") is None:
+        return None, {"accepted": False, "noop": None, "return_code": None, "transition": None, "post": [],
+                      "reason": "receipt_not_allowed"}
+    return res, None
+
+
+def check_envelope(core, d, task_id, msg_type, envelope):
+    """Run the ordered checks and record a rejection, without claiming an admissible envelope."""
+    if msg_type == "result":
+        # Both the preflight and the final transaction must see an elapsed stop before any result check.
+        recovery.enforce_owner_stop(core, d, task_id)
     rules = core.rules
     t = d["tasks"][task_id]
     key = ev.dedup_key(rules, task_id, msg_type, envelope)
@@ -66,9 +81,6 @@ def accept(core, d, task_id, msg_type, envelope):
     }
     ctx = core.ctx(d, task_id, envelope=view, funcs=funcs)
     spec = rules.get("core_contract.operations.accept_envelope")
-    name = event_for(core, msg_type, envelope, task_id)
-    receipt_only = name in core.receipt_only_events
-    rejection = None
     for check in spec["checks_in_order"]:
         ok, _rec = ctx.predicate(check["pred"])
         if ok:
@@ -79,22 +91,32 @@ def accept(core, d, task_id, msg_type, envelope):
             continue
         fkey = check["fail_key"]
         on_fail = spec["on_fail"][fkey]
-        rejection = (on_fail, envelope, check["id"], fkey)
-        if not receipt_only or "transition_event" not in on_fail:
-            return _report(core, d, task_id, *rejection)
-        # A failed scope check may only transition the task while the receipt window is open.
-        break
+        name = event_for(core, msg_type, envelope, task_id)
+        if "transition_event" in on_fail and name in core.receipt_only_events:
+            # A failed scope check may only transition the task while the receipt window is open.
+            _, rejected = _receipt(core, d, task_id, name, envelope, record=False)
+            if rejected is not None:
+                return rejected
+        return _report(core, d, task_id, on_fail, envelope, check["id"], fkey)
+
+
+def accept(core, d, task_id, msg_type, envelope):
+    """Recheck against the state in the transaction that claims the envelope."""
+    rejected = check_envelope(core, d, task_id, msg_type, envelope)
+    if rejected is not None:
+        return rejected
+    name = event_for(core, msg_type, envelope, task_id)
+    if msg_type == "result" and core._issues_lease(name):
+        # Prepare before result accounting, which can consume a one-shot adapter failure.
+        transition_engine.require_event_preparation(core, d, task_id, name, {}, envelope=envelope)
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
     res = None
-    if receipt_only:
-        if recovery.enforce_owner_stop(core, d, task_id):
-            return _report(core, d, task_id, spec["on_fail"]["expired"], envelope, "lease_active_unexpired", "expired")
-        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope,
-                                            record_receipt=rejection is None)
-        if res.get("noop") is None:
-            return dict(out, accepted=False, reason="receipt_not_allowed")
-        if rejection is not None:
-            return _report(core, d, task_id, *rejection)
+    if name in core.receipt_only_events:
+        res, rejected = _receipt(core, d, task_id, name, envelope, record=True)
+        if rejected is not None:
+            return rejected
+    t = d["tasks"][task_id]
+    key = ev.dedup_key(core.rules, task_id, msg_type, envelope)
     t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     if msg_type == "result":
         usage.record_result(core, d, task_id, envelope)  # record_after_result: never stops anything
@@ -156,6 +178,14 @@ def reject_write(core, d, task_id, request, check):
     out = _report(core, d, task_id, spec["on_fail"][check["fail_key"]], request, check["id"], check["fail_key"])
     out["written"] = False
     return out
+
+
+def check_write_delivery(core, d, write, receiver_rejected_lease):
+    task_id, request = write["task_id"], write["request"]
+    check = check_write(core, d, task_id, write["event"], request, claimed=True)
+    if receiver_rejected_lease and (check is None or check["fail_key"] != "late"):
+        check = {"id": "receiver_lease", "fail_key": "late"}
+    return reject_write(core, d, task_id, request, check) if check else {}
 
 
 def fenced_write(core, d, task_id, event, kind, request):

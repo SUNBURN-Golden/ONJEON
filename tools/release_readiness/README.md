@@ -54,7 +54,10 @@ and conflict locks. Product tasks write their artifacts and acceptance logs to
 `docs/release-readiness/evidence/<task-id>/`. T-OP-08 writes its audit reports and
 acceptance logs to `docs/release-readiness/evidence/T-OP-08/`. Its aggregate
 release-readiness grant lets it review the evidence and maintain the shared
-`docs/release-readiness/evidence/readiness.json`. References in the manifest
+`docs/release-readiness/evidence/readiness.json`. The `증거 ID` column in 09
+fixes the evidence ID namespace for each purpose row; that column belongs to the
+plan owner, so T-OP-08 cannot add a row-to-evidence mapping of its own.
+References in the manifest
 are relative to the evidence directory, e.g.
 `T-DT-04/denominator-report.md` and `T-DT-04/acceptance.log`. Evidence may be
 referenced by multiple purpose rows/features without copying it.
@@ -106,13 +109,15 @@ The evidence directory contains `readiness.json` for reviewed row and feature
 completion evidence. An empty manifest is shown below. Existing version 1
 manifests may still contain `task_states`. The reader validates that legacy field
 for compatibility and uses the ledger as the sole source of task state.
+`evidence_records` is optional only while nothing is registered; every artifact
+or execution log referenced by a row or feature must have one.
 
 ```json
-{"version": 1, "rows": {}, "features": {}}
+{"version": 1, "evidence_records": {}, "rows": {}, "features": {}}
 ```
 
 `rows` is keyed by P01–P20; `features` is keyed by the feature registry IDs.
-Missing entries stay open. An individual record has this shape (illustration
+Missing entries stay open. An individual item record has this shape (illustration
 only; these files and outcomes are not supplied by the scaffold):
 
 ```json
@@ -126,14 +131,66 @@ only; these files and outcomes are not supplied by the scaffold):
 ```
 
 An item needs nonempty completion artifacts, nonempty acceptance execution logs,
-and integer exit code 0 for every registered execution. For features, every name
-in the contract's `acceptance_tests` must have a matching execution entry. Each
-purpose row requires a named acceptance execution. Five rows require specific
-executions and input provenance. Duplicate test names, fixture/test
+and integer exit code 0 for every registered execution. Every path in `evidence`
+and every `acceptance_tests[].log` must also resolve to exactly one
+`evidence_records` entry described below. For features, every name in the
+contract's `acceptance_tests` must have a matching execution entry. Each purpose
+row requires a named acceptance execution. Five rows require specific
+executions and input provenance, and P18/P19 require a passing DEC-D-16
+`ux_confirmation` result (see below). Duplicate test names, fixture/test
 environments, missing or empty files, directories, absolute
 paths, `..` and symlinks escaping the evidence directory fail closed. Artifact
 paths are relative to that directory. JSON keys must be unique; unknown IDs and
 record fields are errors. Logs are read as artifacts and never executed.
+
+### Evidence provenance records
+
+`evidence_records` maps a stable evidence ID to the provenance of one artifact.
+IDs are unique, match `E-<alnum>(-<alnum>)*`, and a record's `path` must be
+unique. A row's evidence IDs come from the `증거 ID` column in 09: every ID
+referenced by that row must equal or start with `E-P<nn>-` (or the shared
+`E-SHARED-` prefix when several rows review the same artifact). Every declared
+row ID must have at least one referenced record. Feature evidence uses
+`E-F-<feature-id>-` or `E-SHARED-`.
+
+```json
+{
+  "E-P01-01": {
+    "path": "T-DT-04/denominator-report.md",
+    "kind": "coverage_report",
+    "release_id": "rel:20261201-1",
+    "raw_asset_sha256": "<64 lowercase hex>",
+    "producing_task": "T-DT-04",
+    "environment": "release",
+    "origin": "pipeline"
+  }
+}
+```
+
+The checker fails the affected item when any of the following is not true:
+
+- `kind` is one of `raw_asset`, `disclosure_record`, `release_record`,
+  `coverage_report`, `review_audit`, `screen_capture`, `acceptance_log` or
+  `sample_approval`; an acceptance execution's log record must be
+  `acceptance_log`.
+- `release_id` matches `rel:<yyyymmdd>-<n>` and is not a test/fixture/synthetic,
+  golden, case or mock release.
+- `raw_asset_sha256` is a lowercase SHA-256 present in the Git-pinned R2 listing
+  `docs/blueprint/validation/source_checks/archive_listing_raw.json`
+  (`objects/sha256/<aa>/<bb>/<sha>` maps to the same digest).
+- `producing_task` is a registered task linked to at least one item that
+  references the record. When the path begins with a task directory, that
+  directory must equal `producing_task`. T-OP-08 cannot close a row with its own
+  audit files.
+- `environment` is `release` or `production`; `test` is rejected.
+- `origin` is `pipeline`; `fixture` is rejected.
+
+Malformed record shapes, unknown kinds, unknown task IDs, duplicate paths and
+invalid IDs are input errors (exit 2). A record that is well formed but fails a
+provenance rule leaves the referencing items open. These checks let T-OP-08
+reject a fixture or self-authored file even though a nonempty log exists. They
+do not replace the human review of the artifact's meaning, which stays with
+T-OP-08 and the owner decisions in ADR-0023.
 
 ### Row provenance
 
@@ -157,7 +214,7 @@ SHA-256 values are lowercase hex digests of the referenced file's exact bytes.
 | P06 | `profile-historical-vs-service` | `public_disclosure` | `disclosure`, `d02`, `service_constraints`, `fixture_rejection`, `hold_trace` |
 | P07 | `partial-hold-independent-contract-kept` | `real_enrollment_pdf` or `redacted_enrollment_pdf` | `sample_approval`, `confirmed_snapshot`, `contract_detail`, `partial_hold` |
 | P08 | `integration_test what_if_boundary_days` | `released_product_twin` | `disclosure`, `d02`, `release`, `boundary_calculation`, `mobile_boundary` |
-| P10 | `integration_test home_states_4` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `four_state_api`, `four_state_screens` |
+| P10 | `integration_test home_states_5` | same kinds as P07 | `sample_approval`, `confirmed_snapshot`, `calculation`, `holdings_states_api`, `holdings_states_screens` |
 
 For these five rows, `acceptance_log` points to the runner output from the
 registered execution. The checker reads the same bytes whose digest it verifies.
@@ -186,6 +243,36 @@ ID between start and completion.
 | P06 | `profile: "service_conformance"`, `review_decision_ids` and `disclosure_ids` from the constraints report, plus `review_decision_id` and `disclosure_id` from the hold path |
 | P07 and P10 | `sample_id` and `snapshot_id` from the approved enrollment run |
 | P08 | `release_id` and `publication_state: "released"` of the production twin used in the boundary calculation and display |
+
+#### UX confirmation round (P18 and P19)
+
+P18 and P19 additionally require a passing DEC-D-16 confirmation round. Their
+manifest records add `ux_confirmation: {"path": ..., "sha256": ...}` where the
+path is relative to the evidence directory and the digest is the exact bytes of
+the result file. Recording PREREG, freezing the thresholds, or running only the
+8-12 person discovery round does not satisfy this field; a missing or failing
+record leaves both rows open.
+
+The result file is validated by `tools/ci/ux_result.py` (also exposed as
+`python3 -I tools/ci/check_ux_test_result.py --result PATH`). It must contain:
+
+- `schema: "onjeon.ux-confirmation.v1"` and a `prereg` object whose relative
+  `path`/`sha256` match a frozen PREREG committed before the first session.
+  PREREG must record the owner's confirmation or override, the DEC-D-16
+  per-task thresholds (U1/U2/U3/U5 80%, U4/U6/U7 90%), a 12-person minimum and
+  the three-person repeated-misunderstanding failure.
+- `round` with `kind: "confirmation"`, `round_1_included: false`, at least 12
+  fresh participants, `participants_non_experts: true`, `virtual_contract_only:
+  true` and no personal, health or family data.
+- `tasks` for exactly U1–U7 with per-task `k`, `n` (equal to the confirmation
+  sample) and `same_misunderstanding_max`. Every task must meet its own
+  threshold; no task may have three or more participants repeat the same
+  misunderstanding. U7 records `kind: "explanation_vs_source"` for 09 P18.
+- `reporting` with k/n reporting and small-sample limits stated, and
+  `claims_before_confirmation: false`; `failed_tasks_retested: true`.
+
+This is a record-format and threshold gate, not proof that a study ran or that
+the product is understood. It does not replace the human review of the study.
 
 #### Public disclosure and review
 
@@ -275,11 +362,14 @@ private environment. Use opaque references for sensitive field values.
   capture. The partial-hold export records `dependent_status` as `partial`
   or `held` and `independent_kept: true`.
 - **P10** binds the confirmed state's result to the calculation's `result_ref`.
-  Report the four home observations as `states` in the API export and
-  `displayed_states` in the screen export. In this normalized projection,
-  `confirmed` carries `{"result_ref": "<observed result>"}`, `none_declared`
-  carries `{"basis": "user_declaration"}`, and `unknown` and `skipped` each
-  carry `{"holdings_amount": null}`. Register a capture for each state.
+  Report every canonical `policy_holdings_status` observation
+  (`confirmed`, `pending_confirmation`, `none_declared`, `unknown`, `skipped`)
+  as `states` in the API export and `displayed_states` in the screen export.
+  In this normalized projection, `confirmed` carries
+  `{"result_ref": "<observed result>"}`, `none_declared` carries
+  `{"basis": "user_declaration"}`, and `pending_confirmation`, `unknown` and
+  `skipped` each carry `{"holdings_amount": null}`; none of the three may be
+  used as a calculation result. Register a capture for each state.
 
 A screen export's `captures` maps each required observation key to
 `{"path": "<registered capture>", "sha256": "<digest>"}`. T-OP-08 verifies
@@ -299,9 +389,10 @@ rows. Supporting future whole-item exclusions requires a reviewed canonical
 scope change and a checker update that verifies that authority; a manifest
 cannot grant it.
 
-The checker verifies state strings, SHA format, coverage metadata and local
-artifact presence. The integration maintainer verifies the SHA against Git and
-the approval record. T-OP-08 reviews evidence provenance, freshness, actual-data
-coverage and screen semantics. Positive tests use synthetic temporary files to
-verify checker mechanics. Keep regression logs under `tools/evidence/` and use
-reviewed actual-data, actual-screen and release artifacts for completion evidence.
+The checker verifies state strings, SHA format, coverage metadata, local
+artifact presence and the provenance record described above. The integration
+maintainer verifies the merge SHA against Git and the approval record. T-OP-08
+reviews evidence freshness, actual-data coverage and screen semantics. Positive
+tests use synthetic temporary files to verify checker mechanics. Keep regression
+logs under `tools/evidence/` and use reviewed actual-data, actual-screen and
+release artifacts for completion evidence.

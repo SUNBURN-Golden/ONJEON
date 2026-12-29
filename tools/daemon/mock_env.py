@@ -108,7 +108,7 @@ class MockEnv:
         excludes = self.rules.view["preserve_manifest"]["excludes"]
         self.ports = build_ports(self.clock, self.cfg["tasks"], self.cfg["builders"], excludes)
         self.core = DaemonCore(self.rules, self.ports)
-        self.ports.git.trace_len = lambda: len(self.ports.store._data["journal"])
+        self.ports.git.trace_len = lambda: len(self.journal())
         self.builders = {b["name"]: MockBuilder(self, b["name"], b["runner"]) for b in self.cfg["builders"]}
 
     @property

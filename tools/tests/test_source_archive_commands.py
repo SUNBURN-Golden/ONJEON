@@ -54,6 +54,25 @@ class ArchiveCommands(unittest.TestCase):
             code = sa.cmd_archive_samples(self.args)
         return code, json.loads(out.getvalue())
 
+    def test_archive_and_fetch_close_samples_on_success_and_header_error(self):
+        self.cache_original()
+        for valid in (True, False):
+            if not valid:
+                self.samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            for command in (sa.cmd_archive_samples, sa.cmd_fetch):
+                with self.subTest(command=command.__name__, valid=valid), \
+                        self.samples.open(encoding="utf-8", newline="") as sample_file, \
+                        mock.patch.object(sa, "SAMPLES", spec=Path) as sample_path, \
+                        redirect_stdout(io.StringIO()):
+                    # Keep the file alive so garbage collection cannot close it for the command.
+                    sample_path.open.return_value = sample_file
+                    if valid:
+                        self.assertEqual(command(self.args), 0)
+                    else:
+                        with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                            command(self.args)
+                    self.assertTrue(sample_file.closed)
+
     def test_archive_records_bytes_provenance_and_idempotent_rerun(self):
         self.cache_original()
         code, result = self.archive()

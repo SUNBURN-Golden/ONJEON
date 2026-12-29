@@ -1,5 +1,5 @@
 """restart_recovery, normal expiry and state corruption (state_integrity)."""
-from . import lease as lease_mod, observation, transition_engine
+from . import effects, lease as lease_mod, observation, transition_engine
 from .records import owner_stop_deadline
 
 
@@ -76,8 +76,9 @@ def restart_recovery(core):
     snap = core.snapshot()
     post = []
     for task_id in sorted(snap["tasks"]):
-        # Resolve corruption or an elapsed deadline before resending or resuming anything.
-        with core.ports.store.transaction() as d:
+        effects.finish_lease_cleanup(core, task_id)
+        # Classify corruption and stop deadlines before normal expiry, resend or resume.
+        with core._transaction(task_id) as d:
             found = detect_id(core, d, task_id)
             if found:
                 corrupt(core, d, task_id, found)
@@ -89,7 +90,7 @@ def restart_recovery(core):
                 continue
             if d["tasks"][task_id]["task_state"]["state"] == "blocked":
                 observation.evaluate_prereqs(core, d, task_id)
-                transition_engine.settle_secrets(core, d)
+                transition_engine.settle_secrets(core, d, task_id)
         # 2 normal: resend pending, sent waits for a heartbeat
         lease_mod.resend_outbox(core, task_id, "daemon_restart")
         # 3 handoff in progress: resume from handoff_record.phase

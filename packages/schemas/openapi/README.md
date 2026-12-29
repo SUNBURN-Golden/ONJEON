@@ -21,7 +21,7 @@
 - 개인·관제 문서: 오류를 포함한 모든 응답이 `Cache-Control` 헤더를 선언하고 값이 `private, no-store` 하나로 고정된다. 문서 최상위 `x-onjeon-cache-policy`가 금지 지시어(`public`, `s-maxage`, `max-age`, `stale-while-revalidate`, `stale-if-error`, `immutable`)를 적고, 개인·관제 연산에는 `x-onjeon-cache-key`가 없다.
 - 공개 문서: GET만 공개 캐시 가능하고 캐시 키에 `release_id`가 있다. 비교·시나리오처럼 입력이 결과를 정하는 POST는 `no-store`다(서버 안 캐시 키는 입력 해시 + `release_id` + `comparison_basis_id`).
 - 업로드·계산 요청(`policy-imports`, `scenarios`, `evaluations`, `need-assessments`(공개·개인), `plans`)은 본문에 필수 `idempotency_key`가 있다(시험 `test_calculation_and_upload_requests_carry_an_idempotency_key`; 생성기 lint가 아니다). 상태·결과 조회 경로(`GET`)는 `policy-imports`, `evaluations`, `plans`에만 있다. 시나리오·필요 진단 결과는 저장하지 않으므로 조회 경로가 없고, 이를 검사하는 lint나 시험도 없다.
-- 알 수 없는 enum은 Rust·Dart 역직렬화와 TypeScript의 생성 `parse<Type>` 파서에서 오류다. TypeScript 호출부는 JSON을 읽은 직후 OpenAPI 구조체에는 `ts-api`의 파서(예: `parseProductListResponse`), 공유 계약 본문에는 `ts`의 파서(예: `parseScenarioResult`·`parseErrorResponse`)를 호출한다. 파서는 중첩 객체와 배열의 어휘 값까지 검사하고 오류에 필드 경로를 담는다.
+- 알 수 없는 enum은 Rust·Dart 역직렬화와 TypeScript의 생성 `parse<Type>` 파서에서 오류다. TypeScript 호출부는 JSON을 읽은 직후 OpenAPI 구조체에는 `ts-api`의 파서(예: `parseProductListResponse`), 공유 계약 본문에는 `ts`의 파서(예: `parseScenarioResult`·`parseErrorResponse`)를 호출한다. 파서는 중첩 객체와 배열의 어휘 값까지 검사하고 오류에 필드 경로를 담는다. 따라서 v1 응답 필드가 이미 읽는 축에 값을 추가하면 구버전 앱이 그 응답을 거부하므로 contracts 계약의 major 변경이고, 새 축·새 선택 필드에만 쓰는 값 추가는 minor다. `codegen/compat.py`의 비교 모델은 이 문서의 컴포넌트·쿼리 구조체를 `json/` 계약 구조체와 함께 읽으므로, `sale_status`·`acquisition_status`처럼 `json/`에는 없고 API 필드만 읽는 축의 값 추가도 `BREAKING enum value added to a referenced axis`로 판정한다. 클라이언트 능력 헤더로 옛 값을 대신 보여 주는 fallback은 이 초안에 없다.
 - 금액은 정수 원(`Krw`). 부동소수점은 원본 영역 bbox 좌표뿐이다(시험이 고정).
 
 ## 스켈레톤 (제3부 §58)
@@ -67,4 +67,4 @@ bash packages/schemas/codegen/gen.sh --check   # 최신 여부(CI)
 - 관제 본문 `release_id`는 TypeScript 타입·파서와 Rust 역직렬화에서 키의 존재를 요구한다. Dart의 `fromJson`은 키가 생략되면 `null`로 읽는다.
 - 민감 필드(`SessionRequest.credential`, `PolicyImportForm.password`)를 가진 생성 Rust 타입은 `Debug`를 파생하므로 `{:?}`로 로그하면 값이 찍힌다. 로그 금지는 사용처의 규칙이다. 가림 처리는 T-AP-01 전에 생성기에 더할 후속이다.
 - `cov_ids` xor `concept_id`, `contract_ids` xor `cov_ids`는 JSON Schema 부분집합으로 쓸 수 없어 `onjeon-api-types`의 `checks`가 검사한다. 그 외 제약(`pattern`·`minimum`)은 파이썬 시험용 검증기만 확인하고 생성 타입은 강제하지 않는다(contracts와 같다).
-- **OpenAPI diff 호환 검사(02 §5의 "공개·개인·관제 API 경로 `/v1`")는 아직 없다.** `check_compat.sh`는 `json/` 스키마만 비교한다. 필드 삭제를 `/v2`로 강제하는 검사는 후속이다.
+- **OpenAPI diff 호환 검사(02 §5의 "공개·개인·관제 API 경로 `/v1`")는 부분적이다.** `codegen/compat.py`의 구조 비교와 `check_compat.sh`는 태그에 이 디렉터리가 있으면 이 문서의 컴포넌트·쿼리 구조체를 `json/` 계약 구조체와 함께 읽어, 타입 삭제·필드 삭제·타입 변경·필수 여부 변경과 구버전 필드가 읽는 축의 enum 값 추가를 판정한다. 다만 API 응답 필드 삭제를 `/v2`로 강제하는 검사(02 §5 API 행)는 후속이다.

@@ -1,0 +1,17 @@
+test_guard_rejects_adding_02_to_rank_four (tools.tests.test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_adding_02_to_rank_four) ... ok
+test_guard_rejects_removing_an_adopted_contract (tools.tests.test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_removing_an_adopted_contract) ... ok
+test_rank_four_adopts_09_and_tasks_json_but_not_02 (tools.tests.test_audit10_adopt_design_bundle.BlueprintBoundary.test_rank_four_adopts_09_and_tasks_json_but_not_02) ... ok
+test_02_header_stays_non_canon (tools.tests.test_audit10_adopt_design_bundle.ProposalStatus.test_02_header_stays_non_canon) ... ok
+test_09_and_tasks_json_carry_the_limited_adoption (tools.tests.test_audit10_adopt_design_bundle.ProposalStatus.test_09_and_tasks_json_carry_the_limited_adoption) ... ok
+test_adr0019_keeps_referenced_proposals_out_of_canon (tools.tests.test_audit10_adopt_design_bundle.ProposalStatus.test_adr0019_keeps_referenced_proposals_out_of_canon) ... ok
+test_canon_claim_guard_catches_the_old_wording (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_canon_claim_guard_catches_the_old_wording) ... ok
+test_evidence_ref_doc_labels_02_as_a_proposal (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_evidence_ref_doc_labels_02_as_a_proposal) ... ok
+test_no_package_doc_calls_02_the_canon (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_no_package_doc_calls_02_the_canon) ... ok
+test_readme_labels_02_as_design_source_and_names_the_acceptance_authority (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_readme_labels_02_as_design_source_and_names_the_acceptance_authority) ... ok
+test_rust_module_header_is_design_provenance (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_rust_module_header_is_design_provenance) ... ok
+test_schema_definition_description_is_design_provenance (tools.tests.test_audit10_adopt_design_bundle.SchemaDocsProvenance.test_schema_definition_description_is_design_provenance) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.010s
+
+OK

@@ -1,0 +1,7 @@
+{
+  "error_class": "validation",
+  "code": "ONJ-TW-V-013",
+  "message_key": "err.invalid_evaluation_input",
+  "retryable": false,
+  "trace_id": "trace-scenario-test"
+}

@@ -33,6 +33,8 @@ class ProductPurposeTests(unittest.TestCase):
             {"id": owner, "required_test_ids": sorted(
                 test for test, assigned in P.REQUIRED_TEST_OWNERS.items() if owner in assigned)}
             for owner in sorted(owners))
+        gate = next(t for t in self.data["tasks"] if t["id"] == P.GATE_TASK)
+        gate.update(final_gate=True, tests=[P.GATE_COMMAND])
         self.text = "| # | 제품 목적 | 구현 작업(tasks.json) | 완료 증거 |\n|---|---|---|---|\n" + "".join(
             f"| P{i:02} | purpose | {', '.join(['T-AA-01', 'T-AA-02', *sorted(P.REQUIRED_ROW_OWNERS.get(f'P{i:02}', set()))])} | T-ZZ-99 is an evidence reference |\n"
             for i in range(1, 21))
@@ -49,6 +51,18 @@ class ProductPurposeTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(CI / "check_product_purpose.py"), *map(str, args)],
                               cwd=self.root, capture_output=True, text=True)
 
+    def test_executable_closure_cannot_be_replaced_by_an_id_or_shell_suffix(self):
+        root = Path(__file__).resolve().parents[2]
+        index = {t["id"]: t for t in json.loads((root / P.DEFAULT_TASKS).read_text())["tasks"]}
+        self.assertEqual(P.check_gate(P.DEFAULT_TASKS, index), [])
+        good = index[P.GATE_TASK]
+        for suffix in (" --help", " || printf unexpected", " > log", "\nfalse", " --purpose x"):
+            with self.subTest(suffix=suffix):
+                bad = dict(good, tests=[P.GATE_COMMAND + suffix])
+                self.assertTrue(P.check_gate(P.DEFAULT_TASKS, {P.GATE_TASK: bad}))
+        for key, value in (("final_gate", False), ("required_test_ids", []), ("tests", [])):
+            self.assertTrue(P.check_gate(P.DEFAULT_TASKS, {P.GATE_TASK: dict(good, **{key: value})}))
+
     def test_real_repo_product_purpose_links(self):
         # This is the live CI guard: removing an ID or adding a dangling P-row task fails CI.
         self.assertEqual([], P.check(P.C.ROOT / P.DEFAULT_TASKS, P.C.ROOT / P.DEFAULT_PURPOSE))
@@ -56,7 +70,7 @@ class ProductPurposeTests(unittest.TestCase):
     def test_required_ids_match_section_six(self):
         text = (P.C.ROOT / P.DEFAULT_PURPOSE).read_text(encoding="utf-8")
         section = text.split("## 6.", 1)[1].split("## 7.", 1)[0]
-        ids = set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section))
+        ids = set(re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`", section))
         self.assertEqual(ids, P.REQUIRED_TEST_IDS | {"invariant-tests-all-verified"})
 
     def test_registered_ids_and_shared_row_tasks_pass(self):
@@ -206,7 +220,7 @@ class ProductPurposeTests(unittest.TestCase):
                          "늦은 쓰기 거부", "백업 복원 시 삭제 표시 재적용", "누출 시험", "롤백 리허설"):
             self.assertIn(evidence, privacy[7])
         for scope in ("첫 출시 기능 구현은 동결", "DEC-D-17", "합성 자료만", "O18 결정 전"):
-            self.assertIn(scope, privacy[-1])
+            self.assertIn(scope, privacy[10])
 
     def test_row_owner_cannot_be_replaced_by_another_registered_task(self):
         original = self.text

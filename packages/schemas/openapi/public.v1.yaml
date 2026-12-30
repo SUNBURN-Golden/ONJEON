@@ -272,7 +272,7 @@
         "tags": [
           "scenarios"
         ],
-        "description": "개인 데이터 없음. 결과는 저장하지 않는다(서버 안 캐시만). 타임아웃을 지급 불가로 바꾸지 않는다.",
+        "description": "개인 데이터 없음. 결과는 저장하지 않는다(서버 안 캐시만). 타임아웃을 지급 불가로 바꾸지 않는다. 계산 입력 오류는 400 ONJ-TW-V-013, 필수 산술 오버플로·규칙 결함은 500 ONJ-TW-X-012다. 필수 날짜 계산의 지원 범위 초과는 200이며 ScenarioResult.result_code에 ONJ-TW-U-011을 싣는다.",
         "requestBody": {
           "required": true,
           "content": {

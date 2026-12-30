@@ -67,8 +67,8 @@ class CompletionScope(unittest.TestCase):
 
     def test_ci_readme_reports_the_registered_test_id_count(self):
         ci = CI_README.read_text(encoding="utf-8")
-        self.assertEqual(len(self.product.REQUIRED_TEST_IDS), 16)
-        self.assertIn("All sixteen product-purpose test IDs", ci)
+        self.assertEqual(len(self.product.REQUIRED_TEST_IDS), 19)
+        self.assertIn("All nineteen product-purpose test IDs", ci)
         self.assertNotIn("All nine product-purpose test IDs", ci)
 
     def test_scope_change_has_a_superseding_adr_and_ledger_entry(self):

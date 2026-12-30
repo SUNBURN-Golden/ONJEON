@@ -99,9 +99,9 @@
         "T-MB-03",
         "T-AP-05"
       ],
-      "evidence": "실제 릴리스·실제 개인 영역에서 가입내역 상태 네 가지별 화면 캡처와 응답 기록",
+      "evidence": "실제 릴리스·실제 개인 영역에서 가입내역 상태 다섯 가지별 화면 캡처와 응답 기록",
       "acceptance_tests": [
-        "integration_test home_states_4",
+        "integration_test home_states_5",
         "미제출을 0원·무보험으로 표시하지 않음(계약 시험)"
       ],
       "excluded": false,
@@ -193,7 +193,7 @@
       "evidence": "실제 가격 관측·실제 기준 릴리스로 내 설계 E2E(예산 필터, 필요 담보 이유)",
       "acceptance_tests": [
         "integration_test my_design",
-        "need-flow-keep-addnone-hold-unknown"
+        "need-flow-keep-addnone-hold-reviewadd"
       ],
       "excluded": false,
       "scope_decision": null
@@ -1198,10 +1198,10 @@
         "T-AP-09",
         "T-MB-04"
       ],
-      "evidence": "실제 흐름에서 네 결과(유지·추가 없음·보류·미확인) 기록",
+      "evidence": "실제 흐름에서 네 결과(유지·추가 없음·보류·추가 검토) 기록",
       "acceptance_tests": [
         "need-result-reasons",
-        "need-flow-keep-addnone-hold-unknown"
+        "need-flow-keep-addnone-hold-reviewadd"
       ],
       "excluded": false,
       "scope_decision": null
@@ -2111,7 +2111,8 @@
         "packages/schemas/codegen/**",
         "Cargo.toml",
         "Cargo.lock",
-        "docs/release-readiness/evidence/T-CT-03/**"
+        "docs/release-readiness/evidence/T-CT-03/**",
+        "packages/api-types/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "D-11은 비회원 ephemeral 모드 한 항목만 보류 표시; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
@@ -2988,7 +2989,7 @@
         "docker-compose.yml, 초기화 스크립트, 환경 변수 예시(비밀값 없음)"
       ],
       "tests": [
-        "bash infra/compose/smoke.sh"
+        "python3 -m venv target/compose-venv && target/compose-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt && bash infra/compose/smoke.sh"
       ],
       "done_criteria": [
         "새 클론에서 한 명령으로 뜨고 내려간다",
@@ -3564,7 +3565,10 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
-        "docs/release-readiness/evidence/T-TW-02/**"
+        "docs/release-readiness/evidence/T-TW-02/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -4513,7 +4517,7 @@
         "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "D-12는 인용·페이지 이미지 플래그만 막는다",
+      "blocked_by": "DEC-D-12로 앱 표시 범위 해결. D-12 release 게이트 등록과 표시 플래그 적용·검증은 별도·잔여 조건이다. 인용·페이지 이미지 표시는 플래그와 검증 결과를 따른다",
       "notes": ""
     },
     {
@@ -4702,7 +4706,8 @@
       "conflict_paths": [
         "apps/mobile/lib/app/**",
         "apps/mobile/pubspec.yaml",
-        "docs/release-readiness/evidence/T-MB-01/**"
+        "docs/release-readiness/evidence/T-MB-01/**",
+        "apps/mobile/pubspec.lock"
       ],
       "immediate_audit": false,
       "blocked_by": "D-05는 설계 담당 선택이며 06의 선택안을 입력으로 쓴다. 감리 전 라우팅 PR 병합 대기; D-15 감리 통과와 결정 등록 전 merge 대기. 작성·로컬 시험 허용",
@@ -5184,7 +5189,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "data/label-dictionary/**",
-        "docs/release-readiness/evidence/T-KN-08/**"
+        "docs/release-readiness/evidence/T-KN-08/**",
+        "services/knowledge/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02는 accepted 전환만 막는다. O03은 정규 라벨 승격만 막는다",
@@ -5280,7 +5286,11 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
-        "docs/release-readiness/evidence/T-TW-04/**"
+        "docs/release-readiness/evidence/T-TW-04/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml",
+        "packages/twin-runtime/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -5845,7 +5855,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/adapters/**",
-        "docs/release-readiness/evidence/T-DT-04/**"
+        "docs/release-readiness/evidence/T-DT-04/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "D-04 해결: 기존 R2 토큰 사용(DEC-D-04), 폐기·재발급 선행 조건 없음. ONJEON box secrets env에서만 읽고 값 출력·로그 금지. 실데이터 열거는 O19 국내 IP 수집 실행 환경(준비·비용은 준태님). 대량 자동 수집은 O17",
@@ -5947,7 +5958,8 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/schedule/**",
-        "docs/release-readiness/evidence/T-DT-05/**"
+        "docs/release-readiness/evidence/T-DT-05/**",
+        "services/collect/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "O17은 예약 실행 on 전환만 막는다",
@@ -6227,6 +6239,108 @@
       "immediate_audit": false,
       "blocked_by": "O19 국내 IP 수집 실행 환경(준비·비용은 준태님) 전에는 픽스처·확보한 공시 진입점으로 에이전트 경로·대조 시험만 하고, 그 결과를 실제 분모·I17 증거로 주장하지 않는다. 대량 자동 수집은 O17",
       "notes": "ADR-0006 §6의 두 조사 에이전트·대조 에이전트를 작업 계약에 등록한다. ADR-0006의 포획 추정 방법은 ADR-0012·SYSTEM_CONTRACT §6.1로 대체됐으므로 추정은 누락 신호일 뿐 완전성 입증이 아니다. Audit 9 finding: 과거 판본·두 경로 분모 조사·일일 확인 달성률이 작업 계약에 없었다."
+    },
+    {
+      "id": "T-DT-08",
+      "name": "교보라이프플래닛 공시 목록 열거 파일럿(판매 중·판매 중지)",
+      "zone": "data",
+      "stage": "S3",
+      "twin_axis": false,
+      "final_gate": false,
+      "verification_kind": null,
+      "replaces_wp": [],
+      "inputs": [
+        "DATA_PIPELINE_CONTRACT §1·§2",
+        "2026-10-10 공시 출처 조사 C_life §2·§3.5"
+      ],
+      "prereq_tasks": [],
+      "decision_gates": {
+        "start": [],
+        "real_data": [],
+        "merge": [],
+        "release": []
+      },
+      "path_policy": {
+        "precedence": "forbidden_first",
+        "note": "금지가 허용에 우선한다. 허용 경로는 금지 경로와 겹치지 않으며, 공용 파일은 아래 좁은 예외로만 허용",
+        "exceptions": []
+      },
+      "canon_change": null,
+      "allowed_paths": [
+        "tools/crawler/lifeplanet_pilot.py",
+        "tools/crawler/adapters/lifeplanet.py",
+        "tools/tests/test_lifeplanet_pilot.py",
+        "tools/tests/test_crawler_adapters.py",
+        "tools/tests/test_evidence_paths.py",
+        "tools/tests/fixtures/lifeplanet/**",
+        "packages/schemas/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
+        "data/manifests/README.md",
+        "data/manifests/life-kyobo-lifeplanet/**"
+      ],
+      "forbidden_paths": [
+        "docs/PRINCIPLES.md",
+        "docs/BLUEPRINT.md",
+        "docs/blueprint/SYSTEM_CONTRACT.md",
+        "docs/blueprint/REQUIREMENTS.md",
+        "docs/blueprint/DECISIONS.md",
+        "docs/decisions/**",
+        "docs/data/**",
+        "docs/design/CONSUMER_FLOW_SPEC.md",
+        "docs/design/화면_조작_설계서.md",
+        "docs/blueprint/proposals/**",
+        "docs/blueprint/validation/extracts/**",
+        "infra/r2/budget_policy.json",
+        "infra/r2/jobs/**",
+        "data/registry/*.csv",
+        "packages/schemas/vocabulary.json",
+        "docs/blueprint/VOCABULARY.md"
+      ],
+      "produces": [
+        "path:tools/crawler/lifeplanet_pilot.py",
+        "path:packages/schemas/json/discovery_manifest.schema.json",
+        "path:packages/schemas/json/expected_document.schema.json",
+        "path:data/manifests/life-kyobo-lifeplanet/**",
+        "path:docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md"
+      ],
+      "consumes": [
+        "path:data/registry/insurers.csv",
+        "path:docs/research/2026-10-10_source_survey/C_life.md"
+      ],
+      "test_outputs_within_allowed": true,
+      "outputs": [
+        "공시 2개 탭의 조회·종료·실패 근거와 판매본별 기대 문서가 포함된 로컬 manifest 및 공유 스키마"
+      ],
+      "tests": [
+        "python3 -m unittest tools.tests.test_lifeplanet_pilot -v",
+        "python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py",
+        "cargo test -p onjeon-contracts --locked --offline lifeplanet_manifest",
+        "bash packages/schemas/codegen/gen.sh --check"
+      ],
+      "done_criteria": [
+        "모의 전송의 상품 목록 GET 2건에서 판매본 958행과 종류별 958건씩 기대 문서를 기록한다",
+        "일반 인라인 스크립트의 명시적 빈 배열에서 종료를 기록하고 조건문 또는 nomodule에만 있는 대입은 공백으로 기록한다. 차단·구조 변경·미탐색을 구별한다",
+        "공유 계약은 두 조회 탭의 누락·중복, 탭에 맞지 않는 요청, 조회 역할 목록과 판매본에서 문서 한 종류를 함께 뺀 기록을 거부한다",
+        "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다"
+      ],
+      "required_test_ids": [],
+      "features": [],
+      "parallel_ok": true,
+      "conflict_paths": [
+        "tools/crawler/lifeplanet_pilot.py",
+        "tools/crawler/adapters/lifeplanet.py",
+        "tools/tests/test_lifeplanet_pilot.py",
+        "tools/tests/test_crawler_adapters.py",
+        "tools/tests/test_evidence_paths.py",
+        "tools/tests/fixtures/lifeplanet/**",
+        "packages/schemas/**",
+        "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
+        "data/manifests/README.md",
+        "data/manifests/life-kyobo-lifeplanet/**"
+      ],
+      "immediate_audit": false,
+      "blocked_by": null,
+      "notes": "합성 픽스처와 로컬 재생 전용 독립 과제다. 개발 시험 결과는 파일럿 보고서에 기록하며 P01·P02 완료 증거에서 제외한다. 실데이터 열거는 T-DT-04의 O19 국내 IP 관문 이후다. 파일 다운로드·R2 쓰기·서비스 적재는 범위 밖이다."
     },
     {
       "id": "T-AP-04",
@@ -6743,7 +6857,10 @@
       "conflict_paths": [
         "packages/rules-engine/src/**",
         "packages/twin-runtime/**",
-        "docs/release-readiness/evidence/T-TW-05/**"
+        "docs/release-readiness/evidence/T-TW-05/**",
+        "packages/rules-engine/Cargo.toml",
+        "packages/rules-engine/order-tests/Cargo.lock",
+        "packages/rules-engine/order-tests/Cargo.toml"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -7021,7 +7138,7 @@
       "tests": [
         "cargo test -p onjeon-api need",
         "cargo test -p onjeon-criteria eval",
-        "시험 need-flow-keep-addnone-hold-unknown: 실제 흐름(화면→API→기준 릴리스)에서 네 결과가 각각 나오는 입력 사례: (keep) 확인된 계약이 관심 상황을 이미 덮음, (no_add) 사용자 가정상 스스로 감당 가능하다고 입력, (hold) 결론을 바꾸는 입력이 비어 있음 → decisive_inputs 질문 1개, (unknown) 계약 판 미확인 → 그 계약에 기대는 이유만 unknown 표시. 네 경우 모두 점수·순위 없이 이유가 보이고 '추가 가입'이 기본 결론이 아니다",
+        "시험 need-flow-keep-addnone-hold-reviewadd: 실제 흐름(화면→API→기준 릴리스)에서 네 결과(need_verdict: keep·no_add·hold·review_add)가 각각 나오는 입력 사례: (keep) 확인된 계약이 관심 상황을 이미 덮음, (no_add) 사용자 가정상 스스로 감당 가능하다고 입력, (hold) 결론을 바꾸는 입력이 비어 있음 → decisive_inputs 질문 1개, (review_add) 기준 적용 범위를 사용자가 확인해야 해 추가 검토가 필요함(가족력만으로는 review_add가 나오지 않음). 네 경우 모두 점수·순위 없이 이유가 보이고 '추가 가입'이 기본 결론이 아니다. 계약 판 미확인은 verdict가 아니라 이유의 statement_kind=unknown으로 표시한다",
         "시험 reason-evidence-by-kind(재검토 R06③): 이유 종류별 근거를 검사한다. 사실 이유(statement_kind=fact) → assertion_refs가 릴리스 안 accepted 주장이어야 한다. 가정 이유(user_assumption) → user_assumption_ref가 개인 영역의 사용자 가정 판이어야 한다. 기준 평가 이유(criteria_eval) → criterion_version_ref가 기준 릴리스에 있고 criteria_application 승인분이어야 한다. 계산 결과 이유(calc_result) → eval_ref. 미확인 이유(unknown) → unknown_overlap 참조. 종류에 맞는 근거가 없는 이유는 응답에 실리지 않는다. 적용 승인 전(criteria_application 없음)에는 기준 평가 이유가 0건이고 사실·가정 이유만 실린다",
         "시험 need-result-reasons: (1) 모든 결과에 verdict와 이유 1개 이상. (2) 이유마다 statement_kind에 맞는 근거가 있다(reason-evidence-by-kind: 사실 이유→주장, 가정 이유→사용자 가정, 기준 평가 이유→기준 릴리스의 기준 판). (3) 'no_add(추가 없음)'와 'keep(유지)'가 실제로 나오는 입력 사례가 있다. (4) 기준 판을 정정하면 지난 결과가 영향 목록에 잡힌다. (5) 종합 점수·순위가 응답에 없다. (6) 가족력만으로 review_add가 나오지 않는다",
         "시험 no-composite-score(09 P17): 공개·개인 필요성 판단의 모든 응답과 스키마에 종합 점수·순위·추천 정답이 없고, keep·no_add·hold·review_add 결과마다 statement_kind별 이유와 근거 연결이 있다. score/rank 또는 추천 정답을 추가하거나 이유·근거를 제거한 변이는 실패한다",
@@ -7037,7 +7154,7 @@
       ],
       "required_test_ids": [
         "need-result-reasons",
-        "need-flow-keep-addnone-hold-unknown",
+        "need-flow-keep-addnone-hold-reviewadd",
         "reason-evidence-by-kind",
         "no-composite-score",
         "need-independent-of-paid-fields"
@@ -7163,7 +7280,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/web/app/(public)/**",
-        "docs/release-readiness/evidence/T-WB-01/**"
+        "docs/release-readiness/evidence/T-WB-01/**",
+        "apps/web/package-lock.json",
+        "apps/web/package.json"
       ],
       "immediate_audit": false,
       "blocked_by": "D-20은 배포만 막는다",
@@ -7963,7 +8082,9 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/mobile/lib/features/**",
-        "docs/release-readiness/evidence/T-MB-03/**"
+        "docs/release-readiness/evidence/T-MB-03/**",
+        "apps/mobile/pubspec.lock",
+        "apps/mobile/pubspec.yaml"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -8242,7 +8363,8 @@
         "시험 (점검 작업)"
       ],
       "done_criteria": [
-        "항목별 결과가 있고 미해결은 미해결로 적혀 있다"
+        "항목별 결과가 있고 미해결은 미해결로 적혀 있다",
+        "미해결로 기록한 점검 항목은 다른 목적 행의 완료 근거가 아니다. 미해결 상태를 '완료'로 바꾸지 않는다."
       ],
       "required_test_ids": [],
       "features": [
@@ -8323,19 +8445,35 @@
       ],
       "test_outputs_within_allowed": true,
       "outputs": [
-        "시험 계획(사전 고정), 실행 기록, 결과"
+        "시험 계획(사전 고정), 실행 기록, 결과",
+        "첫 세션 전 커밋한 PREREG와 확인 회차 결과(과제별 k/n·동일 오해 수), DEC-D-16 수치 판정 기록",
+        "확인 회차 결과 레코드(docs/release-readiness/evidence/T-UX-01/confirmation-round.json)의 PREREG 해시·새 참가자 수·과제별 통과 수치·U7 결과"
       ],
       "tests": [
-        "시험 (사용자 시험)"
+        "시험 (사용자 시험)",
+        "python3 -I tools/ci/check_ux_test_result.py --contract",
+        "python3 -I tools/ci/check_ux_test_result.py --result docs/release-readiness/evidence/T-UX-01/confirmation-round.json",
+        "시험 ux-prereg-frozen: 첫 세션 전 커밋한 PREREG 사본이 DEC-D-16 U1~U7 과제·수치·표본 기준과 소유자 확인을 기록하고, 시험 시작 전 고정 해시가 일치해야 한다. 시작 뒤 기준 변경은 그 회차를 무효로 한다",
+        "시험 ux-confirmation-round-passed: 새 비전문가 참가자 12명 이상 확인 회차에서 U1~U7을 과제별로 판정해 U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제 동일 오해 3명 이상 없음. 1회차(8~12명) 결과만으로는 통과가 아니다",
+        "시험 ux-u7-explanation-vs-source: 확인 회차의 U7 '설명과 원문 대조' 결과를 k/n과 동일 오해 수로 기록하고 DEC-D-16 90% 기준으로 판정한다(09 P18)"
       ],
       "done_criteria": [
         "수락 수치가 시험 전에 고정되어 있다",
         "실패 원인이 기록된다",
         "구현자 읽기 점검을 사용자 검증으로 쓰지 않는다",
         "사전 고정 과제에 DEC-D-16 U7 '설명과 원문 대조'(09 P18)가 있고, 확인 회차의 U7 결과가 DEC-D-16 수락 수치로 판정된다",
-        "PREREG에 고령 참가자 모집·과제 계획을 고정하고 U7 설명·원문 대조 결과를 기록한다(09 P18)"
+        "PREREG에 고령 참가자 모집·과제 계획을 고정하고 U7 설명·원문 대조 결과를 기록한다(09 P18)",
+        "첫 세션 전 커밋된 PREREG에 소유자 확인 또는 변경이 기록되어 있고, U1~U7 과제 문구·가상 계약·채점표·DEC-D-16 수치·참가자 기준이 고정되어 있다(DEC-D-16 §2·§4).",
+        "확인 회차는 1회차와 별도로 새 비전문가 참가자 12명 이상에게 가상 계약만 사용해 수행하고, 개인 계약·건강·가족 데이터를 쓰지 않는다(DEC-D-16 §2).",
+        "확인 회차 결과가 DEC-D-16 §3 수락 수치를 과제별로 충족한다: U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제에서 동일 오해 3명 이상 없음. 평균으로 판정하지 않는다.",
+        "실패한 과제는 원인을 기록하고 새 참가자로 재시험한다. 결과는 k/n으로 기록하고 작은 표본·가상 계약 한계를 명시한다(DEC-D-16 §3·§5).",
+        "수치를 기록만 했거나 PREREG만 있거나 1회차 결과만 있는 상태는 T-UX-01 완료가 아니며 09 P18·P19를 닫지 않는다. 확인 회차 통과 기록이 판정기 ux_confirmation 레코드로 검증되어야 한다."
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "ux-prereg-frozen",
+        "ux-confirmation-round-passed",
+        "ux-u7-explanation-vs-source"
+      ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
@@ -8344,7 +8482,7 @@
       ],
       "immediate_audit": false,
       "blocked_by": "시작: D-16(과제·표본·수락 수치가 고정되어야 실행)",
-      "notes": ""
+      "notes": "확인 회차 통과 결과가 없으면 완료가 아니다. 09 P18·P19는 판정기의 ux_confirmation 레코드가 DEC-D-16 수치를 충족할 때만 닫힌다."
     },
     {
       "id": "T-OP-11",
@@ -8550,7 +8688,7 @@
         "docs/release-readiness/evidence/T-OP-07/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "시작: D-03(운영 환경). 출시: D-12·D-17·D-18(해당 기능 켜기). 리허설 기록의 병합은 막히지 않는다",
+      "blocked_by": "시작: D-03(운영 환경). 출시: D-12·D-17·D-18(해당 기능 켜기). DEC-D-12로 앱 표시 범위 해결. D-12 release 게이트 등록과 표시 플래그 적용은 별도·잔여 조건이다. 리허설 기록의 병합은 막히지 않는다",
       "notes": ""
     },
     {
@@ -8630,13 +8768,16 @@
       "outputs": [
         "evidence/T-OP-08/에 감리·다섯 축 보고서와 수락 실행 로그",
         "출시 준비 판정기 tools/release_readiness/check.py는 docs/blueprint/progress/tasks_state.json의 과제별 post_merge 상태·병합 SHA·증거 파일과 feature_registry의 비제외 항목 전부의 tasks(post_merge 상태)·evidence(실제 데이터 증거 기록 참조)·acceptance_tests(실행 로그)를 대조한다",
-        "선행 제품 과제의 evidence/<과제 ID>/ 증거를 검토하고 readiness.json에 행·기능별 상대 경로와 수락 실행 결과를 집계한다. 과제 상태·병합 SHA는 통합 담당자가 tasks_state.json에 기록하며 판정기는 원장만 상태 근거로 읽는다. 개발 도구 회귀 로그만으로 제품 행을 닫지 않는다"
+        "선행 제품 과제의 evidence/<과제 ID>/ 증거를 검토하고 readiness.json에 행·기능별 상대 경로와 수락 실행 결과를 집계한다. 과제 상태·병합 SHA는 통합 담당자가 tasks_state.json에 기록하며 판정기는 원장만 상태 근거로 읽는다. 개발 도구 회귀 로그만으로 제품 행을 닫지 않는다",
+        "readiness.json의 evidence_records는 증거 경로마다 kind·비시험 release_id·고정 R2 원본 해시(archive_listing_raw.json)·producing_task·environment·origin을 기록하고, 판정기는 environment=test·origin=fixture·목록 밖 원본 해시·행에 연결되지 않은 producing_task를 거부한다. 09의 증거 ID 열이 행과 레코드 ID 접두를 고정한다"
       ],
       "tests": [
         "python3 -I tools/release_readiness/check.py --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
         "시험 release-readiness-rejects-incomplete: 등록부 항목 하나의 evidence 또는 acceptance_tests 로그를 지우거나 과제 하나를 미완료로 바꾸면 판정기가 종료 코드 1을 내고 그 항목을 지목한다. 제외 항목은 scope_decision(승인된 범위 결정 ID)이 있을 때만 제외로 인정한다",
         "python3 -I tools/release_readiness/check.py --purpose docs/blueprint/proposals/설계검토_결과/09_제품목적_대응표.md --registry docs/blueprint/proposals/설계검토_결과/tasks.json --evidence docs/release-readiness/evidence/",
+        "시험 evidence-provenance-recorded: 행·기능이 참조하는 모든 증거와 수락 로그에 kind·비시험 release_id·고정 R2 목록 원본 해시·producing_task 레코드가 있어야 하며, environment=test·origin=fixture·행 밖 증거 ID는 그 항목을 연다. 09의 증거 ID 열과 레코드 ID 접두가 일치해야 한다",
         "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다",
+        "시험 ux-confirmation-round-passed(09 P18·P19): P18·P19 행은 ux_confirmation 레코드의 PREREG 해시·새 참가자 12명 이상·과제별 DEC-D-16 수치·U7 결과가 통과할 때만 닫힌다. 기록만 있고 결과가 없거나 미달이면 두 행은 열린다",
         "시험 invariant-tests-all-verified: BLUEPRINT §8의 불변식 전체에 대한 작업·필수 시험 ID를 대조하고, 과제 상태 및 해당 소유자의 성공 실행 기록을 확인한다. 행·등록·증거 삭제, 실패 또는 잘못된 소유자는 판정기를 실패시킨다"
       ],
       "done_criteria": [
@@ -8644,9 +8785,11 @@
         "출시 판정은 사용자 결정으로 넘긴다",
         "축 5 자동 개발 운영 기록에 모의·실제 실행기의 기존 검증 보고서를 인용하고, 보고서 누락과 미검증 항목을 명시한다",
         "release-readiness-rejects-incomplete 통과. 판정기가 등록부의 명시적 집합을 검사하며 사람의 발견에 기대지 않는다",
+        "행·기능의 모든 증거와 수락 로그가 출처 레코드를 갖는다. 판정기는 09 증거 ID 열의 행 네임스페이스, 비시험 release_id, 고정 R2 원본 해시, 행에 연결된 producing_task를 확인하고 environment=test·origin=fixture 기록을 열린 항목으로 남긴다",
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
         "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다",
-        "invariant-tests-all-verified 통과 및 과제 증거 경로에 실행 기록 등록"
+        "invariant-tests-all-verified 통과 및 과제 증거 경로에 실행 기록 등록",
+        "P18·P19는 T-UX-01 확인 회차 결과의 ux_confirmation 레코드가 DEC-D-16 수락 수치를 충족할 때만 닫는다. PREREG·수치 기록만으로는 두 행을 닫지 않는다."
       ],
       "required_test_ids": [
         "release-readiness-rejects-incomplete",

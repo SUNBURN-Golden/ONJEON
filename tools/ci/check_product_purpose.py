@@ -42,6 +42,9 @@ REQUIRED_TEST_IDS = frozenset({
     "denominator-agreement-not-completeness",
     "coverage-denominator-basis-independent",
     "daily-check-achievement-rate",
+    "ux-prereg-frozen",
+    "ux-confirmation-round-passed",
+    "ux-u7-explanation-vs-source",
 })
 EXPECTED_ROWS = {f"P{i:02}" for i in range(1, 21)}
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
@@ -70,19 +73,68 @@ REQUIRED_TEST_OWNERS = {
     "purpose-rows-all-closed": {"T-OP-08"},
     "mobile-screen-accessibility": {"T-MB-03"},
     "public-web-accessibility": {"T-WB-01"},
+    "ux-prereg-frozen": {"T-UX-01"},
+    "ux-confirmation-round-passed": {"T-UX-01"},
+    "ux-u7-explanation-vs-source": {"T-UX-01"},
 }
 REQUIRED_ROW_OWNERS = {
-    "P01": {"T-DT-04", "T-DT-07", "T-AP-04"},
+    "P01": {"T-DT-04", "T-DT-07", "T-AP-04", "T-TW-01"},
     "P02": {"T-DT-04", "T-AP-04"},
-    "P03": {"T-WB-01"},
+    "P03": {"T-WB-01", "T-MB-02"},
     "P06": {"T-KN-04"},
     "P08": {"T-MB-04"},
+    "P14": {"T-OP-02"},
     "P16": {"T-MB-04"},
     "P17": {"T-AP-09"},
     "P18": {"T-AP-01", "T-AP-02", "T-MB-01", "T-MB-03"},
     "P19": {"T-MB-03", "T-WB-01"},
     "P20": {"T-CT-05", "T-CT-06", "T-PS-03", "T-PS-04", "T-AP-09", "T-MB-04", "T-AP-06", "T-OP-05"},
 }
+
+
+import shlex
+
+GATE_TASK = "T-OP-08"
+GATE_TEST = "purpose-rows-all-closed"
+# The closure command is checked against the exact program argv, each option exactly once with
+# its exact value, nothing else (no extra flags, suffixed paths, redirects or shell operators).
+GATE_PROGRAM = ("python3", "-I", "tools/release_readiness/check.py")
+GATE_OPTIONS = {"--purpose": DEFAULT_PURPOSE.as_posix(), "--registry": DEFAULT_TASKS.as_posix(),
+                "--evidence": "docs/release-readiness/evidence/"}
+GATE_COMMAND = " ".join([*GATE_PROGRAM, *(f"{k} {v}" for k, v in GATE_OPTIONS.items())])
+
+
+def check_gate(tasks_path, by_id):
+    task = by_id.get(GATE_TASK)
+    if task is None:
+        return [C.Finding("PURPOSE-GATE", str(tasks_path), 0, f"closure gate task {GATE_TASK} is missing")]
+    out = []
+    if task.get("final_gate") is not True:
+        out.append(C.Finding("PURPOSE-GATE", str(tasks_path), 0, f"{GATE_TASK} is no longer final_gate"))
+    if GATE_TEST not in task.get("required_test_ids", []):
+        out.append(C.Finding("PURPOSE-GATE", str(tasks_path), 0,
+                             f"{GATE_TASK} no longer requires {GATE_TEST}"))
+    tests = task.get("tests", [])
+    if not isinstance(tests, list) or not any(is_gate_command(cmd) for cmd in tests):
+        out.append(C.Finding("PURPOSE-GATE", str(tasks_path), 0,
+                             f"{GATE_TASK} tests lack the closure command: {GATE_COMMAND}"))
+    return out
+
+
+def is_gate_command(cmd):
+    """True only for GATE_PROGRAM followed by every GATE_OPTIONS pair once, in any order, and nothing else."""
+    # shlex treats newlines as whitespace, while a shell can use them to end the command.
+    if not isinstance(cmd, str) or "\n" in cmd or "\r" in cmd:
+        return False
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return False
+    n = len(GATE_PROGRAM)
+    if tuple(argv[:n]) != GATE_PROGRAM or len(argv) != n + 2 * len(GATE_OPTIONS):
+        return False
+    pairs = list(zip(argv[n::2], argv[n + 1::2]))
+    return dict(pairs) == GATE_OPTIONS and len({key for key, _ in pairs}) == len(pairs)
 
 
 def check(tasks_path, purpose_path):
@@ -110,6 +162,9 @@ def check(tasks_path, purpose_path):
             if test not in registered.get(owner, set()):
                 out.append(C.Finding("PURPOSE-OWNER", str(tasks_path), 0,
                                      f"{owner}: required product-purpose test ID {test!r} is not registered on its assigned task"))
+    # Reject missing ownership first, then validate the mandatory executable gate.
+    if not out:
+        out.extend(check_gate(tasks_path, {t["id"]: t for t in tasks}))
     seen = set()
     task_column = None
     for line_no, line in enumerate(purpose.splitlines(), 1):
@@ -156,6 +211,7 @@ def selftest():
     rows = [{"id": owner, "required_test_ids": sorted(
         test for test, assigned in REQUIRED_TEST_OWNERS.items() if owner in assigned)}
         for owner in sorted(owners)]
+    next(t for t in rows if t["id"] == GATE_TASK).update(final_gate=True, tests=[GATE_COMMAND])
     rows.append({"id": "T-AA-01", "required_test_ids": []})
     tasks = json.dumps({"tasks": rows})
     missing_test = json.loads(tasks)

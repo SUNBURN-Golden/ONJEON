@@ -1,6 +1,6 @@
 {
   "$comment": "오류 코드 정본 (02_구현계약 §4, C-22). 검사: src/errors.rs. classes는 코드의 클래스 글자와 어휘 축 error_class 값(vocabulary.json 1.6.0)의 대응이며, ErrorResponse.error_class에는 어휘 값을 싣고 code에는 글자를 싣는다(checks.rs가 대응을 확인). 계약 판 고정: contracts_version은 packages/schemas/Cargo.toml의 version과 같아야 한다(C-23).",
-  "contracts_version": "0.1.0",
+  "contracts_version": "0.2.0",
   "code_format": "ONJ-<zone>-<class>-<nnn>",
   "zones": {
     "CT": "contracts",
@@ -99,7 +99,31 @@
       "screen_state": "undeterminable",
       "screen_ko": "판단 불가",
       "message_key": "err.date_out_of_range",
-      "note_ko": "정상 결과의 상태로 전달한다(02 §4.1)"
+      "note_ko": "필수 날짜 계산이 지원 범위를 벗어나면 ScenarioResult.result_code에 싣고 display_status=hold로 표시한다"
+    },
+    {
+      "code": "ONJ-TW-X-012",
+      "error_class": "X",
+      "zone": "TW",
+      "meaning_ko": "필수 계산의 산술 오버플로 또는 규칙·엔진 결함",
+      "delivery": "http_error",
+      "http_status": 500,
+      "retryable": false,
+      "screen_state": "error",
+      "screen_ko": "계산 오류",
+      "message_key": "err.engine_evaluation_failed"
+    },
+    {
+      "code": "ONJ-TW-V-013",
+      "error_class": "V",
+      "zone": "TW",
+      "meaning_ko": "요청의 계산 입력 형식·값·순서 오류",
+      "delivery": "http_error",
+      "http_status": 400,
+      "retryable": false,
+      "screen_state": "error",
+      "screen_ko": "계산 입력 확인",
+      "message_key": "err.invalid_evaluation_input"
     },
     {
       "code": "ONJ-AP-L-020",

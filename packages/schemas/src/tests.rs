@@ -54,6 +54,8 @@ fn every_fixture_round_trips_through_its_type() {
     round_trip::<Assertion>(fixture!("Assertion.relation"));
     round_trip::<Assertion>(fixture!("Assertion.value"));
     round_trip::<ReleaseManifest>(fixture!("ReleaseManifest"));
+    round_trip::<DiscoveryManifest>(fixture!("DiscoveryManifest"));
+    round_trip::<ExpectedDocument>(fixture!("ExpectedDocument"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.payable"));
     round_trip::<EvaluationResult>(fixture!("EvaluationResult.undetermined"));
     round_trip::<ScenarioResult>(fixture!("ScenarioResult.evaluated"));
@@ -68,6 +70,156 @@ fn every_fixture_round_trips_through_its_type() {
     round_trip::<PremiumObservation>(fixture!("PremiumObservation.unavailable"));
     round_trip::<ContractSnapshot>(fixture!("ContractSnapshot"));
     round_trip::<ErrorResponse>(fixture!("ErrorResponse"));
+}
+
+#[test]
+fn discovery_manifest_completion_requires_termination_evidence() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+    manifest.complete = true;
+    let gap = manifest.listings[1].gap.take();
+    let violations = check_discovery_manifest(&manifest);
+    assert_eq!(violations.len(), 2);
+    assert_eq!(violations[0].rule, "discovery_listing_evidence");
+    assert_eq!(violations[1].rule, "discovery_manifest_completion");
+
+    manifest.listings[1].gap = gap;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_manifest_completion"
+    );
+    manifest.complete = false;
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut termination = manifest.listings[0].termination.clone().unwrap();
+    termination.row_count = 0;
+    manifest.listings[1].termination = Some(termination);
+    manifest.complete = true;
+    assert_eq!(
+        check_discovery_manifest(&manifest)[0].rule,
+        "discovery_listing_evidence"
+    );
+}
+
+#[test]
+fn lifeplanet_manifest_requires_both_requested_tabs_exactly_once() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    let on_sale = manifest.listings[0].clone();
+    let mut discontinued = manifest.listings[1].clone();
+    let mut termination = on_sale.termination.clone().unwrap();
+    termination.row_count = 0;
+    discontinued.gap = None;
+    discontinued.termination = Some(termination);
+    manifest.complete = true;
+    manifest.listings = vec![discontinued.clone(), on_sale.clone()];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut wrong_url = discontinued.clone();
+    wrong_url.request.url = on_sale.request.url.clone();
+    let mut wrong_method = discontinued.clone();
+    wrong_method.request.method = "POST".into();
+    for listings in [
+        vec![on_sale.clone()],
+        vec![discontinued.clone()],
+        vec![on_sale.clone(), on_sale.clone()],
+        vec![on_sale.clone(), discontinued.clone(), discontinued],
+        vec![on_sale.clone(), wrong_url],
+        vec![on_sale.clone(), wrong_method],
+    ] {
+        manifest.listings = listings;
+        let violations = check_discovery_manifest(&manifest);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_listing_scope");
+    }
+
+    manifest.source_id = "example_association".into();
+    manifest.channel = "association".into();
+    manifest.listings = vec![on_sale];
+    assert!(check_discovery_manifest(&manifest).is_empty());
+}
+
+#[test]
+fn lifeplanet_manifest_requires_all_three_document_roles() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    manifest.listings[1].gap = None;
+    manifest.listings[1].rows = manifest.listings[0].rows.clone();
+    manifest.listings[1].termination = manifest.listings[0].termination.clone();
+    manifest.complete = true;
+    manifest.queried_doc_roles.reverse();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    for missing_role in [DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod] {
+        let mut reduced = manifest.clone();
+        reduced
+            .queried_doc_roles
+            .retain(|role| *role != missing_role);
+        for row in reduced.listings.iter_mut().flat_map(|tab| &mut tab.rows) {
+            row.expected_documents
+                .retain(|doc| doc.doc_role != missing_role);
+        }
+        let violations = check_discovery_manifest(&reduced);
+        assert_eq!(violations.len(), 1, "{missing_role:?}");
+        assert_eq!(violations[0].rule, "discovery_lifeplanet_document_roles");
+        reduced.source_id = "example_association".into();
+        assert!(check_discovery_manifest(&reduced).is_empty());
+    }
+}
+
+#[test]
+fn discovery_manifest_validates_the_row_and_document_denominator() {
+    let mut manifest: DiscoveryManifest =
+        serde_json::from_str(fixture!("DiscoveryManifest")).unwrap();
+    let mut termination = manifest.listings[0].termination.clone().unwrap();
+    termination.row_count = 0;
+    manifest.listings[1].gap = None;
+    manifest.listings[1].termination = Some(termination);
+    manifest.complete = true;
+    manifest.listings[0].rows[0].expected_documents.reverse();
+    assert!(check_discovery_manifest(&manifest).is_empty());
+
+    let mut missing_row = manifest.clone();
+    missing_row.listings[0].rows.clear();
+    let violations = check_discovery_manifest(&missing_row);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_listing_row_count");
+
+    let mut missing_roles = manifest.clone();
+    missing_roles.listings[0].rows[0]
+        .expected_documents
+        .truncate(1);
+    let violations = check_discovery_manifest(&missing_roles);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut duplicate_role = manifest.clone();
+    let docs = &mut duplicate_role.listings[0].rows[0].expected_documents;
+    docs.push(docs[0].clone());
+    let violations = check_discovery_manifest(&duplicate_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut unexpected_role = manifest.clone();
+    unexpected_role.listings[0].rows[0].expected_documents[0].doc_role = DocRole::RiderTerms;
+    let violations = check_discovery_manifest(&unexpected_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_row_document_roles");
+
+    let mut wrong_row = manifest.clone();
+    wrong_row.listings[0].rows[0].expected_documents[0].listing_row_id = "a".repeat(64);
+    let violations = check_discovery_manifest(&wrong_row);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_document_row_id");
+
+    let mut duplicate_queried_role = manifest;
+    duplicate_queried_role
+        .queried_doc_roles
+        .push(DocRole::Terms);
+    let violations = check_discovery_manifest(&duplicate_queried_role);
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "discovery_queried_document_roles");
 }
 
 #[test]
@@ -298,6 +450,48 @@ fn contracts_version_matches_the_generated_clients() {
 
 // ---- wire compatibility with the real rule engine -----------------------
 
+// Exercise the original shared snapshots as raw JSON, including rules superseded
+// by engine-owned revisions in the full case matrix below.
+#[test]
+fn shared_rule_json_round_trips_through_the_engine_and_contract() {
+    use onjeon_rules_engine::Rule;
+
+    let dir = schemas_dir().join("../fixtures/rules");
+    let mut checked = 0;
+    for (rule_file, minimum_cases) in [
+        ("fixture-rule-001", 14),
+        ("real/kyobo-cancer-main-dx", 15),
+        ("real/kb-driver-fine", 5),
+    ] {
+        let rule_src = std::fs::read_to_string(dir.join(format!("{rule_file}.json"))).unwrap();
+        let rule = Rule::from_json_str(&rule_src).unwrap();
+        let cases: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(format!("{rule_file}.cases.json"))).unwrap(),
+        )
+        .unwrap();
+        let rows = cases["cases"].as_array().unwrap();
+        assert!(rows.len() >= minimum_cases, "{rule_file} lost cases");
+        for case in rows {
+            let inputs = case
+                .get("inputs")
+                .cloned()
+                .unwrap_or_else(|| engine_fixtures::merged(&cases["base"], case.get("set")));
+            let result = rule.evaluate(&inputs).unwrap();
+            let wire = serde_json::to_string(&result).unwrap();
+            let typed = round_trip::<EvaluationResult>(&wire);
+            assert_eq!(
+                check_evaluation_result(&typed),
+                vec![],
+                "engine result breaks a contract invariant: {wire}"
+            );
+            let effect = typed.contract_effect.expect("rule-0.1 fixture effect");
+            assert_eq!(effect.kind, CONTRACT_EFFECT_NONE, "{wire}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 34, "expected all shared results, got {checked}");
+}
+
 #[test]
 fn rule_engine_output_deserializes_into_evaluation_result() {
     use engine_fixtures::{cases, real_cases, real_rules, rule_json, REAL_CASE_COUNT};
@@ -388,7 +582,7 @@ fn engine_payout_kinds_are_the_contract_payout_axis() {
     use onjeon_rules_engine::Rule;
     let dir = schemas_dir().join("../fixtures/rules");
     let rule_src = std::fs::read_to_string(dir.join("fixture-rule-001.json")).unwrap();
-    let rule = Rule::from_json(&serde_json::from_str(&rule_src).unwrap()).unwrap();
+    let rule = Rule::from_json_str(&rule_src).unwrap();
     let cases: Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("fixture-rule-001.cases.json")).unwrap(),
     )
@@ -450,6 +644,21 @@ fn premium_amount_and_reason_follow_value_state() {
         let mut observation = known.clone();
         observation.value_state = value_state;
         observation.raw_amount = Some(0);
+        if value_state == ValueState::Derived {
+            observation.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+            observation.derivation = Some(PremiumDerivation {
+                kind: DerivationKind::PeriodTotalOverCount,
+                result_krw: 0,
+                inputs: vec![PremiumDerivationInput {
+                    amount_krw: 0,
+                    evidence_ref: "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+                }],
+                count: Some(2),
+                rounding: None,
+                rate_artifact_ref: None,
+                reproduction_record_ref: None,
+            });
+        }
         assert!(
             check_premium_observation(&observation).is_empty(),
             "{value_state:?}"
@@ -510,6 +719,215 @@ fn premium_amount_and_reason_follow_value_state() {
 }
 
 #[test]
+fn premium_derivation_is_structured_and_reproducible() {
+    let raw = "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut p: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    p.value_state = ValueState::Derived;
+    p.raw_amount = Some(51_290);
+    p.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    p.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert!(check_premium_observation(&p).is_empty());
+
+    // The stored amount and the derivation result are one fact.
+    p.raw_amount = Some(51_291);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+    p.raw_amount = Some(51_290);
+
+    // Free text cannot be expressed by the typed contract; a missing structure is rejected.
+    p.derivation = None;
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+    p.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+
+    // Count and rounding are recomputed exactly, without floats.
+    p.derivation.as_mut().unwrap().count = None;
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    p.derivation.as_mut().unwrap().count = Some(4);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    p.derivation.as_mut().unwrap().inputs[0].amount_krw = 100;
+    p.derivation.as_mut().unwrap().count = Some(3);
+    p.derivation.as_mut().unwrap().result_krw = 33;
+    p.raw_amount = Some(33);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements",
+        "an inexact division needs a declared rounding"
+    );
+    p.derivation.as_mut().unwrap().rounding = Some(PremiumDerivationRounding {
+        mode: Rounding::Floor,
+        unit_krw: 1,
+    });
+    assert!(check_premium_observation(&p).is_empty());
+    p.derivation.as_mut().unwrap().result_krw = 34;
+    p.raw_amount = Some(34);
+    assert_eq!(
+        check_premium_observation(&p)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
+    // annual_over_12 is a monthly average of an annual amount, never a monthly-comparable price.
+    let mut annual = p.clone();
+    annual.raw_amount = Some(51_290);
+    annual.payment_cycle = Some("annual".into());
+    annual.derivation_kind = Some(DerivationKind::AnnualOver12);
+    annual.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::AnnualOver12,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 615_480,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(12),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert!(check_premium_observation(&annual).is_empty());
+    // The source observation must be annual: a 월납 (or unknown) cycle cannot be shown as 연납÷12.
+    annual.payment_cycle = Some("monthly".into());
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    annual.payment_cycle = None;
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    annual.payment_cycle = Some("annual".into());
+    annual.comparison_eligible = true;
+    assert_eq!(
+        check_premium_observation(&annual)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
+    // table_derived reproductions need the rate artifact and the reproduction record.
+    let mut table = annual.clone();
+    table.comparison_eligible = false;
+    table.price_basis = PriceBasis::TableDerived;
+    table.derivation_kind = Some(DerivationKind::RateTableReproduction);
+    table.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::RateTableReproduction,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 51_290,
+            evidence_ref: raw.into(),
+        }],
+        count: None,
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
+    assert_eq!(
+        check_premium_observation(&table)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+    table.derivation.as_mut().unwrap().rate_artifact_ref = Some(raw.into());
+    table.derivation.as_mut().unwrap().reproduction_record_ref = Some(raw.into());
+    assert!(check_premium_observation(&table).is_empty());
+
+    // An annual amount that is itself a full rate-table reproduction may keep
+    // price_basis=table_derived while its monthly display divides by 12, as long as the
+    // reproduction artifacts are present.
+    let mut table_annual = table.clone();
+    table_annual.payment_cycle = Some("annual".into());
+    table_annual.derivation_kind = Some(DerivationKind::AnnualOver12);
+    table_annual.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::AnnualOver12,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 615_480,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(12),
+        rounding: None,
+        rate_artifact_ref: Some(raw.into()),
+        reproduction_record_ref: Some(raw.into()),
+    });
+    assert!(check_premium_observation(&table_annual).is_empty());
+    table_annual.derivation.as_mut().unwrap().rate_artifact_ref = None;
+    assert_eq!(
+        check_premium_observation(&table_annual)[0].rule,
+        "chk_premium_derivation_requirements",
+        "table_derived annual_over_12 still needs the annual amount's reproduction artifacts"
+    );
+    table_annual.derivation.as_mut().unwrap().rate_artifact_ref = Some(raw.into());
+
+    // A period total is not a rate-table reproduction, so table_derived cannot label one.
+    let mut table_period = table.clone();
+    table_period.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    table_period.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 51_290,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 153_870,
+            evidence_ref: raw.into(),
+        }],
+        count: Some(3),
+        rounding: None,
+        rate_artifact_ref: Some(raw.into()),
+        reproduction_record_ref: Some(raw.into()),
+    });
+    assert_eq!(
+        check_premium_observation(&table_period)[0].rule,
+        "chk_premium_derivation_requirements"
+    );
+
+    // A directly observed amount cannot claim a derivation.
+    let mut observed = table.clone();
+    observed.value_state = ValueState::Observed;
+    assert_eq!(
+        check_premium_observation(&observed)[0].rule,
+        "chk_premium_derivation_matches_value_state"
+    );
+
+    // ...and an observed amount can never carry the table_derived evidence type, even
+    // without a derivation (the DB constraint has the same name).
+    let mut observed_table: PremiumObservation =
+        serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    assert_ne!(observed_table.price_basis, PriceBasis::TableDerived);
+    observed_table.price_basis = PriceBasis::TableDerived;
+    assert_eq!(
+        check_premium_observation(&observed_table)[0].rule,
+        "chk_premium_table_derived_requires_derivation"
+    );
+}
+
+#[test]
 fn premium_comparison_eligibility_needs_the_full_condition_set() {
     let raw: PremiumObservation = serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
     assert!(
@@ -530,6 +948,20 @@ fn premium_comparison_eligibility_needs_the_full_condition_set() {
     let mut derived = eligible.clone();
     derived.value_state = ValueState::Derived;
     derived.raw_amount = Some(0);
+    derived.derivation_kind = Some(DerivationKind::PeriodTotalOverCount);
+    derived.derivation = Some(PremiumDerivation {
+        kind: DerivationKind::PeriodTotalOverCount,
+        result_krw: 0,
+        inputs: vec![PremiumDerivationInput {
+            amount_krw: 0,
+            evidence_ref:
+                "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        }],
+        count: Some(2),
+        rounding: None,
+        rate_artifact_ref: None,
+        reproduction_record_ref: None,
+    });
     assert!(check_premium_observation(&derived).is_empty());
     derived.raw_amount = None;
     assert!(check_premium_observation(&derived)
@@ -781,6 +1213,222 @@ fn blocked_scenario_carries_no_engine_result() {
         check_scenario_result(&bad)[0].rule,
         "blocked_means_no_engine_call"
     );
+}
+
+#[test]
+fn date_range_result_carries_a_hold_without_a_payout_or_pre_engine_blockers() {
+    let fixture = fixture!("ScenarioResult.date_out_of_range");
+    round_trip::<ScenarioResult>(fixture);
+    let held: ScenarioResult = serde_json::from_str(fixture).unwrap();
+    assert!(check_scenario_result(&held).is_empty());
+    let blocked: ScenarioResult = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    for invalid in [
+        ScenarioResult {
+            result_code: Some("ONJ-TW-X-012".into()),
+            ..held.clone()
+        },
+        ScenarioResult {
+            display_status: DisplayStatus::Confirmed,
+            ..held.clone()
+        },
+        ScenarioResult {
+            evaluation: evaluated.evaluation,
+            ..held.clone()
+        },
+        ScenarioResult {
+            blocked_by: blocked.blocked_by,
+            ..held
+        },
+    ] {
+        assert_eq!(
+            check_scenario_result(&invalid)[0].rule,
+            "date_range_result_means_hold"
+        );
+    }
+}
+
+#[test]
+fn explain_needs_an_engine_result_and_amounts_need_sources() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    // A circuit-breaker hold may carry no engine call and no link block (02 §2.5).
+    let mut missing_engine = evaluated.clone();
+    missing_engine.evaluation = None;
+    missing_engine.explain = None;
+    missing_engine.display_status = DisplayStatus::Hold;
+    assert!(check_scenario_result(&missing_engine).is_empty());
+
+    // An explanation claims an engine result to explain.
+    missing_engine.explain = evaluated.explain.clone();
+    assert_eq!(rules(&missing_engine), vec!["explain_requires_evaluation"]);
+
+    let mut bad_source = evaluated.clone();
+    bad_source.explain.as_mut().unwrap().amounts[0].source = "unknown:1".into();
+    assert_eq!(rules(&bad_source), vec!["explain_amount_has_source"]);
+}
+
+#[test]
+fn scenario_display_status_matches_the_payout() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    let mut confirmed = evaluated.clone();
+    confirmed.display_status = DisplayStatus::Confirmed;
+    assert!(check_scenario_result(&confirmed).is_empty());
+
+    let zero: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.zero_denominator")).unwrap();
+    let mut unknown = zero.clone();
+    unknown.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&unknown),
+        vec![
+            "calculation_issue_means_hold",
+            "confirmed_requires_determined_payout"
+        ]
+    );
+    unknown.evaluation.as_mut().unwrap().amount_issues = None;
+    assert_eq!(
+        rules(&unknown),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let undetermined: EvaluationResult =
+        serde_json::from_str(fixture!("EvaluationResult.undetermined")).unwrap();
+    let mut unknown_eligibility = evaluated.clone();
+    unknown_eligibility.evaluation = Some(undetermined);
+    unknown_eligibility.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&unknown_eligibility),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let mut no_engine = evaluated.clone();
+    no_engine.evaluation = None;
+    no_engine.explain = None;
+    no_engine.display_status = DisplayStatus::Confirmed;
+    assert_eq!(
+        rules(&no_engine),
+        vec!["confirmed_requires_determined_payout"]
+    );
+
+    let mut not_applicable = evaluated.clone();
+    not_applicable.display_status = DisplayStatus::NotApplicable;
+    assert_eq!(
+        rules(&not_applicable),
+        vec!["not_applicable_requires_not_payable"]
+    );
+
+    not_applicable.evaluation = None;
+    not_applicable.explain = None;
+    assert_eq!(
+        rules(&not_applicable),
+        vec!["not_applicable_requires_not_payable"]
+    );
+
+    let mut not_payable = evaluated.clone();
+    not_payable.display_status = DisplayStatus::NotApplicable;
+    let engine = not_payable.evaluation.as_mut().unwrap();
+    engine.eligibility = Tri::False;
+    engine.payout = PayoutResult {
+        kind: Payout::NotPayable,
+        amount: None,
+        conditional_amount: None,
+    };
+    engine.contract_effect = Some(ContractEffectResult {
+        kind: CONTRACT_EFFECT_NONE.into(),
+        effect: None,
+        conditional_effect: None,
+    });
+    assert!(check_scenario_result(&not_payable).is_empty());
+}
+
+#[test]
+fn scenario_evaluation_release_matches_the_echoed_release() {
+    let evaluated: ScenarioResult =
+        serde_json::from_str(fixture!("ScenarioResult.evaluated")).unwrap();
+    let rules = |s: &ScenarioResult| {
+        check_scenario_result(s)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+
+    // The legacy shape (no publication_state) is still checked for the release tie.
+    let mut current = evaluated.clone();
+    let release = current.release_id.clone();
+    let engine = current.evaluation.as_mut().unwrap();
+    engine.publication_state = None;
+    engine.release_id = Some(release);
+    assert!(check_scenario_result(&current).is_empty());
+
+    let mut other = evaluated.clone();
+    let engine = other.evaluation.as_mut().unwrap();
+    engine.publication_state = None;
+    engine.release_id = Some("rel:20261001-9".into());
+    assert_eq!(rules(&other), vec!["evaluation_release_matches_result"]);
+}
+
+#[test]
+fn publishable_evaluation_needs_evidence_refs() {
+    let payable: EvaluationResult =
+        serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();
+    let rules = |e: &EvaluationResult| {
+        check_evaluation_result(e)
+            .iter()
+            .map(|v| v.rule)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        payable.publication_state,
+        Some(PublicationState::FixtureOnly)
+    );
+
+    // fixture_only rules may cite no clause (the engine loader allows an empty list).
+    let mut fixture = payable.clone();
+    fixture.evidence_refs.clear();
+    assert!(check_evaluation_result(&fixture).is_empty());
+
+    let mut candidate = payable.clone();
+    candidate.publication_state = Some(PublicationState::Candidate);
+    candidate.release_id = Some("rel:20261001-1".into());
+    candidate.evidence_refs.clear();
+    assert_eq!(
+        rules(&candidate),
+        vec!["evidence_refs_required_for_publishable_rule"]
+    );
+
+    candidate.evidence_refs = vec!["clause-1".into()];
+    assert!(check_evaluation_result(&candidate).is_empty());
+
+    // A legacy result without publication_state cannot bypass the check when it names a release.
+    let mut legacy_publishable = payable.clone();
+    legacy_publishable.publication_state = None;
+    legacy_publishable.release_id = Some("rel:20261001-1".into());
+    legacy_publishable.evidence_refs.clear();
+    assert_eq!(
+        rules(&legacy_publishable),
+        vec!["evidence_refs_required_for_publishable_rule"]
+    );
+
+    // A legacy fixture result (no release) still round-trips with an empty list.
+    legacy_publishable.release_id = None;
+    assert!(check_evaluation_result(&legacy_publishable).is_empty());
 }
 
 #[test]

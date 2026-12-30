@@ -12,9 +12,10 @@ use crate::evidence_ref::{
 };
 use crate::{
     Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DisplayStatus, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanView, PremiumObservation,
-    PublicationState, ReleaseManifest, ReviewStatus, ScenarioResult, Sensitivity, Tri, ValueState,
+    ContractSnapshot, CoverageDetail, DerivationKind, DiscoveryManifest, DisplayStatus, DocRole,
+    ErrorClass, ErrorResponse, EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult,
+    Payout, PlanView, PremiumDerivationRounding, PremiumObservation, PriceBasis, PublicationState,
+    ReleaseManifest, ReviewStatus, Rounding, SaleStatus, ScenarioResult, Tri, ValueState,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -41,6 +42,106 @@ fn v(rule: &'static str, message: &str) -> Violation {
     }
 }
 
+pub fn check_discovery_manifest(manifest: &DiscoveryManifest) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let queried_roles: HashSet<_> = manifest.queried_doc_roles.iter().copied().collect();
+    if queried_roles.len() != manifest.queried_doc_roles.len() {
+        out.push(v(
+            "discovery_queried_document_roles",
+            "queried_doc_roles must not contain duplicate roles",
+        ));
+    }
+
+    if manifest.source_id == "disclosure_life-kyobo-lifeplanet" {
+        if queried_roles
+            != HashSet::from([DocRole::Terms, DocRole::Summary, DocRole::BusinessMethod])
+        {
+            out.push(v(
+                "discovery_lifeplanet_document_roles",
+                "LifePlanet requires terms, summary and business_method in queried_doc_roles",
+            ));
+        }
+        let expected_tabs = [
+            (
+                SaleStatus::OnSale,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA11S0.dev",
+            ),
+            (
+                SaleStatus::Discontinued,
+                "GET",
+                "https://www.lifeplanet.co.kr/disclosure/good/HPDA21S0.dev",
+            ),
+        ];
+        let requests: HashSet<_> = manifest
+            .listings
+            .iter()
+            .map(|listing| {
+                (
+                    listing.sale_status,
+                    listing.request.method.as_str(),
+                    listing.request.url.as_str(),
+                )
+            })
+            .collect();
+        if manifest.listings.len() != expected_tabs.len()
+            || requests != HashSet::from(expected_tabs)
+        {
+            out.push(v(
+                "discovery_lifeplanet_listing_scope",
+                "manifest requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+            ));
+        }
+    }
+
+    for (index, listing) in manifest.listings.iter().enumerate() {
+        let path = format!("listings[{index}]");
+        if listing.termination.is_some() == listing.gap.is_some() {
+            out.push(v(
+                "discovery_listing_evidence",
+                &format!("{path} requires exactly one of termination and gap"),
+            ));
+        }
+        if listing.termination.as_ref().is_some_and(|termination| {
+            i64::try_from(listing.rows.len()) != Ok(termination.row_count)
+        }) {
+            out.push(v(
+                "discovery_listing_row_count",
+                &format!("{path}.termination.row_count must equal the number of rows"),
+            ));
+        }
+        for (row_index, row) in listing.rows.iter().enumerate() {
+            let documents = &row.expected_documents;
+            let roles: HashSet<_> = documents.iter().map(|document| document.doc_role).collect();
+            if documents.len() != queried_roles.len() || roles != queried_roles {
+                out.push(v(
+                    "discovery_row_document_roles",
+                    &format!("{path}.rows[{row_index}].expected_documents requires one document per queried role"),
+                ));
+            }
+            for (doc_index, document) in documents.iter().enumerate() {
+                if document.listing_row_id != row.listing_row_id {
+                    out.push(v(
+                        "discovery_document_row_id",
+                        &format!("{path}.rows[{row_index}].expected_documents[{doc_index}].listing_row_id must match its containing row"),
+                    ));
+                }
+            }
+        }
+    }
+    let all_terminated = manifest
+        .listings
+        .iter()
+        .all(|listing| listing.termination.is_some());
+    if manifest.complete != all_terminated {
+        out.push(v(
+            "discovery_manifest_completion",
+            "complete must agree with termination evidence for all listings",
+        ));
+    }
+    out
+}
+
 pub fn check_assertion(a: &Assertion) -> Vec<Violation> {
     let mut out = Vec::new();
     if a.review_status == ReviewStatus::Accepted && a.review_decision_id.is_none() {
@@ -62,6 +163,147 @@ pub fn check_assertion(a: &Assertion) -> Vec<Violation> {
         ));
     }
     out
+}
+
+/// Integer division with an explicit rounding mode. None means the division must be exact;
+/// `Rounding::Unspecified` is not reproducible and is rejected for a derived price.
+fn round_div(total: i64, count: i64, rounding: Option<&PremiumDerivationRounding>) -> Option<i64> {
+    if count <= 0 {
+        return None;
+    }
+    let Some(rounding) = rounding else {
+        return (total % count == 0).then_some(total / count);
+    };
+    if rounding.unit_krw <= 0 {
+        return None;
+    }
+    let denominator = count.checked_mul(rounding.unit_krw)?;
+    let quotient = total / denominator;
+    let remainder = total % denominator;
+    let units = match rounding.mode {
+        Rounding::Floor => quotient,
+        Rounding::Ceil => quotient + i64::from(remainder != 0),
+        Rounding::HalfUp => quotient + i64::from(remainder * 2 >= denominator),
+        Rounding::HalfEven => {
+            let doubled = remainder * 2;
+            quotient
+                + i64::from(doubled > denominator || (doubled == denominator && quotient % 2 != 0))
+        }
+        Rounding::Unspecified => return None,
+    };
+    units.checked_mul(rounding.unit_krw)
+}
+
+/// A derived amount must carry a structured, reproducible derivation, and a directly observed
+/// amount must not. The rule mirrors the checker (`tools/validation_check.py`) and the DB
+/// constraint `chk_premium_derivation`.
+fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
+    let derived = p.value_state == ValueState::Derived;
+    let kind = p.derivation_kind;
+    if !derived {
+        if kind.is_some_and(|k| k != DerivationKind::None) || p.derivation.is_some() {
+            out.push(v(
+                "chk_premium_derivation_matches_value_state",
+                "only value_state=derived may carry a derivation or a non-none derivation_kind",
+            ));
+        }
+        // table_derived is the evidence type of a reproduced amount, never of an observed one.
+        if p.price_basis == PriceBasis::TableDerived {
+            out.push(v(
+                "chk_premium_table_derived_requires_derivation",
+                "price_basis=table_derived needs value_state=derived",
+            ));
+        }
+        return;
+    }
+    let Some(kind) = kind.filter(|k| *k != DerivationKind::None) else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs derivation_kind other than none",
+        ));
+        return;
+    };
+    let Some(derivation) = p.derivation.as_ref() else {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "a derived amount needs a structured derivation",
+        ));
+        return;
+    };
+    if derivation.kind != kind
+        || p.raw_amount != Some(derivation.result_krw)
+        || derivation.inputs.is_empty()
+    {
+        out.push(v(
+            "chk_premium_derivation_matches_value_state",
+            "derivation.kind, derivation.result_krw=raw_amount and at least one input are required",
+        ));
+        return;
+    }
+    let artifacts = derivation
+        .rate_artifact_ref
+        .as_deref()
+        .is_some_and(|id| !id.trim().is_empty())
+        && derivation
+            .reproduction_record_ref
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+    // table_derived is the evidence type of the reproduced source amount: a rate-table
+    // reproduction, or an annual amount that is itself a reproduction divided by 12.
+    if p.price_basis == PriceBasis::TableDerived
+        && !matches!(
+            kind,
+            DerivationKind::RateTableReproduction | DerivationKind::AnnualOver12
+        )
+    {
+        out.push(v(
+            "chk_premium_derivation_requirements",
+            "price_basis=table_derived requires derivation_kind=rate_table_reproduction or annual_over_12",
+        ));
+    }
+    let requirements = match kind {
+        DerivationKind::None => Some("derivation_kind=none cannot produce a derived amount"),
+        DerivationKind::RateTableReproduction => {
+            (!(p.price_basis == PriceBasis::TableDerived && artifacts)).then_some(
+                "rate_table_reproduction needs price_basis=table_derived and both artifact refs",
+            )
+        }
+        DerivationKind::PeriodTotalOverCount => {
+            let count = derivation.count;
+            let reproduced = count.is_some_and(|count| count >= 2)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| {
+                        round_div(total, count.unwrap_or(0), derivation.rounding.as_ref())
+                    })
+                    == Some(derivation.result_krw);
+            (!reproduced)
+                .then_some("period_total_over_count needs count>=2 and a reproducible total/count")
+        }
+        DerivationKind::AnnualOver12 => {
+            // 연납 금액에서만 ÷12 월평균을 만들 수 있다. 월납 관측을 annual_over_12로
+            // 표시하면 실제 월납과 구별되지 않으므로 payment_cycle=annual을 요구한다.
+            let annual_cycle = p.payment_cycle.as_deref() == Some("annual");
+            let reproduced = derivation.count == Some(12)
+                && derivation
+                    .inputs
+                    .iter()
+                    .try_fold(0_i64, |sum, input| sum.checked_add(input.amount_krw))
+                    .and_then(|total| round_div(total, 12, derivation.rounding.as_ref()))
+                    == Some(derivation.result_krw);
+            // 연납 금액 자체가 요율표 재현이면 price_basis=table_derived를 유지하되
+            // 그 재현 산출물 근거가 있어야 한다.
+            let evidence_type_ok = p.price_basis != PriceBasis::TableDerived || artifacts;
+            (!(annual_cycle && reproduced && !p.comparison_eligible && evidence_type_ok)).then_some(
+                "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount, comparison_eligible=false, and rate artifacts when price_basis=table_derived",
+            )
+        }
+    };
+    if let Some(message) = requirements {
+        out.push(v("chk_premium_derivation_requirements", message));
+    }
 }
 
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
@@ -90,6 +332,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "a non-blank unknown_reason is required for unavailable amounts and forbidden for observed or derived",
         ));
     }
+    check_premium_derivation(p, &mut out);
     if p.review_status == ReviewStatus::Accepted && p.review_decision_id.is_none() {
         out.push(v(
             "chk_accepted_needs_decision",
@@ -624,15 +867,6 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
 /// Checks the private snapshot's edition evidence and component confirmation metadata.
 pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     let mut out = Vec::new();
-    if !matches!(
-        snapshot.sensitivity,
-        Sensitivity::PrivatePolicy | Sensitivity::PrivateHealth
-    ) {
-        out.push(v(
-            "contract_snapshot_sensitivity_private",
-            "a contract snapshot requires private policy or health sensitivity",
-        ));
-    }
     for edition in &snapshot.applied_editions {
         if validate(&edition.basis_evidence).is_err() {
             out.push(v(
@@ -685,16 +919,54 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 }
 
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
+/// A result can also carry no evaluation without a link block (for example a circuit-breaker
+/// hold), so a missing evaluation is only a violation when the payload claims an engine
+/// conclusion: an explanation, `display_status=confirmed` or `display_status=not_applicable`.
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
     let mut out = Vec::new();
+    if let Some(code) = &s.result_code {
+        if code != crate::errors::DATE_OUT_OF_RANGE
+            || s.display_status != DisplayStatus::Hold
+            || s.evaluation.is_some()
+            || !s.blocked_by.is_empty()
+        {
+            out.push(v(
+                "date_range_result_means_hold",
+                "date-range failure requires a held result without an evaluation or link blockers",
+            ));
+        }
+    }
     if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
         out.push(v(
             "blocked_means_no_engine_call",
             "blocked_by is set but evaluation or explain is present",
         ));
     }
+    if let Some(explain) = &s.explain {
+        if s.evaluation.is_none() {
+            out.push(v(
+                "explain_requires_evaluation",
+                "an explanation without an engine evaluation has no result to explain",
+            ));
+        }
+        if !explain.amounts.iter().all(valid_amount) {
+            out.push(v(
+                "explain_amount_has_source",
+                "each explanation amount needs a valid source",
+            ));
+        }
+    }
     if let Some(e) = &s.evaluation {
         out.extend(check_evaluation_result(e));
+        if e.release_id
+            .as_ref()
+            .is_some_and(|release| release != &s.release_id)
+        {
+            out.push(v(
+                "evaluation_release_matches_result",
+                "evaluation.release_id must be the release_id echoed by the result",
+            ));
+        }
         if e.amount_issues
             .as_ref()
             .is_some_and(|issues| !issues.is_empty())
@@ -706,7 +978,46 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
             ));
         }
     }
+    check_scenario_display_status(s, &mut out);
     out
+}
+
+/// `confirmed` is an accepted, observed or derived value, so it cannot accompany an undetermined
+/// payout, an unknown amount or a missing evaluation. `not_applicable` is a confirmed
+/// non-application, so it needs an evaluation that reports `not_payable`.
+fn check_scenario_display_status(s: &ScenarioResult, out: &mut Vec<Violation>) {
+    match s.display_status {
+        DisplayStatus::Confirmed => {
+            let determined = match &s.evaluation {
+                None => false,
+                Some(e) => {
+                    e.payout.kind != Payout::Undetermined
+                        && (e.payout.kind != Payout::Payable
+                            || e.payout
+                                .amount
+                                .as_ref()
+                                .is_some_and(|amount| amount.kind != AmountKind::Unknown))
+                }
+            };
+            if !determined {
+                out.push(v(
+                    "confirmed_requires_determined_payout",
+                    "display_status=confirmed needs an evaluation whose payout is determined (not undetermined, not an unknown payable amount)",
+                ));
+            }
+        }
+        DisplayStatus::NotApplicable
+            if s.evaluation
+                .as_ref()
+                .is_none_or(|e| e.payout.kind != Payout::NotPayable) =>
+        {
+            out.push(v(
+                "not_applicable_requires_not_payable",
+                "display_status=not_applicable needs an evaluation with payout.kind=not_payable",
+            ));
+        }
+        _ => {}
+    }
 }
 
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
@@ -719,6 +1030,19 @@ pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
         out.push(v(
             "release_matches_publication_state",
             "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
+    // The rule loader already refuses a publishable rule without evidence (principle 5) and
+    // permits an empty list only for fixture-only rules. A release id also marks a publishable
+    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
+    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
+    let publishable = e.release_id.is_some()
+        || e.publication_state
+            .is_some_and(|state| state != PublicationState::FixtureOnly);
+    if publishable && e.evidence_refs.is_empty() {
+        out.push(v(
+            "evidence_refs_required_for_publishable_rule",
+            "a rule that belongs to a release needs at least one evidence reference",
         ));
     }
     let expected = match e.eligibility {

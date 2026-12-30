@@ -1,4 +1,4 @@
-//! Audits 2 and 3: a comparison must not load if either operand can produce a money range.
+//! A comparison must not load if either operand can produce a money range.
 use onjeon_rules_engine::{AmountOut, Payout, Rule};
 use serde_json::{json, Value as J};
 
@@ -113,6 +113,34 @@ fn audit_p201_is_rejected_before_input_dependent_failure() {
                 max_krw: 101,
             },
         );
+        for state in ["candidate", "released"] {
+            let mut source = rule(
+                version,
+                json!(true),
+                json!({
+                    "if": {"eq": [range(), {"krw": 100}]},
+                    "then": {"krw": 1}, "else": {"krw": 0}
+                }),
+            );
+            source["publication_state"] = json!(state);
+            source["release_id"] = json!("synthetic-release");
+            source["evidence_refs"] = json!(["synthetic-clause"]);
+            assert_load_rejected(&source, "amount.if.eq");
+
+            // With explicit rounding the same condition can safely select an amount.
+            source["amount"]["if"]["eq"][0] = scaled(json!("p"), "floor");
+            let text = serde_json::to_string(&source).unwrap();
+            for loaded in [Rule::from_json(&source), Rule::from_json_str(&text)] {
+                let result = loaded.unwrap().evaluate(&json!({"p": 201})).unwrap();
+                assert_eq!(
+                    result.payout,
+                    Payout::Payable {
+                        amount: AmountOut::Exact { krw: 1 }
+                    },
+                    "{version}: {state}"
+                );
+            }
+        }
         assert_comparison_rejected(version, range());
     }
 }

@@ -28,7 +28,9 @@ class ProductCoverageContract(unittest.TestCase):
         return sc.product_test_contract_problems({t["id"]: t for t in tasks})
 
     def test_every_product_task_has_completion_command_and_writable_suite(self):
-        self.assertEqual(len(PRODUCTS), 62)
+        task_ids = {t["id"] for t in PRODUCTS}
+        self.assertEqual(len(task_ids), len(PRODUCTS))
+        self.assertLessEqual({"T-DT-07", "T-DT-08"}, task_ids)
         self.assertEqual(self.problems(PRODUCTS), [])
 
     def test_removing_command_completion_or_scope_for_each_product_fails(self):
@@ -61,11 +63,36 @@ class ProductCoverageContract(unittest.TestCase):
                     next(t for t in changed if t['id'] == task['id'])['required_test_ids'].remove(tid)
                     self.assertTrue(self.problems(changed))
 
-    def test_manual_prose_and_amount_schema_orphan_have_explicit_ids(self):
-        for tid in ('T-KN-06', 'T-OP-03', 'T-OP-06', 'T-UX-01', 'T-OP-07', 'T-CT-08'):
-            t = next(t for t in PRODUCTS if t['id'] == tid)
-            self.assertTrue(t['required_test_ids'])
-            self.assertEqual(self.problems([t]), [])
+    def test_existing_prose_obligations_are_registered_on_their_own_tasks(self):
+        expected = {
+            "T-KN-06": {"review-provider-run-evidence"},
+            "T-OP-03": {"review-pilot-measurement-evidence"},
+            "T-OP-06": {"security-inspection-evidence"},
+            "T-UX-01": {"user-comprehension-evidence", "ux-confirmation-round-passed"},
+            "T-OP-07": {"rehearsal-operation-evidence"},
+            "T-CT-08": {"amount-evidence-axes-required"},
+            "T-KN-05": {"O03-label-promotion"},
+            "T-OP-08": {"evidence-provenance-recorded", "ux-confirmation-round-passed"},
+        }
+        tasks = {t["id"]: t for t in PRODUCTS}
+        for tid, ids in expected.items():
+            with self.subTest(task=tid):
+                self.assertLessEqual(ids, set(tasks[tid]["required_test_ids"]))
+                self.assertEqual(self.problems([tasks[tid]]), [])
+
+    def test_work_spec_lists_each_suite_command_and_required_ids(self):
+        spec = (ROOT / coverage.REGISTRY.parent / "03_작업명세.md").read_text(encoding="utf-8")
+        rows = [line.strip("|").strip().split(" | ") for line in spec.splitlines()
+                if line.startswith("| T-")]
+        for task in PRODUCTS:
+            tid = task["id"]
+            command = f"python3 -I tools/task_test_coverage.py --task {tid}"
+            with self.subTest(task=tid):
+                summary, criteria = [row for row in rows if row[0] == tid]
+                self.assertIn(f"tools/task_tests/{tid}/**", summary[8].split(", "))
+                self.assertIn(command, summary[9].split(" / "))
+                self.assertIn(command, criteria[3].split("; "))
+                self.assertEqual(", ".join(task["required_test_ids"]) or "—", criteria[4])
 
     def test_empty_malformed_duplicate_and_unmapped_prose_fail(self):
         self.assertTrue(self.problems([]))
@@ -77,7 +104,7 @@ class ProductCoverageContract(unittest.TestCase):
         t['tests'].append('시험 수동 확인')
         self.assertTrue(self.problems([t]))
 
-    def test_g12c_is_an_executable_spec_gate(self):
+    def test_g12d_is_an_executable_spec_gate(self):
         tasks = copy.deepcopy(TASKS)
         next(t for t in tasks['tasks'] if t['id'] == 'T-AP-02')['tests'].pop()
         # Other spec gates are exercised by their own regression suites.
@@ -91,7 +118,7 @@ class ProductCoverageContract(unittest.TestCase):
             with self.assertRaises(SystemExit) as result:
                 sc.main()
         self.assertEqual(result.exception.code, 1)
-        self.assertFalse(next(r for r in sc.RESULTS if r['check'].startswith('G12c '))['ok'])
+        self.assertFalse(next(r for r in sc.RESULTS if r['check'].startswith('G12d '))['ok'])
 
 
 class TaskCoverageExecution(unittest.TestCase):
@@ -202,6 +229,13 @@ class Contract(unittest.TestCase):
         self.path.write_text(self.source.replace('class Contract(unittest.TestCase):',
             'class Contract(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        raise unittest.SkipTest("missing evidence")'))
         self.assertEqual(self.cli().returncode, 1)
+
+    def test_empty_helper_named_like_an_assertion_is_not_a_check(self):
+        source = self.source.replace("self.assertEqual(2 + 2, 4)", "self.assertContract()")
+        self.path.write_text(source + "    def assertContract(self):\n        pass\n")
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("required-ID test ran no unittest assertions", result.stdout)
 
     def test_fixture_assertions_cannot_pass_empty_required_methods(self):
         empty = self.source.replace('self.assertEqual(2 + 2, 4)', 'pass') \

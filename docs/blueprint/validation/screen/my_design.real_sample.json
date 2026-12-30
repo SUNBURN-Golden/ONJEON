@@ -36,6 +36,8 @@
       "row_label": "needs_condition",
       "price_line": {
         "basis": "illustrative",
+        "derivation_kind": "period_total_over_count",
+        "label": "공시 예시에서 계산",
         "won": 51290,
         "man_display": "월 5.1만",
         "candidates": 1,

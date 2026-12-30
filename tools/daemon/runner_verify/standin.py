@@ -46,7 +46,7 @@ def queue(msg):
 
 def result_envelope(status, fields):
     env = dict(envelope_base(), attempt=LEASE["attempt"], builder=LEASE["builder"], runner=LEASE["runner"],
-               status=status, branch=LEASE["branch"], head_sha="h" * 40, touched_paths=[], tests_run=[],
+               status=status, branch=LEASE["branch"], head_sha="a" * 40, touched_paths=[], tests_run=[],
                test_log_ref="standin://log", signals_seen=[], cost_units=0, calls=0, wall_s=0)
     env.update(fields or {})
     if env.get("head_sha") == "@HEAD@":
@@ -163,8 +163,7 @@ def run(script):
         elif op == "push_request":
             sha = act.get("sha") or git(["rev-parse", "HEAD"]).stdout.strip()
             payload = dict(lease_id=LEASE["lease_id"], lease_generation=LEASE["lease_generation"],
-                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26],
-                           via=act.get("via", "daemon"), branch=LEASE["branch"], sha=sha)
+                           fencing_token=LEASE["fencing_token"], envelope_id=uuid.uuid4().hex.upper()[:26], sha=sha)
             name = queue({"msg_type": "push_requested", "task_id": LEASE["task_id"], "payload": payload})
             log(op, sha=sha, queue_file=name)
         elif op == "spawn_survivor":

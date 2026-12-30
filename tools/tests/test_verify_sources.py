@@ -71,6 +71,28 @@ class RowsFileHandling(unittest.TestCase):
                   if issubclass(w.category, ResourceWarning) and "samples.csv" in str(w.message)]
         self.assertEqual(leaked, [], f"rows() left samples.csv open: {leaked}")
 
+    def test_rows_closes_samples_before_returning(self):
+        sample_path = vs.VAL / "samples.csv"
+        with sample_path.open(encoding="utf-8", newline="") as sample_file, \
+                mock.patch.object(Path, "open", return_value=sample_file):
+            rows = vs.rows()
+            self.assertTrue(sample_file.closed)
+        self.assertTrue(rows)
+        self.assertIn("sample_id", rows[0])
+        self.assertIn("sha256", rows[0])
+
+    def test_rows_closes_samples_on_header_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            val_dir = Path(tmp)
+            bad_samples = val_dir / "samples.csv"
+            bad_samples.write_text("sample_id,cache_path\nsample,nested/page.html\n", encoding="utf-8")
+            with bad_samples.open(encoding="utf-8", newline="") as sample_file, \
+                    mock.patch.object(vs, "VAL", val_dir), \
+                    mock.patch.object(Path, "open", return_value=sample_file):
+                with self.assertRaisesRegex(sa.UnsafeStoreKey, "sha256"):
+                    vs.rows()
+                self.assertTrue(sample_file.closed)
+
 
 class VerifyDerived(unittest.TestCase):
     """839ecdb follow-up: outputs were enumerated from the store, so a file listed in the manifest
@@ -399,14 +421,20 @@ class DetectExit(unittest.TestCase):
             fetch.assert_not_called()
             self.assertFalse((Path(t) / "escaped.html").exists())
 
-    def test_reproduce_ignores_cache_path_outside_cache(self):
+    def test_reproduce_materializes_only_cache_paths_inside_cache(self):
         with tempfile.TemporaryDirectory() as t:
             cache = Path(t) / "cache"
             cache.mkdir()
-            (Path(t) / "outside.pdf").write_bytes(b"x")
+            body = b"x"
+            inside = cache / "inside.pdf"
+            inside.write_bytes(body)
+            (Path(t) / "outside.pdf").write_bytes(body)
             args = __import__("argparse").Namespace(raw=None, cache=str(cache))
-            paths = vs.materialize(args, [{"sample_id": "s", "cache_path": "../outside.pdf"}])
-            self.assertEqual(paths, {})
+            digest = sa.sha256_bytes(body)
+            rows = [dict(sample_id="inside", sha256=digest, cache_path="inside.pdf"),
+                    dict(sample_id="outside", sha256=digest, cache_path="../outside.pdf")]
+            with vs.materialize(args, rows) as paths:
+                self.assertEqual(paths, {"inside": inside})
 
     def test_oversized_body_is_fetch_failed_too_large(self):
         from unittest import mock
@@ -506,10 +534,10 @@ class RecordedRobotsPolicy(unittest.TestCase):
     def test_policy_applies_to_host_regardless_of_path_case_port_or_scheme(self):
         for url in ("https://pub.insure.or.kr/", "http://PUB.INSURE.OR.KR:80/new/path?x=1",
                     "https://pub.insure.or.kr./download.pdf"):
-            with self.subTest(url=url), mock.patch.object(vs.urllib.request, "build_opener") as opener:
+            with self.subTest(url=url), mock.patch.object(vs.subprocess, "run") as run:
                 with self.assertRaises(vs.RobotsDisallowed):
                     vs.fetch(url)
-                opener.assert_not_called()
+                run.assert_not_called()
 
     def test_policy_matches_hostname_not_url_substrings(self):
         for url in ("https://pub.insure.or.kr.www.kyobo.com/", "https://www.kyobo.com/pub.insure.or.kr",
@@ -542,7 +570,13 @@ class RecordedRobotsPolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(raw=None, out=str(Path(d) / "out"), archive_new=False,
                                       report=str(Path(d) / "r.json"))
+            # tool_version is mocked because report() probes pdftotext/tesseract with
+            # subprocess.run(timeout=...), whose POSIX busy-wait polls the *global*
+            # time.sleep this test patches (0.001s doubling to 0.05s). Under load those
+            # polls land in the mock and masquerade as fetch retries.
             with mock.patch.object(vs, "rows", return_value=[row]), \
+                    mock.patch.object(vs, "fetch", vs._fetch_https), \
+                    mock.patch.object(vs, "tool_version", return_value=None), \
                     mock.patch.object(vs.urllib.request, "build_opener", return_value=opener) as build, \
                     mock.patch.object(vs.time, "sleep") as sleep, \
                     mock.patch("sys.stdout", new_callable=io.StringIO):
@@ -562,9 +596,13 @@ class FetchSizeCap(unittest.TestCase):
     class Resp:
         def __init__(self, data, length=None):
             import io
+            from email.message import Message
+
             self.buf, self.reads = io.BytesIO(data), 0
-            self.headers = mock_headers(length)
+            self.headers = Message()
             self.headers["Content-Type"] = "application/pdf"
+            if length is not None:
+                self.headers["Content-Length"] = str(length)
             self.status = 200
 
         def geturl(self):
@@ -582,15 +620,15 @@ class FetchSizeCap(unittest.TestCase):
 
     def fetch_with(self, resp, max_bytes):
         from unittest import mock
-        resp.headers.get_content_type = lambda: "application/pdf"
         opener = mock.Mock()
         opener.open.return_value = resp
         with mock.patch.object(vs.urllib.request, "build_opener", return_value=opener):
-            return vs.fetch("https://www.kyobo.com/x", max_bytes=max_bytes)
+            return vs._fetch_https("https://www.kyobo.com/x", max_bytes=max_bytes)
 
     def test_body_at_the_cap_is_returned(self):
-        body, ctype, final_url = self.fetch_with(self.Resp(b"%PDF-12345"), 10)
-        self.assertEqual((body, ctype, final_url), (b"%PDF-12345", "application/pdf", "https://www.kyobo.com/x"))
+        pdf = (Path(__file__).resolve().parent / "fixtures/crawler/minimal.pdf").read_bytes()
+        body, ctype, final_url = self.fetch_with(self.Resp(pdf), len(pdf))
+        self.assertEqual((body, ctype, final_url), (pdf, "application/pdf", "https://www.kyobo.com/x"))
 
     def test_streamed_body_over_the_cap_is_refused(self):
         resp = self.Resp(b"x" * 100)
@@ -603,16 +641,6 @@ class FetchSizeCap(unittest.TestCase):
         with self.assertRaises(vs.FetchTooLarge):
             self.fetch_with(resp, 10)
         self.assertEqual(resp.reads, 0)
-
-
-def mock_headers(length):
-    class H(dict):
-        def get_content_type(self):
-            return "application/pdf"
-    h = H()
-    if length is not None:
-        h["Content-Length"] = length
-    return h
 
 
 if __name__ == "__main__":

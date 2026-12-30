@@ -23,7 +23,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = Path("docs/blueprint/proposals/설계검토_결과/tasks.json")
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
-TEST_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
+# Preserve the case of named checks such as O03-label-promotion.
+TEST_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[a-z0-9]+)+")
 
 
 def require(condition, message):
@@ -78,9 +79,9 @@ class RequiredResult(unittest.TextTestResult):
         super().startTest(test)
         test._required_assertions = 0
         test._required_counting = False
-        for name in dir(test):
-            method = getattr(test, name)
-            if name.startswith("assert") and callable(method):
+        for name in dir(unittest.TestCase):
+            if name.startswith("assert") and callable(getattr(unittest.TestCase, name)):
+                method = getattr(test, name)
                 @functools.wraps(method)
                 def counted(*args, _method=method, **kwargs):
                     if test._required_counting:
@@ -117,8 +118,8 @@ def run_task(root, task, stream):
     require(isinstance(tests, list) and all(isinstance(t, str) for t in tests), "invalid tests")
     described = []
     for description in tests:
-        if description.startswith("시험 "):
-            match = re.match(r"시험 ([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?=[:(\s])", description)
+        if description.lstrip().startswith("시험 "):
+            match = re.match(rf"시험 ({TEST_ID.pattern})(?=[:(\s])", description)
             require(match and match[1] in required, f"unregistered prose test: {description}")
             described.append(match[1])
     require(set(described) == set(required) and len(described) == len(set(described)),
@@ -167,7 +168,6 @@ def run_task(root, task, stream):
             sys.modules.pop(spec.name, None)
         else:
             sys.modules[spec.name] = previous
-
 
 
 def main(argv=None):

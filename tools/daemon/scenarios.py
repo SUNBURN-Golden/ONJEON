@@ -533,10 +533,10 @@ def m28(rep, R, T):
     outs = [env.submit(BASIC, "result", late_result), env.submit(BASIC, "switch_signal", late_signal),
             env.submit(BASIC, "heartbeat", late_hb)]
     push_a = dict(lease_id=instr_a["lease_id"], lease_generation=instr_a["lease_generation"],
-                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", via="daemon", branch=instr_a["branch"], sha="a" * 40)
+                  fencing_token=instr_a["fencing_token"], envelope_id="P-OLD", sha="a" * 40)
     pout = env.event("push_requested", BASIC, **push_a)
     pr_a = env.event("pr_update_requested", BASIC, lease_id=instr_a["lease_id"], lease_generation=1, fencing_token=1,
-                     envelope_id="U-OLD", via="daemon", pr_number=3)
+                     envelope_id="U-OLD", pr_number=3)
     js = jr(env, m)
     rep.eq("이전 임대 A의 결과·전환 신호·하트비트·푸시·PR 갱신: late_envelope_rejected(R-11)", [("late_envelope_rejected", "R-11")] * 5, noops(js))
     rep.eq("현재 과제 전이 0건, fence_violation 없음, 원격 쓰기 0건", ([], False, []),
@@ -555,15 +555,15 @@ def m28(rep, R, T):
     rep.eq("옛 임대 이름의 위반 신고는 late로만 처리(전이 없음)", ([], [("late_envelope_rejected", "R-11")]), (tr(jr(env, m)), noops(jr(env, m))))
     m = mark(env)
     good = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                     envelope_id="P-CUR", via="daemon", branch=b_instr["branch"], sha="b" * 40)
+                     envelope_id="P-CUR", sha="b" * 40)
     rep.eq("현재 임대 B의 데몬 경유 푸시는 실행된다(execute_write 1건)", (True, [("push", BASIC, 2, "P-CUR")], ["execute_write"]),
            (good["written"], env.ports.remote.writes, se(jr(env, m), "execute_write")))
-    m = mark(env)
-    direct = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
-                       envelope_id="P-DIRECT", via="builder", branch=b_instr["branch"], sha="c" * 40)
-    rep.eq("현재 임대의 데몬 우회 푸시만 fence_violation → returned(R-11), 쓰기 거부",
-           ([("building", "returned", "fence_violation")], False, 1, ["R-11"]),
-           (tr(jr(env, m)), direct["written"], len(env.ports.remote.writes), rets(jr(env, m))))
+    legacy = env.event("push_requested", BASIC, lease_id=b_instr["lease_id"], lease_generation=2, fencing_token=2,
+                       envelope_id="P-LEGACY", via="builder", branch=instr_a["branch"], sha="c" * 40)
+    request = legacy["writes"][0]["request"] if legacy["written"] else {}
+    rep.eq("이전 형식의 푸시도 현재 임대 B의 브랜치와 코어 경유 값으로 발송",
+           (True, b_instr["branch"], "daemon", 2),
+           (legacy["written"], request.get("branch"), request.get("via"), len(env.ports.remote.writes)))
 
     # a violation report that names the current lease
     env = MockEnv(R, T)
@@ -571,7 +571,7 @@ def m28(rep, R, T):
     b_instr = env.instr(BASIC)
     m = mark(env)
     env.submit(BASIC, "fence_violation", {"envelope_id": "V-CUR", "task_id": BASIC, "lease_id": b_instr["lease_id"],
-               "lease_generation": 1, "fencing_token": 1, "kind": "write_after_revoke", "observed_at": env.clock.now()})
+               "lease_generation": 1, "fencing_token": 1, "kind": "direct_push", "observed_at": env.clock.now()})
     rep.eq("현재 임대 이름의 위반 신고는 fence_violation → returned(R-11), 임대 revoked",
            ([("building", "returned", "fence_violation")], ["R-11"], "revoked"),
            (tr(jr(env, m)), rets(jr(env, m)), env.lease(BASIC)["status"]))
@@ -598,9 +598,10 @@ def m33(rep, R, T):
     rep.eq("기록 순서: stop < isolate < confirm_quiescent < preserve(commit < push) < revoke_token < issue_lease",
            True, all(x is not None for x in order) and order == sorted(order))
     rep.eq("빌더 쓰기 자격 회수도 정지 확인보다 먼저", True, s_rev < s_conf)
-    kills = [r["args"]["terminated"] for r in js if r["kind"] == "side_effect_record" and r["id"] == "terminate_process"]
+    isolated = [r["args"]["terminated"] for r in js if r.get("id") == "terminate_process" and "terminated" in r["args"]]
+    lease_end = [r["outcome"] for r in js if r["kind"] == "result_record" and r["action"] == "terminate_process"]
     rep.eq("응답 없는 빌더: stop 기한이 지나 isolate가 프로세스 그룹을 종료(첫 기록 terminated=True), 임대 종료 때는 이미 없음",
-           [True, False], kills)
+           ([True], ["already_stopped"]), (isolated, lease_end))
     results = [r for r in js if r["kind"] == "result_record" and r["action"] == "stop"]
     rep.eq("stop 결과: 기한 경과", "grace_expired", results[0]["outcome"])
     trace = env.ports.git.trace
@@ -614,7 +615,7 @@ def m33(rep, R, T):
     rep.eq("격리 뒤 작업 트리는 변하지 않았다(지금 계산한 OID도 같다)", hr["quiescent_tree_oid"], again)
     rep.eq("격리 뒤의 쓰기 시도는 거부되었고 보존본에 없다", (True, False), (len(env.ports.worktree.denied_writes) > 0, "ghost.txt" in c["paths"]))
     rep.eq("정지 확인 시점: 프로세스 0·쓰기 핸들 0", (0, 0), (env.ports.process.alive_count(HANDOFF), env.ports.worktree.open_write_handles(path)))
-    rep.eq("정지 확인의 OID 계산 2회 + 보존 커밋 1회가 같은 함수 git_write_tree_oid", 3, oid_calls)
+    rep.eq("정지 확인에서만 OID 계산 2회, 보존 커밋은 검사한 두 번째 OID 사용", 2, oid_calls)
     rep.eq("끝난 상태: 새 임대(2), 보존 상태 remote_pushed", ("leased", 2, "remote_pushed"),
            (env.state(HANDOFF), t["lease_generation"], hr["preservation_state"]))
     rep.eq("원격 ref == wip_commit_sha", commit_sha, env.ports.git.remote["task/T-MOCK-HANDOFF-a1"])
@@ -747,7 +748,7 @@ def m36(rep, R, T):
         e = env.ports.worktree.trees[path]["files"][rel]
         clone.trees["/c"]["files"][rel] = dict(e)
     rep.eq("커밋에 든 파일만으로 다시 계산한 OID도 같다", c["tree"], _recompute(git, clone))
-    rep.eq("OID 계산은 하나의 함수(정지 확인 2회 + 커밋 1회 + 위 재계산)", True, git.oid_calls >= 3)
+    rep.eq("OID 계산은 하나의 함수(정지 확인 2회와 위 재계산), 커밋은 검사한 OID 사용", 3, git.oid_calls)
     for name, bad in (("다른 해시 정의 없음, 트리 해시는 git_write_tree_oid에서만", static_checks.single_tree_identity_function()),):
         rep.eq("정적: " + name, [], bad)
 
@@ -1046,7 +1047,7 @@ def m38(rep, R, T):
 # =============================================================== M30
 GUARD_FOR = {"conflict": "no_conflict_lease", "writer": "single_writer", "lock": "lock_acquired",
              "parallel": "max_parallel_leases", "slot": "usage_slot_ready", "envelope": "instruction_envelope_valid",
-             "builder": "builder_available"}
+             "builder": "builder_available", "owner_stop": "no_pending_owner_stop"}
 # no runner available also makes the candidate instruction unbuildable, so two guards fail together
 FAILS_WITH = {"builder": ["builder_available", "instruction_envelope_valid"]}
 ALL_TASKS = (BASIC, HANDOFF, OTHER)
@@ -1088,6 +1089,10 @@ def inject(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = None
     elif kind == "builder":
         env.ports.builders.unavailable.update({"mock-builder-1", "mock-builder-2"})
+    elif kind == "owner_stop":
+        # Isolate the common guard from the earlier switch and failed-test noops.
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "!="
 
 
 def release(env, kind, task):
@@ -1103,6 +1108,9 @@ def release(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = env._saved_inputs
     elif kind == "builder":
         env.ports.builders.unavailable.clear()
+    elif kind == "owner_stop":
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "=="
 
 
 def _to_pr_open(env, t):
@@ -1393,7 +1401,7 @@ CORE_SCENARIOS = [
     ("M33", "handoff-quiescent-before-preserve", "응답 없는 빌더의 보존: isolate 먼저, 정지 확인 뒤에만 preserve", m33),
     ("M34", "duplicate-delivery-noop", "같은 멱등 키 봉투의 중복 전달은 noop", m34),
     ("M35", "retry-new-idempotency-key", "재개·재임대·인계·복귀마다 새 세대·새 키", m35),
-    ("M36", "preserve-manifest-same-function", "정지 확인 OID와 보존 커밋 tree OID가 같은 함수", m36),
+    ("M36", "preserve-manifest-same-function", "정지 확인에서 검사한 tree OID로 보존 커밋", m36),
     ("M37", "preserve-failure-recoverable-stop", "보존 실패 주입: max_attempts 안 재시도, 넘으면 handoff_blocked", m37),
     ("M38", "daemon-restart-during-handoff", "인계 도중 재시작: phase부터 재개 또는 handoff_blocked", m38),
     ("M39", "envelope-id-distinct-events", "envelope_id가 다르면 별개 사건, 같으면 noop, 없으면 거부", m39),

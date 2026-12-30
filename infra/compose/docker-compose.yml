@@ -3,14 +3,14 @@
 name: onjeon-local
 
 x-postgres: &postgres
-  image: postgres:16.15-alpine
+  image: postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
   restart: unless-stopped
   environment: &postgres-env
     POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
   stop_grace_period: 30s
 
 x-seaweedfs: &seaweedfs
-  image: chrislusf/seaweedfs:4.48
+  image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
   restart: unless-stopped
   # 신원(자격 증명과 버킷별 권한)은 up.sh가 .env에서 만든 파일이다. 저장소에는 없다.
   command:
@@ -31,7 +31,7 @@ x-seaweedfs: &seaweedfs
     start_period: 5s
 
 x-s3-client: &s3-client
-  image: amazon/aws-cli:2.38.1
+  image: amazon/aws-cli:2.38.1@sha256:733d5be1015825e4038c6016f3fa9954868ddee1f611b73be795a9cc2e706bfd
   restart: "no"
   volumes:
     - ./scripts:/scripts:ro

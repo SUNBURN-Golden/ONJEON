@@ -142,9 +142,9 @@ class PurposeAndSpecDocs(unittest.TestCase):
 
     def test_task_count_stays_current(self):
         self.assertEqual(len(TASKS), len(REGISTRY["tasks"]))
-        for filename, pattern in (("README.md", "과제 69개"), ("그록봇_인계/README.md", "과제 69개")):
+        for filename in ("README.md", "그록봇_인계/README.md"):
             with self.subTest(file=filename):
-                self.assertIn(pattern, (BUNDLE / filename).read_text(encoding="utf-8"))
+                self.assertIn(f"과제 {len(TASKS)}개", (BUNDLE / filename).read_text(encoding="utf-8"))
 
 
 class StaticChecker(unittest.TestCase):

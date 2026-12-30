@@ -48,8 +48,8 @@ def model_of(schemas_dir: Path) -> sm.Model:
     The v1 API component and query types are generated into the same tagged Rust, Dart and
     TypeScript clients as the contract types, and those clients reject unknown enum values too.
     They are therefore loaded into the same model as the contract structs, so `referenced_axes`
-    sees an axis that only an API field decodes (for example `sale_status`, read by
-    `ProductListItem` in `openapi/public.v1.yaml`). Directories without an `openapi/` directory
+    sees an axis that only an API field decodes (for example `host_access`, read by
+    `SourceSummary` in `openapi/console.v1.yaml`). Directories without an `openapi/` directory
     (releases from before the API draft) are read from `json/` alone. The self-test mutant keeps
     the source tree's `openapi/` (see `make_mutant`), so it is read the same way as the source.
     """
@@ -240,6 +240,7 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
         "seg:0123456789ab:p1-2:terms:v1", "clause:seg:0123456789ab:p1-2:terms:v1/art1#p1:docproc@1.0",
         f"rule:r1@1#{'0' * 12}", "obs:src:org/web/1/2026-01-01T00:00:00Z/" + "0" * 16, "fact:f1",
         "scenario:s1", "ONJ-AP-V-001", "V", "my_design", "snake_case", "0",
+        "https://example.invalid/disclosure", "GET",
     ]
     if pattern is None:
         return "x"

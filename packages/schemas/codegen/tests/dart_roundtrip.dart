@@ -12,6 +12,10 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => Assertion.fromJson(j).toJson();
     case 'ReleaseManifest':
       return (j) => ReleaseManifest.fromJson(j).toJson();
+    case 'DiscoveryManifest':
+      return (j) => DiscoveryManifest.fromJson(j).toJson();
+    case 'ExpectedDocument':
+      return (j) => ExpectedDocument.fromJson(j).toJson();
     case 'EvaluationResult':
       return (j) => EvaluationResult.fromJson(j).toJson();
     case 'ScenarioResult':

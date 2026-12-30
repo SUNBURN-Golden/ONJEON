@@ -41,6 +41,9 @@ class SourceCounts(unittest.TestCase):
         self.engine = self.root / bc.ENGINE_SOURCE
         self.vocab.parent.mkdir(parents=True)
         self.rules.mkdir(parents=True)
+        manifest = self.root / "packages/rules-engine/fixtures/rules/replacements.json"
+        manifest.parent.mkdir(parents=True)
+        self.write(manifest, {"replacements": {}})
         self.engine.parent.mkdir(parents=True)
         self.engine.write_text('pub const ENGINE_VERSION: &str = "0.2.0+snapshot-json-1";\n',
                                encoding="utf-8")
@@ -229,15 +232,30 @@ class InventoryDocumentation(unittest.TestCase):
             with self.subTest(rule_id=rule_id):
                 data = bc.validation_check.load()
                 record = next(r for r in data["families"][family]["rules"] if r.get("rule_id") == rule_id)
-                current = record["file"]
-                self.assertEqual(data["rules"][current]["rule_version"], "v2-validation")
-                record["file"] = f"packages/fixtures/rules/real/{rule_id}.json"
-                self.assertIn(f"encoded/{family}.json: rule file {record['file']} missing",
+                field = "revision" if family == "kyobo_wholelife" else "file"
+                current = record[field]
+                self.assertEqual(data["current_rules"][current]["rule_version"], "v2-validation")
+                record[field] = f"packages/fixtures/rules/real/{rule_id}.json"
+                self.assertIn(f"encoded/{family}.json: rule file {record[field]} missing",
                               bc.validation_check.check(data)[0])
-                record["file"] = current
-                data["rules"][current]["rule_id"] = "wrong-id"
+                record[field] = current
+                data["current_rules"][current]["rule_id"] = "wrong-id"
                 self.assertIn(f"encoded/{family}.json: rule file {current} must declare rule_id {rule_id}",
                               bc.validation_check.check(data)[0])
+
+    def test_wholelife_guard_is_the_only_change_to_each_current_revision(self):
+        data = bc.validation_check.load()
+        for record in data["families"]["kyobo_wholelife"]["rules"]:
+            with self.subTest(rule_id=record["rule_id"]):
+                revision = record["revision"]
+                expected = json.loads((ROOT / revision).read_text(encoding="utf-8"))
+                expected["eligibility"]["all"].append({"gte": ["death_date", "coverage_start_date"]})
+                self.assertEqual(data["current_rules"][revision], expected)
+                source = record["file"]
+                record["file"] = f"packages/fixtures/rules/real/{record['rule_id']}.json"
+                self.assertIn(f"encoded/kyobo_wholelife.json: rule file {record['file']} missing",
+                              bc.validation_check.check(data)[0])
+                record["file"] = source
 
     def test_adr_0014_real_clause_count_matches_fixture_inventory(self):
         text = (ROOT / "docs/decisions/ADR-0014-V1-검증-결과의-설계-반영.md").read_text(encoding="utf-8")

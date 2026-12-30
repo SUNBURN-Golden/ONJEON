@@ -1,0 +1,15 @@
+{
+  "release_id": "rel:20261118-1",
+  "cov_id": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+  "result_code": "ONJ-TW-U-011",
+  "judgements": [],
+  "blocked_by": [],
+  "remaining_gaps": [],
+  "display_status": "hold",
+  "result_state": {
+    "input_freshness": "fresh",
+    "knowledge_freshness": "fresh",
+    "usage_restriction": "none",
+    "reproducible": true
+  }
+}

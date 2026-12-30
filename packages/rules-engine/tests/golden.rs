@@ -82,7 +82,7 @@ fn assert_reproducible(source: &J, reloaded: &J, inputs: &J, id: &str) {
     let expected = result_bytes(&rule, inputs);
     let result: J = serde_json::from_slice(&expected).unwrap();
     assert_eq!(
-        result["engine_version"], "0.2.0+snapshot-json-1",
+        result["engine_version"], "0.2.2+snapshot-json-1",
         "{id}: serialized engine version"
     );
     assert_eq!(
@@ -297,7 +297,7 @@ fn pinned_input_snapshot_hashes_are_distinct_per_distinct_input() {
     }
 }
 
-/// Pin the shared snapshots and their engine-owned revisions independently.
+/// Pin shared snapshots, engine-owned revisions and the resulting corrected rules independently.
 #[test]
 fn real_rule_content_hashes_are_pinned() {
     let shared_pins = load_json(&fixtures_dir().join("real.content_hashes.json"));
@@ -337,12 +337,31 @@ fn real_rule_content_hashes_are_pinned() {
             "{id}: shared rule hash"
         );
     }
-    let pinned = |id: &str| revision_pins.get(id).unwrap_or(&shared_pins[id]).as_str();
+    let revisions = real_rules_in(&engine_fixtures_dir().join("real"));
+    for (id, revision) in &revisions {
+        assert_eq!(
+            Some(revision.content_hash()),
+            revision_pins[id].as_str(),
+            "{id}: revision hash"
+        );
+    }
+    for (id, entry) in rule_replacements()["replacements"].as_object().unwrap() {
+        assert_eq!(shared_pins[id], entry["previous_content_hash"]);
+    }
+    let pinned = |id: &str| match id {
+        "kyobo-wholelife-accident-death" => {
+            Some("fd9d769dbaeacaf23534810d1f14d63537a288a7d79c14d7aa54e1814bb09155")
+        }
+        "kyobo-wholelife-disease-death" => {
+            Some("63f483b8113ef0ef2c968e3f4dff83c588bcde861827aeaeb645dc4bc7a852b4")
+        }
+        _ => revision_pins.get(id).unwrap_or(&shared_pins[id]).as_str(),
+    };
     for (id, rule) in &rules {
         assert_eq!(
             Some(rule.content_hash()),
             pinned(id),
-            "{id}: rule_content_hash changed; update real.content_hashes.json only if intended"
+            "{id}: rule_content_hash changed; update the corresponding pin only if intended"
         );
     }
     // Check every result, including unknown/not-payable paths. Missing cases must

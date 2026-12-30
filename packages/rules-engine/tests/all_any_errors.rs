@@ -104,7 +104,8 @@ fn reversed_days_between_errors_are_absorbed_only_by_input_decisions() {
                         let r = versioned_rule(schema, json!({op: children}));
                         let failed_path = format!("eligibility.{op}[{error_index}]");
                         let expected_error = EvalError::Type {
-                            path: format!("{failed_path}.lt[0]"),
+                            input_names: Box::new(["d".into()]),
+                            path: format!("{failed_path}.lt[0]").into(),
                             message: "days_between needs the first date on or before the second, \
                                 found the second 1 day(s) earlier; compare the dates with \
                                 lt/gt instead"

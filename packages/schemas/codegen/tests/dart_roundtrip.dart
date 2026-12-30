@@ -12,6 +12,10 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => Assertion.fromJson(j).toJson();
     case 'ReleaseManifest':
       return (j) => ReleaseManifest.fromJson(j).toJson();
+    case 'DiscoveryManifest':
+      return (j) => DiscoveryManifest.fromJson(j).toJson();
+    case 'ExpectedDocument':
+      return (j) => ExpectedDocument.fromJson(j).toJson();
     case 'EvaluationResult':
       return (j) => EvaluationResult.fromJson(j).toJson();
     case 'ScenarioResult':
@@ -115,6 +119,22 @@ void main(List<String> args) {
     } else {
       print('FAIL $name: round trip changed the document');
       failed++;
+    }
+    if (type == 'ContractSnapshot') {
+      final health = {...original, 'sensitivity': 'private_health'};
+      if (!same(codec(type)(health), health)) {
+        print('FAIL private_health: round trip changed the snapshot');
+        failed++;
+      }
+      for (final label in ['public_product', 'genetic_private']) {
+        try {
+          ContractSnapshot.fromJson({...original, 'sensitivity': label});
+          print('FAIL contract snapshot accepted $label');
+          failed++;
+        } on FormatException {
+          print('ok   contract snapshot rejected $label');
+        }
+      }
     }
   }
   // unknown vocabulary values are errors, never defaults

@@ -426,8 +426,8 @@ fn every_real_logical_child_removal_changes_a_golden_result() {
         ("kyobo-1995-cancer-waiting".to_string(), 2),
         ("kyobo-cancer-main-dx".to_string(), 9),
         ("kyobo-small-cancer-skin".to_string(), 8),
-        ("kyobo-wholelife-accident-death".to_string(), 10),
-        ("kyobo-wholelife-disease-death".to_string(), 11),
+        ("kyobo-wholelife-accident-death".to_string(), 11),
+        ("kyobo-wholelife-disease-death".to_string(), 12),
     ]);
     let mut generated = BTreeMap::new();
     let mut survivors = Vec::new();

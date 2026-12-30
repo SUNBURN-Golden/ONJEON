@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also usable with python -I
 import source_metadata as sm  # noqa: E402
+from rule_fixture_catalog import load_rules  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 VAL = ROOT / "docs/blueprint/validation"
@@ -314,6 +315,26 @@ def real_clause_rule_paths(root):
     return sorted(paths.values())
 
 
+def current_rules(root, catalog):
+    """Apply each pinned coverage-start correction to its engine-owned revision."""
+    paths = real_clause_rule_paths(root)
+    rules = {p.relative_to(root).as_posix(): json.loads(p.read_text(encoding="utf-8")) for p in paths}
+    for source, replacement in catalog.items():
+        if not source.startswith("packages/rules-engine/fixtures/rules/real/"):
+            continue
+        name = Path(source).name
+        revision = rules.get(f"packages/rules-engine/tests/fixtures/real/{name}")
+        if revision is None or revision.get("rule_id") != replacement["rule_id"]:
+            raise ValueError(f"replacement needs a current revision: {name}")
+        original = json.loads((root / "packages/fixtures/rules/real" / name).read_text(encoding="utf-8"))
+        guard = {"gte": ["death_date", "coverage_start_date"]}
+        original["eligibility"]["all"].insert(0, guard)
+        if original != replacement:
+            raise ValueError(f"unexpected replacement changes: {name}")
+        revision["eligibility"]["all"].append(guard)
+    return rules
+
+
 def load():
     data = {"samples": [], "gaps": set(), "families": {}, "screens": {}, "extracts": {}, "rules": {}}
     with (VAL / "samples.csv").open(encoding="utf-8", newline="") as f:
@@ -329,8 +350,8 @@ def load():
         data["screens"][p.name] = json.loads(p.read_text(encoding="utf-8"))
     for p in sorted((VAL / "extracts").glob("*.md")):
         data["extracts"][f"extracts/{p.name}"] = p.read_text(encoding="utf-8")
-    for p in real_clause_rule_paths(ROOT):
-        data["rules"][p.relative_to(ROOT).as_posix()] = json.loads(p.read_text(encoding="utf-8"))
+    data["rules"] = load_rules(ROOT)
+    data["current_rules"] = current_rules(ROOT, data["rules"])
     return data
 
 
@@ -439,12 +460,20 @@ def check_family(fam, d, data, samples, errors, index):
             if not r.get("reason"):
                 errors.append(f"{where}: not_expressible {owner} needs a reason")
             continue
-        rule = data["rules"].get(r["file"])
+        if "revision" in r:
+            replacement = data["rules"].get(r["file"])
+            if replacement is None:
+                errors.append(f"{where}: rule file {r['file']} missing")
+                continue
+            if replacement.get("rule_id") != r["rule_id"]:
+                errors.append(f"{where}: rule file {r['file']} must declare rule_id {r['rule_id']}")
+        current = r.get("revision", r["file"])
+        rule = data["current_rules"].get(current)
         if rule is None:
-            errors.append(f"{where}: rule file {r['file']} missing")
+            errors.append(f"{where}: rule file {current} missing")
             continue
         if rule.get("rule_id") != r["rule_id"]:
-            errors.append(f"{where}: rule file {r['file']} must declare rule_id {r['rule_id']}")
+            errors.append(f"{where}: rule file {current} must declare rule_id {r['rule_id']}")
         ids[r["rule_id"]] = "rule"
         if rule.get("publication_state") != "fixture_only":
             errors.append(f"{where}: {r['rule_id']} must stay fixture_only")

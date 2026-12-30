@@ -22,13 +22,13 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 |---|---|
 | `core/` | 공용 코어. 표준 라이브러리만 쓰고, 바깥 세계는 `core/ports.py`의 어댑터 인터페이스로만 만난다. 모의 분기 문자열이 없다(정적 검사). 실제 실행기(T-OP-09)는 어댑터만 바꿔 같은 코어를 부른다 |
 | `core/rules.py` | `core_contract.reads`로 만든 규칙 뷰. 설명 키(`when` 문장·`note`·`_*`)는 버린다. 읽기 목록 밖의 값은 `OUTSIDE_READS` 네 개뿐이고 모두 명세 공백 G51로 보고한다 |
-| `core/transition_engine.py` | `transitions[]`의 `cond`·`guard`·`side_effects`·`return_code`·`on_cond_fail`, `noop_rules`, 가드 `on_fail` |
+| `core/transition_engine.py` | `transitions[]`의 `cond`·`guard`·`side_effects`·`return_code`·`on_cond_fail`·`noop_event`, `noop_rules`, 가드 `on_fail` |
 | `core/gate_evaluator.py` | 구조화 술어 평가, `result_scope_valid`의 변경 경로 정규화·허용/금지 범위 검사, PR 본문 필드의 `has_fields` 검사 |
 | `core/effects.py` | 부수 효과 id별 처리. 어떤 id를 어떤 순서·인자로 실행할지는 데이터다 |
 | `core/lease.py` | `issue_lease`(세대를 바꾸는 유일한 곳), 임대 잠금, `lease_guards`, outbox 발송·재발송(sent 표시는 compare-and-set) |
 | `core/fencing.py`, `core/envelope_validator.py` | `accept_envelope`, `fenced_write`, `validate_instruction`, 지시 봉투 작성, 수신 측 검증 |
 | `core/handoff.py`, `core/recovery.py` | 인계 단계와 실패 처리, 재시작 복구, 정상 만료, 상태 손상 |
-| `core/secret_scan.py` | 비밀값 패턴의 세 검사 지점. 일치한 문자열은 기록하지 않는다 |
+| `core/secret_scan.py` | 비밀값 패턴의 네 검사 지점. 일치한 문자열은 기록하지 않는다 |
 | `core/observation.py` | CI·PR·리뷰·감리·병합 관측·결정 기록·선행 과제. 아래 "관측 계층" 참고 |
 | `mock_adapters.py`, `mock_env.py` | 가상 시계, 메모리 저장소, 모의 빌더(수신 측 검증, `real_data_allowed`에 따른 단계 실행), 모의 Git(트리 OID 모델, `(task_id, base_sha, head_sha)`별 PR 실제 diff 레지스트리), 모의 리뷰어. 네트워크·CLI·실제 저장소·모델 호출 없음 |
 | `mock_tasks.json` | 시험 전용 fixture(`origin=fixture`, `fixture_only=true`). 모의 과제(T-MOCK-*)와 모의 빌더(이름·실행기·계열). 규칙의 수치(ttl_s·heartbeat_s·max_attempts 등)는 두지 않는다(G01). 과제 `limits`(max_wall_s·max_retries)는 확정되지 않은 초안 기본값을 따라 쓴 fixture 값이고 제품 값이 아니다(G47) |
@@ -36,19 +36,35 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
-GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+비밀값 검사는 R2/S3/AWS 자격 대입, JSON 토큰, 짧은 패스워드, AWS AKIA·ASIA,
+GitHub ghp_·gho_·ghu_·ghs_·ghr_·github_pat_, sk- 키, SendGrid, PGP, URL 자격 정보, 40자리 AWS 키, Authorization Bearer와 Cloudflare·Slack·개인키 형식을 검사한다.
+JSON 패스워드와 Authorization 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
+텍스트 검사에 일치가 없으면 JSON 객체·배열·문자열을 디코딩해 이스케이프 없는 문자열까지 확인한다.
+같은 이름의 키가 반복되어도 각 대입을 검사한다.
+보존 스캔에서 Python 파일의 `password = config.password` 형태와 생성된 Rust 필드, Dart 직렬화 참조,
+TypeScript 파서의 패스워드 필드 읽기를 경로와 구문으로 구분한다. 따옴표 없는 설정 파일의 짧은
+패스워드에서 점, 괄호, 대괄호와 공백이 아닌 유니코드 문자도 탐지한다.
+보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
+검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. 디코딩한 JSON의 키와 값은
+반복 순회로 검사한다. blob 읽기 시간 초과와 JSON 깊이 한도로 검사를 마치지 못한 경우에는 정지 확인을 재시도한다.
+정지 확인과 커밋 직전에는 임대 기준 커밋 이후의 로컬 이력을, 푸시 직전에는 복구한 경우까지
+실제 WIP 커밋의 트리와 이력을 검사한다. 커밋 헤더·메시지·패치와 새 blob을 확인하므로 이후에 삭제된
+비밀값도 R-10으로 중단한다. UTF-16·UTF-32와 직렬화된 JSON 문자열도 검사한다.
+봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.
+저널에서 탐지한 키는 해당 항목을 제거하고, 탐지한 값은 가림 표기로 바꾼다.
+펜싱 검사에서 기록만 하고 거부한 봉투의 ID는 탐지 건수와 함께 가려 기록한다. 이전 임대의 R-11 거부 후에도 현재 임대가 계속된다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
 32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
+봉투와 저널에서는 digest 필드의 문자열 값 전체가 32/64자리 hex일 때 해당 일치만 제외한다.
 40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+[Audit 9 검증 기록](../../docs/blueprint/audits/2026-12-07_daemon_secret_scan_gaps.md)은 개발 도구 범위다.
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 
@@ -93,7 +109,12 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 - 필수 시험 ID 33개 전부와 M1~M44(M10a·M10b·M18a·M18b 포함)를 실행한다. 검사 수·실패 수는 `reports/dry_run.log`의 요약을 본다.
 - G29~G50: 코어가 새 필드를 읽는다(`spec_gaps.py`의 `core_reads`). G47만 일부다. 기본값이 든 `envelopes.instruction.limits`를 `core_contract.reads`에 넣는 일은 `daemon_rules.json` 변경이라 이 과제의 허용 경로 밖이다. 코어는 과제 정의의 limits를 쓴다.
 - 문장에서 꺼낸 토큰은 0종이다(`Rules.token_log`).
-- 새 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 여전히 `gate_evaluator`에 명시돼 있다. 나머지 공백은 열려 있다.
+- 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 `gate_evaluator`에 명시돼 있다. 전이표는 사건 52개와 전이 행 94개를 갖는다. G56의 `result_wip_preserved`는 현재 임대의 보고가 `building`의 담당자 중단 기한 또는 인계 `stop` 단계의 `request_stop` 기한 전에 도착하고 검증을 통과하면 `wip_preserved_reported`와 수신 키·사용량을 기록한다.
+- 범위 밖 WIP 보고는 같은 수신 조건을 기록 없이 검사한다. 조건을 충족하면 `building`과 `handoff` 모두 `result_out_of_scope`로 `returned`가 되며 반환값·저장 상태·저널은 R-01이다. 인계 중에는 임대를 끝내고 보존 자격까지 회수하며 작업 트리를 읽기 전용으로 바꾼다. 수신 창 밖의 WIP는 진단만 남긴다. 인계 중 다른 결과의 범위 위반은 기존 전이표 밖 조건(R-03)으로 반송한다. 어느 쪽도 수신 키와 사용량을 쓰지 않는다.
+- 담당자 중단의 최초 기한은 현재 시도의 `owner_stop` 전이와 그에 따른 `request_stop` 저널 기록에서 읽는다. 예전 저장본의 인계 중단 시각만으로는 담당자 중단이 성립하지 않는다. 담당자 중단이 진행 중이면 전환 신호와 시험 실패 결과는 러너·Git 조회 없이 수신만 기록하고, 공통 임대 가드가 새 임대를 막는다. 발급 준비 도중 중단 기한에 이르면 결과를 처리할 트랜잭션에서 기한을 다시 확인한다. 중단 후 인계가 진행된 이전 저장본에도 최초 기한에 R-07을 적용한다.
+- 모든 결과는 검사 전과 범위·본문 검사 뒤에 담당자 중단 기한을 확인한다. 검사 중 기한에 도달해도 해당 수신 트랜잭션에서 R-07로 임대를 종료한다. 처음 보는 유효 형식의 봉투는 R-11로 거부한다. 이후 전이표 밖의 CI 관측에도 R-07을 유지한다. 재시작은 기한을 검사한 뒤 재발송과 인계 재개를 결정한다. 기한 전에 재개된 인계도 보존 자격 발급 전, 작업 트리 스캔 뒤 커밋 전, 푸시 전에 기한을 다시 검사한다.
+- 인계 보존 자격은 과제별 잠금을 잡고 저장소 트랜잭션 밖에서 발급한다. 발급 응답을 잃은 경우에도 발급을 시도한 임대 ID로 자격을 회수한다. 스캔 중 임대나 인계 단계가 바뀌면 이전 인계의 커밋과 푸시를 중단한다.
+- 실행기 `init-task`는 등록과 선행 과제·시작 관문 평가를 한 트랜잭션에서 처리한다. 같은 ID로 동시에 초기화하면 한 건만 성공한다. 이미 등록된 ID는 `PreconditionFailed`로 거부하며 세대, 임대, 저널, 수신 키와 발송 대기 중인 지시까지 그대로 둔다. 재시작은 이전 저장본에 남은 `blocked` 과제의 선행 과제와 시작 관문도 재평가한다. [Audit 9 검증](../evidence/audit9-daemon-event-without-row/README.md).
 
 ## 정적 검사 실행과 범위
 
@@ -107,14 +128,16 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 
 ## 증거 기록(reports/)
 
-`reports/dry_run.log`(보고서)와 `reports/unittest.log`(시험 실행)의 머리말은 `generated from parent commit <sha> + tree hash of tools/daemon sources`로 시작한다. 로그는 커밋 전에 만들므로 로그 자신이 들어갈 커밋의 SHA를 적을 수 없다. 그래서 부모 커밋(이 변경을 얹은 바로 앞 커밋)과, 그 위에 얹은 소스의 내용 해시를 적는다. PR head는 부모 커밋에 이 변경 커밋 하나를 더한 것과 정확히 같다. main을 병합하는 커밋에 들어갈 로그는 둘째 부모를 `merge input main commit <sha>` 둘째 줄로 적는다. 해시는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외)과 `tools/tests/test_daemon_dry_run.py`의 파일 내용으로 만들고, 같은 소스면 같은 값이 나온다. 저장소 루트에서 다시 계산한다.
+`reports/dry_run.log`(보고서), `reports/unittest.log`(시험 실행), [설계 묶음 요약](../../docs/blueprint/proposals/설계검토_결과/검증/실행로그_dry_run.txt)은 출처 두 줄을 공유한다. 로그를 커밋 전에 생성하므로 첫 줄에 `# generated from parent commit <sha> + tree hash of tools/daemon sources sha256:<hash>`로 바로 앞 부모와 변경을 반영한 소스의 내용 해시를 적는다. 둘째 줄 `# merge input main commit <sha>`는 병합에 사용한 main을 가리킨다. 병합 커밋에서는 둘째 부모이며, PR #797처럼 병합이 끝난 뒤 단일 부모로 수정하는 경우에는 부모에 이미 병합된 main을 그대로 기록한다.
+
+해시는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외)과 `tools/tests/test_daemon_dry_run.py`의 파일 내용으로 만든다. 저장소 루트에서 다시 계산한다.
 
 ```sh
 { find tools/daemon -path tools/daemon/reports -prune -o -path tools/daemon/runner_verify -prune -o -path '*/__pycache__' -prune -o -type f -print; \
   echo tools/tests/test_daemon_dry_run.py; } | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 두 로그의 해시가 현재 소스와 맞는지 확인한다. 소스를 고치면 로그를 다시 만들어야 한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 보고서와 시험 로그의 해시를 현재 소스와 대조한다. `Cli.test_dry_run_summary_and_reports_share_provenance`가 요약까지 세 파일의 출처를 대조한다. 소스를 고치면 세 로그를 함께 다시 만든다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

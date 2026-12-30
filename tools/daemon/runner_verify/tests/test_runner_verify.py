@@ -5,6 +5,8 @@
 Fast tests cover adapters, remote refusal, static checks and report logic. The scenario suite runs every R against
 real processes and a local Git remote and allows PASS, PARTIAL or UNCONFIRMED with no failed check. It checks which
 parts can be UNCONFIRMED on the host."""
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,8 +21,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from daemon.core import Rules  # noqa: E402
 from daemon.core.ports import CommitFailed, PushFailed  # noqa: E402
-from daemon.runner_verify import cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
+from daemon.runner_verify import cli, scn_handoff, secret_scan_preflight, cli_probe, hook_pre_receive, registry, remote, reporting, static_checks  # noqa: E402
 from daemon.runner_verify.adapters import FileStore, ProcessFaults, PushRemote, RealGit, RemoteCredentials, classify_push_failure, exclude_pathspecs, token_sha  # noqa: E402
 from daemon.runner_verify.common import DEFAULT_RULES, Layout, ClockFile, group_members, open_handles, read_jsonl  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
@@ -76,6 +79,95 @@ def results():
 
 
 # ================================================================ fast tests
+class InitTask(unittest.TestCase):
+    def test_init_crash_exposes_only_unregistered_or_fully_evaluated_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        for point in ("store:before_rename", "store:after_rename"):
+            with self.subTest(point=point), world() as w:
+                crashed = w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL", die_at=(point,))
+                self.assertTrue(crashed.killed)
+                if point == "store:before_rename":
+                    self.assertNotIn(BASIC, w.snap()["tasks"])
+                    self.assertEqual(w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL").result["state"],
+                                     "queued")
+                else:
+                    self.assertEqual(w.state(BASIC), "queued")
+                before = w.layout.store.read_bytes()
+                duplicate = w.daemon("init-task", BASIC, "--decision", "D-DUPLICATE")
+                self.assertEqual(duplicate.rc, 3)
+                self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+                self.assertEqual(w.layout.store.read_bytes(), before)
+                self.assertEqual(w.task(BASIC)["task_state"]["decisions_recorded"], ["D-ORIGINAL"])
+                self.assertEqual([r["event"] for r in w.journal() if r["kind"] == "transition_record"],
+                                 ["prereqs_satisfied"])
+
+    def test_restart_rechecks_prereqs_for_existing_blocked_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        successor = "T-MOCK-SUCC"
+        with world() as w:
+            self.assertEqual(w.init_task(successor).result["state"], "blocked")
+            self.assertTrue(w.restart().ok)
+            self.assertEqual(w.state(successor), "blocked")
+            w.init_task(BASIC).result
+            # Recreate the saved blocked task from the old two-step init after its prerequisite was done.
+            w.tamper(lambda d: d["tasks"][BASIC]["task_state"].update(state="done"))
+            duplicate = w.init_task(successor)
+            self.assertEqual(duplicate.rc, 3)
+            self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+
+            self.assertTrue(w.restart().ok)
+            self.assertEqual(w.state(successor), "queued")
+            self.assertEqual(w.task(successor)["lease_generation"], 0)
+            self.assertTrue(w.restart().ok)
+            self.assertEqual([r["event"] for r in w.journal()
+                              if r["kind"] == "transition_record" and r["task_id"] == successor],
+                             ["prereqs_satisfied"])
+
+    def test_duplicate_init_rejects_without_rewriting_active_task(self):
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w:
+            self.assertEqual(w.daemon("init-task", BASIC, "--decision", "D-ORIGINAL").result["state"], "queued")
+            w.grant(BASIC).result
+            lease = w.lease(BASIC)
+            self.assertEqual(w.task(BASIC)["lease_generation"], 1)
+            heartbeat = {
+                "task_id": BASIC, "envelope_id": "FIRST-HEARTBEAT",
+                "lease_id": lease["lease_id"], "lease_generation": lease["lease_generation"],
+                "fencing_token": lease["fencing_token"], "at": w.clock.now(),
+            }
+            self.assertTrue(w.submit(BASIC, "first_heartbeat", heartbeat).result["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+            self.assertTrue(w.task(BASIC)["inbox_seen"])
+            before = w.layout.store.read_bytes()
+
+            duplicate = w.daemon("init-task", BASIC, "--decision", "D-DUPLICATE")
+            self.assertEqual(duplicate.rc, 3)
+            self.assertFalse(duplicate.ok)
+            self.assertEqual(duplicate.payload["error"], "PreconditionFailed")
+            self.assertIn(f"task already registered: {BASIC}", duplicate.payload["msg"])
+            self.assertEqual(w.layout.store.read_bytes(), before)
+            self.assertTrue(w.submit(BASIC, "heartbeat", dict(heartbeat, envelope_id="AFTER-DUPLICATE")).result["accepted"])
+            self.assertEqual(w.state(BASIC), "building")
+
+    def test_concurrent_init_registers_the_task_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from daemon.runner_verify.harness import BASIC, world
+
+        with world() as w, ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(w.daemon, "init-task", BASIC, "--decision", decision)
+                        for decision in ("D-FIRST", "D-SECOND")]
+            results = [attempt.result() for attempt in attempts]
+            self.assertEqual(sorted(result.rc for result in results), [0, 3])
+            self.assertEqual(w.state(BASIC), "queued")
+            winner = ("D-FIRST", "D-SECOND")[[result.rc for result in results].index(0)]
+            self.assertEqual(w.task(BASIC)["task_state"]["decisions_recorded"], [winner])
+            self.assertEqual(w.task(BASIC)["lease_generation"], 0)
+
+
 class Adapters(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1046,20 +1138,21 @@ class ProxyTests(unittest.TestCase):
 
 class DrainGuardWait(unittest.TestCase):
     """audit2-daemon-guard-fail-partial-commit: an envelope the core did not take because a lease guard waits
-    (issue_lease.on_guard_wait) stays in the daemon inbox, so the next drain delivers it again."""
+    (issue_lease.on_guard_wait) stays pending, so the next drain delivers it again."""
 
-    def test_a_waiting_envelope_stays_in_the_inbox(self):
+    def test_a_waiting_envelope_is_delivered_again(self):
         from types import SimpleNamespace
         from daemon.runner_verify import daemon_main
-        spec = json.loads(Path(RULES).read_text(encoding="utf-8"))["core_contract"]["operations"]["issue_lease"]["on_guard_wait"]
-
         class Core:
-            guard_wait = spec
+            rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
+            guard_wait = rules.get("core_contract.operations.issue_lease.on_guard_wait")
             ports = SimpleNamespace(faults=SimpleNamespace(check=lambda point: None))
+            waiting = True
 
             def submit_envelope(self, task_id, kind, envelope):
-                if envelope["envelope_id"] == "WAIT":
-                    return {"accepted": False, "applied": False, "transition": None, "reason": spec["result"]}
+                if self.waiting and envelope["envelope_id"] == "WAIT":
+                    return {"accepted": False, "applied": False, "transition": None,
+                            "reason": self.guard_wait["result"]}
                 return {"accepted": True, "transition": ("building", "pr_open", "result_pr_opened")}
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1067,10 +1160,16 @@ class DrainGuardWait(unittest.TestCase):
             for name, eid in (("1.json", "WAIT"), ("2.json", "TAKEN")):
                 (layout.daemon_inbox / name).write_text(json.dumps(
                     {"msg_type": "result", "task_id": "T", "envelope": {"envelope_id": eid}}), encoding="utf-8")
-            done = daemon_main.op_drain(layout, Core(), None)
+            core = Core()
+            done = daemon_main.op_drain(layout, core, None)
             self.assertEqual([(r["name"], r["outcome"]["accepted"]) for r in done], [("1.json", False), ("2.json", True)])
-            self.assertEqual(sorted(p.name for p in layout.daemon_inbox.iterdir()), ["1.json"])
+            self.assertEqual(sorted(p.name for p in layout.daemon_inflight.iterdir()), ["1.json"])
             self.assertEqual(sorted(p.name for p in layout.daemon_done.iterdir()), ["2.json", "2.json.out"])
+
+            core.waiting = False
+            retried, = daemon_main.op_drain(layout, core, None)
+            self.assertEqual((retried["name"], retried["outcome"]["accepted"]), ("1.json", True))
+            self.assertFalse(list(layout.daemon_inflight.iterdir()))
 
     def test_stale_failed_tests_report_is_rejected_without_probes_or_base_sha(self):
         from daemon.core import DaemonCore
@@ -1114,6 +1213,7 @@ class DrainPoisonMessage(unittest.TestCase):
         from daemon.runner_verify import daemon_main
 
         class Core:
+            rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
             guard_wait = {"result": "guard_wait"}
             ports = SimpleNamespace(faults=SimpleNamespace(check=lambda point: None))
 
@@ -1169,8 +1269,8 @@ class DrainPoisonMessage(unittest.TestCase):
         layout, done = self._run_drain([("1.json", wait), ("2.json", poison), ("3.json", good)], PushFailed("network"))
         self.assertEqual([(r["name"], r["ok"]) for r in done],
                          [("1.json", True), ("2.json", False), ("3.json", True)])
-        self.assertEqual([p.name for p in layout.daemon_inbox.iterdir()], ["1.json"],
-                         "the waiting envelope is still redelivered by the next drain")
+        self.assertEqual([p.name for p in layout.daemon_inflight.iterdir()], ["1.json"],
+                         "the waiting envelope remains pending for the next drain")
 
     def test_real_drain_quarantines_poison_and_delivers_the_rest(self):
         """The real daemon process over the real adapters: `"envelope": "x"` raises AttributeError in the core,
@@ -1427,6 +1527,165 @@ class StaticChecks(unittest.TestCase):
         self.assertNotEqual(static_checks.secrets_absent(
             RULES, extra_texts=[("mixed", json.dumps({"sha256": digest, "value": key}))]), [])
 
+    def test_secret_scan_detects_dotted_sendgrid_json_and_accepts_40_char_result_paths(self):
+        sg_json = secret_scan_preflight.corpus()["json-api-key-sendgrid"]
+        self.assertEqual(
+            static_checks.secrets_absent(RULES, extra_texts=[("sendgrid", sg_json)]),
+            ["sendgrid: secret pattern match"],
+        )
+        for path in ("src/consumer/coverage/benefitdetailmodel.json", "src/consumer/coverage/BenefitDetailModel.json"):
+            self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("path", path)]), [])
+
+    def test_secret_scan_detects_single_case_bare_aws_keys_in_static_checks_and_real_handoff(self):
+        from daemon.runner_verify.harness import HANDOFF, rets, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        cases = secret_scan_preflight.corpus()
+        labels = (
+            "bare-aws-secret-key-upper",
+            "bare-aws-secret-key-upper-symbols",
+            "bare-aws-secret-key-lower",
+            "bare-aws-secret-key-lower-symbols",
+            "bare-aws-secret-key-digits-symbols",
+        )
+        for label in labels:
+            with self.subTest(case=label):
+                self.assertEqual(
+                    static_checks.secrets_absent(RULES, extra_texts=[(label, cases[label])]),
+                    [f"{label}: secret pattern match"],
+                )
+        for label in ("bare-aws-secret-key-upper", "bare-aws-secret-key-lower"):
+            with self.subTest(handoff=label):
+                raw_key = cases[label]
+                with world() as w:
+                    go = str(w.layout.root / "go")
+                    script = [
+                        {"op": "write", "path": "src/key.txt", "content": raw_key + "\n"},
+                        {"op": "wait_file", "path": go},
+                        {"op": "switch_signal"},
+                        {"op": "sleep", "s": 3600},
+                    ]
+                    _instr, a, _ = w.lease_to_building(HANDOFF, script)
+                    w.wait_log(a, "write", count=1)
+                    refs_before = w.remote_refs()
+                    m = w.mark()
+                    open(go, "w").close()
+                    w.wait_log(a, "switch_signal")
+                    w.drain().result
+                    js = w.journal()[m:]
+                    self.assertEqual((w.state(HANDOFF), rets(js)), ("returned", ["R-10"]))
+                    self.assertEqual(w.remote_refs(), refs_before)
+                    self.assertEqual(accepted_pushes(w), [])
+                    self.assertNotIn(raw_key, json.dumps(w.journal()))
+
+    def test_real_handoff_blocks_when_worktree_has_unreadable_directory(self):
+        from daemon.runner_verify.harness import HANDOFF, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        for label, mode, rel in (
+            ("unreadable-000", 0o000, "private/work.txt"),
+            ("nonsearch-444-nested", 0o444, "private/inner/work.txt"),
+        ):
+            with self.subTest(mode=label):
+                with world() as w:
+                    go = str(w.layout.root / "go")
+                    script = [
+                        {"op": "write", "path": "src/ok.txt", "content": "ok\n"},
+                        {"op": "write", "path": rel, "content": "important work\n"},
+                        {"op": "wait_file", "path": go},
+                        {"op": "switch_signal"},
+                        {"op": "sleep", "s": 3600},
+                    ]
+                    instr, a, _ = w.lease_to_building(HANDOFF, script)
+                    w.wait_log(a, "write", count=2)
+                    private_dir = Path(instr["worktree"]) / "private"
+                    os.chmod(private_dir, mode)
+                    refs_before = w.remote_refs()
+                    m = w.mark()
+                    open(go, "w").close()
+                    w.wait_log(a, "switch_signal")
+                    res = w.drain()
+                    self.assertTrue(res.ok, res.stderr or res.payload)
+                    t = w.task(HANDOFF)
+                    hr = t["handoff_record"]
+                    self.assertEqual(w.state(HANDOFF), "handoff_blocked")
+                    self.assertEqual(hr["attempts"].get("quiescence_failed"), 4)
+                    self.assertEqual(scn_handoff.commits_on(w, instr), 0)
+                    self.assertEqual(w.remote_refs(), refs_before)
+                    self.assertEqual(accepted_pushes(w), [])
+                    self.assertTrue(hr["worktree_readonly"])
+                    self.assertEqual(
+                        sorted(hr["credentials_revoked"]),
+                        ["builder_token", "builder_write_credential", "preserve_credential"],
+                    )
+                    self.assertEqual([e["args"]["reason"] for e in w.journal()[m:] if e.get("id") == "append_failure_log"],
+                                     ["preserve_scan_failed"] * 4)
+
+    def test_real_handoff_blocks_secret_removed_in_later_local_commit(self):
+        from daemon.runner_verify.harness import HANDOFF, rets, world
+        from daemon.runner_verify.scn_fence import accepted_pushes
+        sg_json = secret_scan_preflight.corpus()["json-api-key-sendgrid"]
+        raw_key = json.loads(sg_json)["api_key"]
+        with world() as w:
+            go = str(w.layout.root / "go")
+            script = [
+                {"op": "write", "path": "src/config.json", "content": sg_json + "\n"},
+                {"op": "git_commit", "message": "commit credential"},
+                {"op": "delete", "path": "src/config.json"},
+                {"op": "git_commit", "message": "remove credential"},
+                {"op": "wait_file", "path": go},
+                {"op": "switch_signal"},
+                {"op": "sleep", "s": 3600},
+            ]
+            instr, a, _ = w.lease_to_building(HANDOFF, script)
+            w.wait_log(a, "git_commit", count=2)
+            refs_before = w.remote_refs()
+            m = w.mark()
+            open(go, "w").close()
+            w.wait_log(a, "switch_signal")
+            w.drain().result
+            js = w.journal()[m:]
+            self.assertEqual((w.state(HANDOFF), rets(js)), ("returned", ["R-10"]))
+            self.assertEqual(w.remote_refs(), refs_before)
+            self.assertEqual(accepted_pushes(w), [])
+            self.assertNotIn(raw_key, json.dumps(w.journal()))
+
+    def test_secret_scan_checks_every_corpus_format_in_sources_fixtures_and_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, fixture = Path(tmp) / "example.py", Path(tmp) / "example.json"
+            cases = secret_scan_preflight.corpus()
+            source.write_text("\n".join(cases.values()), encoding="utf-8")
+            with mock.patch.object(static_checks, "sources", return_value=[source]), \
+                    mock.patch.object(static_checks, "fixtures", return_value=[fixture]):
+                for label, value in cases.items():
+                    with self.subTest(case=label):
+                        serialized = json.dumps({"origin": "fixture", "fixture_only": True, "details": [value]})
+                        fixture.write_text(serialized, encoding="utf-8")
+                        self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("report", serialized)]),
+                                         [f"{name}: secret pattern match" for name in (source.name, fixture.name, "report")])
+
+    def test_secret_scan_reports_unreadable_sources_and_continues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing, invalid = Path(tmp) / "missing.py", Path(tmp) / "invalid.py"
+            invalid.write_bytes(b"\xff")
+            key = secret_scan_preflight.corpus()["github-oauth"]
+            with mock.patch.object(static_checks, "sources", return_value=[missing, invalid]):
+                self.assertEqual(static_checks.secrets_absent(RULES, extra_texts=[("report", key)]),
+                                 ["missing.py: secret scan unreadable", "invalid.py: secret scan unreadable",
+                                  "report: secret pattern match"])
+
+    def test_all_static_reports_unreadable_inputs_and_scans_remaining_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing, invalid, fixture, missing_fixture = (Path(tmp) / name for name in (
+                "missing.py", "invalid.py", "fixture.json", "missing.json"))
+            invalid.write_bytes(b"\xff")
+            fixture.write_text(json.dumps({"origin": "fixture", "fixture_only": True,
+                                           "value": secret_scan_preflight.corpus()["json-api-key"]}), encoding="utf-8")
+            with mock.patch.object(static_checks, "sources", return_value=static_checks.sources() + [missing]), \
+                    mock.patch.object(static_checks, "test_sources", return_value=[invalid]), \
+                    mock.patch.object(static_checks, "fixtures", return_value=[fixture, missing_fixture]):
+                violations = [item for _, items in static_checks.all_static(RULES) for item in items]
+            self.assertEqual(violations, ["missing.py: secret scan unreadable", "invalid.py: secret scan unreadable",
+                                          "missing.json: secret scan unreadable", "fixture.json: secret pattern match"])
+
     def test_a_merge_function_would_be_caught(self):
         import ast
         tree = ast.parse("def merge_it():\n    pass\n")
@@ -1441,6 +1700,88 @@ class StaticChecks(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def run_without_remote(self, report, actual="public result", *, evidence=None):
+        def scenario(rep, _cx):
+            rep.eq("test result", "public result", actual)
+            if evidence is not None:
+                rep.evid("details", evidence)
+
+        entry = ("R1", None, "reporting test", scenario, [], [])
+        with mock.patch.object(reporting, "select", return_value=[entry]), \
+                mock.patch.object(scn_handoff, "userns_available", return_value=False), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return cli.main(["--report", str(report), "--no-cli", "--quiet"])
+
+    def test_runner_writes_all_outputs_when_reporting_checks_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "runner_verify.json"
+            digest = "b2" * 32
+            evidence = {"sha256": digest, "items": [json.dumps({"api_key": "short"})]}
+            self.assertEqual(self.run_without_remote(report, evidence=evidence), 0)
+            self.assertEqual({p.name for p in report.parent.iterdir()}, {
+                "RESULTS.md", "exit_code_table.md", "runner_verify.json", "runner_verify.log", "static_checks.log", "summary.json"})
+            checks = json.loads(report.read_text(encoding="utf-8"))["static_checks"]
+            self.assertTrue(all(not check["violations"] for check in checks))
+
+    def test_runner_withholds_output_with_a_secret_and_records_safe_diagnostics(self):
+        key = secret_scan_preflight.corpus()["github-oauth"]
+        for target in ("scenario", "summary", "static diagnostics"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp) / "runner_verify.json"
+                if target == "summary":
+                    patch = mock.patch.object(reporting, "render_summary_json", return_value=[{"value": key}])
+                elif target == "static diagnostics":
+                    patch = mock.patch.object(static_checks, "all_static", return_value=[("test", [key])])
+                else:
+                    patch = contextlib.nullcontext()
+                with patch, mock.patch.object(Path, "write_text", autospec=True, side_effect=Path.write_text) as writes:
+                    self.assertEqual(self.run_without_remote(report, key if target == "scenario" else "public result"), 1)
+                self.assertFalse(report.exists())
+                self.assertTrue(all(key not in write.args[1] for write in writes.call_args_list))
+                outputs = {write.args[0].name: write.args[1] for write in writes.call_args_list}
+                self.assertTrue(set(outputs) <= {"static_checks.log"})
+                if target != "static diagnostics":
+                    self.assertIn("secret pattern match", outputs["static_checks.log"])
+                    self.assertIn("summary.json" if target == "summary" else "runner_verify.log", outputs["static_checks.log"])
+
+    def test_runner_withholds_quotes_escaped_by_json_serialization(self):
+        snippet = secret_scan_preflight.corpus()["json-api-key"]
+        for target, data in (("report", {"items": [snippet]}), ("report", {snippet: "detail"}),
+                             ("summary.json", {"items": [snippet]})):
+            with self.subTest(target=target, snippet_is_key=snippet in data), tempfile.TemporaryDirectory() as tmp:
+                report = Path(tmp) / "runner_verify.json"
+                summary = (mock.patch.object(reporting, "render_summary_json", return_value=[data])
+                           if target == "summary.json" else contextlib.nullcontext())
+                with summary, mock.patch.object(Path, "write_text", autospec=True) as writes:
+                    self.assertEqual(self.run_without_remote(report, evidence=data if target == "report" else None), 1)
+                writes.assert_called_once()
+                path, logged = writes.call_args.args
+                self.assertEqual(path.name, "static_checks.log")
+                self.assertIn(f"{target}: secret pattern match", logged)
+                self.assertNotIn(json.loads(snippet)["api_key"], logged)
+
+    def test_runner_scans_the_final_json_after_adding_static_violations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "runner_verify.json"
+            pats, missing = secret_scan_preflight.check(RULES)
+            # This test pattern matches a value only when serialized into the final JSON.
+            pats.append(re.compile(r'"violations": \[\s+"SyntheticDiagnostic"'))
+            with mock.patch.object(secret_scan_preflight, "check", return_value=(pats, missing)), \
+                    mock.patch.object(static_checks, "all_static", return_value=[("test", ["SyntheticDiagnostic"])]), \
+                    mock.patch.object(Path, "write_text") as writes:
+                self.assertEqual(self.run_without_remote(report), 1)
+            writes.assert_not_called()
+
+    def test_runner_writes_a_report_for_unreadable_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report, missing = Path(tmp) / "runner_verify.json", Path(tmp) / "missing.py"
+            with mock.patch.object(static_checks, "sources", return_value=static_checks.sources() + [missing]):
+                self.assertEqual(self.run_without_remote(report), 1)
+            violations = [item for check in json.loads(report.read_text(encoding="utf-8"))["static_checks"]
+                          for item in check["violations"]]
+            self.assertEqual(violations, ["missing.py: secret scan unreadable"])
+            self.assertIn(violations[0], (report.parent / "static_checks.log").read_text(encoding="utf-8"))
+
     def test_a_remote_url_is_refused_with_exit_code_2(self):
         with tempfile.TemporaryDirectory() as d:
             res = subprocess.run(["bash", str(RUN_SH), "--remote", "https://example.invalid/x.git", "--report", f"{d}/r.json"],

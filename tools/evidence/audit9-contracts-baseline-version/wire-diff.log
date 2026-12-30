@@ -1,0 +1,68 @@
+$ git rev-parse 57f14e70
+57f14e7054cce2743c822af24cf9e823d6c683a6
+exit code: 0
+$ git show 57f14e70:packages/schemas/codegen/tests/fixtures/ErrorResponse.fixture.json
+{
+  "error_class": "V",
+  "code": "ONJ-AP-V-001",
+  "message_key": "error.unknown_enum",
+  "retryable": false,
+  "trace_id": "trace-fixture-1"
+}
+exit code: 0
+$ git rev-parse 5e06eb54
+5e06eb54172c7278b2e7466d5a7fe58534c3ecf7
+exit code: 0
+$ git show 5e06eb54:packages/schemas/codegen/tests/fixtures/ErrorResponse.fixture.json
+{
+  "error_class": "validation",
+  "code": "ONJ-AP-V-001",
+  "message_key": "error.unknown_enum",
+  "retryable": false,
+  "trace_id": "trace-fixture-1"
+}
+exit code: 0
+$ git rev-parse 0d45a936
+0d45a936b10b914f5f661078c54cb666ea0f2b9d
+exit code: 0
+$ git show 0d45a936:packages/schemas/codegen/tests/fixtures/ErrorResponse.fixture.json
+{
+  "error_class": "validation",
+  "code": "ONJ-AP-V-001",
+  "message_key": "error.unknown_enum",
+  "retryable": false,
+  "trace_id": "trace-fixture-1"
+}
+exit code: 0
+$ python3 -I packages/schemas/codegen/compat.py --prev target/audit9-round2/57f14e70 --new target/audit9-round2/5e06eb54
+INCOMPATIBLE: breaking change needs a new minor (0.x: the minor is the major): 0.1.0 -> 0.1.0
+BREAKING   field type changed: Assertion.correction_reason: string -> enum correction_reason
+BREAKING   field type changed: Assertion.origin: string pattern=^[a-z][a-z0-9_]*$ -> enum assertion_origin
+BREAKING   field type changed: ResultState.knowledge_freshness: string pattern=^[a-z][a-z0-9_]*$ -> enum knowledge_freshness
+BREAKING   field type changed: ResultState.usage_restriction: string pattern=^[a-z][a-z0-9_]*$ -> enum usage_restriction
+BREAKING   field type changed: EvidenceLink.role: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_role
+BREAKING   type removed: ScopeRelation
+BREAKING   field type changed: CompareView.scope_relations: array <ref ScopeRelation> -> array <ref ScopeRelationEntry>
+BREAKING   field type changed: SnapshotComponent.fact_source: string pattern=^[a-z][a-z0-9_]*$ -> enum fact_source
+BREAKING   field type changed: SnapshotComponent.confirm_party: string pattern=^[a-z][a-z0-9_]*$ -> enum confirm_party
+BREAKING   field type changed: ErrorResponse.error_class: string pattern=^[VANSLUXT]$ -> enum error_class
+BREAKING   field type changed: NeedResult.verdict: string pattern=^[a-z][a-z0-9_]*$ -> enum need_verdict
+BREAKING   field type changed: NeedSummary.verdict: string pattern=^[a-z][a-z0-9_]*$ -> enum need_verdict
+BREAKING   field type changed: PremiumObservation.origin: string pattern=^[a-z][a-z0-9_]*$ -> enum assertion_origin
+compatible enum value added: doc_role.disclosure_list
+compatible enum value added: doc_role.guide_page
+compatible vocabulary axis added: evidence_role
+compatible vocabulary axis added: scope_relation
+compatible vocabulary axis added: correction_reason
+compatible vocabulary axis added: assertion_origin
+compatible vocabulary axis added: fact_source
+compatible vocabulary axis added: fact_kind
+compatible vocabulary axis added: confirm_party
+compatible vocabulary axis added: error_class
+compatible vocabulary axis added: usage_restriction
+compatible vocabulary axis added: knowledge_freshness
+compatible vocabulary axis added: need_verdict
+compatible vocabulary axis added: criterion_source_kind
+compatible type added: ScopeRelationEntry
+version 0.1.0 -> 0.1.0: 13 breaking, 15 compatible change(s)
+exit code: 1

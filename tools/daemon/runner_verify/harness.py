@@ -180,11 +180,9 @@ class World:
 
     def tamper(self, fn):
         """Fault injection on the persisted state: what a bad write or a bad disk would do. Same lock as the daemon."""
-        from .common import file_lock
-        with file_lock(self.layout.store_lock):
-            data = read_json(self.layout.store)
+        from .adapters import FileStore
+        with FileStore(self.layout).transaction() as data:
             fn(data)
-            atomic_write_json(self.layout.store, data)
 
     def queue_file(self, msg, name=None):
         """Put a message into the daemon's inbox the way a builder adapter does (temp file + rename)."""
@@ -357,7 +355,7 @@ class World:
                         status="usage_limit", observed_at=self.clock.now())
         elif msg_type == "result":
             base.update(attempt=instr["attempt"], builder=instr["builder"], runner=instr["runner"], status="failed_tests",
-                        branch=instr["branch"], head_sha="h" * 40, touched_paths=[], tests_run=[], test_log_ref="adapter://log",
+                        branch=instr["branch"], head_sha="a" * 40, touched_paths=[], tests_run=[], test_log_ref="adapter://log",
                         signals_seen=[], cost_units=0, calls=0, wall_s=0)
         base.update(fields)
         if msg_type == "result" and base["status"] == "pr_opened" and "pr_body" not in fields:

@@ -1,8 +1,9 @@
 """issue_lease (the only place that changes lease_generation), the lease lock, lease guards, outbox send and resend."""
 from . import usage
 from .envelope_validator import build_instruction, validate_instruction
-from .gate_evaluator import Clockview, Ctx, GuardResult
+from .gate_evaluator import Clockview, Ctx, GuardResult, Lazy
 from .ports import PreconditionFailed, SpecGap
+from .records import owner_stop_deadline
 
 
 def branch_name(core, task_id, attempt):
@@ -20,7 +21,7 @@ def _candidate_lease(core, d, task_id, reason, lease_id="(new)"):
         "fencing_token": t["lease_generation"] + 1,
         "builder": builder["name"] if builder else None, "runner": builder["runner"] if builder else None,
         "branch": branch_name(core, task_id, ts["attempt"]),
-        "base_sha": core.ports.git.base_sha(task_id), "issued_at": now,
+        "base_sha": core.lease_base_sha(task_id), "issued_at": now,
         "expires_at": now + core.rules.number("concurrency.lease.ttl_s"),
         "last_heartbeat_at": None, "status": "active",
     }
@@ -35,7 +36,7 @@ def acquire_lock(core, task_id):
     """acquire: before the first lease guard is evaluated, in its own committed write. A row held by another
     instance is left alone (lock_acquired then fails and the evaluator waits)."""
     spec = _lock_spec(core)["acquire"]["writes"]
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id) or {"task_id": task_id, "holder": None, "acquired_at": None}
         if row["holder"] is None:
             ctx = core.ctx(d, task_id) if task_id in d["tasks"] else None
@@ -47,7 +48,7 @@ def acquire_lock(core, task_id):
 
 def release_lock(core, task_id):
     """release: after the issue_lease transaction, on a failed guard or precondition, on error. Only our own row."""
-    with core.ports.store.transaction() as d:
+    with core.ports.store.transaction(task_id) as d:
         row = d.setdefault("lease_lock", {}).get(task_id)
         if row and row["holder"] == core.instance_id:
             d["lease_lock"][task_id] = {"task_id": task_id, "holder": None, "acquired_at": None}
@@ -95,7 +96,8 @@ def run_guards(core, d, task_id, reason="from_queue"):
     # The guard predicates name their own scope (task_id != this.task_id, G29): the collection is every lease.
     leases = [dict(v["lease_record"]) for v in d["tasks"].values() if v.get("lease_record")]
     roots = {"this": this, "lease_lock": _LockView(core, d), "usage_record": usage.UsageView(core, d),
-             "lease_record": t.get("lease_record") or {}}
+             "lease_record": t.get("lease_record") or {},
+             "owner_stop": Lazy(lambda: {"deadline": owner_stop_deadline(d["journal"], task_id)})}
     found = {}
 
     def valid(_arg):
@@ -257,7 +259,7 @@ def resend_outbox(core, task_id, trigger):
     for env_id in pending:
         action = None
         follow = []
-        with core.ports.store.transaction() as d:
+        with core._transaction(task_id) as d:
             t = d["tasks"][task_id]
             row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
             if row["status"] != "pending":
@@ -283,13 +285,13 @@ def resend_outbox(core, task_id, trigger):
         if action[0] == "send":
             core.ports.sender.send(task_id, action[1])
             core.ports.faults.check("resend:after_send")
-            with core.ports.store.transaction() as d:
+            with core.ports.store.transaction(task_id) as d:
                 t = d["tasks"][task_id]
                 row = next(r for r in t["outbox"] if r["envelope_id"] == env_id)
                 if not _mark_sent(core, d, task_id, row, spec, trigger):
                     action = ("not_marked", None)
         elif follow:
-            with core.ports.store.transaction() as d:
+            with core._transaction(task_id) as d:
                 recovery.follow_up(core, d, task_id, follow, {"detect_id": recovery.detect_id(core, d, task_id)})
         results.append((env_id, action[0]))
     return results

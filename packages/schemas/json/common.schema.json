@@ -163,7 +163,7 @@
     "EvidenceRef": {
       "type": "string",
       "pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$",
-      "description": "evidence_ref 전체 (02_구현계약 §6.1). 개별 형식 정규식의 합집합이며 시험이 일치를 검사한다"
+      "description": "evidence_ref 전체. 설계 출처는 02_구현계약 §6.1(검토용 제안, 채택된 정본 아님)이다. 개별 형식 정규식의 합집합이며 시험이 일치를 검사한다"
     },
     "Fingerprint": {
       "type": "object",
@@ -291,14 +291,38 @@
       ],
       "additionalProperties": false
     },
-    "DependencyInfo": {
+    "DependencyState": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "x-onjeon-pending-axis": "dependency_state",
+      "description": "kept, held, partial. 어휘 축 승격 대기"
+    },
+    "DependencyStatus": {
       "type": "object",
-      "description": "결론별 부분 보류 표시 (02 §1.6·§2.4)",
+      "description": "결론의 보류 상태와 미확인 항목",
       "properties": {
         "dependency_state": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "dependency_state",
+          "$ref": "#/$defs/DependencyState"
+        },
+        "unknown_overlap": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnknownOverlap"
+          }
+        }
+      },
+      "required": [
+        "dependency_state",
+        "unknown_overlap"
+      ],
+      "additionalProperties": false
+    },
+    "DependencyInfo": {
+      "type": "object",
+      "description": "개인 계약 합산 결론의 부분 보류 표시 (02 §1.6·§2.4)",
+      "properties": {
+        "dependency_state": {
+          "$ref": "#/$defs/DependencyState",
           "description": "kept, held, partial. 어휘 축 승격 대기"
         },
         "excluded_contracts": {
@@ -409,7 +433,7 @@
           }
         },
         "dependency": {
-          "$ref": "common.schema.json#/$defs/DependencyInfo"
+          "$ref": "#/$defs/DependencyStatus"
         }
       },
       "required": [

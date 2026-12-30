@@ -538,15 +538,36 @@ class RealGit(Git):
             raise CommitFailed("preserve_scan_incomplete") from None
 
     # ---- Git port
+    def _existing_wip(self, worktree, ref, tree_oid, parent_sha, message):
+        # A timed-out update-ref may have advanced the branch alone, or both refs.
+        refs = self._preserve_git(["for-each-ref", "--format=%(refname) %(objectname)", ref], worktree)
+        for line in refs.splitlines():
+            name, _, sha = line.partition(" ")
+            if name != ref:
+                continue
+            meta = self._commit_meta(worktree, sha)
+            if meta["tree"] != tree_oid or meta["body"] != (message + "\n").encode("utf-8"):
+                return None
+            parents = [h[7:] for h in meta["header"].splitlines() if h.startswith(b"parent ")]
+            if sha == parent_sha or parents == [parent_sha.encode("ascii")]:
+                return sha
+        return None
+
     def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
         # Both the tree and its parent are pinned by the scan.
         self._preserve_git(["read-tree", tree_oid], worktree)
-        commit = self._preserve_git(["commit-tree", tree_oid, "-p", parent_sha, "-m", message], worktree).strip()
+        ref = f"refs/heads/{branch}"
+        existing = self._existing_wip(worktree, ref, tree_oid, parent_sha, message)
+        commit = existing
+        if existing is None:
+            commit = self._preserve_git(["commit-tree", tree_oid, "-p", parent_sha, "-m", message], worktree).strip()
         actual = self._preserve_git(["rev-parse", f"{commit}^{{tree}}"], worktree).strip()
         if actual != tree_oid:
             raise CommitFailed("tree_oid_mismatch")
-        self._preserve_git(["update-ref", f"refs/heads/{branch}", commit], worktree)
-        self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
+        if existing is None:
+            self._preserve_git(["update-ref", ref, commit], worktree)
+        if commit != parent_sha:
+            self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
     def _branch_task(self, branch):

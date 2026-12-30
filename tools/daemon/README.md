@@ -28,7 +28,7 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `core/lease.py` | `issue_lease`(세대를 바꾸는 유일한 곳), 임대 잠금, `lease_guards`, outbox 발송·재발송(sent 표시는 compare-and-set) |
 | `core/fencing.py`, `core/envelope_validator.py` | `accept_envelope`, `fenced_write`, `validate_instruction`, 지시 봉투 작성, 수신 측 검증 |
 | `core/handoff.py`, `core/recovery.py` | 인계 단계와 실패 처리, 재시작 복구, 정상 만료, 상태 손상 |
-| `core/secret_scan.py` | 비밀값 패턴의 세 검사 지점. 일치한 문자열은 기록하지 않는다 |
+| `core/secret_scan.py` | 비밀값 패턴의 네 검사 지점. 일치한 문자열은 기록하지 않는다 |
 | `core/observation.py` | CI·PR·리뷰·감리·병합 관측·결정 기록·선행 과제. 아래 "관측 계층" 참고 |
 | `mock_adapters.py`, `mock_env.py` | 가상 시계, 메모리 저장소, 모의 빌더(수신 측 검증, `real_data_allowed`에 따른 단계 실행), 모의 Git(트리 OID 모델, `(task_id, base_sha, head_sha)`별 PR 실제 diff 레지스트리), 모의 리뷰어. 네트워크·CLI·실제 저장소·모델 호출 없음 |
 | `mock_tasks.json` | 시험 전용 fixture(`origin=fixture`, `fixture_only=true`). 모의 과제(T-MOCK-*)와 모의 빌더(이름·실행기·계열). 규칙의 수치(ttl_s·heartbeat_s·max_attempts 등)는 두지 않는다(G01). 과제 `limits`(max_wall_s·max_retries)는 확정되지 않은 초안 기본값을 따라 쓴 fixture 값이고 제품 값이 아니다(G47) |
@@ -36,19 +36,35 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 | `static_checks.py` | 병합 API·네트워크·CLI·벽시계·스케줄러·두 번째 해시·모델 식별자·비용 상한이 없음, 세대 대입은 `issue_lease` 안에서만 |
 | `spec_gaps.py` | 명세 공백 목록과 코어가 택한 해석 |
 
-비밀값 검사는 R2/S3/AWS 자격 이름이 붙은 32/64자리 hex, R2 환경변수·JSON 대입, AWS AKIA·ASIA,
-GitHub ghp_·ghs_·github_pat_, Bearer와 기존 Cloudflare·Slack·개인키 형식을 검사한다.
+비밀값 검사는 R2/S3/AWS 자격 대입, JSON 토큰, 짧은 패스워드, AWS AKIA·ASIA,
+GitHub ghp_·gho_·ghu_·ghs_·ghr_·github_pat_, sk- 키, SendGrid, PGP, URL 자격 정보, 40자리 AWS 키, Authorization Bearer와 Cloudflare·Slack·개인키 형식을 검사한다.
+JSON 패스워드와 Authorization 대입의 콜론 앞뒤에는 줄바꿈이 올 수 있다.
+텍스트 검사에 일치가 없으면 JSON 객체·배열·문자열을 디코딩해 이스케이프 없는 문자열까지 확인한다.
+같은 이름의 키가 반복되어도 각 대입을 검사한다.
+보존 스캔에서 Python 파일의 `password = config.password` 형태와 생성된 Rust 필드, Dart 직렬화 참조,
+TypeScript 파서의 패스워드 필드 읽기를 경로와 구문으로 구분한다. 따옴표 없는 설정 파일의 짧은
+패스워드에서 점, 괄호, 대괄호와 공백이 아닌 유니코드 문자도 탐지한다.
+보존 스캔은 정지 확인에서 마지막으로 스테이징한 트리의 Git blob 전체를 파일별로 읽는다.
+검사를 통과한 트리 OID를 기록하고 보존 커밋에 그대로 전달한다. 디코딩한 JSON의 키와 값은
+반복 순회로 검사한다. blob 읽기 시간 초과와 JSON 깊이 한도로 검사를 마치지 못한 경우에는 정지 확인을 재시도한다.
+정지 확인과 커밋 직전에는 임대 기준 커밋 이후의 로컬 이력을, 푸시 직전에는 복구한 경우까지
+실제 WIP 커밋의 트리와 이력을 검사한다. 커밋 헤더·메시지·패치와 새 blob을 확인하므로 이후에 삭제된
+비밀값도 R-10으로 중단한다. UTF-16·UTF-32와 직렬화된 JSON 문자열도 검사한다.
+봉투와 저널은 중첩 객체의 문자열 키와 값도 검사한다.
+저널에서 탐지한 키는 해당 항목을 제거하고, 탐지한 값은 가림 표기로 바꾼다.
+펜싱 검사에서 기록만 하고 거부한 봉투의 ID는 탐지 건수와 함께 가려 기록한다. 이전 임대의 R-11 거부 후에도 현재 임대가 계속된다.
 `excludes`는 깊이와 무관한 파일명 glob이며 대소문자를 구분하지 않는다.
 끝이 `/`인 패턴은 디렉터리 구성요소를 제외하고, `.env`와 `.env.*`는 로컬·운영 변형을 제외한다.
 32/64자리 hex는 `*_ACCESS_KEY_ID`·`*_SECRET_ACCESS_KEY` 같은 R2/S3/AWS credential 이름 바로 뒤에서와
 자격 이름 없이 홀로 있는 값 모두에서 탐지한다. 다만 `checksum`·`sha256`·`content_hash`·`tree_hash`
 같은 digest 이름에 **바로 대입된 값**만 일반 해시로 보고 제외한다. 같은 줄의 다른 digest 필드는
 다른 값의 탐지를 막지 않는다(예: `{"sha256": "<digest>", "value": "<key>"}`).
+봉투와 저널에서는 digest 필드의 문자열 값 전체가 32/64자리 hex일 때 해당 일치만 제외한다.
 40자리 Git OID와 인접 영숫자에 포함된 부분 문자열도 제외한다.
 실제 형식의 합성 corpus 회귀는 `python3 -m unittest tools/tests/test_daemon_secret_scan.py -v`로 실행한다.
 T-OP-09 CLI는 선택된 규칙이 corpus를 모두 탐지하고 비밀이 아닌 경계 값을 하나도 탐지하지 않는지
 (빈 패턴·모두 일치 패턴 포함) 시나리오·원격 준비 전에 확인하고 실패 시 종료한다.
-이 검증의 [Audit 5 증거](../evidence/audit5-daemon-secret-scan-patterns/README.md)는 개발 도구 범위다.
+[Audit 9 검증 기록](../../docs/blueprint/audits/2026-12-07_daemon_secret_scan_gaps.md)은 개발 도구 범위다.
 
 정상 만료는 `state_integrity.normal_expiry.events_by_state`의 상태별 사건이 구조화된 `events` 목록과 현재 상태의 전이 행에 모두 있을 때 선택한다. `core_contract.reads`는 정상 만료의 `detect`·`events_by_state`·`events`를 명시하며 설명 문장(`path`·`outbox`·`next_lease`)은 코어 뷰에 넣지 않는다. [Audit 1 수정·검증 증거](../../docs/blueprint/audits/2026-10-26_daemon_recovery_structured_events.md).
 

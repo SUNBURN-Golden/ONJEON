@@ -65,7 +65,7 @@ class MockBuilder:
         env = {"envelope_id": self._eid(), "task_id": instr["task_id"], "attempt": instr["attempt"],
                "lease_id": instr["lease_id"], "lease_generation": instr["lease_generation"],
                "fencing_token": instr["fencing_token"], "builder": instr["builder"], "runner": instr["runner"],
-               "status": status, "branch": instr["branch"], "head_sha": "h" * 40, "touched_paths": [],
+               "status": status, "branch": instr["branch"], "head_sha": "a" * 40, "touched_paths": [],
                "tests_run": [], "test_log_ref": "mock://log", "signals_seen": [], "cost_units": 0,
                "calls": 0, "wall_s": 0}
         env.update(over)

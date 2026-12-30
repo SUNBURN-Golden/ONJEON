@@ -207,6 +207,9 @@ class MockGit(Git):
         pat = re.compile(r"^[\w.*/-]+$")
         self.excludes = [e for e in excludes if pat.match(e)]
         self.ignored_exclude_entries = [e for e in excludes if not pat.match(e)]
+        self.staged_trees = {}
+        self.heads = {}
+        self.history = {}
         self.commits = {}
         self.remote = {}
         self.pr_diffs = {}  # (task_id, base_sha, head_sha) -> the commit's real changed paths (bench ground truth)
@@ -271,13 +274,19 @@ class MockGit(Git):
             leaves[rel] = e
         return leaves
 
-    def included_files(self, worktree, excludes=()):
-        return {rel: e["content"] for rel, e in self._included(worktree, tuple(excludes)).items()}
+    def iter_tree_files(self, worktree, tree_oid):
+        if tree_oid not in self.staged_trees:
+            raise CommitFailed("preserve_scan_incomplete")
+        for rel, entry in sorted(self.staged_trees[tree_oid].items()):
+            yield rel, entry["content"]
 
     def git_write_tree_oid(self, worktree, includes=None, excludes=()):
         self.oid_calls += 1
         self._maybe_fail("git_write_tree_oid")
-        return self._hash(self._included(worktree, tuple(excludes or ())))
+        leaves = {rel: dict(entry) for rel, entry in self._included(worktree, tuple(excludes or ())).items()}
+        oid = self._hash(leaves)
+        self.staged_trees[oid] = leaves
+        return oid
 
     @staticmethod
     def _hash(leaves):
@@ -313,16 +322,56 @@ class MockGit(Git):
         return tree_sha(root) or hashlib.sha1(b"tree 0\0").hexdigest()
 
     # --- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
+    def head_sha(self, worktree):
+        return self.heads.get(worktree, self.base_sha(None))
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        self._maybe_fail("commit_tree_oid")
+        if commit_sha not in self.commits:
+            raise CommitFailed("preserve_scan_incomplete")
+        return self.commits[commit_sha]["tree"]
+
+    def commit_local(self, worktree, message="local commit", parents=None):
+        """A builder commit can include files excluded from WIP staging."""
+        leaves = {rel: dict(e) for rel, e in self.wt.ensure(worktree)["files"].items() if e["kind"] != "dir"}
+        oid = f"local-tree-{len(self.commits)}"
+        self.staged_trees[oid] = leaves
+        sha = hashlib.sha1(f"local {len(self.commits)} {oid} {message}".encode()).hexdigest()
+        self.commits[sha] = {"tree": oid, "branch": None, "message": message, "paths": sorted(leaves),
+                             "parents": [self.head_sha(worktree)] if parents is None else list(parents)}
+        self.heads[worktree] = sha
+        return sha
+
+    def record_history(self, label, text):
+        self.history[label] = text
+
+    def history_texts(self, worktree, base_sha, tip):
+        self._maybe_fail("history_texts")
+        yield from self.history.items()
+        stack, seen = [tip], {base_sha}
+        while stack:
+            sha = stack.pop()
+            if sha in seen:
+                continue
+            seen.add(sha)
+            oid = self.commit_tree_oid(worktree, sha)
+            commit = self.commits[sha]
+            yield f"{sha[:12]}:<commit-message>", commit["message"]
+            for rel, content in self.iter_tree_files(worktree, oid):
+                yield f"{sha[:12]}:{rel}", content
+            stack.extend(commit["parents"])
+
+    def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
         self._maybe_fail("commit")
         for hook in self.before_commit:
             hook()
-        tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+        paths = sorted(self.staged_trees[tree_oid])
         self.commit_count += 1
         self.trace.append(("commit", self.trace_len()))
         sha = hashlib.sha1(f"commit {self.commit_count} {tree_oid} {message}".encode()).hexdigest()
         self.commits[sha] = {"tree": tree_oid, "branch": branch, "message": message,
-                             "paths": sorted(self._included(worktree, tuple(excludes)))}
+                             "paths": paths, "parents": [parent_sha]}
+        self.heads[worktree] = sha
         return {"commit_tree_oid": tree_oid, "wip_commit_sha": sha}
 
     def push(self, branch, sha):

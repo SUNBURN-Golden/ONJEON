@@ -10,13 +10,14 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import threading
 import time
 from contextvars import ContextVar
 from pathlib import Path
 
-from ..core import Rules
+from ..core import Rules, secret_scan
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
                           StaleWrite, Store, Worktree)
@@ -282,12 +283,17 @@ def _walk_entries(root):
 
 def make_writable(path):
     """Undo set_readonly (cleanup of the verification run only)."""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, st.st_mode | 0o700)
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in dirnames + filenames + [""]:
             full = os.path.join(dirpath, name) if name else dirpath
             with contextlib.suppress(OSError):
-                if not os.path.islink(full):
-                    os.chmod(full, os.stat(full).st_mode | 0o200 | (0o100 if os.path.isdir(full) else 0))
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode | (0o700 if stat.S_ISDIR(st.st_mode) else 0o200))
 
 
 class FsWorktree(Worktree):
@@ -303,8 +309,12 @@ class FsWorktree(Worktree):
         if not os.path.isdir(path):
             return
         for full in list(_walk_entries(path)):
-            if not os.path.islink(full):
-                os.chmod(full, os.stat(full).st_mode & ~0o222)
+            # A non-searchable directory can list names whose metadata is inaccessible.
+            # Git staging must reject the resulting incomplete walk.
+            with contextlib.suppress(PermissionError):
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode & ~0o222)
         os.chmod(path, os.stat(path).st_mode & ~0o222)
 
     def max_mtime(self, path):
@@ -347,7 +357,7 @@ def exclude_pathspecs(patterns):
 
 class RealGit(Git):
     """git_write_tree_oid is the one tree identity function: a temporary index, `git add -A` with the manifest's
-    excludes, `git write-tree`. The stop check and the preserve commit both go through it."""
+    excludes, `git write-tree`. The scan and commit both use the resulting tree object."""
 
     def __init__(self, layout, remote_path, excludes, credentials, extra_env=None, remote_url=None):
         self.layout, self.remote, self.excludes = layout, str(remote_path), list(excludes)
@@ -356,19 +366,42 @@ class RealGit(Git):
         self.clone = layout.clone
         self.env = rv_remote.git_env(layout.home)
         self.env.update(extra_env or {})
+        self.env["GIT_NO_REPLACE_OBJECTS"] = "1"
 
     # ---- plumbing
-    def _git(self, args, cwd=None, env=None, check=True, timeout=120):
+    def _git(self, args, cwd=None, env=None, check=True, timeout=120, *, text=True):
         full = dict(self.env)
         full.update(env or {})
-        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=True,
-                             timeout=timeout)
+        try:
+            res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
+                                 timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if not check:
+                raise
+            # A timed-out blob read may have captured part of the file.
+            raise CommitFailed("git_timeout") from None
         if check and res.returncode != 0:
             self._raise(res)
         return res
 
+    def _preserve_git(self, args, worktree, *, env=None, text=True):
+        # Inspect the object named by the tree even if the clone has a replacement ref.
+        preserve_env = {**(env or {}), "GIT_NO_REPLACE_OBJECTS": "1"}
+        try:
+            res = self._git(args, cwd=worktree, env=preserve_env, text=False)
+            # Fail closed on warnings printed to stderr even when Git exits 0 (e.g. unreadable dirs).
+            if res.stderr:
+                raise CommitFailed("git_error")
+            return res.stdout.decode("ascii") if text else res.stdout
+        except (OSError, subprocess.TimeoutExpired, UnicodeError, CommitFailed):
+            raise CommitFailed("git_error") from None
+
     def _raise(self, res):
-        text = (res.stderr or "") + (res.stdout or "")
+        if isinstance(res.stderr, bytes):
+            # A failed blob read must never put captured contents into diagnostics.
+            text = res.stderr.decode("utf-8", errors="replace")
+        else:
+            text = (res.stderr or "") + (res.stdout or "")
         if _FULL_RE.search(text):
             raise DiskFullError(text.strip())
         if _LOCK_RE.search(text):
@@ -395,55 +428,125 @@ class RealGit(Git):
     def _tmp_index(self):
         return str(self.layout.tmp / f"index.{os.getpid()}.{new_id('')[:8]}")
 
-    def _staged(self, worktree, excludes):
-        """(tree oid, {path: (mode, blob)}) of what the manifest puts into the tree, via a temporary index."""
+    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
+        """Stage the preservation manifest in a temporary index and return its tree OID."""
         idx = self._tmp_index()
         env = {"GIT_INDEX_FILE": idx}
         try:
-            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in excludes]
-            self._git(["add", "-A", "--", "."] + spec, cwd=worktree, env=env)
-            oid = self._git(["write-tree"], cwd=worktree, env=env).stdout.strip()
-            listing = self._git(["ls-files", "-s", "-z"], cwd=worktree, env=env).stdout
+            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in (excludes or ())]
+            self._preserve_git(["add", "-A", "--", "."] + spec, worktree, env=env)
+            return self._preserve_git(["write-tree"], worktree, env=env).strip()
         finally:
             for suffix in ("", ".lock"):
                 with contextlib.suppress(OSError):
                     os.unlink(idx + suffix)
-        files = {}
-        for ent in filter(None, listing.split("\0")):
-            meta, path = ent.split("\t", 1)
-            mode, blob, _stage = meta.split()
-            files[path] = (mode, blob)
-        return oid, files
 
-    # ---- the one tree identity function
-    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
-        return self._staged(worktree, tuple(excludes or ()))[0]
+    def _commit_meta(self, worktree, commit_sha):
+        if not isinstance(commit_sha, str) or _SHA_RE.fullmatch(commit_sha) is None:
+            raise CommitFailed("git_error")
+        if self._preserve_git(["rev-parse", "--verify", f"{commit_sha}^{{commit}}"], worktree).strip() != commit_sha:
+            raise CommitFailed("git_error")
+        raw = self._preserve_git(["cat-file", "commit", commit_sha], worktree, text=False)
+        header_bytes, sep, body_bytes = raw.partition(b"\n\n")
+        if not sep:
+            raise CommitFailed("git_error")
+        tree_oid = None
+        try:
+            for line in header_bytes.split(b"\n"):
+                if line.startswith(b"tree "):
+                    if tree_oid is not None:
+                        raise CommitFailed("git_error")
+                    tree_oid = line[5:].decode("ascii")
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if not tree_oid or _SHA_RE.fullmatch(tree_oid) is None:
+            raise CommitFailed("git_error")
+        return {"tree": tree_oid, "body": body_bytes, "header": header_bytes}
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        try:
+            return self._commit_meta(worktree, commit_sha)["tree"]
+        except CommitFailed:
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def _ls_tree(self, worktree, tree_oid):
+        listing = self._preserve_git(["ls-tree", "-r", "-z", "--full-tree", tree_oid], worktree, text=False)
+        entries = []
+        for entry in filter(None, listing.split(b"\0")):
+            meta, path = entry.split(b"\t", 1)
+            _mode, kind, oid = meta.split()
+            oid_str = oid.decode("ascii")
+            if _SHA_RE.fullmatch(oid_str) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            entries.append((kind, oid_str, os.fsdecode(path)))
+        return entries
 
     def included_files(self, worktree, excludes=()):
-        _oid, files = self._staged(worktree, tuple(excludes))
-        out = {}
-        for path, (mode, _blob) in files.items():
-            full = os.path.join(worktree, path)
-            try:
-                if mode == "120000":
-                    out[path] = os.readlink(full)
-                else:
-                    with open(full, "rb") as f:
-                        out[path] = f.read(2_000_000).decode("utf-8", errors="replace")
-            except OSError:
-                out[path] = ""
-        return out
+        return {rel: secret_scan.decode_blob(data) for rel, data in super().included_files(worktree, excludes).items()}
+
+    def iter_tree_files(self, worktree, tree_oid):
+        try:
+            if not isinstance(tree_oid, str) or _SHA_RE.fullmatch(tree_oid) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            for kind, oid, rel in self._ls_tree(worktree, tree_oid):
+                if kind != b"blob":
+                    raise CommitFailed("unsupported_preserve_entry")
+                yield rel, self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def head_sha(self, worktree):
+        return self._preserve_git(["rev-parse", "--verify", "HEAD^{commit}"], worktree).strip()
+
+    def history_texts(self, worktree, base_sha, tip):
+        """Use the lease base, not a moving tracking ref. Include every parent of merges.
+        Raw patches cover deletions. Full blobs catch wide encodings and escaped JSON that
+        cannot be decoded reliably from a diff. Do not run diff drivers or textconv.
+        """
+        try:
+            if not all(isinstance(x, str) and _SHA_RE.fullmatch(x) for x in (base_sha, tip)):
+                raise CommitFailed("invalid_history_range")
+            if self._preserve_git(["rev-parse", "--is-shallow-repository"], worktree).strip() != "false":
+                raise CommitFailed("shallow_history")
+            base_tree = self.commit_tree_oid(worktree, base_sha)
+            commits = self._preserve_git(["rev-list", tip, "--not", base_sha], worktree).splitlines()
+            seen_trees = {base_tree}
+            seen_entries = None
+            for sha in commits:
+                meta = self._commit_meta(worktree, sha)
+                yield f"{sha[:12]}:<commit-header>", meta["header"]
+                yield f"{sha[:12]}:<commit-message>", meta["body"]
+                patch = self._preserve_git(
+                    ["show", "--format=", "--root", "-m", "--no-renames", "--no-color", "--no-ext-diff",
+                     "--no-textconv", "--text", "--patch", sha, "--"], worktree, text=False)
+                yield f"{sha[:12]}:<patch>", patch
+                tree = meta["tree"]
+                if tree in seen_trees:
+                    continue
+                seen_trees.add(tree)
+                if seen_entries is None:
+                    seen_entries = set(self._ls_tree(worktree, base_tree))
+                for entry in self._ls_tree(worktree, tree):
+                    if entry in seen_entries:
+                        continue
+                    seen_entries.add(entry)
+                    kind, oid, rel = entry
+                    if kind != b"blob":
+                        raise CommitFailed("unsupported_preserve_entry")
+                    yield f"{sha[:12]}:{rel}", self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
 
     # ---- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
-        tree = self.git_write_tree_oid(worktree, excludes=excludes)
-        head = self._git(["rev-parse", "HEAD"], cwd=worktree).stdout.strip()
-        # bring the worktree's own index in line with the preserved tree: this is the step that meets index.lock
-        self._git(["read-tree", tree], cwd=worktree)
-        commit = self._git(["commit-tree", tree, "-p", head, "-m", message], cwd=worktree).stdout.strip()
-        self._git(["update-ref", f"refs/heads/{branch}", commit], cwd=worktree)
-        self._git(["update-ref", "--no-deref", "HEAD", commit], cwd=worktree)
-        actual = self._git(["rev-parse", f"{commit}^{{tree}}"], cwd=worktree).stdout.strip()
+    def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
+        # Both the tree and its parent are pinned by the scan.
+        self._preserve_git(["read-tree", tree_oid], worktree)
+        commit = self._preserve_git(["commit-tree", tree_oid, "-p", parent_sha, "-m", message], worktree).strip()
+        actual = self._preserve_git(["rev-parse", f"{commit}^{{tree}}"], worktree).strip()
+        if actual != tree_oid:
+            raise CommitFailed("tree_oid_mismatch")
+        self._preserve_git(["update-ref", f"refs/heads/{branch}", commit], worktree)
+        self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
     def _branch_task(self, branch):

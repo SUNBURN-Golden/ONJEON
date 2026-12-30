@@ -1,5 +1,5 @@
-# generated from parent commit 60fe29ae14ce49e2e43ccdf2c8ac93ea5c6428c6 + tree hash of tools/daemon sources sha256:d6eae5302527778305342de7b38fa5bc1f9ab57480d2b8d61adb0c4d5cb2d9df
-# merge input main commit f443da3319603894667b692589382efc58744d20
+# generated from parent commit d2fdd421a04fb5b8ea28143aa29c915fc736334c + tree hash of tools/daemon sources sha256:8b733fdc46899662e4b97e408eaa8da7a21886107ad81775e97f00fc1d8b59dc
+# merge input main commit db8ac4d992b925f64095fd0b90db3390f1223ad2
 # command: python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토_결과/daemon_rules.json --tasks tools/daemon/mock_tasks.json --scenario all --require-all --quiet
 # Full expected/actual: tools/daemon/reports/dry_run.log
 # STATIC = 13 static checks + 2 explanation-key comparisons
@@ -43,7 +43,7 @@
 == M33 handoff-quiescent-before-preserve: 응답 없는 빌더의 보존: isolate 먼저, 정지 확인 뒤에만 preserve  [PASS]
 == M34 duplicate-delivery-noop: 같은 멱등 키 봉투의 중복 전달은 noop  [PASS]
 == M35 retry-new-idempotency-key: 재개·재임대·인계·복귀마다 새 세대·새 키  [PASS]
-== M36 preserve-manifest-same-function: 정지 확인 OID와 보존 커밋 tree OID가 같은 함수  [PASS]
+== M36 preserve-manifest-same-function: 정지 확인에서 검사한 tree OID로 보존 커밋  [PASS]
 == M37 preserve-failure-recoverable-stop: 보존 실패 주입: max_attempts 안 재시도, 넘으면 handoff_blocked  [PASS]
 == M38 daemon-restart-during-handoff: 인계 도중 재시작: phase부터 재개 또는 handoff_blocked  [PASS]
 == M39 envelope-id-distinct-events: envelope_id가 다르면 별개 사건, 같으면 noop, 없으면 거부  [PASS]

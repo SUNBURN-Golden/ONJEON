@@ -29,7 +29,8 @@ def _report(core, d, task_id, on_fail, envelope, check_id, fkey):
     out = {"accepted": False, "noop": None, "return_code": None, "transition": None, "post": [], "reason": fkey}
     if "noop_event" in on_fail:
         core.rec.noop(d, task_id, on_fail["noop_event"], envelope_id=envelope.get("envelope_id"),
-                      return_code=on_fail.get("return_code"), failed_check=check_id, reason=fkey)
+                      return_code=on_fail.get("return_code"), rejected_envelope=True, failed_check=check_id,
+                      reason=fkey)
         out.update(noop=on_fail["noop_event"], return_code=on_fail.get("return_code"))
     else:
         res = transition_engine.apply_event(core, d, task_id, on_fail["transition_event"], {}, envelope=envelope)

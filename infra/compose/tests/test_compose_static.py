@@ -214,8 +214,6 @@ class NoSecrets(unittest.TestCase):
     def test_no_secret_looking_strings_in_shipped_files(self):
         for p in [*shipped_files(), COMPOSE / LEGACY_COMPOSE]:
             text = mask_compose_image_digests(p.relative_to(COMPOSE).as_posix(), p.read_text(encoding="utf-8"))
-            if p.name == "PR_본문.md":  # 대상 커밋 SHA(40자리)는 여기서만 허용한다. 그 외 패턴은 그대로 검사한다.
-                text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
             self.assertIsNone(SECRET_LOOKING.search(text), f"{p.name}: secret-looking string")
 
     def test_only_valid_compose_image_digests_are_exempt(self):

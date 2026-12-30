@@ -17,6 +17,24 @@ from .core.ports import (
 )
 
 
+def _copy_state(value):
+    """Copy the store's acyclic state tree, including tuples in journal entries.
+
+    Fast paths cover plain containers with immutable keys and scalar values.
+    Use deepcopy for other types, including container subclasses.
+    """
+    t = type(value)
+    if t is dict:
+        return {k: _copy_state(v) for k, v in value.items()}
+    if t is list:
+        return [_copy_state(v) for v in value]
+    if t is tuple:
+        return tuple(_copy_state(v) for v in value)
+    if value is None or t in (str, int, float, bool):
+        return value
+    return copy.deepcopy(value)
+
+
 class VirtualClock(Clock):
     """clock.now() / advance(seconds) / set(ts). advance ticks one virtual second at a time so that
     mock processes write while time passes."""
@@ -54,7 +72,7 @@ class MemoryStore(Store):
     @contextlib.contextmanager
     def transaction(self, task_id=None, *, lease_changes=True):
         with self._lock:
-            work = copy.deepcopy(self._data)
+            work = _copy_state(self._data)
             yield work
             self._data = work  # reached only when the body did not raise: all or nothing
 
@@ -68,7 +86,7 @@ class MemoryStore(Store):
 
     def snapshot(self):
         with self._lock:
-            return copy.deepcopy(self._data)
+            return _copy_state(self._data)
 
     def tamper(self, fn):
         """Fault injection: change the persisted state the way a crash or a bad write would."""

@@ -4,6 +4,8 @@ import argparse
 import json
 import re
 import sys
+from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,8 +55,32 @@ def _py_files(root, include_self=False):
                   if (include_self or p.resolve() != Path(__file__).resolve()) and RUNNER_VERIFY not in p.resolve().parents)
 
 
+class _Source:
+    def __init__(self, path):
+        self.path = path
+        self.text = path.read_text(encoding="utf-8")
+
+    @cached_property
+    def tree(self):
+        return ast.parse(self.text, filename=str(self.path))
+
+
+# Only checks in the same all_static() run share source text and read-only trees.
+_SOURCES = ContextVar("static_sources", default=None)
+
+
+def _source(path):
+    path = Path(path)
+    sources = _SOURCES.get()
+    if sources is None:
+        return _Source(path)
+    if path not in sources:
+        sources[path] = _Source(path)
+    return sources[path]
+
+
 def _parse(path):
-    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return _source(path).tree
 
 
 def no_natural_language_reads():
@@ -68,7 +94,7 @@ def no_natural_language_reads():
                     continue
                 if v in ("when", "note") or (v.startswith("_") and not v.startswith("__") and len(v) > 1):
                     bad.append(f"{p.name}:{node.lineno}: string {v!r}")
-    rules_src = (CORE / "rules.py").read_text(encoding="utf-8")
+    rules_src = _source(CORE / "rules.py").text
     for m in re.finditer(r"""["'](when|note)["']""", rules_src):
         line = rules_src[: m.start()].count("\n") + 1
         text = rules_src.splitlines()[line - 1]
@@ -82,7 +108,7 @@ def outside_reads_only_in_observation():
     layer; no core module reads the raw file."""
     bad = []
     for p in _py_files(CORE):
-        src = p.read_text(encoding="utf-8")
+        src = _source(p).text
         if p.name not in ("observation.py", "rules.py") and ".outside(" in src:
             bad.append(f"{p.name}: Rules.outside() outside the observation layer")
         if p.name != "rules.py" and re.search(r"\.raw\b", src):
@@ -93,7 +119,7 @@ def outside_reads_only_in_observation():
 def no_dry_run_branch_in_core():
     bad = []
     for p in _py_files(CORE):
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        for i, line in enumerate(_source(p).text.splitlines(), 1):
             if re.search(r"dry[_ -]?run|mock", line, re.I):
                 bad.append(f"{p.name}:{i}: {line.strip()}")
     return bad
@@ -255,7 +281,7 @@ def no_scheduler_or_runner(root=HERE):
     """No start-up feature: no scheduler, loop-forever or process launching in the daemon sources."""
     bad = []
     for p in _py_files(root):
-        src = p.read_text(encoding="utf-8")
+        src = _source(p).text
         for pat in (r"\bsched\b", r"apscheduler", r"cron", r"signal\.signal", r"os\.fork"):
             for m in re.finditer(pat, src):
                 bad.append(f"{p.name}: {pat}")
@@ -340,11 +366,11 @@ def no_cost_cap(rules_raw=None, tasks_path=None):
     behavior (events, transitions, lease_guards, instruction required list, hard_stop.trigger) name none."""
     bad = []
     for p in _py_files(CORE):
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        for i, line in enumerate(_source(p).text.splitlines(), 1):
             if re.search(r"\b(?:budget|reserv|exhaust|cost_cap|max_cost|max_calls)", line, re.I):
                 bad.append(f"core/{p.name}:{i}: {line.strip()}")
     if tasks_path is not None:
-        text = Path(tasks_path).read_text(encoding="utf-8")
+        text = _source(tasks_path).text
         for m in re.finditer(r'"(budget[a-z_]*|max_cost[a-z_]*|max_calls)"', text):
             bad.append(f"{Path(tasks_path).name}: {m.group(0)}")
     if rules_raw is not None:
@@ -365,7 +391,7 @@ def single_tree_identity_function():
     """No second hash definition: no sha256 etc., and tree hashing is only called from git_write_tree_oid."""
     bad = []
     for p in _py_files(HERE):
-        src = p.read_text(encoding="utf-8")
+        src = _source(p).text
         for pat in (r"sha256", r"sha512", r"blake2", r"md5", r"crc32"):
             if re.search(pat, src):
                 bad.append(f"{p.name}: {pat}")
@@ -381,7 +407,7 @@ def single_tree_identity_function():
 
         visit(tree, None)
     for p in _py_files(CORE):
-        if "hashlib" in p.read_text(encoding="utf-8"):
+        if "hashlib" in _source(p).text:
             bad.append(f"core/{p.name}: hashlib in the core")
     return bad
 
@@ -390,7 +416,7 @@ def no_model_identifiers(extra_files=()):
     bad = []
     files = [p for p in HERE.rglob("*") if p.is_file() and p.suffix in (".py", ".json") and RUNNER_VERIFY not in p.parents] + [Path(x) for x in extra_files]
     for p in files:
-        text = p.read_text(encoding="utf-8").lower()
+        text = _source(p).text.lower()
         for w in _MODEL_WORDS:
             if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", text):
                 bad.append(f"{p.name}: {w}")
@@ -398,8 +424,15 @@ def no_model_identifiers(extra_files=()):
 
 
 def all_static(rules_path, tasks_path=None):
-    raw = json.loads(Path(rules_path).read_text(encoding="utf-8"))
-    tasks_path = tasks_path or HERE / "mock_tasks.json"
+    token = _SOURCES.set({})
+    try:
+        raw = json.loads(_source(rules_path).text)
+        return _all_checks(raw, tasks_path or HERE / "mock_tasks.json")
+    finally:
+        _SOURCES.reset(token)
+
+
+def _all_checks(raw, tasks_path):
     return [
         ("코어가 when·note·_ 키를 읽지 않음", no_natural_language_reads()),
         ("읽기 목록 밖 값은 관측 계층의 Rules.outside()로만", outside_reads_only_in_observation()),

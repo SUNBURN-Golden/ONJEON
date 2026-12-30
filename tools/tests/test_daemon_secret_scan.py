@@ -983,6 +983,14 @@ class RealPreserveScan(unittest.TestCase):
         self.commit.assert_not_called()
         self.push.assert_not_called()
 
+    def test_included_files_reads_whole_file_beyond_two_mebibytes(self):
+        # Exercise the decoded manifest directly, including the long unbroken prefix.
+        content = "z" * 2_500_000 + "\n" + corpus()["aws-long-lived"] + "\n"
+        (self.layout.clone / "big.txt").write_text(content, encoding="utf-8")
+        files = self.git.included_files(self.path)
+        self.assertEqual(files["big.txt"], content)
+        self.assertGreater(secret_scan.count(secret_scan.patterns(self.env.core.rules), files["big.txt"]), 0)
+
     def test_handoff_preserves_the_scanned_tree_when_a_file_changes_during_the_scan(self):
         target = self.layout.clone / "config.txt"
         target.write_text("ordinary text", encoding="utf-8")
@@ -1082,6 +1090,12 @@ class RealPreserveScan(unittest.TestCase):
         sc.switch(self.env)
         self.assert_returned_without_preserving()
         self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_unreadable_history_raises_query_unavailable(self):
+        # The real preserve adapter reports an unavailable range as CommitFailed on iteration.
+        with self.assertRaises(CommitFailed) as error:
+            list(self.git.history_texts(self.path, self.base, "0" * 40))
+        self.assertEqual(error.exception.reason, "preserve_scan_incomplete")
 
     def test_unreadable_history_range_fails_closed(self):
         self.env.ports.store.tamper(lambda d: d["tasks"][sc.HANDOFF]["lease_record"].update(base_sha="0" * 40))

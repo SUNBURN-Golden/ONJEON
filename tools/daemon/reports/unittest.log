@@ -1,5 +1,5 @@
-# generated from parent commit d2fdd421a04fb5b8ea28143aa29c915fc736334c + tree hash of tools/daemon sources sha256:8b733fdc46899662e4b97e408eaa8da7a21886107ad81775e97f00fc1d8b59dc
-# merge input main commit db8ac4d992b925f64095fd0b90db3390f1223ad2
+# generated from parent commit b6a2ede5d09980822fc53b6a132378c90b53a3e8 + tree hash of tools/daemon sources sha256:2ed734041f7cb02de0b0aeb7f985c181a55c9c1b17b26175cc2244741053d529
+# merge input main commit 1f050a331dd8e6774590fd9eed4f2dadbecca2c4
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -344,6 +344,10 @@ test_existing_network_and_cli_bans_still_hold (tools.tests.test_daemon_dry_run.S
 test_ordinary_code_and_re_compile_are_not_flagged (tools.tests.test_daemon_dry_run.Static.test_ordinary_code_and_re_compile_are_not_flagged) ... ok
 test_static_checks (tools.tests.test_daemon_dry_run.Static.test_static_checks) ... ok
 test_this_test_file_has_no_model_identifiers (tools.tests.test_daemon_dry_run.Static.test_this_test_file_has_no_model_identifiers) ... ok
+test_copy_state_equals_deepcopy_and_preserves_tuples (tools.tests.test_daemon_dry_run.StoreCopy.test_copy_state_equals_deepcopy_and_preserves_tuples) ... ok
+test_copy_state_is_isolated (tools.tests.test_daemon_dry_run.StoreCopy.test_copy_state_is_isolated) ... ok
+test_copy_state_matches_deepcopy_on_a_real_scenario_store (tools.tests.test_daemon_dry_run.StoreCopy.test_copy_state_matches_deepcopy_on_a_real_scenario_store) ... ok
+test_snapshot_and_transaction_stay_isolated_and_keep_tuples (tools.tests.test_daemon_dry_run.StoreCopy.test_snapshot_and_transaction_stay_isolated_and_keep_tuples) ... ok
 test_missing_events_is_a_contract_error_without_prose_fallback (tools.tests.test_daemon_dry_run.StructuredExpiryEvents.test_missing_events_is_a_contract_error_without_prose_fallback) ... ok
 test_read_list_exposes_structured_expiry_fields_without_prose (tools.tests.test_daemon_dry_run.StructuredExpiryEvents.test_read_list_exposes_structured_expiry_fields_without_prose) ... ok
 test_removing_an_event_disables_its_expiry_classification_only (tools.tests.test_daemon_dry_run.StructuredExpiryEvents.test_removing_an_event_disables_its_expiry_classification_only) ... ok
@@ -394,6 +398,6 @@ test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemo
 test_retry_rechecks_owner_stop_after_lease_preparation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_retry_rechecks_owner_stop_after_lease_preparation) ... ok
 
 ----------------------------------------------------------------------
-Ran 367 tests in 121.035s
+Ran 371 tests in 89.216s
 
 OK

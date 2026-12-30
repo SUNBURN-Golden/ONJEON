@@ -72,6 +72,20 @@ class RegistryCheck(unittest.TestCase):
                          Counter(two_or_more_sources=2, one_source=47))
         self.assertTrue(all(r["in_current_assoc_list"] == "false" for r in excluded))
 
+    def test_source_map_preserves_all_entities_and_excludes_historical_rows(self):
+        before = self.snapshot()
+        links = rc.source_map(self.root)
+        sources = {s["source_id"] for s in self.rows("sources.csv")}
+        for table in rc.ENTITY_TABLES:
+            for row in self.rows(table):
+                entity = links[row["insurer_id"]]
+                self.assertEqual(entity["table"], table)
+                self.assertLessEqual(set(entity["source_ids"]), sources)
+                if table == "excluded_or_historical.csv":
+                    self.assertFalse(entity["in_denominator"])
+        self.assertEqual(len(links), sum(len(self.rows(t)) for t in rc.ENTITY_TABLES))
+        self.assertEqual(self.snapshot(), before)
+
     def test_hyundai_note_describes_initial_js_shell_and_failed_tls_followup(self):
         row = next(r for r in self.rows("insurers.csv") if r["insurer_id"] == "nonlife-hyundai")
         self.assertEqual(row["home_access"], "tls_error")

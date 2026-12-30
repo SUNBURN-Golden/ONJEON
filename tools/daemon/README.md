@@ -22,7 +22,7 @@ python3 -m unittest tools/tests/test_daemon_static_checks.py -v
 |---|---|
 | `core/` | 공용 코어. 표준 라이브러리만 쓰고, 바깥 세계는 `core/ports.py`의 어댑터 인터페이스로만 만난다. 모의 분기 문자열이 없다(정적 검사). 실제 실행기(T-OP-09)는 어댑터만 바꿔 같은 코어를 부른다 |
 | `core/rules.py` | `core_contract.reads`로 만든 규칙 뷰. 설명 키(`when` 문장·`note`·`_*`)는 버린다. 읽기 목록 밖의 값은 `OUTSIDE_READS` 네 개뿐이고 모두 명세 공백 G51로 보고한다 |
-| `core/transition_engine.py` | `transitions[]`의 `cond`·`guard`·`side_effects`·`return_code`·`on_cond_fail`, `noop_rules`, 가드 `on_fail` |
+| `core/transition_engine.py` | `transitions[]`의 `cond`·`guard`·`side_effects`·`return_code`·`on_cond_fail`·`noop_event`, `noop_rules`, 가드 `on_fail` |
 | `core/gate_evaluator.py` | 구조화 술어 평가, `result_scope_valid`의 변경 경로 정규화·허용/금지 범위 검사, PR 본문 필드의 `has_fields` 검사 |
 | `core/effects.py` | 부수 효과 id별 처리. 어떤 id를 어떤 순서·인자로 실행할지는 데이터다 |
 | `core/lease.py` | `issue_lease`(세대를 바꾸는 유일한 곳), 임대 잠금, `lease_guards`, outbox 발송·재발송(sent 표시는 compare-and-set) |
@@ -93,7 +93,12 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 - 필수 시험 ID 33개 전부와 M1~M44(M10a·M10b·M18a·M18b 포함)를 실행한다. 검사 수·실패 수는 `reports/dry_run.log`의 요약을 본다.
 - G29~G50: 코어가 새 필드를 읽는다(`spec_gaps.py`의 `core_reads`). G47만 일부다. 기본값이 든 `envelopes.instruction.limits`를 `core_contract.reads`에 넣는 일은 `daemon_rules.json` 변경이라 이 과제의 허용 경로 밖이다. 코어는 과제 정의의 limits를 쓴다.
 - 문장에서 꺼낸 토큰은 0종이다(`Rules.token_log`).
-- 새 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 여전히 `gate_evaluator`에 명시돼 있다. 나머지 공백은 열려 있다.
+- 명세 공백 G51~G57 중 G54는 범위·본문 검사와 실패 처리를 구조화 술어로 연결해 일부 해소했다. 경로 패턴의 해석은 `gate_evaluator`에 명시돼 있다. 전이표는 사건 52개와 전이 행 94개를 갖는다. G56의 `result_wip_preserved`는 현재 임대의 보고가 `building`의 담당자 중단 기한 또는 인계 `stop` 단계의 `request_stop` 기한 전에 도착하고 검증을 통과하면 `wip_preserved_reported`와 수신 키·사용량을 기록한다.
+- 범위 밖 WIP 보고는 같은 수신 조건을 기록 없이 검사한다. 조건을 충족하면 `building`과 `handoff` 모두 `result_out_of_scope`로 `returned`가 되며 반환값·저장 상태·저널은 R-01이다. 인계 중에는 임대를 끝내고 보존 자격까지 회수하며 작업 트리를 읽기 전용으로 바꾼다. 수신 창 밖의 WIP는 진단만 남긴다. 인계 중 다른 결과의 범위 위반은 기존 전이표 밖 조건(R-03)으로 반송한다. 어느 쪽도 수신 키와 사용량을 쓰지 않는다.
+- 담당자 중단의 최초 기한은 현재 시도의 `owner_stop` 전이와 그에 따른 `request_stop` 저널 기록에서 읽는다. 예전 저장본의 인계 중단 시각만으로는 담당자 중단이 성립하지 않는다. 담당자 중단이 진행 중이면 전환 신호와 시험 실패 결과는 러너·Git 조회 없이 수신만 기록하고, 공통 임대 가드가 새 임대를 막는다. 발급 준비 도중 중단 기한에 이르면 결과를 처리할 트랜잭션에서 기한을 다시 확인한다. 중단 후 인계가 진행된 이전 저장본에도 최초 기한에 R-07을 적용한다.
+- 모든 결과는 검사 전과 범위·본문 검사 뒤에 담당자 중단 기한을 확인한다. 검사 중 기한에 도달해도 해당 수신 트랜잭션에서 R-07로 임대를 종료한다. 처음 보는 유효 형식의 봉투는 R-11로 거부한다. 이후 전이표 밖의 CI 관측에도 R-07을 유지한다. 재시작은 기한을 검사한 뒤 재발송과 인계 재개를 결정한다. 기한 전에 재개된 인계도 보존 자격 발급 전, 작업 트리 스캔 뒤 커밋 전, 푸시 전에 기한을 다시 검사한다.
+- 인계 보존 자격은 과제별 잠금을 잡고 저장소 트랜잭션 밖에서 발급한다. 발급 응답을 잃은 경우에도 발급을 시도한 임대 ID로 자격을 회수한다. 스캔 중 임대나 인계 단계가 바뀌면 이전 인계의 커밋과 푸시를 중단한다.
+- 실행기 `init-task`는 등록과 선행 과제·시작 관문 평가를 한 트랜잭션에서 처리한다. 같은 ID로 동시에 초기화하면 한 건만 성공한다. 이미 등록된 ID는 `PreconditionFailed`로 거부하며 세대, 임대, 저널, 수신 키와 발송 대기 중인 지시까지 그대로 둔다. 재시작은 이전 저장본에 남은 `blocked` 과제의 선행 과제와 시작 관문도 재평가한다. [Audit 9 검증](../evidence/audit9-daemon-event-without-row/README.md).
 
 ## 정적 검사 실행과 범위
 
@@ -107,14 +112,16 @@ PR 이후 전이(전이표 43~85행)는 대부분 `cond`가 없다. `blocked→q
 
 ## 증거 기록(reports/)
 
-`reports/dry_run.log`(보고서)와 `reports/unittest.log`(시험 실행)의 머리말은 `generated from parent commit <sha> + tree hash of tools/daemon sources`로 시작한다. 로그는 커밋 전에 만들므로 로그 자신이 들어갈 커밋의 SHA를 적을 수 없다. 그래서 부모 커밋(이 변경을 얹은 바로 앞 커밋)과, 그 위에 얹은 소스의 내용 해시를 적는다. PR head는 부모 커밋에 이 변경 커밋 하나를 더한 것과 정확히 같다. main을 병합하는 커밋에 들어갈 로그는 둘째 부모를 `merge input main commit <sha>` 둘째 줄로 적는다. 해시는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외)과 `tools/tests/test_daemon_dry_run.py`의 파일 내용으로 만들고, 같은 소스면 같은 값이 나온다. 저장소 루트에서 다시 계산한다.
+`reports/dry_run.log`(보고서), `reports/unittest.log`(시험 실행), [설계 묶음 요약](../../docs/blueprint/proposals/설계검토_결과/검증/실행로그_dry_run.txt)은 출처 두 줄을 공유한다. 로그를 커밋 전에 생성하므로 첫 줄에 `# generated from parent commit <sha> + tree hash of tools/daemon sources sha256:<hash>`로 바로 앞 부모와 변경을 반영한 소스의 내용 해시를 적는다. 둘째 줄 `# merge input main commit <sha>`는 병합에 사용한 main을 가리킨다. 병합 커밋에서는 둘째 부모이며, PR #797처럼 병합이 끝난 뒤 단일 부모로 수정하는 경우에는 부모에 이미 병합된 main을 그대로 기록한다.
+
+해시는 `tools/daemon/`(`reports/`·`runner_verify/`·`__pycache__` 제외)과 `tools/tests/test_daemon_dry_run.py`의 파일 내용으로 만든다. 저장소 루트에서 다시 계산한다.
 
 ```sh
 { find tools/daemon -path tools/daemon/reports -prune -o -path tools/daemon/runner_verify -prune -o -path '*/__pycache__' -prune -o -type f -print; \
   echo tools/tests/test_daemon_dry_run.py; } | LC_ALL=C sort | xargs sha256sum | sha256sum
 ```
 
-`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 두 로그의 해시가 현재 소스와 맞는지 확인한다. 소스를 고치면 로그를 다시 만들어야 한다.
+`Cli.test_evidence_logs_name_the_parent_commit_and_source_hash`가 보고서와 시험 로그의 해시를 현재 소스와 대조한다. `Cli.test_dry_run_summary_and_reports_share_provenance`가 요약까지 세 파일의 출처를 대조한다. 소스를 고치면 세 로그를 함께 다시 만든다.
 
 ## 이 모의 검증이 증명하지 않는 것
 

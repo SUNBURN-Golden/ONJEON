@@ -2884,6 +2884,66 @@
         }
       ],
       "noop_event": "wip_preserved_reported"
+    },
+    {
+      "from": "handoff",
+      "to": "returned",
+      "event": "result_out_of_scope",
+      "when": "인계 stop 단계에서 result_wip_preserved 수신 조건을 충족한 보고가 범위를 벗어나면 보존 없이 반송한다(R-01). 다른 결과는 기존 전이표 밖 조건으로 처리한다",
+      "by": "daemon",
+      "cond": [
+        {
+          "field": "envelope.status",
+          "op": "==",
+          "value": "wip_preserved"
+        },
+        {
+          "field": "handoff_record.phase",
+          "op": "==",
+          "value": "stop"
+        },
+        {
+          "field": "result_scope_valid",
+          "op": "==",
+          "value": false
+        }
+      ],
+      "side_effects": [
+        {
+          "id": "end_lease",
+          "args": {
+            "status": "returned"
+          }
+        },
+        {
+          "id": "revoke_preserve_credential"
+        },
+        {
+          "id": "worktree_readonly",
+          "args": {
+            "value": true
+          }
+        },
+        {
+          "id": "void_outbox",
+          "args": {
+            "reason": "revoked"
+          }
+        },
+        {
+          "id": "record_r_code",
+          "args": {
+            "code": "R-01"
+          }
+        }
+      ],
+      "return_code": "R-01",
+      "on_cond_fail": {
+        "emit": "unmapped_condition",
+        "args": {
+          "original_event": "result_out_of_scope"
+        }
+      }
     }
   ],
   "switch_policy": {
@@ -3536,6 +3596,11 @@
           "*",
           "cancelled",
           "owner_cancelled"
+        ],
+        [
+          "handoff",
+          "returned",
+          "result_out_of_scope"
         ]
       ],
       "rule": "end_lease(status)는 lease_record.status를 바꾸고 on_lease_end 부수 효과(terminate_process·revoke_write_credential·revoke_token·record_handoff)를 낸다. 보존 자격은 revoke_preserve_credential로 따로 회수한다. issue_lease 전제 '현재 임대 종료'는 lease_record.status != active",

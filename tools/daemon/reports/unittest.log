@@ -1,4 +1,4 @@
-# generated from parent commit 7c3102de38c73be3208193cfbf15ca6f349a286a + tree hash of tools/daemon sources sha256:fe538c4f10ae8d41f77ffe76a78eb3675edf75be934b4370cbc339b73c0202d2
+# generated from parent commit 60fe29ae14ce49e2e43ccdf2c8ac93ea5c6428c6 + tree hash of tools/daemon sources sha256:d6eae5302527778305342de7b38fa5bc1f9ab57480d2b8d61adb0c4d5cb2d9df
 # merge input main commit f443da3319603894667b692589382efc58744d20
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
@@ -34,6 +34,7 @@ test_usage_fields_to_record_are_read_from_data (tools.tests.test_daemon_dry_run.
 test_usage_is_recorded_whatever_the_amount (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_usage_is_recorded_whatever_the_amount) ... ok
 test_absolute_path_rejection_uses_a_synthetic_path_in_reports (tools.tests.test_daemon_dry_run.Cli.test_absolute_path_rejection_uses_a_synthetic_path_in_reports) ... ok
 test_all_scenarios_exit_zero_and_print_expected_and_actual (tools.tests.test_daemon_dry_run.Cli.test_all_scenarios_exit_zero_and_print_expected_and_actual) ... ok
+test_dry_run_summary_and_reports_share_provenance (tools.tests.test_daemon_dry_run.Cli.test_dry_run_summary_and_reports_share_provenance) ... ok
 test_evidence_logs_name_the_parent_commit_and_source_hash (tools.tests.test_daemon_dry_run.Cli.test_evidence_logs_name_the_parent_commit_and_source_hash)
 The logs are made before the commit that holds them, so they name the parent commit and a content hash of ... ok
 test_exit_code_is_one_when_one_check_differs (tools.tests.test_daemon_dry_run.Cli.test_exit_code_is_one_when_one_check_differs) ... ok
@@ -360,7 +361,11 @@ test_removing_the_exclusion_reopens_the_finding (tools.tests.test_daemon_dry_run
 Without the state predicate and the noop rule the redelivery sends done to returned and SUCC stays blocked. ... ok
 test_wildcard_rows_exclude_the_states_without_rows_of_their_own (tools.tests.test_daemon_dry_run.TerminalStatesIgnoreUnmapped.test_wildcard_rows_exclude_the_states_without_rows_of_their_own) ... ok
 test_duplicate_init_keeps_pending_replacement_and_rejects_the_old_report (tools.tests.test_daemon_dry_run.WipPreservedResult.test_duplicate_init_keeps_pending_replacement_and_rejects_the_old_report) ... ok
+test_handoff_other_results_keep_their_existing_scope_failure_transition (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_other_results_keep_their_existing_scope_failure_transition) ... ok
 test_handoff_report_is_rejected_after_stop_phase (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_report_is_rejected_after_stop_phase) ... ok
+test_handoff_scope_check_respects_stop_and_earlier_owner_deadlines (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_scope_check_respects_stop_and_earlier_owner_deadlines) ... ok
+test_handoff_scope_return_stops_the_running_handoff_and_survives_restart (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_scope_return_stops_the_running_handoff_and_survives_restart) ... ok
+test_handoff_stop_out_of_scope_report_returns_r01 (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_stop_out_of_scope_report_returns_r01) ... ok
 test_handoff_stop_report_does_not_advance_preservation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_stop_report_does_not_advance_preservation) ... ok
 test_handoff_stop_report_is_rejected_at_its_receipt_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_handoff_stop_report_is_rejected_at_its_receipt_deadline) ... ok
 test_interrupted_preservation_never_revokes_a_replacement_leases_credential (tools.tests.test_daemon_dry_run.WipPreservedResult.test_interrupted_preservation_never_revokes_a_replacement_leases_credential) ... ok
@@ -377,6 +382,7 @@ test_owner_stop_report_is_recorded_once_and_keeps_deadline (tools.tests.test_dae
 test_pending_owner_stop_blocks_ci_retry_after_pr_opened (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_ci_retry_after_pr_opened) ... ok
 test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline) ... ok
 test_pending_stop_retry_noop_needs_no_runner_or_git_probe (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pending_stop_retry_noop_needs_no_runner_or_git_probe) ... ok
+test_pr_and_retry_enforce_owner_stop_if_scope_check_reaches_deadline (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pr_and_retry_enforce_owner_stop_if_scope_check_reaches_deadline) ... ok
 test_pr_result_at_or_after_owner_stop_deadline_expires_lease_before_tick (tools.tests.test_daemon_dry_run.WipPreservedResult.test_pr_result_at_or_after_owner_stop_deadline_expires_lease_before_tick) ... ok
 test_premature_report_leaves_key_and_usage_available (tools.tests.test_daemon_dry_run.WipPreservedResult.test_premature_report_leaves_key_and_usage_available) ... ok
 test_report_in_leased_state_cannot_return_task (tools.tests.test_daemon_dry_run.WipPreservedResult.test_report_in_leased_state_cannot_return_task) ... ok
@@ -388,6 +394,6 @@ test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemo
 test_retry_rechecks_owner_stop_after_lease_preparation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_retry_rechecks_owner_stop_after_lease_preparation) ... ok
 
 ----------------------------------------------------------------------
-Ran 361 tests in 168.672s
+Ran 367 tests in 104.693s
 
 OK

@@ -55,16 +55,16 @@ esac
 baseline_row=$(python3 -I "$codegen/compat_evidence.py" "$stage/check_compat.log")
 
 # The Python suite reads these logs. Run that suite once the staged logs are complete.
-capture env ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline \
+capture env ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline \
   -- --skip python_codegen_suite_passes >"$stage/cargo_test.log"
 {
   cat "$stage/cargo_test.log"
-  capture env ONJ_REQUIRE_RULE_02=1 cargo test -p onjeon-contracts --locked --offline rule_02 -- --nocapture
+  capture cargo test -p onjeon-contracts --locked --offline rule_02
 } >"$stage/rule02.log"
 {
   capture cargo fmt --all -- --check
   capture cargo clippy --locked --all-targets -- -D warnings
-  capture env ONJ_REQUIRE_RULE_02=1 ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline \
+  capture env ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline \
     -- --skip python_codegen_suite_passes
   capture "$test_python" -m unittest discover -s tools/tests -v
   capture python3 tools/vocab_check.py

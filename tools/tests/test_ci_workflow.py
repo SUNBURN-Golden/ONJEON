@@ -29,7 +29,17 @@ class CodeCIWorkflow(unittest.TestCase):
         self.assertIn("        shell: bash", step)
         self.assertEqual(block(step, "        run: |"), [
             "          shellcheck --version",
-            "          bash infra/compose/smoke.sh",
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          PATH="$RUNNER_TEMP/compose-venv/bin:$PATH" bash infra/compose/smoke.sh',
+        ])
+
+    def test_compose_policy_regressions_use_the_test_dependencies(self):
+        step = self.step("rules-engine", "Local Compose policy and probe regressions")
+        self.assertEqual(block(step, "        run: |"), [
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -I -m unittest discover -s infra/compose/tests -v',
         ])
 
     def test_registry_normalization_and_read_only_integrity_both_run(self):
@@ -41,11 +51,24 @@ class CodeCIWorkflow(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertIn(f"        run: {command}", self.step("rules-engine", name))
 
-    def test_workspace_tests_require_rule_02(self):
+    def test_vocabulary_gate_compares_against_the_event_base(self):
+        step = self.step("rules-engine", "Vocabulary (additive changes, generated doc, deprecated names, registry CSVs)")
+        self.assertIn(
+            "          VOCABULARY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}",
+            block(step, "        env:"),
+        )
+        script = block(step, "        run: |")
+        self.assertIn('          [[ "$VOCABULARY_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]', script)
+        self.assertIn('          vocab_base_sha="$VOCABULARY_BASE_SHA"', script)
+        self.assertIn('          if [[ "$vocab_base_sha" == 0000000000000000000000000000000000000000 ]]; then', script)
+        self.assertIn('            vocab_base_sha=$(git merge-base HEAD refs/remotes/origin/main)', script)
+        self.assertIn('          git show "$vocab_base_sha:packages/schemas/vocabulary.json" > "$vocab_baseline"', script)
+        self.assertIn('          python3 tools/vocab_check.py --additive-since "$vocab_baseline"', script)
+
+    def test_workspace_tests_run_without_rule_02_opt_in(self):
         step = self.step("rules-engine",
                          "Test (golden, mutation, soundness, loader, real clauses, screen numbers)")
-        self.assertIn('          ONJ_REQUIRE_RULE_02: "1"', block(step, "        env:"))
-        self.assertIn("        run: cargo test --all --locked", step)
+        self.assertEqual(step, ["        run: cargo test --all --locked"])
 
     def test_contract_builds_and_compatibility_require_all_three_clients(self):
         job = block(self.jobs, "  rules-engine:")

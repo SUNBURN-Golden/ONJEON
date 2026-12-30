@@ -125,7 +125,7 @@ def single_tree_identity(texts):
             if isinstance(node, ast.Constant) and node.value == "write-tree":
                 bad.append(name)
     if bad != ["adapters.py"]:
-        return [f"write-tree appears in {bad}, expected only adapters.py (RealGit._staged)"]
+        return [f"write-tree appears in {bad}, expected only adapters.py (RealGit.git_write_tree_oid)"]
     return []
 
 

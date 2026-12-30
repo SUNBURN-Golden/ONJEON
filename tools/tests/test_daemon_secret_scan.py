@@ -1,18 +1,21 @@
-"""Real-format, synthetic-only corpus; no provider calls or remote pushes.
+"""Synthetic credentials and local Git objects only. No provider calls or remote pushes.
 
 Values are assembled at runtime so fixture source cannot be confused with a credential.
-Local Git integration tests run inside temporary directories with mock pushes only, never touching
-the product repository's `.git` or any remote.
+Git integration tests use disposable repositories and mock the push boundary.
 """
 import contextlib
 import copy
+import os
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -21,12 +24,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon import scenarios as sc
 from daemon.core import DaemonCore, Rules, handoff, secret_scan
-from daemon.core.ports import IndexLockError, PushFailed
+from daemon.core.handoff import secret_files
+from daemon.core.ports import CommitFailed, IndexLockError, PushFailed, QueryUnavailable, SimulatedCrash
 from daemon.mock_env import MockEnv
-from daemon.runner_verify import cli, secret_scan_preflight, static_checks
-from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret
+from daemon.runner_verify import cli, daemon_main, secret_scan_preflight, static_checks
+from daemon.runner_verify.secret_scan_preflight import CASES, corpus, non_secret, source_examples
 from daemon.runner_verify.adapters import RealGit
-from daemon.runner_verify.common import Layout
+from daemon.runner_verify.common import Layout, read_jsonl
 
 RULES = ROOT / "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
 TASKS = ROOT / "tools/daemon/mock_tasks.json"
@@ -37,6 +41,8 @@ EXCLUDED = (
     "TARGET/keep.txt", "nested/Node_Modules/keep.txt",
 )
 KEPT = ("src/app.py", "nested/settings.json", "environment.txt", ".envoy", "keynote.md")
+
+
 PUBLIC_FILES = (
     "data/registry/excluded_or_historical.csv",
     "docs/research/2026-10-10_source_survey/C_life.md",
@@ -52,7 +58,7 @@ class SecretCorpus(unittest.TestCase):
     def test_corpus_labels_are_pinned(self):
         # Removing a format from corpus() must not silently remove it from the preflight too.
         self.assertEqual(set(corpus()), set(CASES))
-        self.assertEqual(len(corpus()), 48)
+        self.assertEqual(len(corpus()), 85)
 
     def test_real_format_corpus_is_detected_and_recursively_redacted(self):
         for label, value in corpus().items():
@@ -68,6 +74,19 @@ class SecretCorpus(unittest.TestCase):
         for label, value in non_secret().items():
             with self.subTest(case=label):
                 self.assertEqual(secret_scan.redact(self.pats, value), (value, 0))
+                self.assertEqual(secret_scan.count_in(self.pats, value), 0)
+
+    def test_nested_keys_and_named_values_are_detected_without_losing_safe_entries(self):
+        key = corpus()["github-classic"]
+        value = {"details": [{"ok": True, key: "safe", "token": "a.b!", "password": "z",
+                              "digest": "masked", secret_scan.REDACTED: "keep"}]}
+        clean, hits = secret_scan.redact(self.pats, value)
+        self.assertEqual(hits, 3)
+        self.assertEqual(secret_scan.count_in(self.pats, value), hits)
+        self.assertEqual(clean, {"details": [{"ok": True, "token": secret_scan.REDACTED,
+                                             "password": secret_scan.REDACTED, "digest": "masked",
+                                             secret_scan.REDACTED: "keep"}]})
+        self.assertEqual(secret_scan.count_in(self.pats, clean), 0)
 
     def test_bare_32_and_64_hex_keys_are_detected_not_exempted(self):
         # The acceptance scope includes bare R2 keys. They are positive cases; only a digest
@@ -105,6 +124,25 @@ class SecretCorpus(unittest.TestCase):
         digests_only = json.dumps({"sha256": digest, "content_hash": "e5" * 32})
         self.assertEqual(secret_scan.count(self.pats, digests_only), 0)
 
+    def test_structured_digest_does_not_hide_other_values_or_secrets_in_the_same_field(self):
+        digest, bare_key = "c3" * 32, "b2" * 32
+        provider_key = corpus()["github-oauth"]
+        nested = {"details": [{"sha256": digest, "value": bare_key, "content_hash": provider_key},
+                              {"checksum": [bare_key], "archive_sha256": "prefix " + bare_key}]}
+        expected = {"details": [{"sha256": digest, "value": secret_scan.REDACTED,
+                                 "content_hash": secret_scan.REDACTED},
+                                {"checksum": [secret_scan.REDACTED], "archive_sha256": secret_scan.REDACTED}]}
+        self.assertEqual(secret_scan.count_in(self.pats, nested), 4)
+        self.assertEqual(secret_scan.redact(self.pats, nested), (expected, 4))
+
+    def test_large_single_line_checksum_manifest_exempts_only_adjacent_digests(self):
+        digest, key = "c3" * 32, "b2" * 32
+        entry = json.dumps({"archive_sha256": digest})
+        # A single line over 2 MiB exercises many candidates without a line boundary to limit the search.
+        manifest = "[" + (entry + ",") * (2 * 1024 * 1024 // len(entry))
+        self.assertEqual(secret_scan.count(self.pats, manifest + entry + "]"), 0)
+        self.assertEqual(secret_scan.count(self.pats, manifest + json.dumps({"value": key}) + "]"), 1)
+
     def test_serialized_json_strings_keep_assignment_context(self):
         digest = "c3" * 32
         example = json.dumps({"sha256": digest, "api_key": "short"})
@@ -113,6 +151,8 @@ class SecretCorpus(unittest.TestCase):
         for data in ({"example": [snippet]}, {snippet: "example"}):
             with self.subTest(location="key" if snippet in data else "value"):
                 self.assertEqual(secret_scan.count(self.pats, json.dumps(data)), 1)
+        mixed = json.dumps({"sha256": digest, "unlabelled": "a1" * 32})
+        self.assertEqual(secret_scan.count(self.pats, "+" + json.dumps({"example": mixed})), 1)
         escaped_key = snippet.replace('"api_key"', r'"\u0061pi_key"')
         self.assertEqual(secret_scan.count(self.pats, escaped_key), 1)
         malformed = r'{"invalid": "\q", "example": ' + json.dumps(snippet) + "}"
@@ -124,7 +164,8 @@ class SecretCorpus(unittest.TestCase):
         for label, value in corpus().items():
             with self.subTest(case=label):
                 env, path = sc.handoff_bench(str(RULES), str(TASKS))
-                env.ports.worktree.write(path, "src/config.txt", value)
+                suffix = "ini" if label.startswith("ini-") else "txt"
+                env.ports.worktree.write(path, f"src/config.{suffix}", value)
                 env.clock.advance(1)
                 sc.switch(env)
                 self.assertEqual((env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
@@ -145,6 +186,35 @@ class SecretCorpus(unittest.TestCase):
         self.assertEqual(env.state(sc.HANDOFF), "leased")
         self.assertGreaterEqual(env.ports.git.commit_count, 1)
         self.assertEqual(env.ports.git.push_count, 1)
+
+    def test_password_source_forms_do_not_stop_handoff(self):
+        shell_forms = {label: ("infra/" + label + ".sh", non_secret()[label])
+                       for label in ("password-shell-positional", "password-shell-parameter-check",
+                                     "password-documented-env-reference")}
+        for case, (rel, text) in (source_examples() | shell_forms).items():
+            with self.subTest(case=case):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                env.ports.worktree.write(path, rel, text + "\n")
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.state(sc.HANDOFF), "leased")
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (1, 1))
+
+    def test_password_source_references_require_the_matching_path_and_expression(self):
+        cases = (
+            ("settings.conf", source_examples()["password-source-attribute"][1]),
+            ("settings.conf", source_examples()["typescript-password-parser"][1]),
+            ("src/settings.py", corpus()["env-password-dotted-identifier"]),
+            ("src/settings.ts", corpus()["env-password-parentheses"]),
+        )
+        for rel, value in cases:
+            with self.subTest(path=rel):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                env.ports.worktree.write(path, rel, value + "\n")
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
 
     def test_public_values_and_product_paths_do_not_stop_handoff(self):
         for rel in (*PUBLIC_FILES, "apps/mobile/pubspec.yaml", "apps/mobile/pubspec.lock",
@@ -320,7 +390,10 @@ class SecretCorpus(unittest.TestCase):
         self.assertEqual(secret_scan.count_in(self.pats, env.journal()), 0)
 
     def test_corpus_rejects_result_signal_and_heartbeat_without_storing_values(self):
-        for label, value in corpus().items():
+        cases = {label: {"items": [value]} for label, value in corpus().items()}
+        cases["nested-key"] = {"items": [{corpus()["github-classic"]: True}]}
+        cases["named-value"] = {"items": [{"password": "z"}]}
+        for label, details in cases.items():
             for kind in ("result", "switch_signal", "heartbeat"):
                 with self.subTest(case=label, kind=kind):
                     env = MockEnv(str(RULES), str(TASKS))
@@ -332,7 +405,7 @@ class SecretCorpus(unittest.TestCase):
                         envelope = builder.signal_envelope(instr)
                     else:
                         envelope = builder.heartbeat_envelope(instr)
-                    envelope["details"] = {"items": [value]}
+                    envelope["details"] = details
                     seen = env.task(sc.BASIC)["inbox_seen"]
                     out = env.submit(sc.BASIC, kind, envelope)
                     self.assertFalse(out["accepted"])
@@ -341,6 +414,35 @@ class SecretCorpus(unittest.TestCase):
                     self.assertEqual(env.lease(sc.BASIC)["status"], "revoked")
                     self.assertEqual(env.task(sc.BASIC)["inbox_seen"], seen)
                     self.assertEqual(secret_scan.count_in(self.pats, env.core.snapshot()), 0)
+                    if label == "nested-key":
+                        self.assertFalse(corpus()["github-classic"] in json.dumps(env.core.snapshot()))
+
+    def test_stale_envelope_redacts_its_id_without_affecting_the_current_lease(self):
+        for kind in ("heartbeat", "push_requested"):
+            with self.subTest(kind=kind):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                lease = env.lease(sc.BASIC)
+                envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+                secret_id = corpus()["github-oauth"]
+                stale = dict(envelope, envelope_id=secret_id, lease_generation=lease["lease_generation"] - 1)
+                before = env.task(sc.BASIC)
+                mark = len(env.journal())
+                if kind == "heartbeat":
+                    out = env.submit(sc.BASIC, kind, stale)
+                else:
+                    out = env.core.handle_event({"event": kind, "task_id": sc.BASIC,
+                                                 "payload": dict(stale, sha="a" * 40)})
+                self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                self.assertEqual(env.task(sc.BASIC), before)
+                records = env.journal()[mark:]
+                self.assertEqual(sc.tr(records), [])
+                rejection, = [r for r in records if r["kind"] == "noop_record"]
+                self.assertEqual(rejection["envelope_id"], secret_scan.REDACTED)
+                self.assertEqual(rejection["match_count"], 1)
+                self.assertFalse(secret_id in json.dumps(env.core.snapshot()))
+                self.assertTrue(env.submit(sc.BASIC, "heartbeat", envelope)["accepted"])
 
     def test_corpus_is_redacted_before_journal_append(self):
         for label, value in corpus().items():
@@ -353,8 +455,369 @@ class SecretCorpus(unittest.TestCase):
                 self.assertGreater(snapshot["secret_hits"][-1]["match_count"], 0)
                 self.assertEqual(secret_scan.count_in(self.pats, snapshot), 0)
 
+    def test_structured_digests_are_accepted_in_envelopes(self):
+        details = non_secret()["structured-digests"]["details"]
+        for kind, method in (("result", "result_envelope"), ("switch_signal", "signal_envelope"),
+                             ("heartbeat", "heartbeat_envelope")):
+            with self.subTest(kind=kind):
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                builder = env.builder_for(sc.BASIC)
+                args = (env.instr(sc.BASIC), "pr_opened") if kind == "result" else (env.instr(sc.BASIC),)
+                envelope = getattr(builder, method)(*args)
+                envelope["details"] = details
+                out = env.submit(sc.BASIC, kind, envelope)
+                self.assertTrue(out["accepted"], out)
 
-class ManifestExcludes(unittest.TestCase):
+    def test_structured_digests_are_kept_in_the_journal(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        details = non_secret()["structured-digests"]["details"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, sc.BASIC, "synthetic-digests", details=details)
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["details"], details)
+        self.assertFalse(snapshot.get("secret_hits"))
+
+    def test_secret_dictionary_key_is_removed_before_journal_append(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        key = corpus()["github-classic"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, sc.BASIC, "synthetic-key", details=[{"keep": 1, key: 2}])
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["details"], [{"keep": 1}])
+        self.assertEqual(snapshot["secret_hits"][-1]["match_count"], 1)
+        self.assertFalse(key in json.dumps(snapshot))
+
+    def test_secret_task_id_is_redacted_in_journal_and_pending_hit(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        value = corpus()["github-classic"]
+        with env.ports.store.transaction() as data:
+            env.core.rec.diagnostic(data, value, "synthetic-task-id")
+        snapshot = env.core.snapshot()
+        self.assertEqual(snapshot["journal"][-1]["task_id"], secret_scan.REDACTED)
+        self.assertEqual(snapshot["secret_hits"][-1]["task_id"], secret_scan.REDACTED)
+        self.assertFalse(value in json.dumps(snapshot))
+
+    def test_unreadable_manifest_blocks_handoff_without_saving_the_error(self):
+        env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        value = corpus()["github-classic"]
+        with mock.patch.object(env.core.ports.git, "iter_tree_files",
+                               side_effect=CommitFailed(value)):
+            env.clock.advance(1)
+            sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertFalse(value in json.dumps(env.core.snapshot()))
+
+    def test_deeply_nested_decodable_json_is_scanned_before_preservation(self):
+        for label, obj in (("credential", r'{"tok\u0065n":"z!"}'), ("clean", r'{"not\u0065":"ordinary"}')):
+            with self.subTest(case=label):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                depth = sys.getrecursionlimit() * 3 // 4
+                text = "[" * depth + obj + "]" * depth
+                self.assertIsInstance(json.loads(text), list)
+                env.ports.worktree.write(path, "settings.json", text)
+                env.clock.advance(1)
+                sc.switch(env)
+                calls = env.ports.git.commit_count, env.ports.git.push_count
+                if label == "credential":
+                    self.assertEqual(env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+                    self.assertEqual(calls, (0, 0))
+                else:
+                    self.assertEqual(env.state(sc.HANDOFF), "leased")
+                    self.assertEqual(calls, (1, 1))
+
+    def test_json_scan_failure_exhausts_preservation_retries(self):
+        env, path = sc.handoff_bench(str(RULES), str(TASKS))
+        text = r'[{"tok\u0065n":"z!"}]'
+        loads = json.loads
+
+        def decode(raw, **kwargs):
+            if raw == text:
+                raise RecursionError("synthetic JSON decoder depth limit")
+            return loads(raw, **kwargs)
+
+        env.ports.worktree.write(path, "settings.json", text)
+        env.clock.advance(1)
+        with mock.patch.object(json, "loads", side_effect=decode):
+            sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+        record = env.task(sc.HANDOFF)["handoff_record"]
+        attempts = env.core.rules.number("handoff_failure_policy.max_attempts.quiescence_failed") + 1
+        self.assertEqual(record["attempts"]["quiescence_failed"], attempts)
+        self.assertIsNone(record["quiescent_tree_oid"])
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertTrue(all(failure["reason"] == "preserve_scan_failed" for failure in record["failure_log"]))
+
+
+class QueueArchive(unittest.TestCase):
+    def test_archive_uses_scanned_bytes_when_the_inbox_path_is_replaced(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+        msg = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+        raw = json.dumps(msg, indent=2).encode() + b"\r\n"
+        secret_id = corpus()["github-oauth"]
+        replacement = dict(msg, envelope=dict(envelope, envelope_id=secret_id))
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            inbox = layout.daemon_inbox / "heartbeat.json"
+            inbox.write_bytes(raw)
+            archive = layout.daemon_done / inbox.name
+
+            def replace_inbox(point):
+                self.assertEqual(point, "drain:processed_unmoved")
+                pending = inbox.with_suffix(".tmp")
+                pending.write_text(json.dumps(replacement), encoding="utf-8")
+                pending.replace(inbox)
+
+            with mock.patch.object(env.ports.faults, "check", side_effect=replace_inbox):
+                first, = daemon_main.op_drain(layout, env.core, None)
+            self.assertTrue(first["outcome"]["accepted"])
+            self.assertEqual(archive.read_bytes(), raw)
+            self.assertTrue(inbox.exists())
+            second, = daemon_main.op_drain(layout, env.core, None)
+            self.assertFalse(second["outcome"]["accepted"])
+            self.assertFalse(inbox.exists())
+            archived = json.loads(archive.read_text(encoding="utf-8"))
+            self.assertEqual(archived["envelope"]["envelope_id"], secret_scan.REDACTED)
+
+    def test_deeply_nested_message_is_quarantined_and_the_next_heartbeat_is_processed(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        heartbeat = {"msg_type": "heartbeat", "task_id": sc.BASIC,
+                     "envelope": env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))}
+        secret = "tZ!"
+        # JSON parsing and the recursive scanner can reach their limits at different depths.
+        # Exercise a credential whose field name also needs JSON decoding to be recognized.
+        depth = 2 * sys.getrecursionlimit()
+        nested = "[" * depth + r'{"tok\u0065n":' + json.dumps(secret) + "}" + "]" * depth
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            (layout.daemon_inbox / "1.json").write_text(nested, encoding="utf-8")
+            (layout.daemon_inbox / "2.json").write_text(json.dumps(heartbeat), encoding="utf-8")
+
+            failed, accepted = daemon_main.op_drain(layout, env.core, None)
+
+            self.assertEqual((failed["ok"], failed["error"], failed["msg"]),
+                             (False, "RecursionError", secret_scan.REDACTED))
+            self.assertEqual((accepted["name"], accepted["ok"], accepted["outcome"]["accepted"]),
+                             ("2.json", True, True))
+            self.assertFalse(list(layout.daemon_inbox.iterdir()))
+            self.assertEqual(json.loads((layout.daemon_done / "1.json").read_text(encoding="utf-8")),
+                             secret_scan.REDACTED)
+            self.assertEqual(json.loads((layout.daemon_done / "1.json.out").read_text(encoding="utf-8")),
+                             failed)
+            self.assertEqual(json.loads((layout.daemon_done / "2.json").read_text(encoding="utf-8")),
+                             heartbeat)
+            self.assertFalse(secret in json.dumps(env.journal()))
+
+    def test_secret_rejection_and_redelivery_never_archive_the_original_envelope(self):
+        for interruption in (None, "processed-unmoved", "archive-rename-failed"):
+            with self.subTest(interruption=interruption), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                env = MockEnv(str(RULES), str(TASKS))
+                env.bring_to_building(sc.BASIC)
+                envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+                key = corpus()["github-classic"]
+                token = "queued" + "-synthetic!"
+                envelope["details"] = [{key: "drop", "token": token, "keep": "safe"}]
+                msg = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+                layout = Layout(tmp).make()
+                inbox = layout.daemon_inbox / "heartbeat.json"
+                archive = layout.daemon_done / inbox.name
+                inbox.write_text(json.dumps(msg), encoding="utf-8")
+
+                if interruption == "processed-unmoved":
+                    env.ports.faults.arm("drain:processed_unmoved")
+                    with self.assertRaises(SimulatedCrash):
+                        daemon_main.op_drain(layout, env.core, None)
+                elif interruption == "archive-rename-failed":
+                    with mock.patch.object(daemon_main.os, "replace", side_effect=OSError("archive rename failed")):
+                        with self.assertRaisesRegex(OSError, "archive rename failed"):
+                            daemon_main.op_drain(layout, env.core, None)
+                if interruption:
+                    self.assertFalse(inbox.exists())
+                    self.assertTrue((layout.daemon_inflight / inbox.name).exists())
+                    self.assertFalse(archive.exists())
+                outcome, = daemon_main.op_drain(layout, env.core, None)
+                self.assertTrue(outcome["ok"])
+                self.assertFalse(outcome["outcome"]["accepted"])
+                self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+                self.assertFalse(inbox.exists())
+                self.assertFalse(list(layout.daemon_inflight.iterdir()))
+                self.assertEqual(json.loads(archive.read_text(encoding="utf-8"))["envelope"]["details"],
+                                 [{"token": secret_scan.REDACTED, "keep": "safe"}])
+                outputs = [archive.read_text(encoding="utf-8"),
+                           archive.with_suffix(".json.out").read_text(encoding="utf-8"),
+                           json.dumps(env.journal()), json.dumps(outcome)]
+                self.assertTrue(all(key not in output and token not in output for output in outputs))
+
+    def test_raw_matches_are_not_archived_when_redaction_cannot_keep_the_structure(self):
+        for label, raw in {
+            "malformed-utf8": b"\xff" + corpus()["github-classic"].encode(),
+            "numeric-password": json.dumps({"pass" + "word": 321}).encode(),
+        }.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                env = MockEnv(str(RULES), str(TASKS))
+                layout = Layout(tmp).make()
+                inbox = layout.daemon_inbox / "poison.json"
+                inbox.write_bytes(raw)
+
+                outcome, = daemon_main.op_drain(layout, env.core, None)
+
+                self.assertFalse(outcome["ok"])
+                self.assertEqual(outcome["msg"], secret_scan.REDACTED)
+                self.assertFalse(inbox.exists())
+                archive = layout.daemon_done / inbox.name
+                self.assertEqual(json.loads(archive.read_text(encoding="utf-8")), secret_scan.REDACTED)
+                self.assertEqual(json.loads(archive.with_suffix(".json.out").read_text(encoding="utf-8")),
+                                 outcome)
+
+
+class HttpLog(unittest.TestCase):
+    def test_rejected_heartbeats_redact_the_envelope_id_before_logging(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.BASIC)
+        envelope = env.builder_for(sc.BASIC).heartbeat_envelope(env.instr(sc.BASIC))
+        message = {"msg_type": "heartbeat", "task_id": sc.BASIC, "envelope": envelope}
+        safe_id = envelope["envelope_id"]
+        secret_id = corpus()["github-oauth"]
+        unreadable_id = r'[{"tok\u0065n":"z!"}]'
+        loads = json.loads
+        args = SimpleNamespace(port=0, duration=5, delay_first_response=0)
+        generation = envelope["lease_generation"]
+
+        def decode(raw, **kwargs):
+            if raw == unreadable_id:
+                raise RecursionError("synthetic JSON decoder depth limit")
+            return loads(raw, **kwargs)
+
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp, ThreadPoolExecutor(max_workers=1) as pool, \
+             mock.patch.object(json, "loads", side_effect=decode):
+            layout = Layout(tmp).make()
+            server = pool.submit(daemon_main.op_serve, layout, env.core, args)
+            try:
+                port_file = layout.root / "http_port"
+                deadline = time.monotonic() + args.duration
+                port = ""
+                while not port and not server.done() and time.monotonic() < deadline:
+                    if port_file.exists():
+                        port = port_file.read_text(encoding="utf-8")
+                    if not port:
+                        time.sleep(0.01)
+                self.assertTrue(port, "HTTP server did not publish its loopback port")
+                for envelope_id, msg_generation, should_accept in (
+                    (safe_id, generation, True),
+                    (secret_id, generation - 1, False),
+                    (unreadable_id, generation - 1, False),
+                    (secret_id, generation, False),
+                ):
+                    envelope.update(envelope_id=envelope_id, lease_generation=msg_generation)
+                    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=5)
+                    try:
+                        conn.request("POST", "/message", json.dumps(message))
+                        response = conn.getresponse()
+                        result = json.loads(response.read())
+                    finally:
+                        conn.close()
+                    self.assertEqual((response.status, result["ok"], result["outcome"]["accepted"]),
+                                     (200, True, should_accept))
+                    if msg_generation != generation:
+                        self.assertEqual(result["outcome"]["return_code"], "R-11")
+                        self.assertEqual(env.lease(sc.BASIC)["status"], "active")
+            finally:
+                (layout.root / "http_stop").touch()
+            self.assertEqual(server.result(), {"served": 4})
+            self.assertEqual(env.task(sc.BASIC)["task_state"]["return_code"], "R-10")
+            log_path = layout.root / "http_server.jsonl"
+            self.assertFalse(secret_id in log_path.read_text(encoding="utf-8"))
+            good, stale, unreadable, rejected = read_jsonl(log_path)
+            self.assertEqual(good["envelope_id"], safe_id)
+            self.assertEqual(rejected["envelope_id"], secret_scan.REDACTED)
+            self.assertEqual(rejected["res"], result)
+            for entry in (stale, unreadable):
+                self.assertEqual(entry["envelope_id"], secret_scan.REDACTED)
+                self.assertEqual(entry["res"]["outcome"]["return_code"], "R-11")
+
+
+class HistoryScan(unittest.TestCase):
+    """preserve_history (audit6): a secret committed earlier and removed from the worktree is still
+    carried by the push, so the history the adapter reports is scanned at every preserve boundary.
+    An unreadable history fails closed: it must never push what it could not scan."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules = Rules(json.loads(RULES.read_text(encoding="utf-8")))
+        cls.pats = secret_scan.patterns(cls.rules)
+
+    def test_secret_in_committed_history_stops_handoff(self):
+        env, path = sc.handoff_bench(str(RULES), str(TASKS))
+        env.ports.git.record_history("commit:" + "d" * 40, "wip\n+token = '" + "AKIA" + "Z" * 16 + "'\n")
+        env.clock.advance(1)
+        sc.switch(env)
+        self.assertEqual((env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
+                          env.lease(sc.HANDOFF)["status"]), ("returned", "R-10", "revoked"))
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertEqual(secret_scan.count_in(self.pats, env.journal()), 0)
+
+    def test_history_hit_is_also_caught_at_commit_and_push_boundaries(self):
+        # History that appears after confirm_quiescent is still caught at preserve_commit, and history
+        # that appears after the commit is still caught at preserve_push: nothing leaves unscanned.
+        secret = "sk-ant-" + "api03-" + "z" * 40
+        for clean_calls, commits, pushes in ((1, 0, 0), (2, 1, 0)):
+            with self.subTest(clean_calls=clean_calls):
+                env, path = sc.handoff_bench(str(RULES), str(TASKS))
+                calls = []
+
+                def history(worktree, base, tip):
+                    calls.append(1)
+                    return [] if len(calls) <= clean_calls else [("commit:" + "e" * 40, "+ " + secret)]
+
+                env.ports.git.history_texts = history
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual((env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"]),
+                                 ("returned", "R-10"))
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (commits, pushes))
+                self.assertEqual(secret_scan.count_in(self.pats, env.journal()), 0)
+
+    def test_clean_history_does_not_stop_handoff(self):
+        env, path = sc.handoff_bench(str(RULES), str(TASKS))
+        env.ports.git.record_history("commit:" + "d" * 40, "wip\n+ordinary docs\n")
+        env.clock.advance(1)
+        sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "leased")
+        self.assertEqual(env.ports.git.push_count, 1)
+
+    def test_unreadable_history_fails_closed(self):
+        # quiescence_failed retries (max_attempts 3) then stops at handoff_blocked: never pushed.
+        env, path = sc.handoff_bench(str(RULES), str(TASKS))
+        env.ports.git.inject("history_texts", [QueryUnavailable("no log")] * 6)
+        env.clock.advance(1)
+        sc.switch(env)
+        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+
+    def test_unreadable_history_at_commit_or_push_boundary_fails_closed(self):
+        for clean_calls, commits in ((1, 0), (2, 1)):
+            with self.subTest(clean_calls=clean_calls):
+                env, _path = sc.handoff_bench(str(RULES), str(TASKS))
+                calls = []
+
+                def history(worktree, base, tip):
+                    calls.append(1)
+                    if len(calls) > clean_calls:
+                        raise QueryUnavailable("unreadable history fixture")
+                    return []
+
+                env.ports.git.history_texts = history
+                env.clock.advance(1)
+                sc.switch(env)
+                self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+                self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (commits, 0))
+
+
+class GitManifest(unittest.TestCase):
     def test_mock_manifest_excludes_env_variants_and_case_variants(self):
         env, path = sc.handoff_bench(str(RULES), str(TASKS))
         for rel in EXCLUDED + KEPT:
@@ -396,8 +859,7 @@ class ManifestExcludes(unittest.TestCase):
                 expected = set(KEPT) | set(digest_files)
                 files = git.included_files(layout.clone)
                 self.assertEqual(set(files), expected)
-                # A digest-bearing file is preserved but is not a secret; a bare 64-hex value
-                # without a credential name must not stop the handoff.
+                # Labeled digest values can be preserved.
                 pats = secret_scan.patterns(rules)
                 for rel, _content in digest_files.items():
                     self.assertEqual(secret_scan.count(pats, files[rel]), 0, rel)
@@ -409,75 +871,619 @@ class ManifestExcludes(unittest.TestCase):
                 staged_after = git._git(["ls-files", "-s", "-z"], cwd=layout.clone).stdout
                 self.assertEqual(staged_after, staged_before)
 
+    def test_real_manifest_scans_staged_bytes_across_and_beyond_the_old_limit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            layout = Layout(tmp).make()
+            layout.clone.mkdir()
+            env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+            git = RealGit(layout, "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+            value = corpus()["github-classic"].encode()
+            run = subprocess.run
+
+            def local_git_only(args, **kwargs):
+                self.assertEqual(args[0], "git")
+                self.assertIn(args[1], {"init", "add", "write-tree", "ls-tree", "cat-file"})
+                return run(args, **kwargs)
+
+            with mock.patch("subprocess.run", side_effect=local_git_only):
+                git._git(["init", "-q"], cwd=layout.clone)
+                (layout.clone / "crosses.txt").write_bytes(b" " * (2_000_000 - 5) + value)
+                (layout.clone / "late.txt").write_bytes(b"\xff" + b" " * (2 * 1024 * 1024) + value)
+                (layout.clone / "clean.txt").write_bytes(b" " * (2 * 1024 * 1024) + b"ordinary text")
+                (layout.clone / "link.txt").symlink_to(value.decode())
+                cases = corpus()
+                (layout.clone / "escaped-token.json").write_text(
+                    cases["json-token-escaped-key"], encoding="utf-8")
+                (layout.clone / "header.json").write_text(
+                    cases["bearer-json-header-after-newline"], encoding="utf-8")
+                (layout.clone / "config.txt").write_text(
+                    cases["env-password-dotted-identifier"], encoding="utf-8")
+                tree_oid = git.git_write_tree_oid(layout.clone)
+                (layout.clone / "late.txt").unlink()
+                with mock.patch.object(env.core.ports, "git", git):
+                    self.assertEqual(secret_files(env.core, layout.clone, tree_oid),
+                                     (["config.txt", "crosses.txt", "escaped-token.json", "header.json",
+                                       "late.txt", "link.txt"], 6))
+
+    def test_persistent_git_cat_file_timeouts_exhaust_handoff_retries(self):
+        env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            git = RealGit(Layout(tmp).make(), "unused", env.core.rules.get("preserve_manifest.excludes"), None)
+            git.clone.mkdir()
+            git._git(["init", "-q"])
+            (git.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+            output = corpus()["github-classic"]
+            original_run = subprocess.run
+            failed_reads = []
+
+            def run(args, **kwargs):
+                self.assertIn(args[1], {"add", "write-tree", "ls-tree", "cat-file"})
+                if args[1] == "cat-file":
+                    failed_reads.append(args[-1])
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"], output=output.encode())
+                return original_run(args, **kwargs)
+
+            with mock.patch.object(env.core.ports, "git", git), \
+                 mock.patch.object(env.core.ports.worktree, "path_for", return_value=str(git.clone)), \
+                 mock.patch.object(git, "preserve_commit") as commit, mock.patch.object(git, "push") as push, \
+                 mock.patch("subprocess.run", side_effect=run):
+                env.clock.advance(1)
+                sc.switch(env)
+            attempts = env.core.rules.number("handoff_failure_policy.max_attempts.quiescence_failed") + 1
+            self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
+            record = env.task(sc.HANDOFF)["handoff_record"]
+            self.assertEqual(record["attempts"]["quiescence_failed"], attempts)
+            self.assertEqual(len(failed_reads), attempts)
+            self.assertIsNone(record["quiescent_tree_oid"])
+            self.assertFalse(output in json.dumps(env.core.snapshot()))
+            commit.assert_not_called()
+            push.assert_not_called()
+
 
 class RealPreserveScan(unittest.TestCase):
+    """Use real Git plumbing up to the push boundary, including the lease's base commit."""
+
     def setUp(self):
-        tmp = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT))
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.layout = Layout(tmp).make()
         self.layout.clone.mkdir()
-        self.env, self.path = sc.handoff_bench(str(RULES), str(TASKS))
+        self.env, _ = sc.handoff_bench(str(RULES), str(TASKS))
+        self.path = str(self.layout.clone)
         self.git = RealGit(self.layout, "unused", self.env.core.rules.get("preserve_manifest.excludes"), None)
-        self.run_subprocess = subprocess.run
+        self.git._git(["init", "-q"])
+        self.base = self.local_commit("base", parents=[])
+        self.git._git(["update-ref", "refs/remotes/origin/main", self.base])
+        self.env.ports.store.tamper(lambda d: d["tasks"][sc.HANDOFF]["lease_record"].update(base_sha=self.base))
+        self.enterContext(mock.patch.object(self.env.ports, "git", self.git))
+        self.enterContext(mock.patch.object(self.env.ports.worktree, "path_for", return_value=self.path))
+        self.commit = self.enterContext(mock.patch.object(self.git, "preserve_commit", wraps=self.git.preserve_commit))
+        self.push = self.enterContext(mock.patch.object(self.git, "push", side_effect=lambda branch, sha: sha))
+        self.enterContext(mock.patch.object(self.git, "remote_ref", return_value=None))
 
-        def local_index_only(args, **kwargs):
-            self.assertEqual(args[0], "git")
-            self.assertIn(args[1], {"init", "config", "add", "write-tree", "ls-tree", "cat-file", "rev-parse",
-                                    "hash-object", "replace", "commit-tree", "update-ref"})
-            return self.run_subprocess(args, **kwargs)
+    def local_commit(self, message, *, parents=None, author=None):
+        self.git._git(["add", "-A"])
+        tree = self.git._git(["write-tree"]).stdout.strip()
+        args = ["commit-tree", tree]
+        if parents is None:
+            parents = [self.git.head_sha(self.path)]
+        for parent in parents:
+            args.extend(["-p", parent])
+        env = {"GIT_AUTHOR_NAME": author} if author else None
+        sha = self.git._git(args + ["-m", message], env=env).stdout.strip()
+        self.git._git(["update-ref", "--no-deref", "HEAD", sha])
+        return sha
 
-        self.enterContext(mock.patch("subprocess.run", side_effect=local_index_only))
-        self.git._git(["init", "-q"], cwd=self.layout.clone)
-        self.enterContext(mock.patch.object(
-            self.env.ports.git, "git_write_tree_oid",
-            side_effect=lambda _path, **kw: self.git.git_write_tree_oid(self.layout.clone, **kw)))
-        self.enterContext(mock.patch.object(
-            self.env.ports.git, "iter_included_files", side_effect=self.scan_adapter))
-
-    def scan_adapter(self, _path, *, tree_oid=None):
-        return self.git.iter_included_files(self.layout.clone, tree_oid=tree_oid)
-
-    def assert_blocked(self, event, reason):
-        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
-        retries = self.env.core.rules.get(f"handoff_failure_policy.max_attempts.{event}")
-        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"][event], retries + 1)
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
-        journal = json.dumps(self.env.journal())
-        self.assertIn(reason, journal)
-        self.assertNotIn("private details", journal)
+    def scan(self):
+        return secret_files(self.env.core, self.path, self.git.git_write_tree_oid(self.path))
 
     def assert_returned_without_preserving(self):
         self.assertEqual(self.env.state(sc.HANDOFF), "returned")
         self.assertEqual(self.env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        self.assertEqual(self.env.lease(sc.HANDOFF)["status"], "revoked")
+        self.commit.assert_not_called()
+        self.push.assert_not_called()
 
-    def test_handoff_detects_content_after_and_across_the_old_limit(self):
-        key = corpus()["github-oauth"].encode()
-        boundary = 2_000_000
-        for name, offset in (("late.bin", boundary + 256), ("across.bin", boundary - 6)):
-            (self.layout.clone / name).write_bytes(b"\xff\x00" + b" " * (offset - 2) + key + b"\n")
-        (self.layout.clone / "empty.txt").touch()
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), (["across.bin", "late.bin"], 2))
+    def test_included_files_reads_whole_file_beyond_two_mebibytes(self):
+        # Exercise the decoded manifest directly, including the long unbroken prefix.
+        content = "z" * 2_500_000 + "\n" + corpus()["aws-long-lived"] + "\n"
+        (self.layout.clone / "big.txt").write_text(content, encoding="utf-8")
+        files = self.git.included_files(self.path)
+        self.assertEqual(files["big.txt"], content)
+        self.assertGreater(secret_scan.count(secret_scan.patterns(self.env.core.rules), files["big.txt"]), 0)
+
+    def test_handoff_preserves_the_scanned_tree_when_a_file_changes_during_the_scan(self):
+        target = self.layout.clone / "config.txt"
+        target.write_text("ordinary text", encoding="utf-8")
+        blob = self.git._git(["hash-object", str(target)]).stdout.strip()
+        value = corpus()["json-token-with-space"]
+        staged_oids, read_blobs = [], []
+        run = self.git._git
+
+        def change_during_scan(args, **kwargs):
+            command, *params = args
+            if command == "commit-tree":
+                self.assertEqual(len(staged_oids), 2)
+                self.assertEqual(params[:3], [staged_oids[-1], "-p", self.base])
+                self.assertEqual(read_blobs, [blob, blob])  # quiescence and precommit
+                self.assertEqual(target.read_text(encoding="utf-8"), value)
+                index = run(["ls-files", "-s", "--", target.name])
+                self.assertEqual(index.stdout.split()[1], blob)
+            result = run(args, **kwargs)
+            if command == "write-tree":
+                staged_oids.append(result.stdout.decode("ascii").strip())
+            if command == "ls-tree" and not self.commit.called:
+                self.assertEqual(params[-1], staged_oids[-1])
+            if command == "cat-file" and params[0] == "blob":
+                read_blobs.append(params[-1])
+                target.write_text(value, encoding="utf-8")
+            return result
+
+        with mock.patch.object(self.git, "_git", side_effect=change_during_scan):
+            self.env.clock.advance(1)
+            sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["quiescent_tree_oid"], staged_oids[-1])
+        self.assertEqual(self.git.commit_tree_oid(self.path, record["wip_commit_sha"]), staged_oids[-1])
+        self.push.assert_called_once_with("task/T-MOCK-HANDOFF-a1", record["wip_commit_sha"])
+
+    def test_history_texts_cover_message_and_patch_of_commits_the_push_carries(self):
+        target = self.layout.clone / "creds.txt"
+        key = corpus()["aws-long-lived"]
+        target.write_text(key + "\n", encoding="utf-8")
+        self.local_commit("add credentials")
+        target.unlink()
+        tip = self.local_commit("remove credentials")
+        self.assertEqual(self.scan(), ([], 0))
+        history = list(self.git.history_texts(self.path, self.base, tip))
+        self.assertEqual([data.strip() for label, data in history if label.endswith("<commit-message>")],
+                         [b"remove credentials", b"add credentials"])
+        patches = [data for label, data in history if label.endswith("<patch>")]
+        self.assertEqual(len(patches), 2)
+        self.assertIn(b"-" + key.encode(), patches[0])
+        self.assertIn(b"+" + key.encode(), patches[1])
+        self.assertEqual(list(self.git.history_texts(self.path, tip, tip)), [])
+
+    def test_history_scans_binary_and_diff_disabled_files_after_deletion(self):
+        key = corpus()["github-oauth"]
+        (self.layout.clone / ".gitattributes").write_text("*.dat -diff\n", encoding="utf-8")
+        target = self.layout.clone / "settings.dat"
+        target.write_bytes(b"\x00\xff" + key.encode())
+        self.local_commit("add settings")
+        target.unlink()
+        tip = self.local_commit("remove settings")
+        patches = [data for name, data in self.git.history_texts(self.path, self.base, tip)
+                   if name.endswith("<patch>")]
+        self.assertEqual(len(patches), 2)
+        self.assertTrue(all(key.encode() in data for data in patches))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
-        self.assertNotIn(key.decode(), json.dumps(self.env.journal()))
+
+    def test_history_scans_secret_in_commit_message(self):
+        key = corpus()["anthropic"]
+        self.local_commit("message fixture " + key)
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_history_scans_secret_in_author_header(self):
+        key = corpus()["github-refresh"]
+        self.local_commit("clean message", author=key)
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_unpushed_merge_parent_scanned_despite_replace_and_tracking_ref_changes(self):
+        key = corpus()["github-user-to-server"]
+        target = self.layout.clone / ".env"
+        target.write_bytes(key.encode("utf-16"))
+        side = self.local_commit("side branch")
+        target.unlink()
+        tip = self.local_commit("merge", parents=[self.base, side])
+        self.git._git(["replace", side, self.base])
+        self.git._git(["update-ref", "refs/remotes/origin/main", tip])
+        self.assertEqual(self.scan(), ([], 0))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_unreadable_history_raises_query_unavailable(self):
+        # The real preserve adapter reports an unavailable range as CommitFailed on iteration.
+        with self.assertRaises(CommitFailed) as error:
+            list(self.git.history_texts(self.path, self.base, "0" * 40))
+        self.assertEqual(error.exception.reason, "preserve_scan_incomplete")
+
+    def test_unreadable_history_range_fails_closed(self):
+        self.env.ports.store.tamper(lambda d: d["tasks"][sc.HANDOFF]["lease_record"].update(base_sha="0" * 40))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        self.commit.assert_not_called()
+        self.push.assert_not_called()
+
+    def test_git_add_stderr_warning_on_zero_exit_blocks_after_quiescence_retries(self):
+        key = corpus()["github-oauth"]
+        run = subprocess.run
+
+        def warn_on_add(args, **kwargs):
+            result = run(args, **kwargs)
+            if args[1] == "add":
+                self.assertEqual(result.returncode, 0)
+                result.stderr = f"warning: could not open directory '{key}/': Permission denied".encode()
+            return result
+
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=warn_on_add):
+            sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]["quiescence_failed"], 4)
+        self.commit.assert_not_called()
+        self.push.assert_not_called()
+        self.assertNotIn(key, json.dumps(self.env.journal()))
+        self.assertEqual(list(self.layout.tmp.iterdir()), [])
+
+    def test_blob_timeout_on_precommit_rescan_blocks_after_commit_retries(self):
+        (self.layout.clone / "link").symlink_to("absent")
+        run = subprocess.run
+
+        def fail_precommit(args, **kwargs):
+            if args[1:3] == ["cat-file", "blob"] and self.env.ports.credentials.is_active(
+                    "preserve_credential", sc.HANDOFF):
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
+            return run(args, **kwargs)
+
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=fail_precommit):
+            sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        attempts = self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]
+        retries = self.env.core.rules.number("handoff_failure_policy.max_attempts.preserve_commit_failed")
+        self.assertEqual(attempts["preserve_commit_failed"], retries + 1)
+        self.commit.assert_not_called()
+        self.push.assert_not_called()
+        self.assertNotIn("private details", json.dumps(self.env.journal()))
+
+    def test_restart_rescans_pinned_history_with_new_rules_before_pushing(self):
+        key = corpus()["github-oauth"]
+        target = self.layout.clone / "settings.txt"
+        target.write_text(key, encoding="utf-8")
+        ancestor = self.local_commit("add settings")
+        target.unlink()
+        self.local_commit("remove settings")
+        point = "handoff:preserve:after_local_commit_recorded"
+        self.env.ports.faults.arm(point)
+        self.env.clock.advance(1)
+        # Simulate a previous rule set that missed this credential.
+        patterns = secret_scan.patterns(self.env.core.rules)
+        with mock.patch.object(secret_scan, "patterns", return_value=[p for p in patterns if not p.search(key)]):
+            self.assertEqual(self.env.crash(lambda: sc.switch(self.env)), point)
+        self.commit.assert_called_once()
+        self.push.assert_not_called()
+        tip = self.env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
+        self.git._git(["replace", ancestor, self.base])
+        self.git._git(["update-ref", "--no-deref", "HEAD", self.base])
+        self.git._git(["update-ref", "refs/remotes/origin/main", tip])
+        self.env.restart()
+        self.assertEqual(self.env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+        hit, = [r for r in self.env.journal() if r.get("action") == "preserve_push"
+                and r.get("outcome") == "secret_detected"]
+        self.assertEqual(hit["args"]["scan_id"], "preserve_history")
+        self.assertIn(f"{ancestor[:12]}:settings.txt", hit["args"]["files"])
+        self.commit.assert_called_once()
+        self.push.assert_not_called()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_timeout_after_refs_advance_reconciles_without_duplicate_wip_commits(self):
+        branch = self.env.lease(sc.HANDOFF)["branch"]
+        (self.layout.clone / "work.txt").write_text("ordinary work\n", encoding="utf-8")
+        run = subprocess.run
+        pending = {f"refs/heads/{branch}", "HEAD"}
+        written = []
+
+        def lose_reply(args, **kwargs):
+            result = run(args, **kwargs)
+            # Lose the branch reply first, then the HEAD reply on retry.
+            if args[1] == "update-ref" and args[-2] in pending:
+                pending.remove(args[-2])
+                written.append(args[-1])
+                # Force a different SHA if Git creates a second commit with the same parent.
+                self.git.env["GIT_COMMITTER_DATE"] = "2001-01-01T00:00:00Z"
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
+            return result
+
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=lose_reply):
+            sc.switch(self.env)
+        first, second = written
+        self.assertEqual(second, first)
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["attempts"]["preserve_commit_failed"], 2)
+        self.assertEqual(record["wip_commit_sha"], first)
+        self.assertEqual(self.git.head_sha(self.path), first)
+        self.assertEqual(self.git._git(["rev-parse", f"refs/heads/{branch}"]).stdout.strip(), first)
+        self.push.assert_called_once_with(branch, first)
+        self.assertNotIn("private details", json.dumps(self.env.journal()))
+
+    def test_preserve_commit_reconciliation_distinguishes_new_lease_on_identical_tree(self):
+        branch = self.env.lease(sc.HANDOFF)["branch"]
+        tree = self.git.git_write_tree_oid(self.path)
+
+        self.git.env["GIT_AUTHOR_NAME"] = "온전 시험"
+
+        def preserve(generation):
+            message = f"WIP lease_id=L{generation} lease_generation={generation} tree={tree}"
+            return self.git.preserve_commit(self.path, branch, message, tree_oid=tree,
+                                            parent_sha=self.git.head_sha(self.path))["wip_commit_sha"]
+
+        first = preserve(1)
+        self.assertEqual(preserve(1), first)
+        second = preserve(2)
+        self.assertNotEqual(second, first)
+        self.assertEqual(preserve(2), second)
+        self.assertEqual(self.git._git(["rev-list", second, "--not", self.base]).stdout.splitlines(),
+                         [second, first])
+
+    def assert_scan_blocked(self, event, *, wip=None):
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["attempts"][event],
+                         self.env.core.rules.number(f"handoff_failure_policy.max_attempts.{event}") + 1)
+        self.assertEqual(record["wip_commit_sha"], wip)
+        if event == "quiescence_failed":
+            self.assertIsNone(record["quiescent_tree_oid"])
+            self.commit.assert_not_called()
+        self.push.assert_not_called()
+        self.assertNotIn("private details", json.dumps(self.env.journal()))
+        self.assertEqual(list(self.layout.tmp.iterdir()), [])
+
+    def test_git_spawn_error_blocks_after_quiescence_retries(self):
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=PermissionError("private details")):
+            sc.switch(self.env)
+        self.assert_scan_blocked("quiescence_failed")
+
+    def test_git_decode_error_blocks_after_quiescence_retries(self):
+        run = subprocess.run
+
+        def invalid_oid(args, **kwargs):
+            if args[1] == "write-tree":
+                return subprocess.CompletedProcess(args, 0, b"\xffprivate details", b"")
+            return run(args, **kwargs)
+
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=invalid_oid):
+            sc.switch(self.env)
+        self.assert_scan_blocked("quiescence_failed")
+
+    def test_unreadable_blob_blocks_after_quiescence_retries(self):
+        key = corpus()["github-oauth"]
+        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+        run = subprocess.run
+
+        def missing_blob(args, **kwargs):
+            if args[1:3] == ["cat-file", "blob"]:
+                return subprocess.CompletedProcess(args, 1, key.encode(), b"private details")
+            return run(args, **kwargs)
+
+        self.env.clock.advance(1)
+        with mock.patch("subprocess.run", side_effect=missing_blob):
+            sc.switch(self.env)
+        self.assert_scan_blocked("quiescence_failed")
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_git_listing_timeout_retries_and_preserves_after_clean_reads(self):
+        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
+        self.env.clock.advance(1)
+        with self.git_timeout(["ls-tree"], once=True):
+            sc.switch(self.env)
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["attempts"]["quiescence_failed"], 1)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.commit.assert_called_once()
+        self.push.assert_called_once()
+        self.assertNotIn("private details", json.dumps(self.env.journal()))
+
+    def git_timeout(self, command, *, once=False):
+        run = subprocess.run
+        failed = False
+
+        def time_out(args, **kwargs):
+            nonlocal failed
+            if args[1:1 + len(command)] == command and not (once and failed):
+                failed = True
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
+            return run(args, **kwargs)
+
+        return mock.patch("subprocess.run", side_effect=time_out)
+
+    def test_git_timeout_starting_commit_blocks_after_commit_retries(self):
+        self.env.clock.advance(1)
+        with self.git_timeout(["commit-tree"]):
+            sc.switch(self.env)
+        self.assert_scan_blocked("preserve_commit_failed")
+        self.assertEqual(self.git.head_sha(self.path), self.base)
+
+    def test_index_lock_before_scan_requires_quiescence_before_commit(self):
+        stage = self.git.git_write_tree_oid
+
+        def locked_once(path):
+            if staging.call_count == 1:
+                raise IndexLockError(owner_pid_alive=False)
+            return stage(path)
+
+        self.env.clock.advance(1)
+        with mock.patch.object(self.git, "git_write_tree_oid", side_effect=locked_once) as staging:
+            sc.switch(self.env)
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["attempts"]["index_lock"], 1)
+        self.assertEqual(record["attempts"]["quiescence_failed"], 1)
+        self.assertIsNotNone(record["quiescent_tree_oid"])
+        self.commit.assert_called_once()
+        self.assertEqual(self.commit.call_args.kwargs["tree_oid"], record["quiescent_tree_oid"])
+        self.push.assert_called_once()
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses POSIX directory permissions")
+    def test_unreadable_excluded_directory_does_not_stop_clean_handoff(self):
+        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
+        excluded = self.layout.clone / "node_modules"
+        excluded.mkdir()
+        (excluded / "pkg.js").write_text("module.exports = 1;\n", encoding="utf-8")
+        self.addCleanup(excluded.chmod, 0o700)
+        excluded.chmod(0)
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.push.assert_called_once()
+        tree = self.env.task(sc.HANDOFF)["handoff_record"]["quiescent_tree_oid"]
+        self.assertEqual(dict(self.git.iter_tree_files(self.path, tree)), {"ok.txt": b"ordinary text\n"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root bypasses POSIX directory permissions")
+    def test_unreadable_tracked_directory_blocks_handoff_without_partial_tree(self):
+        private = self.layout.clone / "private"
+        private.mkdir()
+        (private / "work.txt").write_text("tracked work\n", encoding="utf-8")
+        self.local_commit("track work")
+        self.addCleanup(private.chmod, 0o700)
+        private.chmod(0o111)
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_scan_blocked("quiescence_failed")
 
     def test_public_files_pass_the_git_blob_scan_and_other_values_still_block(self):
         for rel in PUBLIC_FILES:
             target = self.layout.clone / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / rel).read_bytes())
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([], 0))
+        self.assertEqual(self.scan(), ([], 0))
 
         key = corpus()["bare-aws-secret-key-path-shaped"]
         target = self.layout.clone / PUBLIC_FILES[0]
         with target.open("a", encoding="utf-8") as csv_file:
             csv_file.write("\n" + key + "\n")
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([PUBLIC_FILES[0]], 1))
+        self.assertEqual(self.scan(), ([PUBLIC_FILES[0]], 1))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
         self.assertNotIn(key, json.dumps(self.env.journal()))
+
+    def test_clean_local_commits_preserve_and_push_normally_real_git(self):
+        branch = self.env.lease(sc.HANDOFF)["branch"]
+        (self.layout.clone / "first.txt").write_text("first\n", encoding="utf-8")
+        first = self.local_commit("first clean commit")
+        (self.layout.clone / "second.txt").write_text("second\n", encoding="utf-8")
+        second = self.local_commit("second clean commit")
+        (self.layout.clone / "work.txt").write_text("pending work\n", encoding="utf-8")
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        wip = self.env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
+        self.push.assert_called_once_with(branch, wip)
+        self.assertEqual(self.git._git(["rev-list", wip, "--not", self.base]).stdout.splitlines(),
+                         [wip, second, first])
+        self.assertEqual(self.git._git(["show", f"{wip}:work.txt"]).stdout, "pending work\n")
+
+    def test_non_utf8_path_does_not_stop_a_clean_handoff(self):
+        name = os.fsdecode(b"config-\xff\t\n.txt")
+        (self.layout.clone / name).write_text("ordinary text\n", encoding="utf-8")
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
+        self.push.assert_called_once()
+        wip = self.env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
+        tree = self.git.commit_tree_oid(self.path, wip)
+        self.assertEqual(dict(self.git.iter_tree_files(self.path, tree)), {name: b"ordinary text\n"})
+
+    def test_unpushed_orphan_history_scans_deleted_large_blob(self):
+        key = corpus()["github-oauth"]
+        target = self.layout.clone / ".env"
+        target.write_bytes(b"\xff\x00" + b" " * 2_000_256 + key.encode())
+        orphan = self.local_commit("unrelated root", parents=[])
+        target.unlink()
+        self.local_commit("remove settings")
+        self.assertEqual(self.scan(), ([], 0))
+        self.env.clock.advance(1)
+        sc.switch(self.env)
+        self.assert_returned_without_preserving()
+        hit, = [r for r in self.env.journal() if r.get("outcome") == "secret_detected"]
+        self.assertIn(f"{orphan[:12]}:.env", hit["args"]["files"])
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_restart_recovery_scans_real_git_commit_tree_ignoring_worktree_and_replace(self):
+        key = corpus()["github-oauth"]
+        target = self.layout.clone / "settings.txt"
+        target.write_text(key, encoding="utf-8")
+        point = "handoff:preserve:after_local_commit_unrecorded"
+        self.env.ports.faults.arm(point)
+        self.env.clock.advance(1)
+        patterns = secret_scan.patterns(self.env.core.rules)
+        with mock.patch.object(secret_scan, "patterns", return_value=[p for p in patterns if not p.search(key)]):
+            self.assertEqual(self.env.crash(lambda: sc.switch(self.env)), point)
+        wip = self.git.head_sha(self.path)
+        target.write_text("clean", encoding="utf-8")
+        self.git._git(["replace", wip, self.base])
+        self.env.restart()
+        self.assertEqual(self.env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+        hit, = [r for r in self.env.journal() if r.get("action") == "preserve_push"
+                and r.get("outcome") == "secret_detected"]
+        self.assertEqual(hit["args"]["scan_id"], "preserve_files")
+        self.assertEqual(hit["args"]["files"], [target.name])
+        self.commit.assert_called_once()
+        self.push.assert_not_called()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def test_retry_scans_unpushed_ancestor_despite_replace_and_tracking_ref_changes(self):
+        key = corpus()["github-oauth"]
+        target = self.layout.clone / "settings.txt"
+        target.write_text(key, encoding="utf-8")
+        ancestor = self.local_commit("add settings")
+        target.unlink()
+        tip = self.local_commit("remove settings")
+        self.push.side_effect = PushFailed("permission_denied")
+        self.env.clock.advance(1)
+        patterns = secret_scan.patterns(self.env.core.rules)
+        with mock.patch.object(secret_scan, "patterns", return_value=[p for p in patterns if not p.search(key)]):
+            sc.switch(self.env)
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        self.push.assert_called_once()
+        self.push.reset_mock(side_effect=True)
+        self.git._git(["replace", ancestor, self.base])
+        self.git._git(["update-ref", "refs/remotes/origin/main", tip])
+        self.env.event("recovery_decision", sc.HANDOFF, recovery_ref="REC-ANCESTOR", action="retry")
+        self.assertEqual(self.env.task(sc.HANDOFF)["task_state"]["return_code"], "R-10")
+        self.commit.assert_called_once()
+        self.push.assert_not_called()
+        self.assertNotIn(key, json.dumps(self.env.core.snapshot()))
+
+    def crash_before_push(self):
+        point = "handoff:preserve:after_local_commit_recorded"
+        self.env.ports.faults.arm(point)
+        self.env.clock.advance(1)
+        self.assertEqual(self.env.crash(lambda: sc.switch(self.env)), point)
+        self.push.assert_not_called()
+        return self.env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
+
+    def test_prepush_commit_scan_timeout_retries_without_recommitting(self):
+        branch = self.env.lease(sc.HANDOFF)["branch"]
+        wip = self.crash_before_push()
+        with self.git_timeout(["cat-file", "commit", wip], once=True):
+            self.env.restart()
+        record = self.env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["attempts"]["preserve_push_failed"], 1)
+        self.commit.assert_called_once()
+        self.push.assert_called_once_with(branch, wip)
+        self.assertNotIn("private details", json.dumps(self.env.journal()))
+
+    def test_unpushed_ancestor_scan_timeout_blocks_push_after_restart(self):
+        self.local_commit("clean local commit")
+        wip = self.crash_before_push()
+        with self.git_timeout(["rev-list", wip]):
+            self.env.restart()
+        self.assert_scan_blocked("preserve_push_failed", wip=wip)
+        self.commit.assert_called_once()
 
     def test_handoff_scans_utf8_blob_created_from_utf16le_worktree_file(self):
         key = corpus()["github-oauth"]
@@ -486,7 +1492,7 @@ class RealPreserveScan(unittest.TestCase):
         (self.layout.clone / "config.txt").write_bytes(data)
         pats = secret_scan.patterns(self.env.core.rules)
         self.assertEqual(secret_scan.count(pats, data.decode("utf-8")), 0)
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), (["config.txt"], 1))
+        self.assertEqual(self.scan(), (["config.txt"], 1))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
@@ -498,7 +1504,7 @@ class RealPreserveScan(unittest.TestCase):
         files = sorted(f"{encoding}.txt" for encoding in encodings)
         for encoding in encodings:
             (self.layout.clone / f"{encoding}.txt").write_bytes(("\ufeff" + key + "\n").encode(encoding))
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), (files, len(files)))
+        self.assertEqual(self.scan(), (files, len(files)))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
@@ -512,7 +1518,7 @@ class RealPreserveScan(unittest.TestCase):
             # The first run of ASCII can be far from the start of a wide text file.
             content = "한글" * 128 + "\n" + key + "\n"
             (self.layout.clone / f"{encoding}.txt").write_bytes(content.encode(encoding))
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), (files, len(files)))
+        self.assertEqual(self.scan(), (files, len(files)))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
@@ -522,7 +1528,7 @@ class RealPreserveScan(unittest.TestCase):
         snippet = corpus()["json-api-key"]
         for name, details in (("value.json", {"items": [snippet]}), ("key.json", {snippet: "example"})):
             (self.layout.clone / name).write_text(json.dumps(details), encoding="utf-8")
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), (["key.json", "value.json"], 2))
+        self.assertEqual(self.scan(), (["key.json", "value.json"], 2))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assert_returned_without_preserving()
@@ -536,17 +1542,21 @@ class RealPreserveScan(unittest.TestCase):
                 (self.layout.clone / f"{encoding}-{label}.json").write_bytes((bom + content).encode(encoding))
         included = self.git.included_files(self.layout.clone)
         self.assertEqual({text for name, text in included.items() if name.endswith("-bom.json")}, {content})
-        self.assertEqual(handoff.secret_files(self.env.core, self.path), ([], 0))
+        self.assertEqual(self.scan(), ([], 0))
         self.env.clock.advance(1)
         sc.switch(self.env)
         self.assertEqual(self.env.state(sc.HANDOFF), "leased")
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
+        self.commit.assert_called_once()
+        self.push.assert_called_once()
 
     def test_malformed_utf16_blob_blocks_after_quiescence_retries(self):
         (self.layout.clone / "config.txt").write_bytes(b"\xfe\xff\x00")
         self.env.clock.advance(1)
         sc.switch(self.env)
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
+        self.assertEqual(self.env.state(sc.HANDOFF), "handoff_blocked")
+        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]["quiescence_failed"], 4)
+        self.commit.assert_not_called()
+        self.push.assert_not_called()
 
     def test_scan_reads_symlink_blob_from_snapshot_without_following_target(self):
         target = self.layout.clone / "target"
@@ -557,7 +1567,7 @@ class RealPreserveScan(unittest.TestCase):
         oid = self.git.git_write_tree_oid(self.layout.clone)
         link.unlink()
         link.symlink_to("absent")
-        self.assertEqual(dict(self.scan_adapter(self.path, tree_oid=oid)), {"link": b"target/file.txt"})
+        self.assertEqual(dict(self.git.iter_tree_files(self.path, oid)), {"link": b"target/file.txt"})
         self.assertEqual(self.git.included_files(self.layout.clone), {"link": "absent"})
 
     def test_blob_replacement_does_not_hide_staged_content(self):
@@ -571,16 +1581,6 @@ class RealPreserveScan(unittest.TestCase):
         self.git._git(["replace", blob, replacement])
         self.assertEqual(handoff.secret_files(self.env.core, self.path, oid), (["config.txt"], 1))
 
-    def test_non_utf8_path_does_not_stop_a_clean_handoff(self):
-        self.git._git(["config", "core.autocrlf", "true"])
-        name = os.fsdecode(b"config-\xff\t\n.txt")
-        (self.layout.clone / name).write_text("ordinary text\n", encoding="utf-8")
-        self.assertEqual(self.git.included_files(self.layout.clone), {name: "ordinary text\n"})
-        self.env.clock.advance(1)
-        sc.switch(self.env)
-        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
-
     def test_non_utf8_path_with_secret_is_excluded_and_logged_safely(self):
         name = os.fsdecode(b"config-\xff.txt")
         (self.layout.clone / name).write_text(corpus()["github-oauth"], encoding="utf-8")
@@ -590,236 +1590,8 @@ class RealPreserveScan(unittest.TestCase):
         journal = json.dumps(self.env.journal(), ensure_ascii=False).encode("utf-8")
         self.assertIn(b"config-\\\\udcff.txt", journal)
 
-    def test_unreadable_blob_blocks_after_quiescence_retries(self):
-        key = corpus()["github-oauth"]
-        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
-        run = self.run_subprocess
 
-        def missing_blob(args, **kwargs):
-            if args[1] == "cat-file":
-                return subprocess.CompletedProcess(args, 1, key.encode(), b"private details")
-            return run(args, **kwargs)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=missing_blob):
-            sc.switch(self.env)
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
-        self.assertNotIn(key, json.dumps(self.env.journal()))
-
-    def test_git_add_stderr_warning_on_zero_exit_blocks_after_quiescence_retries(self):
-        # Even when Git exits 0, any stderr warning during staging (e.g. unreadable directory)
-        # must fail closed instead of accepting a partial tree, and stderr must not leak.
-        key = corpus()["github-oauth"]
-        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
-        run = self.run_subprocess
-
-        def warn_on_add(args, **kwargs):
-            res = run(args, **kwargs)
-            if args[1] == "add":
-                warn = f"warning: could not open directory '{key}/': Permission denied\n".encode()
-                return subprocess.CompletedProcess(res.args, 0, res.stdout, warn)
-            return res
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=warn_on_add):
-            sc.switch(self.env)
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
-        self.assertNotIn(key, json.dumps(self.env.journal()))
-        self.assertEqual(list(self.layout.tmp.iterdir()), [])
-
-    def test_unreadable_worktree_directories_block_handoff_without_partial_tree(self):
-        if os.geteuid() == 0:
-            self.skipTest("root bypasses POSIX directory mode restrictions")
-        # Git exits 0 with a stderr warning for 000/111 dirs and for 444 dirs containing subdirs.
-        modes = (
-            ("unreadable-000", 0o000, False, False),
-            ("exec-only-111", 0o111, False, False),
-            ("nonsearch-444-nested-dir", 0o444, True, False),
-            ("tracked-unreadable-000", 0o000, False, True),
-        )
-        for label, mode, nested_dir, tracked in modes:
-            with self.subTest(mode=label):
-                with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
-                    layout = Layout(tmp).make()
-                    layout.clone.mkdir()
-                    env, path = sc.handoff_bench(str(RULES), str(TASKS))
-                    git = RealGit(layout, "unused", env.core.rules.get("preserve_manifest.excludes"), None)
-                    git._git(["init", "-q"], cwd=layout.clone)
-                    # Also verify core.autocrlf=true does not mask unreadable-dir warnings.
-                    git._git(["config", "core.autocrlf", "true"], cwd=layout.clone)
-                    (layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
-                    secret_dir_name = "private-" + corpus()["github-oauth"]
-                    blocked = layout.clone / secret_dir_name
-                    target_dir = blocked / "inner" if nested_dir else blocked
-                    target_dir.mkdir(parents=True)
-                    (target_dir / "work.txt").write_text("unpreserved work\n", encoding="utf-8")
-                    if tracked:
-                        git._git(["add", "-A"], cwd=layout.clone)
-                        base_tree = git._git(["write-tree"], cwd=layout.clone).stdout.strip()
-                        base_commit = git._git(["commit-tree", base_tree, "-m", "base"], cwd=layout.clone).stdout.strip()
-                        git._git(["update-ref", "--no-deref", "HEAD", base_commit], cwd=layout.clone)
-                    os.chmod(blocked, mode)
-                    try:
-                        with (mock.patch.object(env.ports.git, "git_write_tree_oid",
-                                                side_effect=lambda _p, **kw: git.git_write_tree_oid(layout.clone, **kw)),
-                              mock.patch.object(env.ports.git, "iter_included_files",
-                                                side_effect=lambda _p, *, tree_oid=None: git.iter_included_files(
-                                                    layout.clone, tree_oid=tree_oid))):
-                            env.clock.advance(1)
-                            sc.switch(env)
-                    finally:
-                        os.chmod(blocked, 0o700)
-                    self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
-                    retries = env.core.rules.get("handoff_failure_policy.max_attempts.quiescence_failed")
-                    self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["attempts"]["quiescence_failed"], retries + 1)
-                    self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
-                    journal = json.dumps(env.journal())
-                    self.assertIn("preserve_scan_or_tree_failed", journal)
-                    self.assertNotIn(secret_dir_name, journal)
-                    self.assertEqual(list(layout.tmp.iterdir()), [])
-
-    def test_directory_becoming_unreadable_before_commit_blocks_preserve_commit(self):
-        if os.geteuid() == 0:
-            self.skipTest("root bypasses POSIX directory mode restrictions")
-        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
-        private = self.layout.clone / "private"
-        private.mkdir()
-        (private / "work.txt").write_text("important work\n", encoding="utf-8")
-        self.addCleanup(lambda: os.chmod(private, 0o700))
-
-        def chmod_then_commit(_path, branch, message, *, expected_tree_oid):
-            os.chmod(private, 0o000)
-            return self.git.preserve_commit(self.layout.clone, branch, message, expected_tree_oid=expected_tree_oid)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self.env.ports.git, "preserve_commit", side_effect=chmod_then_commit) as commit:
-            sc.switch(self.env)
-        commit.assert_called_once()
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
-        self.assertEqual(self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]["preserve_commit_failed"], 1)
-
-    def test_unreadable_excluded_directory_does_not_stop_clean_handoff(self):
-        if os.geteuid() == 0:
-            self.skipTest("root bypasses POSIX directory mode restrictions")
-        (self.layout.clone / "ok.txt").write_text("ordinary text\n", encoding="utf-8")
-        excluded_dir = self.layout.clone / "node_modules"
-        excluded_dir.mkdir()
-        (excluded_dir / "pkg.js").write_text("module.exports = 1;\n", encoding="utf-8")
-        os.chmod(excluded_dir, 0o000)
-        self.addCleanup(lambda: os.chmod(excluded_dir, 0o700))
-        self.env.clock.advance(1)
-        sc.switch(self.env)
-        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
-
-    def test_git_decode_error_blocks_after_quiescence_retries(self):
-        run = self.run_subprocess
-
-        def undecodable_output(args, **kwargs):
-            if args[1] == "write-tree":
-                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "private details")
-            return run(args, **kwargs)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=undecodable_output):
-            sc.switch(self.env)
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
-        self.assertEqual(list(self.layout.tmp.iterdir()), [])
-
-    def test_git_spawn_error_blocks_after_quiescence_retries(self):
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=PermissionError("private details")):
-            sc.switch(self.env)
-        self.assert_blocked("quiescence_failed", "preserve_scan_or_tree_failed")
-
-    def test_git_listing_timeout_retries_and_preserves_after_clean_reads(self):
-        (self.layout.clone / "config.txt").write_text("ordinary text", encoding="utf-8")
-        scans = self.env.ports.git.iter_included_files
-        run = self.run_subprocess
-
-        def fail_second_listing(args, **kwargs):
-            if args[1] == "ls-tree" and scans.call_count == 2:
-                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-            return run(args, **kwargs)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=fail_second_listing):
-            sc.switch(self.env)
-        # 2 scans on failed quiescence + 2 on clean quiescence + 1 pre-commit + 1 pre-push.
-        self.assertEqual(scans.call_count, 6)
-        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
-        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (1, 1))
-        journal = json.dumps(self.env.journal())
-        self.assertIn("preserve_scan_or_tree_failed", journal)
-        self.assertNotIn("private details", journal)
-
-    def test_blob_timeout_on_precommit_rescan_blocks_after_commit_retries(self):
-        target = self.layout.clone / "link"
-        target.symlink_to("absent")
-        scans = self.env.ports.git.iter_included_files
-        run = self.run_subprocess
-
-        def fail_precommit_only(args, **kwargs):
-            if args[1] == "cat-file" and scans.call_count % 3 == 0:
-                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-            return run(args, **kwargs)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self, "run_subprocess", side_effect=fail_precommit_only):
-            sc.switch(self.env)
-        self.assert_blocked("preserve_commit_failed", "preserve_scan_incomplete")
-        retries = self.env.core.rules.get("handoff_failure_policy.max_attempts.preserve_commit_failed")
-        self.assertEqual(scans.call_count, 3 * (retries + 1))
-
-    def test_change_after_scan_prevents_commit_and_is_scanned_on_retry(self):
-        def change_then_commit(_path, branch, message, *, expected_tree_oid):
-            (self.layout.clone / "config.txt").write_text(corpus()["github-oauth"], encoding="utf-8")
-            return self.git.preserve_commit(self.layout.clone, branch, message, expected_tree_oid=expected_tree_oid)
-
-        self.env.clock.advance(1)
-        with mock.patch.object(self.env.ports.git, "preserve_commit", side_effect=change_then_commit) as commit:
-            sc.switch(self.env)
-        commit.assert_called_once()
-        self.assert_returned_without_preserving()
-        self.assertIn("tree_oid_mismatch", json.dumps(self.env.journal()))
-
-    def test_index_lock_before_scan_requires_quiescence_before_commit(self):
-        stage = self.env.ports.git.git_write_tree_oid
-        original_stage = stage.side_effect
-
-        def fail_first_stage(path, **kwargs):
-            if stage.call_count == 1:
-                raise IndexLockError(owner_pid_alive=False)
-            return original_stage(path, **kwargs)
-
-        stage.side_effect = fail_first_stage
-        self.env.clock.advance(1)
-        commit = self.env.ports.git.preserve_commit
-        with mock.patch.object(self.env.ports.git, "preserve_commit", wraps=commit) as preserve:
-            sc.switch(self.env)
-        preserve.assert_called_once()
-        self.assertIsNotNone(preserve.call_args.kwargs["expected_tree_oid"])
-        self.assertEqual(self.env.state(sc.HANDOFF), "leased")
-        attempts = self.env.task(sc.HANDOFF)["handoff_record"]["attempts"]
-        self.assertEqual((attempts["index_lock"], attempts["preserve_commit_failed"]), (1, 1))
-
-    def test_git_timeout_starting_commit_blocks_after_commit_retries(self):
-        run = self.run_subprocess
-
-        def fail_reading_head(args, **kwargs):
-            if args[1] == "rev-parse":
-                raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-            return run(args, **kwargs)
-
-        self.env.clock.advance(1)
-        with (mock.patch.object(self, "run_subprocess", side_effect=fail_reading_head),
-              mock.patch.object(self.env.ports.git, "preserve_commit", side_effect=lambda _path, *a, **kw:
-                                self.git.preserve_commit(self.layout.clone, *a, **kw))):
-            sc.switch(self.env)
-        self.assert_blocked("preserve_commit_failed", "git_error")
-
-
-class PreserveRestartAndRefReconciliation(unittest.TestCase):
+class PreserveRestart(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.new_raw = json.loads(RULES.read_text(encoding="utf-8"))
@@ -829,7 +1601,7 @@ class PreserveRestartAndRefReconciliation(unittest.TestCase):
     def _old_rules_missing_gho(self):
         raw = copy.deepcopy(self.new_raw)
         patterns = raw["preserve_manifest"]["secret_patterns"]["patterns"]
-        replaced = [p.replace("(?:ghp_|ghs_|gho_)", "(?:ghp_|ghs_)") for p in patterns]
+        replaced = [p.replace("|gho|", "|") for p in patterns]
         self.assertNotEqual(replaced, patterns)
         raw["preserve_manifest"]["secret_patterns"]["patterns"] = replaced
         old_rules = Rules(raw)
@@ -844,73 +1616,6 @@ class PreserveRestartAndRefReconciliation(unittest.TestCase):
         env.rules = Rules(env.raw)
         env.core = DaemonCore(env.rules, env.ports)
         return env.core.restart()
-
-    def _make_real_repo(self, *, rules=None, author_name="Test Runner"):
-        tmp = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT))
-        layout = Layout(tmp).make()
-        layout.clone.mkdir()
-        env, path = sc.handoff_bench(rules if rules is not None else str(RULES), str(TASKS))
-        extra_env = {
-            "GIT_AUTHOR_NAME": author_name,
-            "GIT_COMMITTER_NAME": author_name,
-            "GIT_AUTHOR_EMAIL": "runner@example.invalid",
-            "GIT_COMMITTER_EMAIL": "runner@example.invalid",
-        }
-        git = RealGit(layout, "unused", env.core.rules.get("preserve_manifest.excludes"), None,
-                      extra_env=extra_env)
-        real_run = subprocess.run
-
-        def local_plumbing_only(args, **kwargs):
-            self.assertEqual(args[0], "git")
-            self.assertNotIn(args[1], {"push", "fetch", "pull", "ls-remote", "clone"})
-            return real_run(args, **kwargs)
-
-        self.enterContext(mock.patch("subprocess.run", side_effect=local_plumbing_only))
-        git._git(["init", "-q"], cwd=layout.clone)
-        (layout.clone / "base.txt").write_text("base\n", encoding="utf-8")
-        git._git(["add", "base.txt"], cwd=layout.clone)
-        base_tree = git._git(["write-tree"], cwd=layout.clone).stdout.strip()
-        base_commit = git._git(["commit-tree", base_tree, "-m", "base"], cwd=layout.clone).stdout.strip()
-        git._git(["update-ref", "--no-deref", "HEAD", base_commit], cwd=layout.clone)
-        git._git(["update-ref", "refs/remotes/origin/main", base_commit], cwd=layout.clone)
-        env.ports.store.tamper(lambda d: d["tasks"][sc.HANDOFF]["lease_record"].update(base_sha=base_commit))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "base_sha", side_effect=lambda _task_id=None: base_commit))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "git_write_tree_oid",
-            side_effect=lambda _p, **kw: git.git_write_tree_oid(layout.clone, **kw)))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "iter_included_files",
-            side_effect=lambda _p, **kw: git.iter_included_files(layout.clone, **kw)))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "iter_unpushed_commit_files",
-            side_effect=lambda _p, commit_ref, base_sha, **kw: git.iter_unpushed_commit_files(
-                layout.clone, commit_ref, base_sha, **kw)))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "preserve_commit",
-            side_effect=lambda _p, *a, **kw: git.preserve_commit(layout.clone, *a, **kw)))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "commit_tree_oid",
-            side_effect=lambda _p, sha: git.commit_tree_oid(layout.clone, sha)))
-        self.enterContext(mock.patch.object(
-            env.ports.git, "find_commit_by_tree",
-            side_effect=lambda branch, oid: git.find_commit_by_tree(branch, oid)))
-        return layout, env, path, git, base_commit, real_run
-
-    def _local_git_commit(self, layout, git, message="local commit", *, parents=None, env=None, update_head=True):
-        git._git(["add", "-A"], cwd=layout.clone)
-        tree = git._git(["write-tree"], cwd=layout.clone).stdout.strip()
-        cmd = ["commit-tree", tree]
-        if parents is None:
-            head = git._git(["rev-parse", "HEAD"], cwd=layout.clone).stdout.strip()
-            parents = [head]
-        for parent in parents:
-            cmd += ["-p", parent]
-        cmd += ["-m", message]
-        sha = git._git(cmd, cwd=layout.clone, env=env).stdout.strip()
-        if update_head:
-            git._git(["update-ref", "--no-deref", "HEAD", sha], cwd=layout.clone)
-        return sha
 
     def test_restart_recovery_scans_recovered_commit_before_push_mock(self):
         token = corpus()["github-oauth"]
@@ -976,187 +1681,6 @@ class PreserveRestartAndRefReconciliation(unittest.TestCase):
         self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
         self.assertNotIn(token, json.dumps(env.core.snapshot()))
 
-    def test_restart_recovery_scans_real_git_commit_tree_ignoring_worktree_and_replace(self):
-        token = corpus()["github-oauth"]
-        for point in ("handoff:preserve:after_local_commit_unrecorded",
-                      "handoff:preserve:after_local_commit_recorded"):
-            with self.subTest(point=point):
-                layout, env, _path, git, base_commit, _run = self._make_real_repo(
-                    rules=self._old_rules_missing_gho())
-                branch = env.lease(sc.HANDOFF)["branch"]
-                target = layout.clone / "src/config.txt"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(token + "\n", encoding="utf-8")
-                env.clock.advance(1)
-                env.ports.faults.arm(point)
-                self.assertEqual(env.crash(lambda: sc.switch(env)), point)
-                self.assertEqual(env.ports.git.push_count, 0)
-                wip_sha = git._git(["rev-parse", f"refs/heads/{branch}"], cwd=layout.clone).stdout.strip()
-                self.assertEqual(
-                    git._git(["rev-list", "--count", f"refs/heads/{branch}", f"^{base_commit}"],
-                             cwd=layout.clone).stdout.strip(),
-                    "1",
-                )
-                # Clean the worktree file and replace the commit object with a clean commit;
-                # pre-push scanning must still inspect the real commit tree.
-                target.write_text("clean\n", encoding="utf-8")
-                clean_tree = git.git_write_tree_oid(layout.clone)
-                clean_commit = git._git(["commit-tree", clean_tree, "-p", base_commit, "-m", "clean"],
-                                        cwd=layout.clone).stdout.strip()
-                git._git(["replace", wip_sha, clean_commit], cwd=layout.clone)
-
-                self._upgrade_and_restart(env)
-                self.assertEqual(
-                    (env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
-                     env.lease(sc.HANDOFF)["status"]),
-                    ("returned", "R-10", "revoked"),
-                )
-                self.assertEqual(env.ports.git.push_count, 0)
-                self.assertEqual(env.ports.git.remote, {})
-                self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
-                self.assertNotIn(token, json.dumps(env.core.snapshot()))
-
-    def test_prepush_commit_scan_timeout_retries_or_blocks_without_pushing(self):
-        for persistent in (False, True):
-            with self.subTest(persistent=persistent):
-                layout, env, _path, git, base_commit, real_run = self._make_real_repo()
-                branch = env.lease(sc.HANDOFF)["branch"]
-                (layout.clone / "work.txt").write_text("ordinary text\n", encoding="utf-8")
-                env.clock.advance(1)
-                env.ports.faults.arm("handoff:preserve:after_local_commit_recorded")
-                self.assertEqual(env.crash(lambda: sc.switch(env)),
-                                 "handoff:preserve:after_local_commit_recorded")
-                wip_sha = env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
-                failed_once = {"n": 0}
-
-                def fail_commit_read(args, **kwargs):
-                    if args[1] == "cat-file" and len(args) >= 4 and args[2] == "commit" and args[3] == wip_sha:
-                        if persistent or failed_once["n"] == 0:
-                            failed_once["n"] += 1
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                    return real_run(args, **kwargs)
-
-                with mock.patch("subprocess.run", side_effect=fail_commit_read):
-                    env.restart()
-
-                journal = json.dumps(env.journal())
-                self.assertIn("preserve_scan_incomplete", journal)
-                self.assertNotIn("private details", journal)
-                self.assertEqual(
-                    git._git(["rev-list", "--count", f"refs/heads/{branch}", f"^{base_commit}"],
-                             cwd=layout.clone).stdout.strip(),
-                    "1",
-                )
-                if persistent:
-                    self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
-                    self.assertEqual(env.ports.git.push_count, 0)
-                    self.assertEqual(env.ports.git.remote, {})
-                else:
-                    self.assertEqual(env.state(sc.HANDOFF), "leased")
-                    self.assertEqual(env.ports.git.push_count, 1)
-                    self.assertEqual(env.ports.git.remote[branch], wip_sha)
-                    self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["attempts"]["preserve_push_failed"], 1)
-
-    def test_timeout_after_refs_advance_reconciles_without_duplicate_wip_commits(self):
-        scenarios = (
-            "final_rev_parse_timeout",
-            "head_update_timeout_before_write",
-            "head_update_timeout_after_write",
-            "branch_update_timeout_after_write",
-        )
-        for mode in scenarios:
-            with self.subTest(mode=mode):
-                layout, env, _path, git, base_commit, real_run = self._make_real_repo()
-                branch = env.lease(sc.HANDOFF)["branch"]
-                branch_ref = f"refs/heads/{branch}"
-                (layout.clone / "work.txt").write_text("work\n", encoding="utf-8")
-                state = {"triggered": False, "first_commit": None, "refs_at_timeout": None}
-
-                def inject_timeout(args, **kwargs):
-                    self.assertEqual(args[0], "git")
-                    self.assertNotIn(args[1], {"push", "fetch", "pull", "ls-remote", "clone"})
-                    if not state["triggered"]:
-                        if mode == "final_rev_parse_timeout" and args[1] == "rev-parse" and len(args) >= 3 and args[2].endswith("^{tree}"):
-                            state["triggered"] = True
-                            state["first_commit"] = args[2].removesuffix("^{tree}")
-                            b_sha = real_run(["git", "rev-parse", branch_ref], cwd=layout.clone,
-                                             capture_output=True, text=True).stdout.strip()
-                            h_sha = real_run(["git", "rev-parse", "HEAD"], cwd=layout.clone,
-                                             capture_output=True, text=True).stdout.strip()
-                            state["refs_at_timeout"] = (b_sha, h_sha)
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                        if mode == "head_update_timeout_before_write" and args[1] == "update-ref" and "HEAD" in args:
-                            state["triggered"] = True
-                            state["first_commit"] = args[-1]
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                        if mode == "head_update_timeout_after_write" and args[1] == "update-ref" and "HEAD" in args:
-                            state["triggered"] = True
-                            state["first_commit"] = args[-1]
-                            real_run(args, **kwargs)
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                        if mode == "branch_update_timeout_after_write" and args[1] == "update-ref" and branch_ref in args:
-                            state["triggered"] = True
-                            state["first_commit"] = args[-1]
-                            real_run(args, **kwargs)
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                    return real_run(args, **kwargs)
-
-                env.clock.advance(1)
-                with mock.patch("subprocess.run", side_effect=inject_timeout):
-                    sc.switch(env)
-
-                self.assertTrue(state["triggered"])
-                first_commit = state["first_commit"]
-                self.assertIsNotNone(first_commit)
-                if mode == "final_rev_parse_timeout":
-                    self.assertEqual(state["refs_at_timeout"], (first_commit, first_commit))
-                self.assertEqual(env.state(sc.HANDOFF), "leased")
-                hr = env.task(sc.HANDOFF)["handoff_record"]
-                self.assertEqual(hr["attempts"]["preserve_commit_failed"], 1)
-                self.assertEqual(hr["wip_commit_sha"], first_commit)
-                self.assertEqual(env.ports.git.push_count, 1)
-                self.assertEqual(env.ports.git.remote[branch], first_commit)
-                self.assertEqual(
-                    git._git(["rev-list", "--count", branch_ref, f"^{base_commit}"],
-                             cwd=layout.clone).stdout.strip(),
-                    "1",
-                )
-                self.assertEqual(git._git(["rev-parse", branch_ref], cwd=layout.clone).stdout.strip(), first_commit)
-                self.assertEqual(git._git(["rev-parse", "HEAD"], cwd=layout.clone).stdout.strip(), first_commit)
-                self.assertNotIn("private details", json.dumps(env.journal()))
-
-    def test_preserve_commit_reconciliation_distinguishes_new_lease_on_identical_tree(self):
-        layout, env, _path, git, base_commit, _run = self._make_real_repo(author_name="온전 시험")
-        branch = env.lease(sc.HANDOFF)["branch"]
-        (layout.clone / "work.txt").write_text("same content\n", encoding="utf-8")
-        tree = git.git_write_tree_oid(layout.clone)
-        msg1 = f"WIP lease_id=L1 lease_generation=1 tree={tree}"
-        msg2 = f"WIP lease_id=L2 lease_generation=2 tree={tree}"
-
-        first = git.preserve_commit(layout.clone, branch, msg1, expected_tree_oid=tree)
-        reconciled = git.preserve_commit(layout.clone, branch, msg1, expected_tree_oid=tree)
-        self.assertEqual(reconciled, first)
-        self.assertEqual(
-            git._git(["rev-list", "--count", f"refs/heads/{branch}", f"^{base_commit}"],
-                     cwd=layout.clone).stdout.strip(),
-            "1",
-        )
-
-        second = git.preserve_commit(layout.clone, branch, msg2, expected_tree_oid=tree)
-        self.assertNotEqual(second["wip_commit_sha"], first["wip_commit_sha"])
-        self.assertEqual(second["commit_tree_oid"], tree)
-        self.assertEqual(
-            git._git(["rev-list", "--count", f"refs/heads/{branch}", f"^{base_commit}"],
-                     cwd=layout.clone).stdout.strip(),
-            "2",
-        )
-        self.assertEqual(git.preserve_commit(layout.clone, branch, msg2, expected_tree_oid=tree), second)
-        self.assertEqual(
-            git._git(["rev-list", "--count", f"refs/heads/{branch}", f"^{base_commit}"],
-                     cwd=layout.clone).stdout.strip(),
-            "2",
-        )
-
     def test_unpushed_ancestor_commit_secret_blocks_handoff_mock(self):
         for label in ("github-oauth", "json-api-key-sendgrid"):
             with self.subTest(case=label):
@@ -1177,203 +1701,6 @@ class PreserveRestartAndRefReconciliation(unittest.TestCase):
                 self.assertEqual(env.ports.git.remote, {})
                 self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
                 self.assertNotIn(secret, json.dumps(env.core.snapshot()))
-
-    def test_unpushed_ancestor_commit_secret_blocks_handoff_real_git(self):
-        cases = (
-            ("removed-gho", corpus()["github-oauth"].encode() + b"\n"),
-            ("removed-sendgrid-json", corpus()["json-api-key-sendgrid"].encode() + b"\n"),
-            ("removed-past-2mb", b"\xff\x00" + b" " * 2_000_256 + corpus()["github-oauth"].encode() + b"\n"),
-        )
-        for label, payload in cases:
-            with self.subTest(case=label):
-                layout, env, _path, git, _base_commit, _run = self._make_real_repo()
-                branch = env.lease(sc.HANDOFF)["branch"]
-                target = layout.clone / "src/config.txt"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(payload)
-                self._local_git_commit(layout, git, "add credential")
-                target.unlink()
-                self._local_git_commit(layout, git, "remove credential")
-                # The worktree and HEAD tree are completely clean, yet HEAD's ancestor holds the secret.
-                self.assertEqual(handoff.secret_files(env.core, _path), ([], 0))
-                env.clock.advance(1)
-                sc.switch(env)
-                self.assertEqual(
-                    (env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
-                     env.lease(sc.HANDOFF)["status"]),
-                    ("returned", "R-10", "revoked"),
-                )
-                self.assertEqual(env.ports.git.push_count, 0)
-                self.assertEqual(env.ports.git.remote, {})
-                self.assertIsNone(git._optional_ref(f"refs/heads/{branch}", layout.clone))
-                self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
-
-    def test_unpushed_excluded_file_merge_orphan_and_metadata_secrets_blocked_real_git(self):
-        token = corpus()["github-oauth"]
-        for mode in ("excluded_env", "merge_side_parent", "orphan_chain", "commit_message", "author_header"):
-            with self.subTest(mode=mode):
-                layout, env, _path, git, base_commit, _run = self._make_real_repo()
-                if mode == "excluded_env":
-                    (layout.clone / ".env").write_text(token + "\n", encoding="utf-8")
-                    self._local_git_commit(layout, git, "commit excluded env")
-                    # Leave .env on disk: git_write_tree_oid excludes it, so the WIP tree is clean.
-                    self.assertEqual(handoff.secret_files(env.core, _path), ([], 0))
-                elif mode == "merge_side_parent":
-                    (layout.clone / "side.txt").write_text(token + "\n", encoding="utf-8")
-                    side = self._local_git_commit(layout, git, "side secret", parents=[base_commit], update_head=False)
-                    (layout.clone / "side.txt").unlink()
-                    self._local_git_commit(layout, git, "clean merge", parents=[base_commit, side])
-                elif mode == "orphan_chain":
-                    (layout.clone / "orphan.txt").write_text(token + "\n", encoding="utf-8")
-                    o1 = self._local_git_commit(layout, git, "orphan secret", parents=[])
-                    (layout.clone / "orphan.txt").unlink()
-                    self._local_git_commit(layout, git, "orphan clean", parents=[o1])
-                elif mode == "commit_message":
-                    self._local_git_commit(layout, git, f"oops {token}")
-                elif mode == "author_header":
-                    self._local_git_commit(layout, git, "clean message", env={"GIT_AUTHOR_NAME": token})
-
-                env.clock.advance(1)
-                sc.switch(env)
-                self.assertEqual(
-                    (env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
-                     env.lease(sc.HANDOFF)["status"]),
-                    ("returned", "R-10", "revoked"),
-                )
-                self.assertEqual(env.ports.git.push_count, 0)
-                self.assertEqual(env.ports.git.remote, {})
-                self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
-                self.assertNotIn(token, json.dumps(env.core.snapshot()))
-
-    def test_restart_and_retry_scan_unpushed_ancestors_ignoring_replace_and_ref_tampering_real_git(self):
-        token = corpus()["github-oauth"]
-        modes = (
-            "after_local_commit_unrecorded",
-            "after_local_commit_recorded",
-            "recovery_decision_retry",
-        )
-        for mode in modes:
-            with self.subTest(mode=mode):
-                layout, env, _path, git, base_commit, _run = self._make_real_repo(
-                    rules=self._old_rules_missing_gho())
-                branch = env.lease(sc.HANDOFF)["branch"]
-                target = layout.clone / "src/config.txt"
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(token + "\n", encoding="utf-8")
-                c1 = self._local_git_commit(layout, git, "commit secret under old rules")
-                secret_blob = git._git(["rev-parse", f"{c1}:src/config.txt"], cwd=layout.clone).stdout.strip()
-                target.unlink()
-                c2 = self._local_git_commit(layout, git, "remove secret before handoff")
-                env.clock.advance(1)
-                if mode == "recovery_decision_retry":
-                    env.ports.git.inject("push", [PushFailed("permission_denied")])
-                    sc.switch(env)
-                    self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
-                    self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["preservation_state"], "local_committed")
-                    env.ports.git.injected["push"] = []
-                else:
-                    point = f"handoff:preserve:{mode}"
-                    env.ports.faults.arm(point)
-                    self.assertEqual(env.crash(lambda: sc.switch(env)), point)
-                self.assertEqual(env.ports.git.push_count, 0)
-                wip_sha = git._git(["rev-parse", f"refs/heads/{branch}"], cwd=layout.clone).stdout.strip()
-                # Confirm the WIP commit tree itself is clean while its ancestor c1 holds the secret.
-                self.assertEqual(handoff.secret_files(env.core, _path, git.commit_tree_oid(layout.clone, wip_sha)), ([], 0))
-                # Tamper with git replace (both commit and blob) and local origin/main ref.
-                clean_blob = git._git(["hash-object", "-w", "base.txt"], cwd=layout.clone).stdout.strip()
-                git._git(["replace", secret_blob, clean_blob], cwd=layout.clone)
-                git._git(["replace", c1, base_commit], cwd=layout.clone)
-                git._git(["update-ref", "refs/remotes/origin/main", c2], cwd=layout.clone)
-
-                if mode == "recovery_decision_retry":
-                    env.raw = copy.deepcopy(self.new_raw)
-                    env.rules = Rules(env.raw)
-                    env.core = DaemonCore(env.rules, env.ports)
-                    env.event("recovery_decision", sc.HANDOFF, recovery_ref="REC-ANCESTOR", action="retry")
-                else:
-                    self._upgrade_and_restart(env)
-
-                self.assertEqual(
-                    (env.state(sc.HANDOFF), env.task(sc.HANDOFF)["task_state"]["return_code"],
-                     env.lease(sc.HANDOFF)["status"]),
-                    ("returned", "R-10", "revoked"),
-                )
-                self.assertEqual(env.ports.git.push_count, 0)
-                self.assertEqual(env.ports.git.remote, {})
-                self.assertFalse(env.ports.credentials.is_active("preserve_credential", sc.HANDOFF))
-                self.assertEqual(secret_scan.count_in(self.new_pats, env.core.snapshot()), 0)
-                self.assertNotIn(token, json.dumps(env.core.snapshot()))
-                push_hits = [r for r in env.journal()
-                             if r["kind"] == "result_record" and r["action"] == "preserve_push"
-                             and r["outcome"] == "secret_detected"]
-                self.assertEqual(len(push_hits), 1)
-                self.assertIn(f"{c1[:12]}:src/config.txt", push_hits[0]["args"]["files"])
-
-    def test_clean_local_commits_preserve_and_push_normally_real_git(self):
-        layout, env, _path, git, base_commit, _run = self._make_real_repo()
-        branch = env.lease(sc.HANDOFF)["branch"]
-        (layout.clone / "step1.txt").write_text("first clean commit\n", encoding="utf-8")
-        self._local_git_commit(layout, git, "clean commit 1")
-        (layout.clone / "step2.txt").write_text("second clean commit\n", encoding="utf-8")
-        self._local_git_commit(layout, git, "clean commit 2")
-        (layout.clone / "uncommitted.txt").write_text("uncommitted clean work\n", encoding="utf-8")
-        env.clock.advance(1)
-        sc.switch(env)
-        self.assertEqual(env.state(sc.HANDOFF), "leased")
-        self.assertEqual(env.ports.git.push_count, 1)
-        wip_sha = env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
-        self.assertEqual(env.ports.git.remote[branch], wip_sha)
-        self.assertEqual(
-            git._git(["rev-list", "--count", wip_sha, f"^{base_commit}"], cwd=layout.clone).stdout.strip(),
-            "3",
-        )
-
-    def test_unpushed_ancestor_scan_timeout_and_invalid_base_fail_closed(self):
-        for persistent in (False, True):
-            with self.subTest(persistent=persistent):
-                layout, env, _path, git, _base_commit, real_run = self._make_real_repo()
-                (layout.clone / "work.txt").write_text("ordinary text\n", encoding="utf-8")
-                self._local_git_commit(layout, git, "clean local commit")
-                env.clock.advance(1)
-                env.ports.faults.arm("handoff:preserve:after_local_commit_recorded")
-                self.assertEqual(env.crash(lambda: sc.switch(env)),
-                                 "handoff:preserve:after_local_commit_recorded")
-                wip_sha = env.task(sc.HANDOFF)["handoff_record"]["wip_commit_sha"]
-                hits = {"n": 0}
-
-                def fail_rev_list(args, **kwargs):
-                    if args[1] == "rev-list" and wip_sha in args:
-                        if persistent or hits["n"] == 0:
-                            hits["n"] += 1
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"], stderr=b"private details")
-                    return real_run(args, **kwargs)
-
-                with mock.patch("subprocess.run", side_effect=fail_rev_list):
-                    env.restart()
-
-                journal = json.dumps(env.journal())
-                self.assertIn("preserve_scan_incomplete", journal)
-                self.assertNotIn("private details", journal)
-                if persistent:
-                    self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
-                    self.assertEqual(env.ports.git.push_count, 0)
-                    self.assertEqual(env.ports.git.remote, {})
-                else:
-                    self.assertEqual(env.state(sc.HANDOFF), "leased")
-                    self.assertEqual(env.ports.git.push_count, 1)
-
-        # Invalid/unknown base_sha fails closed before pushing.
-        layout, env, _path, git, _base_commit, _run = self._make_real_repo()
-        (layout.clone / "work.txt").write_text("ordinary text\n", encoding="utf-8")
-        env.clock.advance(1)
-        env.ports.faults.arm("handoff:preserve:after_local_commit_recorded")
-        self.assertEqual(env.crash(lambda: sc.switch(env)),
-                         "handoff:preserve:after_local_commit_recorded")
-        env.ports.store.tamper(lambda d: d["tasks"][sc.HANDOFF]["lease_record"].update(base_sha="0" * 40))
-        env.restart()
-        self.assertEqual(env.state(sc.HANDOFF), "handoff_blocked")
-        self.assertEqual(env.ports.git.push_count, 0)
-        self.assertEqual(env.ports.git.remote, {})
 
 
 class RunnerPreflight(unittest.TestCase):

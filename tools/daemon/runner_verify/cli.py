@@ -18,9 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from daemon.core.ports import SpecGap  # noqa: E402
 from daemon.runner_verify import reporting, secret_scan_preflight, static_checks  # noqa: E402
-from daemon.runner_verify.common import DEFAULT_RULES, DEFAULT_TASKS  # noqa: E402
+from daemon.runner_verify.common import DEFAULT_RULES, DEFAULT_TASKS, ROOT  # noqa: E402
 from daemon.runner_verify.context import Ctx  # noqa: E402
 from daemon.runner_verify.remote import RemoteRefused, check_accepts  # noqa: E402
+from daemon.runner_verify.report import FAIL  # noqa: E402
 
 
 def main(argv=None):

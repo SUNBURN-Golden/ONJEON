@@ -88,7 +88,7 @@ Python 시험은 `cargo build --locked`로 온톨로지 실행기를 빌드하�
 위 준비를 반복한다. 해제하려면 저장소 루트에서
 `rustup override unset --path "$PWD"`를 실행한다.
 
-코드 CI는 Docker와 ShellCheck를 사용하는 `bash infra/compose/smoke.sh`, 기관 원장 검사
+코드 CI는 [Compose 스모크 시험](infra/compose/README.md#시험), 기관 원장 검사
 `python3 -I tools/registry_check.py`, Rust·TypeScript·Dart 계약 빌드와 태그 호환 검사도 실행한다.
 `python3 -I tools/ci/check_ci_contract.py`는 PR 트리거, PR 기준 어휘 추가 전용 비교,
 `ONJ_REQUIRE_TOOLCHAINS=1`의 Node·Dart 계약 빌드, `infra/compose/tests`와 실행기 시험 배선을

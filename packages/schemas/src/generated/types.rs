@@ -148,7 +148,14 @@ pub struct UnknownOverlap {
     pub state: String,
 }
 
-/// 결론별 부분 보류 표시 (02 §1.6·§2.4)
+/// 결론의 보류 상태와 미확인 항목
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DependencyStatus {
+    pub dependency_state: String,
+    pub unknown_overlap: Vec<UnknownOverlap>,
+}
+
+/// 개인 계약 합산 결론의 부분 보류 표시 (02 §1.6·§2.4)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DependencyInfo {
     /// kept, held, partial. 어휘 축 승격 대기
@@ -197,7 +204,7 @@ pub struct ViewLine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gaps: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency: Option<DependencyInfo>,
+    pub dependency: Option<DependencyStatus>,
 }
 
 /// 결론이 의존하는 집합 (02 §1.6)
@@ -349,7 +356,8 @@ pub struct ContractSnapshot {
     pub special_conditions: Vec<serde_json::Value>,
     /// 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
     pub usage_counters: Vec<serde_json::Value>,
-    pub sensitivity: Sensitivity,
+    /// 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
+    pub sensitivity: ContractSnapshotSensitivity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_confirmed_at: Option<String>,
 }
@@ -383,6 +391,82 @@ pub struct CoverageDetail {
     /// 무엇을 보장 / 언제 못 받나 / 한도·갱신 / 가격 / 만약에 줄 / 차이 / 원문
     pub layers: Vec<DetailLayer>,
     pub result_state: ResultState,
+}
+
+/// DiscoveryListing
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryListing {
+    /// 공시실의 탭 분류
+    pub sale_status: SaleStatus,
+    pub request: DisclosureRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    /// 실행 중 관측한 HTTP 상태
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<i64>,
+    /// 파서에 전달된 목록 바이트의 해시
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termination: Option<ListingTermination>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<DiscoveryGap>,
+    pub rows: Vec<DisclosedSaleRow>,
+}
+
+/// ListingTermination
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListingTermination {
+    /// 응답에서 확인한 목록 종료 방식
+    pub basis: String,
+    pub page_count: i64,
+    /// 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+    pub row_count: i64,
+}
+
+/// DiscoveryGap
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryGap {
+    pub acquisition_status: AcquisitionStatus,
+    pub reason: String,
+}
+
+/// DisclosedSaleRow
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisclosedSaleRow {
+    /// 출처 목록 안에서의 행 식별자
+    pub listing_row_id: String,
+    /// 응답 배열의 1부터 시작하는 위치
+    pub source_row_number: i64,
+    /// 보험사가 게시한 코드
+    pub product_code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_product_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_group_code: Option<String>,
+    pub product_name: String,
+    pub sale_start: String,
+    /// 출처가 무기한을 표시하면 null
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub sale_end: Option<String>,
+    pub expected_documents: Vec<ExpectedDocument>,
+}
+
+/// 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveryManifest {
+    pub schema_version: String,
+    pub adapter_version: String,
+    pub source_id: String,
+    pub insurer_id: String,
+    /// 공시 조회 채널
+    pub channel: String,
+    /// 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+    pub fixture_only: bool,
+    pub queried_doc_roles: Vec<DocRole>,
+    /// 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+    pub complete: bool,
+    pub listings: Vec<DiscoveryListing>,
 }
 
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
@@ -458,11 +542,11 @@ pub struct EvaluationResult {
     /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication_state: Option<PublicationState>,
-    /// 규칙이 속한 릴리스. fixture 규칙만 null
+    /// 규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다
     #[serde(deserialize_with = "Option::deserialize")]
     pub release_id: Option<String>,
     pub rule_content_hash: String,
-    /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+    /// 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
     pub evidence_refs: Vec<String>,
     /// 규칙 DSL 판
     pub schema_version: String,
@@ -505,6 +589,32 @@ pub struct EvidenceView {
     /// 인용 표시 여부(D-12 플래그)
     pub quote_shown: bool,
     pub result_state: ResultState,
+}
+
+/// DisclosureRequest
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisclosureRequest {
+    pub method: String,
+    pub url: String,
+    /// POST 폼 필드
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExpectedDocument {
+    pub expected_document_id: String,
+    pub listing_row_id: String,
+    pub doc_role: DocRole,
+    /// 종류별 기대 근거가 되는 출처 목록의 필드
+    pub source_field: String,
+    pub acquisition_status: AcquisitionStatus,
+    /// 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_request: Option<DisclosureRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_reason: Option<String>,
 }
 
 /// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
@@ -554,7 +664,7 @@ pub struct NeedResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deps: Option<ConclusionDependency>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency: Option<DependencyInfo>,
+    pub dependency: Option<DependencyStatus>,
     pub result_state: ResultState,
 }
 
@@ -701,6 +811,39 @@ pub struct PremiumComponent {
     pub insured_amount_krw: Option<i64>,
 }
 
+/// 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivationInput {
+    pub amount_krw: i64,
+    pub evidence_ref: String,
+}
+
+/// 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivationRounding {
+    pub mode: Rounding,
+    pub unit_krw: i64,
+}
+
+/// 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PremiumDerivation {
+    pub kind: DerivationKind,
+    pub result_krw: i64,
+    pub inputs: Vec<PremiumDerivationInput>,
+    /// 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<PremiumDerivationRounding>,
+    /// rate_table_reproduction의 요율표·산식 산출물 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_artifact_ref: Option<String>,
+    /// rate_table_reproduction의 재현 기록 근거
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reproduction_record_ref: Option<String>,
+}
+
 /// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PremiumObservation {
@@ -726,6 +869,12 @@ pub struct PremiumObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_amount: Option<i64>,
     pub price_basis: PriceBasis,
+    /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivation_kind: Option<DerivationKind>,
+    /// 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivation: Option<PremiumDerivation>,
     pub observed_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_published_at: Option<String>,
@@ -877,9 +1026,9 @@ pub struct ScenarioResult {
     pub remaining_gaps: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explain: Option<Explain>,
-    /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+    /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
     pub display_status: DisplayStatus,
     pub result_state: ResultState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency: Option<DependencyInfo>,
+    pub dependency: Option<DependencyStatus>,
 }

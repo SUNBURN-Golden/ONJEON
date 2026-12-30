@@ -1,0 +1,3 @@
+$ python3 -I tools/ci/check_ux_test_result.py --contract
+ux-test-contract: T-UX-01 closes only on a passing DEC-D-16 confirmation round
+exit=0

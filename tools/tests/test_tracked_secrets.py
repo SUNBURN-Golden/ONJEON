@@ -1,4 +1,4 @@
-"""Reject tracked credential, Terraform state and virtual-environment paths.
+"""Reject tracked crawler artifacts, credentials and local environment paths.
 
 The live-tree test runs the same command as the early CI step. Synthetic
 mutations stay in temporary Git repositories under this worktree's ignored
@@ -25,6 +25,19 @@ def git_env():
 
 
 class ViolationRules(unittest.TestCase):
+    def test_flags_repository_root_output_trees_and_sqlite_state_at_any_depth(self):
+        cases = [
+            ("var/crawler/spool/objects/probe.pdf", "crawler output"),
+            ("raw/objects/sha256/probe.pdf", "raw archive"),
+            ("derived/manifest.json", "derived archive"),
+            ("state.sqlite3", "SQLite database"),
+            ("services/collect/state.sqlite3", "SQLite database"),
+            ("services/collect/state.SQLITE3", "SQLite database"),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.assertEqual(gate.violations([path]), [(path, expected)])
+
     def test_flags_each_kind_at_root_and_nested_depths(self):
         cases = [
             (".env", "environment file"),
@@ -52,6 +65,13 @@ class ViolationRules(unittest.TestCase):
     def test_accepts_ordinary_files_and_near_matches(self):
         paths = [
             "README.md",
+            "var",
+            "var-notes/README.md",
+            "raw-data/schema.json",
+            "tools/example/var/notes.txt",
+            "tools/example/raw/sample.md",
+            "tools/example/derived/sample.json",
+            "services/collect/state.sqlite3.example",
             "services/app/env.example",
             "services/app/certificate.pem.txt",
             "services/app/private.key.example",
@@ -113,6 +133,12 @@ class TrackedTreeCheck(unittest.TestCase):
         subprocess.run(["git", "init", "--quiet"], cwd=repo, env=self.env,
                        check=True, timeout=15)
         paths = [
+            "var/crawler/spool/objects/probe.pdf",
+            "var/crawler/state.sqlite3",
+            "raw/objects/sha256/probe.pdf",
+            "derived/manifest.json",
+            "state.sqlite3",
+            "services/collect/state.sqlite3",
             ".env",
             "services/app/certificate.pem",
             "services/app/private.key",
@@ -128,7 +154,7 @@ class TrackedTreeCheck(unittest.TestCase):
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-        subprocess.run(["git", "add", "--all"], cwd=repo, env=self.env,
+        subprocess.run(["git", "add", "--all", "--force"], cwd=repo, env=self.env,
                        check=True, timeout=15)
         result = self.run_check(repo)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

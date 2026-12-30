@@ -1,0 +1,15 @@
+{
+  "expected_document_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7:terms",
+  "listing_row_id": "2bddebf22b1fe90046f895e056000027b54db172a46ca4e513d9a484fb5d53f7",
+  "doc_role": "terms",
+  "source_field": "insTxtPat",
+  "acquisition_status": "unqueried",
+  "document_request": {
+    "method": "POST",
+    "url": "https://www.lifeplanet.co.kr/common/file/FileDownload.dev",
+    "form": {
+      "fileName": "20260701_0100_03.pdf",
+      "downloadPathType": "0"
+    }
+  }
+}

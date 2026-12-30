@@ -29,7 +29,17 @@ class CodeCIWorkflow(unittest.TestCase):
         self.assertIn("        shell: bash", step)
         self.assertEqual(block(step, "        run: |"), [
             "          shellcheck --version",
-            "          bash infra/compose/smoke.sh",
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          PATH="$RUNNER_TEMP/compose-venv/bin:$PATH" bash infra/compose/smoke.sh',
+        ])
+
+    def test_compose_policy_regressions_use_the_test_dependencies(self):
+        step = self.step("rules-engine", "Local Compose policy and probe regressions")
+        self.assertEqual(block(step, "        run: |"), [
+            '          python3 -m venv "$RUNNER_TEMP/compose-venv"',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install -r infra/compose/tests/requirements.txt',
+            '          "$RUNNER_TEMP/compose-venv/bin/python" -I -m unittest discover -s infra/compose/tests -v',
         ])
 
     def test_registry_normalization_and_read_only_integrity_both_run(self):

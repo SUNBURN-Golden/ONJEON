@@ -22,14 +22,17 @@ FIXTURES = HERE / "fixtures"
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
+    "DiscoveryManifest", "ExpectedDocument",
 ]
 
 
 def copy_schemas(dst: Path) -> Path:
-    """A scratch copy of the pieces the loader reads."""
+    """A scratch copy of the pieces the loader and the compatibility check read."""
     shutil.copytree(sm.JSON_DIR, dst / "json")
     shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
     shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+    if (sm.SCHEMAS_DIR / "openapi").is_dir():
+        shutil.copytree(sm.SCHEMAS_DIR / "openapi", dst / "openapi")
     return dst
 
 
@@ -68,15 +71,34 @@ class Lint(unittest.TestCase):
             self.assertNotIn('"anyOf"', text)
         axes = {a["id"]: [v["code"] for v in a["values"]] for a in vocab["axes"]}
         defs = json.loads((sm.JSON_DIR / sm.VOCAB_FILE).read_text(encoding="utf-8"))["$defs"]
-        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes)
+        subsets = {}
+        for axis in vocab["axes"]:
+            for name, codes in axis.get("subsets", {}).items():
+                self.assertLessEqual(set(codes), set(axes[axis["id"]]))
+                subsets[name] = codes
+        self.assertEqual({k: v["enum"] for k, v in defs.items()}, axes | subsets)
 
-    def test_every_vocabulary_reference_points_at_a_live_axis(self):
-        vocab_ids = {a["id"] for a in sm.load_vocab()["axes"]}
+    def test_every_vocabulary_reference_points_at_a_live_enum(self):
+        vocab_ids = set(sm.vocabulary_enums(sm.load_vocab()))
         used = set()
         for path in sm.JSON_DIR.glob("*.schema.json"):
             used |= set(re.findall(r'vocabulary\.schema\.json#/\$defs/([a-z_]+)', path.read_text(encoding="utf-8")))
         self.assertTrue(used)
         self.assertLessEqual(used, vocab_ids)
+
+    def test_enum_subsets_require_unique_existing_codes_and_names(self):
+        for name, codes in (
+            ("for_snapshot", ["invented"]),
+            ("for_snapshot", ["private_policy", "private_policy"]),
+            ("for_snapshot", []),
+            ("sensitivity", ["private_policy"]),
+        ):
+            with self.subTest(name=name, codes=codes):
+                vocab = sm.load_vocab()
+                sensitivity = next(a for a in vocab["axes"] if a["id"] == "sensitivity")
+                sensitivity["subsets"] = {name: codes}
+                with self.assertRaisesRegex(sm.SchemaError, "enum subset"):
+                    sm.vocabulary_schema(vocab)
 
     def test_an_enum_in_a_schema_is_a_lint_error(self):
         def add_enum(d):
@@ -348,6 +370,7 @@ class Fixtures(unittest.TestCase):
             self.assertNotEqual(doc["review_status"], "accepted", name)
         for name, doc in self.docs.items():
             self.assertFalse(doc.get("comparison_eligible", False), name)
+        self.assertIs(self.docs["DiscoveryManifest.fixture.json"]["fixture_only"], True)
         full = self.docs["PremiumObservation.full.fixture.json"]
         self.assertTrue(full["comparison_basis_id"].startswith("cb-fixture"))
         for key in (
@@ -360,6 +383,149 @@ class Fixtures(unittest.TestCase):
         doc = copy.deepcopy(self.docs[name])
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
+
+    def test_discovery_manifest_completion_requires_termination_evidence(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        finished, listing = manifest["listings"]
+        gap = listing.pop("gap")
+        manifest["complete"] = True
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[1]: exactly one of termination and gap is required",
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
+        listing["gap"] = gap
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        listing["termination"] = {**finished["termination"], "row_count": 0}
+        manifest["complete"] = True
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.listings[1]: exactly one of termination and gap is required",
+        ])
+        del listing["gap"]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+        manifest["complete"] = False
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+            "$.complete: must agree with termination evidence for all listings",
+        ])
+
+    def test_lifeplanet_manifest_requires_both_requested_tabs_exactly_once(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["termination"] = {**on_sale["termination"], "row_count": 0}
+        manifest["complete"] = True
+        manifest["listings"] = [discontinued, on_sale]
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for listings in (
+            [on_sale],
+            [discontinued],
+            [on_sale, on_sale],
+            [on_sale, discontinued, discontinued],
+            [on_sale, {**discontinued, "request": on_sale["request"]}],
+            [on_sale, {**discontinued, "request": {**discontinued["request"], "method": "POST"}}],
+        ):
+            with self.subTest(tabs=[(tab["sale_status"], tab["request"]) for tab in listings]):
+                manifest["listings"] = listings
+                self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [
+                    "$.listings: requires exactly one GET for each LifePlanet tab (on_sale and discontinued)",
+                ])
+
+        manifest.update(source_id="example_association", channel="association", listings=[on_sale])
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+    def test_lifeplanet_manifest_requires_all_three_document_roles(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        on_sale, discontinued = manifest["listings"]
+        del discontinued["gap"]
+        discontinued["rows"] = copy.deepcopy(on_sale["rows"])
+        discontinued["termination"] = dict(on_sale["termination"])
+        manifest["complete"] = True
+        manifest["queried_doc_roles"].reverse()
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        for missing_role in ("terms", "summary", "business_method"):
+            with self.subTest(missing_role=missing_role):
+                reduced = copy.deepcopy(manifest)
+                reduced["queried_doc_roles"].remove(missing_role)
+                for listing in reduced["listings"]:
+                    for row in listing["rows"]:
+                        row["expected_documents"] = [
+                            doc for doc in row["expected_documents"] if doc["doc_role"] != missing_role
+                        ]
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [
+                    "$.queried_doc_roles: LifePlanet requires terms, summary and business_method",
+                ])
+                reduced["source_id"] = "example_association"
+                self.assertEqual(self.v.validate(reduced, "DiscoveryManifest"), [])
+
+    def test_discovery_manifest_validates_the_row_and_document_denominator(self):
+        manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
+        finished, listing = manifest["listings"]
+        del listing["gap"]
+        listing["termination"] = {**finished["termination"], "row_count": 0}
+        manifest["complete"] = True
+        finished["rows"][0]["expected_documents"].reverse()
+        self.assertEqual(self.v.validate(manifest, "DiscoveryManifest"), [])
+
+        row_path = "$.listings[0].rows[0]"
+        for change, error in (
+            ("missing_row", "$.listings[0].termination.row_count: must equal the number of rows"),
+            ("missing_roles", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("duplicate_role", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("unexpected_role", f"{row_path}.expected_documents: requires one document per queried role"),
+            ("wrong_row_id", f"{row_path}.expected_documents[0].listing_row_id: must match its containing row"),
+            ("duplicate_queried_role", "$.queried_doc_roles: must not contain duplicate roles"),
+        ):
+            with self.subTest(change=change):
+                broken = copy.deepcopy(manifest)
+                rows = broken["listings"][0]["rows"]
+                docs = rows[0]["expected_documents"]
+                if change == "missing_row":
+                    rows.pop()
+                elif change == "missing_roles":
+                    del docs[1:]
+                elif change == "duplicate_role":
+                    docs.append(copy.deepcopy(docs[0]))
+                elif change == "unexpected_role":
+                    docs[0]["doc_role"] = "rider_terms"
+                elif change == "wrong_row_id":
+                    docs[0]["listing_row_id"] = "a" * 64
+                else:
+                    broken["queried_doc_roles"].append(broken["queried_doc_roles"][0])
+                self.assertEqual(self.v.validate(broken, "DiscoveryManifest"), [error])
+
+    def test_contract_snapshot_accepts_only_policy_and_health_sensitivity(self):
+        name = "ContractSnapshot.fixture.json"
+        for value in ("private_policy", "private_health"):
+            with self.subTest(value=value):
+                self.assertEqual(self.broken(name, lambda doc: doc.update(sensitivity=value)), [])
+        for value in ("public_product", "genetic_private", "unknown", None):
+            with self.subTest(value=value):
+                errors = self.broken(name, lambda doc: doc.update(sensitivity=value))
+                self.assertTrue(any(error.startswith("$.sensitivity:") for error in errors), errors)
+        self.assertEqual(self.broken(name, lambda doc: doc.pop("sensitivity")), [
+            "$: missing required 'sensitivity'",
+        ])
+
+    def test_public_view_dependencies_reject_excluded_contracts(self):
+        for name in ("CoverageDetail.fixture.json", "ScenarioResult.blocked.fixture.json",
+                     "NeedResult.fixture.json"):
+            with self.subTest(fixture=name):
+                doc = copy.deepcopy(self.docs[name])
+                container = doc["layers"][0]["lines"][0] if name.startswith("CoverageDetail") else doc
+                container["dependency"] = {"dependency_state": "held", "unknown_overlap": []}
+                root = name.split(".")[0]
+                self.assertEqual(self.v.validate(doc, root), [])
+                container["dependency"]["excluded_contracts"] = [self.docs["ContractSnapshot.fixture.json"]["id"]]
+                errors = self.v.validate(doc, root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertTrue(errors[0].endswith(".dependency: unknown field 'excluded_contracts'"), errors)
 
     def test_view_lines_require_nonempty_evidence_refs(self):
         name = "CoverageDetail.fixture.json"
@@ -400,6 +566,35 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(self.broken(n, lambda d: d.update(price_basis=bad)), bad)
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=51290.5)))
         self.assertTrue(self.broken(n, lambda d: d.update(raw_amount=-1)))
+
+    def test_premium_derivation_is_structured_and_uses_the_vocabulary(self):
+        n = "PremiumObservation.full.fixture.json"
+        raw = "raw:sha256:" + "a" * 64
+        derivation = {
+            "kind": "period_total_over_count", "result_krw": 51290,
+            "inputs": [{"amount_krw": 153870, "evidence_ref": raw}], "count": 3,
+        }
+        self.assertFalse(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="trust_me", derivation=derivation),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(value_state="derived", derivation_kind="period_total_over_count", derivation="trust me"),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "result_krw": "51290"},
+            ),
+        ))
+        self.assertTrue(self.broken(
+            n, lambda d: d.update(
+                value_state="derived", derivation_kind="period_total_over_count",
+                derivation={**derivation, "inputs": []},
+            ),
+        ))
 
     def test_premium_amount_may_be_omitted_and_unknown_reason_must_be_non_blank_text(self):
         n = "PremiumObservation.unavailable.fixture.json"

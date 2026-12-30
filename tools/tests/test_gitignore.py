@@ -1,10 +1,4 @@
-"""Verify the per-tree ignore policy using Git, without real credential contents.
-
-The repository-root `.gitignore` is outside this node's allowed_paths, so the
-same four rules are installed at the root of each writable code tree. These
-tests read those actual files instead of a copy, and stage empty synthetic files
-only in disposable repositories under this worktree's ignored `target/` directory.
-"""
+"""Verify root and subtree ignore rules with Git and empty synthetic files."""
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +7,31 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+ROOT_OUTPUTS = (
+    "var/crawler/spool/objects/probe.pdf",
+    "var/crawler/state.sqlite3",
+    "raw/objects/sha256/probe.pdf",
+    "derived/manifest.json",
+    "state.sqlite3",
+    "tools/crawler/state.sqlite3",
+    "packages/schemas/state.sqlite3",
+    ".env",
+    ".env.local",
+    ".envrc",
+    "services/app/.env.production",
+    ".venv/pyvenv.cfg",
+    "tools/.venv/bin/python",
+)
+ROOT_CONTROLS = (
+    "fixtures/var/notes.txt",
+    "fixtures/raw/sample.md",
+    "fixtures/derived/sample.json",
+    "raw-notes/README.md",
+    "state.sqlite3.example",
+    "env.example",
+    ".venv-notes/README.md",
+    "tools/main.py",
+)
 TREES = (
     "apps",
     "data",
@@ -22,7 +41,57 @@ TREES = (
     "services",
     "tools",
 )
-PATTERNS = {".env*", "*.pem", "*.key", ".venv/"}
+# The schema evidence checksum includes packages/schemas/.gitignore.
+SQLITE_TREES = set(TREES) - {"packages/schemas"}
+PATTERNS = {".env*", "*.pem", "*.key", "credentials*", ".aws/", "*.tfstate", ".venv/"}
+IGNORED_PATHS = (
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".envrc",
+    ".env.example",
+    "example/.env.test",
+    "certificate.pem",
+    "example/certificate.pem",
+    "private.key",
+    "example/private.key",
+    "credentials",
+    "example/credentials-local.json",
+    "example/credentials-cache/config.toml",
+    ".aws/config",
+    "example/.aws/config",
+    "terraform.tfstate",
+    "example/terraform.tfstate",
+    ".venv/pyvenv.cfg",
+    "example/.venv/bin/python",
+)
+SQLITE_PATHS = (
+    "state.sqlite3",
+    "example/state.sqlite3",
+)
+CONTROL_PATHS = (
+    "env.example",
+    "example/certificate.pem.txt",
+    "example/private.key.example",
+    "example/sample-credentials.json",
+    "example/.aws-notes/README.md",
+    "example/standalone/.aws",
+    "example/terraform.tfstate.example",
+    "example/.venv-notes/README.md",
+    "example/state.sqlite3.example",
+    "example/var/notes.txt",
+    "example/raw/sample.md",
+    "example/derived/sample.json",
+    "example/main.py",
+)
+
+
+def ignored_paths():
+    paths = [f"{tree}/{name}" for tree in TREES for name in IGNORED_PATHS]
+    paths.extend(
+        f"{tree}/{name}" for tree in TREES if tree in SQLITE_TREES for name in SQLITE_PATHS
+    )
+    return paths
 
 
 def git_env():
@@ -52,7 +121,24 @@ class GitignoreTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
 
-    def test_each_writable_tree_declares_the_four_rules(self):
+    def test_root_rules_block_outputs_and_preserve_controls(self):
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        self.git(repo, "init", "--quiet")
+        rules = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        required = {"/var/", "/raw/", "/derived/", "*.sqlite3", ".env*", ".venv/"}
+        self.assertLessEqual(required, set(rules.splitlines()))
+        (repo / ".gitignore").write_text(rules, encoding="utf-8")
+        paths = ROOT_OUTPUTS + ROOT_CONTROLS
+        self.create_files(repo, paths)
+        result = self.git(repo, "check-ignore", "--no-index", "-z", "--stdin",
+                          input="\0".join(paths) + "\0")
+        self.assertEqual(result.stdout.split("\0")[:-1], list(ROOT_OUTPUTS))
+        self.git(repo, "add", "--all")
+        staged = self.git(repo, "ls-files", "-z").stdout.split("\0")[:-1]
+        self.assertEqual(set(staged), {".gitignore", *ROOT_CONTROLS})
+
+    def test_each_tree_declares_the_required_rules(self):
         for tree in TREES:
             with self.subTest(tree=tree):
                 path = ROOT / tree / ".gitignore"
@@ -61,40 +147,18 @@ class GitignoreTests(unittest.TestCase):
                     line.strip() for line in path.read_text(encoding="utf-8").splitlines()
                     if line.strip() and not line.strip().startswith("#")
                 }
-                self.assertLessEqual(PATTERNS, rules, f"{path} is missing a rule")
+                required = PATTERNS | {"*.sqlite3"} if tree in SQLITE_TREES else PATTERNS
+                self.assertLessEqual(required, rules, f"{path} is missing a rule")
 
-    def test_real_repository_ignores_credentials_at_every_depth(self):
-        ignored = []
-        for tree in TREES:
-            ignored += [
-                f"{tree}/.env",
-                f"{tree}/.env.local",
-                f"{tree}/.env.production",
-                f"{tree}/.envrc",
-                f"{tree}/.env.example",
-                f"{tree}/example/.env.test",
-                f"{tree}/certificate.pem",
-                f"{tree}/nested/certificate.pem",
-                f"{tree}/private.key",
-                f"{tree}/nested/private.key",
-                f"{tree}/.venv/pyvenv.cfg",
-                f"{tree}/example/.venv/bin/python",
-            ]
+    def test_real_repository_ignores_root_and_nested_paths_in_each_tree(self):
+        ignored = ignored_paths()
         result = self.git(ROOT, "check-ignore", "--no-index", "-z", "--stdin",
-                          input="\0".join(ignored) + "\0")
+                          input="\0".join(ignored) + "\0", check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split("\0")[:-1], ignored)
 
     def test_real_repository_does_not_ignore_near_matches(self):
-        controls = []
-        for tree in TREES:
-            controls += [
-                f"{tree}/env.example",
-                f"{tree}/example/certificate.pem.txt",
-                f"{tree}/example/private.key.example",
-                f"{tree}/example/.venv-notes/README.md",
-                f"{tree}/example/main.py",
-                f"{tree}/.gitignore",
-            ]
+        controls = [f"{tree}/{name}" for tree in TREES for name in (*CONTROL_PATHS, ".gitignore")]
         result = self.git(ROOT, "check-ignore", "--no-index", "-z", "--stdin",
                           input="\0".join(controls) + "\0", check=False)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -104,32 +168,42 @@ class GitignoreTests(unittest.TestCase):
         repo = Path(self.tmp.name) / "repo"
         repo.mkdir()
         self.git(repo, "init", "--quiet")
-        controls = []
-        ignored = []
         for tree in TREES:
             source = ROOT / tree / ".gitignore"
             target = repo / tree / ".gitignore"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
-            ignored += [
-                f"{tree}/.env",
-                f"{tree}/example/.env.test",
-                f"{tree}/certificate.pem",
-                f"{tree}/nested/private.key",
-                f"{tree}/example/.venv/bin/python",
-            ]
-            controls += [
-                f"{tree}/example/main.py",
-                f"{tree}/example/env.example",
-                f"{tree}/example/certificate.pem.txt",
-                f"{tree}/example/private.key.example",
-                f"{tree}/example/.venv-notes/README.md",
-            ]
+        ignored = ignored_paths()
+        controls = [f"{tree}/{name}" for tree in TREES for name in CONTROL_PATHS]
         self.create_files(repo, ignored + controls)
         self.git(repo, "add", "--all")
         staged = self.git(repo, "ls-files", "-z").stdout.split("\0")[:-1]
         expected = {f"{tree}/.gitignore" for tree in TREES} | set(controls)
         self.assertEqual(set(staged), expected)
+
+    def test_root_artifacts_do_not_enter_the_index(self):
+        repo = Path(self.tmp.name) / "root-only"
+        repo.mkdir()
+        self.git(repo, "init", "--quiet")
+        (repo / ".gitignore").write_bytes((ROOT / ".gitignore").read_bytes())
+        outputs = [
+            "var/crawler/spool/job.bin", "var/crawler/state.sqlite3",
+            "raw/a.html", "derived/a.json", "state.sqlite3", "nested/db.sqlite3",
+            ".env", ".env.local", "other/.env.test", ".venv/pyvenv.cfg",
+            "other/.venv/bin/python", "other/child/data.sqlite3", ".envrc",
+        ]
+        controls = [
+            "variety/ok.txt", "docs/raw/sample.md", "nested/var/file.txt",
+            "test/derived/expected.json", "state.sqlite3.example", "env.example",
+            "nested/.venv-notes/note.md", "src/code.py",
+        ]
+        self.create_files(repo, outputs + controls)
+        self.git(repo, "add", "--all")
+        staged = set(self.git(repo, "ls-files", "-z").stdout.split("\0")[:-1])
+        self.assertEqual(staged, {".gitignore", *controls})
+        ignored = self.git(repo, "check-ignore", "--no-index", "--stdin", "-z",
+                           input="\0".join(outputs + controls) + "\0")
+        self.assertEqual(ignored.stdout.split("\0")[:-1], outputs)
 
 
 if __name__ == "__main__":

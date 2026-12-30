@@ -152,7 +152,10 @@ class PurposeRowsFollow09(unittest.TestCase):
         for row, (_purpose, tasks, test_ids, _evidence) in self.rows.items():
             para = decision_paragraph(self.text, row)
             self.assertIsNotNone(para, f"{row} needs exactly one numbered paragraph")
-            self.assertIn(f"Tasks: {', '.join(tasks)}.", para, row)
+            # The audit decision records the owners known at the time. 09 can add owners.
+            recorded_tasks = re.search(r"Tasks: (.+?)\.", para)
+            self.assertIsNotNone(recorded_tasks, row)
+            self.assertLessEqual(set(TASK_ID.findall(recorded_tasks[1])), set(tasks), row)
             self.assertIn("Outstanding:", para, row)
             for test_id in test_ids:
                 self.assertIn(f"**`{test_id}`**", para, row)
@@ -162,7 +165,7 @@ class PurposeRowsFollow09(unittest.TestCase):
     def test_title_labels_are_not_used_as_rows(self):
         for wrong in ("**P16 web", "**P17 state catalog", "**P19 user comprehension"):
             self.assertNotIn(wrong, self.text)
-        self.assertIn("Web is not one of the five rows", self.text)
+        self.assertIn("T-WB-01 supplies public web accessibility evidence for P19", self.text)
 
     def test_p18_explanation_versus_source_is_owned_by_d16_and_t_ux_01(self):
         dec = (ROOT / "docs/decisions/DEC-D-16.md").read_text(encoding="utf-8")

@@ -73,19 +73,24 @@ def disclosure(row):
         # Do not infer archived from host_access.maps_to or a legacy status claim.
         return "unqueried", "공시 URL 접근 확인(reachable). 원문 무결성 검사·불변 보관 전"
     home = row.get("home_access", "not_checked")
-    maps_to = HOST_CODES[home]["maps_to"]
     if home in ("reachable", "js_shell"):
         return "failed", "홈페이지는 열리나 정적 HTML에서 공시실 진입점을 찾지 못함(JS 메뉴 등)"
+    maps_to = HOST_CODES[home].get("maps_to")
     if maps_to == "unqueried":
         return "unqueried", "아직 홈페이지·공시실을 조회하지 않음"
+    if maps_to not in ("blocked", "failed"):
+        raise SystemExit(f"unsupported acquisition mapping: {home} -> {maps_to}")
     return maps_to, f"홈페이지 접근 결과: {home}"
 
 
 PRODUCT_LIST_REASON_CODES = {
-    "awaiting_T-DT-04": "상품·특약 목록 열거는 T-DT-04 몫이고 아직 실행 전",
+    "awaiting_T-DT-04": "이 기관의 상품·특약 목록은 아직 조회 전",
     "awaiting_domestic_env": "실데이터 열거는 국내 IP 수집 실행 환경(O19) 준비 전",
     "disclosure_entry_missing": "공시 URL이 없거나 disclosure_access가 reachable이 아님",
     "foreign_sandbox_geo_blocked": "해외 IP 샌드박스에서 홈페이지·공시실이 해외 IP 차단됨",
+    "initial_discovery_partial": "초기 목록에서 상품·특약 후보를 관측했으나 기관 전체 분모는 미확정",
+    "initial_discovery_failed": "초기 목록 조회가 오류로 끝났으며 관측된 후보가 없음",
+    "initial_discovery_blocked": "초기 목록의 모든 조회 범위가 차단됨",
 }
 
 

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -167,28 +168,18 @@ class StaticSourceCache(unittest.TestCase):
     and must never serve a direct check call stale content."""
 
     def test_each_source_is_parsed_once_per_run(self):
-        import ast
-        original = ast.parse
-        filenames = []
-
-        def counting(source, *args, **kwargs):
-            filenames.append(kwargs.get("filename"))
-            return original(source, *args, **kwargs)
-
-        static_checks.ast.parse = counting
-        try:
+        with mock.patch.object(static_checks.ast, "parse", wraps=static_checks.ast.parse) as parse:
             static_checks.all_static(RULES)
-        finally:
-            static_checks.ast.parse = original
+        filenames = [call.kwargs["filename"] for call in parse.call_args_list]
         self.assertTrue(filenames)
         self.assertEqual(len(filenames), len(set(filenames)), filenames)
         self.assertEqual(set(filenames), {str(p) for p in static_checks._py_files(static_checks.HERE)})
 
     def test_results_are_identical_across_runs_and_cache_is_released(self):
         first = static_checks.all_static(RULES)
-        self.assertIsNone(static_checks._SOURCES)
+        self.assertIsNone(static_checks._SOURCES.get())
         second = static_checks.all_static(RULES)
-        self.assertIsNone(static_checks._SOURCES)
+        self.assertIsNone(static_checks._SOURCES.get())
         self.assertEqual(first, second)
         self.assertEqual(sum(bool(v) for _name, v in first), 0, first)
 

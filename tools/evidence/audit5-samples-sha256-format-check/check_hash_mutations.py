@@ -28,7 +28,7 @@ def main():
     removed = mutated_function(tests.vc, "check", tree)
 
     source = inspect.getsource(tests.sa.sm.check_sha256)
-    condition = 're.fullmatch(r"[0-9a-fA-F]{64}", digest) is None'
+    condition = 're.fullmatch(r"[0-9a-f]{64}", digest) is None'
     assert source.count(condition) == 1
     length_only = mutated_function(tests.sa.sm, "check_sha256",
                                   ast.parse(source.replace(condition, "len(digest) != 64")))

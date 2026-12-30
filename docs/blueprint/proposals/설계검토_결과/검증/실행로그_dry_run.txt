@@ -1,6 +1,8 @@
-# generated from parent commit 8b2cf5c8551ed354c7a305e7abfbde102eb7b62a + tree hash of tools/daemon sources sha256:3fa318286efc919a0a418c919ca33b4b9208605fa01dc6f7b442ba227c28b7fb
-# merge input main commit a51a495a6eb2a8518825e1f7951ea915aa10a088
+# generated from parent commit b6a2ede5d09980822fc53b6a132378c90b53a3e8 + tree hash of tools/daemon sources sha256:2ed734041f7cb02de0b0aeb7f985c181a55c9c1b17b26175cc2244741053d529
+# merge input main commit 1f050a331dd8e6774590fd9eed4f2dadbecca2c4
 # command: python3 -I tools/daemon/dry_run.py --rules docs/blueprint/proposals/설계검토_결과/daemon_rules.json --tasks tools/daemon/mock_tasks.json --scenario all --require-all --quiet
+# Full expected/actual: tools/daemon/reports/dry_run.log
+# STATIC = 13 static checks + 2 explanation-key comparisons
 # output
 == M1 -: 정상 흐름: queued→…→merge_wait(ready), 병합 API 0건  [PASS]
 == M2 -: 사용량 제한 전환: 429(model_provider) → handoff → 2순위 빌더  [PASS]
@@ -41,7 +43,7 @@
 == M33 handoff-quiescent-before-preserve: 응답 없는 빌더의 보존: isolate 먼저, 정지 확인 뒤에만 preserve  [PASS]
 == M34 duplicate-delivery-noop: 같은 멱등 키 봉투의 중복 전달은 noop  [PASS]
 == M35 retry-new-idempotency-key: 재개·재임대·인계·복귀마다 새 세대·새 키  [PASS]
-== M36 preserve-manifest-same-function: 정지 확인 OID와 보존 커밋 tree OID가 같은 함수  [PASS]
+== M36 preserve-manifest-same-function: 정지 확인에서 검사한 tree OID로 보존 커밋  [PASS]
 == M37 preserve-failure-recoverable-stop: 보존 실패 주입: max_attempts 안 재시도, 넘으면 handoff_blocked  [PASS]
 == M38 daemon-restart-during-handoff: 인계 도중 재시작: phase부터 재개 또는 handoff_blocked  [PASS]
 == M39 envelope-id-distinct-events: envelope_id가 다르면 별개 사건, 같으면 noop, 없으면 거부  [PASS]
@@ -86,7 +88,7 @@
   M27     hard-stop-heartbeating-job               PASS      검사 9건 중 통과 9
   M28     late-result-no-state-change              PASS      검사 10건 중 통과 10
   M29     handoff-order                            PASS      검사 7건 중 통과 7
-  M30     lease-guards-all-paths                   PASS      검사 187건 중 통과 187
+  M30     lease-guards-all-paths                   PASS      검사 215건 중 통과 215
   M31     merge-observation-fields                 PASS      검사 5건 중 통과 5
   M32     envelope-permission-rejects-missing      PASS      검사 14건 중 통과 14
   M33     handoff-quiescent-before-preserve        PASS      검사 13건 중 통과 13
@@ -102,7 +104,7 @@
   M43     restart-valid-pending-resend             PASS      검사 14건 중 통과 14
   M44     restart-corrupt-record-returned          PASS      검사 19건 중 통과 19
   STATIC  static-checks                            PASS      검사 15건 중 통과 15
-  검사 695건, 실패 0건, 명세 공백 표시 0건
+  검사 723건, 실패 0건, 명세 공백 표시 0건
   필수 시험 ID 33개 중 이번에 실행한 것 33개, 실행하지 않은 것 0개(이번 범위 밖)
   실행하지 않은 시험 ID:
   필수 목록에 없는 시험 ID 0개
@@ -116,5 +118,5 @@
    - G53 [새로 생김] transitions[head_sha_changed, merged_without_valid_approval, pr_merged_observed].side_effects @ daemon_rules.json: R-04(옛 결과 무효)·R-12(무효 병합) 기록과 record_merge_observation(side_effect_ids에 있음)을 내는 전이가 없다. return_code·record_r_code를 단 행이 없다
    - G54 [일부 해소] 결과 봉투 → 사건(result_<status>), 04 §1 (c) touched_paths ⊄ allowed_paths @ daemon_rules.json: R-01 판정(결과 봉투의 touched_paths가 허용 경로 밖·금지 경로 안이면 result_out_of_scope)이 문장뿐이고, 경로 패턴 비교 방법과 canon_change 승인 범위의 예외가 구조화돼 있지 않다. subset_of(scope_within_allowed_paths)는 글자 그대로의 목록 비교라 allowed_paths가 글롭이면 정본 파일을 따로 적어야 한다
    - G55 [새로 생김] core_contract.store @ daemon_rules.json: PR 기록(번호·head·base·변경 경로·리뷰/감리 결과·승인 SHA·merge_wait.reason), completion_facts, merged_impl_counter와 묶음, 보류 큐, 관측 멱등 키, 결정 기록 목록을 담을 store 항목이 없다
-   - G56 [새로 생김] envelopes.result.status_values ↔ transitions @ daemon_rules.json: status wip_preserved·completed_no_change·switch_signal·lease_invalid 결과 봉투를 받을 행이 없다. hard_stop.procedure는 grace_s 안의 wip_preserved를 '자기 보고로만 기록(전이 없음)'이라 하고 receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하라 하지만, 현재 임대의 그런 봉투는 수락된 뒤 unmapped_condition(R-03)이 된다
+   - G56 [일부 해소] envelopes.result.status_values ↔ transitions @ daemon_rules.json: 중단 유예 시간 안의 wip_preserved는 검증을 통과하면 자기 보고로 기록하고 범위 위반이면 R-01로 반송한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다
    - G57 [새로 생김] switch_policy.forbidden_switch_reasons, return_codes[R-03] @ daemon_rules.json: R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다

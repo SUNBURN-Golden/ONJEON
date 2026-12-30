@@ -11,31 +11,34 @@ Audit 5에서 들어갔지만 이번 감리는 그 존재도 함께 회귀로 �
 그 뒤의 비밀은 보지 못했다. (3) 스캔은 작업 트리의 내용만 봤다. 커밋했다가 지운
 비밀은 트리에 없지만 push가 싣고 나가는 이력에는 그대로 남는다.
 
-[규칙 데이터](../proposals/설계검토_결과/daemon_rules.json)에 `gho_`·`ghu_`·`ghr_`을
-포함하는 GitHub 형식, `sk-ant-`, 스킴 길이를 32자로 제한한 자격 URL 패턴을 더하고,
-`secret_patterns.scan`에 `preserve_history` 지점을 추가했다. `Git.history_texts`는
-`base..HEAD`의 각 커밋 메시지와 패치를 돌려주고(`git log`·`git show -m --first-parent
---patch`), 인계 코어는 `confirm_quiescent`와 `preserve_commit`·`preserve_push` 직전에
-그 이력을 다시 검사한다. 커밋 단위는 파일처럼 제외할 수 없으므로 일치하면
-`secret_detected`(R-10)로 인계를 멈추고 커밋·푸시는 일어나지 않는다. 이력을 읽지
-못하면(`QueryUnavailable`, 읽을 수 없는 base 포함) 검사를 건너뛰지 않고
-`quiescence_failed`·`preserve_*_failed`의 닫힌 실패가 된다. `included_files`는
-이제 파일 전체를 읽는다.
+## 현재 검사 경계
 
-URL 패턴의 스킴 한계 32자(첫 글자 뒤 최대 31자)는 성능 안전장치다. 경계 없는 스킴 반복은 같은 문자가
-길게 이어진 파일에서 `://` 불일치를 위치마다 다시 시도해 2차 시간이 걸렸고,
-그 회귀가 2.5 MB 시험 파일에서 나타났다. 통상적인 `https`·`ssh`·`git` 스킴은
-포함하지만 32자를 넘는 사용자 정의 스킴은 탐지 범위 밖이다.
+[규칙 데이터](../proposals/설계검토_결과/daemon_rules.json)와
+[실행기 어댑터](../../../tools/daemon/runner_verify/adapters.py)는 main에 병합된
+PR #792를 따른다. GitHub `gho_`·`ghu_`·`ghr_`, `sk-ant-`, 자격 URL을 포함한
+합성 형식과 음성 경계는 [사전 검사](../../../tools/daemon/runner_verify/secret_scan_preflight.py)에서
+검증한다. 자격 URL 패턴은 긴 문자열에서 스킴을 무제한으로 반복해 검사하지 않도록
+스킴 부분을 최대 32자로 제한한다.
 
-[회귀 시험](../../../tools/tests/test_daemon_secret_scan.py)은 사전 검사 corpus를
-36개 형식으로 늘려 새 형식을 양성으로, 자격 없는 URL(사용자 정보 없음·포트만·
-`user@`만·scp 형식)을 음성 경계로 고정했다. `HistoryScan`은 이력의 비밀이
-인계를 멈추고 커밋·푸시가 0건인 것, 커밋 직전·푸시 직전에 나타난 이력도 걸리는 것,
-읽을 수 없는 이력이 `handoff_blocked`로 닫히는 것, 깨끗한 이력은 인계를 지연시키지
-않는 것을 검사한다. `RealGitScan`은 실제 클론에서 2.5 MB 파일의 꼬리 비밀 탐지,
-base..HEAD 두 커밋의 메시지·패치가 옮겨지는 것, 읽을 수 없는 범위의
-`QueryUnavailable`을 확인한다. 실제 Git 시험은 init·add·commit·rev-parse·
-write-tree·ls-files·log·show·config만 허용하며 원격·푸시를 만들지 않는다.
+정지 확인 때 스테이징한 트리 OID를 기준으로 각 Git blob 전체를 검사한다.
+`preserve_history`는 정지 확인과 보존 커밋 직전, 복구를 포함한 푸시 직전에
+임대 기준 커밋에서 검사할 커밋까지의 이력(`base_sha..tip`)을 확인한다.
+`Git.history_texts(worktree, base_sha, tip)`는 병합한 쪽의 커밋까지 순회하며
+커밋 헤더·메시지·패치와 새 blob 전체를 내보낸다. 따라서 나중에 삭제된 파일과
+바이너리·diff 제외 파일도 검사한다. 비밀값을 찾으면 R-10으로 인계를 중단한다.
+이력을 읽지 못하면 실제 어댑터가 `CommitFailed`(`preserve_scan_incomplete`)를
+발생시키며 재시도 한도를 넘으면 `handoff_blocked`로 푸시를 막는다.
+
+[회귀 시험](../../../tools/tests/test_daemon_secret_scan.py)의 `RealPreserveScan`은
+`included_files`가 250만 자 뒤의 합성 자격값까지 원문 전체를 반환하는지, 존재하지
+않는 tip으로 이력 조회 결과를 순회할 때 위 오류가 발생하는지 직접 확인한다.
+이 두 시험은 스테이징한 트리 검사와 인계 중단을 확인하는 기존 시험을 보완한다.
+
+## 2026-11-12~13 검증 기록
+
+아래 실행 횟수·해시와 [실행 증거](../../../tools/evidence/audit6-daemon-secret-patterns/README.md)는
+당시 PR #509에서 수집한 기록이다. 당시의 패치 기반 검사와 달리 현재는 새 blob도
+검사한다. 현재 호환성 탐침은 첫 릴리스 자체 시험에도 저장소의 `Cargo.lock`을 요구한다.
 
 2026-11-13 재검증에서 Git이 바이너리·`.gitattributes`의 `-diff` 파일 내용을
 일반 패치에서 생략하는 추가 공백을 실패 시험으로 재현했다.
@@ -111,11 +114,10 @@ Rust 515개(기존 ignored 1개), 온톨로지 실행기 4개, 모의 데몬 695
 필수 ID 33/33, 정적 13/13, 명세 기계 46/46·존재 72/72, 추적 비밀 파일 검사가
 통과했다.
 
-한계는 그대로다. 패턴 기반 검사이므로 임의 비밀값 전체를 검출한다는 보장은 없고,
-이력 스캔은 푸시가 싣는 `base..HEAD` 범위만 본다(이미 원격에 있는 옛 커밋은
-범위 밖이다). 커밋 메시지·패치를 스캔 대상으로 삼은 것은 인계 경계의 보존
-행위이며 탐지된 원문은 어디에도 기록하지 않는다.
-제품 작업 트리의 Git 커밋·푸시·GitHub·실제 제공자 호출은 하지 않았다.
+## 한계
+
+패턴 기반 검사이므로 임의 비밀값 전체를 검출한다는 보장은 없다.
+이력 검사는 임대 기준 커밋에서 이미 도달할 수 있는 과거 커밋을 제외한다.
 Git 통합 시험은 임시 저장소 안의 합성 커밋과 시험 전용 로컬 원격만 사용한다.
 이 증거는 [09 §5](../proposals/설계검토_결과/09_제품목적_대응표.md)의 개발 도구
-보강이며, P01~P19의 전 상품 수집·트윈·소비자 화면·첫 출시 완료 판정을 바꾸지 않는다.
+보강이며, P01~P20의 실제 데이터·트윈·소비자 화면·첫 출시 완료 판정을 바꾸지 않는다.

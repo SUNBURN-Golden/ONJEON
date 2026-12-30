@@ -10,18 +10,20 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 
-from ..core import Rules
+from ..core import Rules, secret_scan
 from ..core.ports import (BuilderPool, Clock, CommitFailed, Credentials, DiskFullError, Faults, Git, GuardChecks, IdSource,
                           IndexLockError, Ports, ProcessControl, PushFailed, QueryUnavailable, Remote, Sender, SpecGap,
-                          Store, Worktree)
+                          StaleWrite, Store, Worktree)
 from ..mock_adapters import MockCatalog, MockReviewers
 from . import remote as rv_remote
-from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members,
+from .common import (ClockFile, append_jsonl, atomic_write_json, atomic_write_text, file_lock, fsync_dir, group_members, lease_fence,
                      new_id, now_ns, open_handles, pid_alive, read_json, read_jsonl)
 
 
@@ -59,7 +61,7 @@ class FileStore(Store):
         self._local = threading.local()
         for stale in layout.store_dir.glob(".state.json.*.tmp"):
             try:
-                pid = int(stale.name.split(".")[2])
+                pid = int(stale.name.split(".")[3])  # .state.json.<pid>.<id>.tmp
             except (IndexError, ValueError):
                 pid = 0
             if not pid_alive(pid):
@@ -75,10 +77,11 @@ class FileStore(Store):
         return data if data is not None else {"tasks": {}, "journal": []}
 
     @contextlib.contextmanager
-    def _exclusive(self):
+    def _exclusive(self, task_id, lease_changes):
         if getattr(self._local, "held", False):
-            raise RuntimeError("nested store transaction or dispatch")
-        with file_lock(self.layout.store_lock):
+            raise RuntimeError("nested store transaction")
+        fence = self.lease_fence(task_id) if lease_changes else contextlib.nullcontext()
+        with fence, file_lock(self.layout.store_lock):
             self._local.held = True
             try:
                 yield
@@ -86,16 +89,18 @@ class FileStore(Store):
                 self._local.held = False
 
     @contextlib.contextmanager
-    def transaction(self):
-        with self._exclusive():
+    def transaction(self, task_id=None, *, lease_changes=True):
+        with self._exclusive(task_id, lease_changes):
             work = self._read()
             yield work
             self._write(work)  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
-        with self._exclusive():
-            yield self._read()  # committed state, no write/rename on exit
+    def lease_fence(self, task_id):
+        return lease_fence(self.layout.store_dir, task_id)
+
+    def handoff_lock(self, task_id):
+        name = hashlib.sha256(task_id.encode()).hexdigest()
+        return file_lock(self.layout.store_dir / f"handoff-{name}.lock")
 
     def _write(self, data):
         text = json.dumps(data, ensure_ascii=False, sort_keys=True)
@@ -160,8 +165,8 @@ class RemoteCredentials(Credentials):
         self.lock = layout.creds / "tokens.lock"
         self.log = layout.creds / "log.jsonl"
 
-    def _mutate(self, fn):
-        with file_lock(self.lock):
+    def _mutate(self, task_id, fn):
+        with lease_fence(self.layout.store_dir, task_id), file_lock(self.lock):
             data = read_json(self.path, {}) or {}
             out = fn(data)
             atomic_write_json(self.path, data)
@@ -183,24 +188,24 @@ class RemoteCredentials(Credentials):
             data[self.key(name, task_id)] = {"token": token, "lease_id": lease_id, "name": name, "task_id": task_id,
                                              "issued_ns": now_ns(), "revoked_ns": None}
 
-        self._mutate(put)
-        # Builder writes are fenced by the current lease at the remote, even when the daemon never ticks.
-        # Preserve credentials belong to the daemon's handoff and may need to write after the lease ends.
-        rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
-                                 lease_layout=self.layout if name == "builder_write_credential" else None)
+        with lease_fence(self.layout.store_dir, task_id):
+            self._mutate(task_id, put)
+            # The binding supplies the task fence for both credentials. Only builder writes require a live lease.
+            rv_remote.register_token(self.remote, token_sha(token), name, task_id, lease_id, self.ttl_s,
+                                     lease_layout=self.layout)
         append_jsonl(self.log, {"op": "issue", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(token)[:12], "ns": now_ns(), "pid": os.getpid()})
 
     def revoke(self, name, task_id, lease_id):
         def mark(data):
             cur = data.get(self.key(name, task_id))
-            if cur and not cur.get("revoked_ns"):
+            if cur and not cur.get("revoked_ns") and (lease_id is None or cur["lease_id"] == lease_id):
                 cur["revoked_ns"] = now_ns()
                 rv_remote.revoke_token(self.remote, token_sha(cur["token"]))
                 return cur
             return None
 
-        cur = self._mutate(mark)
+        cur = self._mutate(task_id, mark)
         append_jsonl(self.log, {"op": "revoke", "name": name, "task_id": task_id, "lease_id": lease_id,
                                 "token_sha": token_sha(cur["token"])[:12] if cur else None, "was_active": bool(cur),
                                 "ns": now_ns(), "pid": os.getpid()})
@@ -229,8 +234,10 @@ class GroupProcessControl(ProcessControl):
         self.layout = layout
         self.log = layout.procs / "events.jsonl"
 
-    def _rec(self, task_id):
-        return read_json(self.layout.procs / f"{task_id}.json")
+    def _rec(self, task_id, lease_id=None):
+        rec = read_json(self.layout.procs / f"{task_id}.json")
+        if rec and (lease_id is None or rec["lease_id"] == lease_id):
+            return rec
 
     def register(self, task_id, pid, pgid, lease_id, runner):
         atomic_write_json(self.layout.procs / f"{task_id}.json",
@@ -238,12 +245,12 @@ class GroupProcessControl(ProcessControl):
         append_jsonl(self.log, {"event": "spawn", "task_id": task_id, "pid": pid, "pgid": pgid, "lease_id": lease_id,
                                 "ns": now_ns()})
 
-    def alive_count(self, task_id):
-        rec = self._rec(task_id)
+    def alive_count(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         return len(group_members(rec["pgid"])) if rec else 0
 
-    def terminate_group(self, task_id):
-        rec = self._rec(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        rec = self._rec(task_id, lease_id)
         if not rec:
             return
         members = [pid for pid, _ in group_members(rec["pgid"])]
@@ -276,12 +283,17 @@ def _walk_entries(root):
 
 def make_writable(path):
     """Undo set_readonly (cleanup of the verification run only)."""
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode):
+            os.chmod(path, st.st_mode | 0o700)
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in dirnames + filenames + [""]:
             full = os.path.join(dirpath, name) if name else dirpath
             with contextlib.suppress(OSError):
-                if not os.path.islink(full):
-                    os.chmod(full, os.stat(full).st_mode | 0o200 | (0o100 if os.path.isdir(full) else 0))
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode | (0o700 if stat.S_ISDIR(st.st_mode) else 0o200))
 
 
 class FsWorktree(Worktree):
@@ -297,8 +309,12 @@ class FsWorktree(Worktree):
         if not os.path.isdir(path):
             return
         for full in list(_walk_entries(path)):
-            if not os.path.islink(full):
-                os.chmod(full, os.stat(full).st_mode & ~0o222)
+            # A non-searchable directory can list names whose metadata is inaccessible.
+            # Git staging must reject the resulting incomplete walk.
+            with contextlib.suppress(PermissionError):
+                st = os.lstat(full)
+                if not stat.S_ISLNK(st.st_mode):
+                    os.chmod(full, st.st_mode & ~0o222)
         os.chmod(path, os.stat(path).st_mode & ~0o222)
 
     def max_mtime(self, path):
@@ -320,11 +336,7 @@ _BRANCH_RE = re.compile(r"task/([A-Za-z0-9_-]+)-a([0-9]+)")
 
 
 def valid_push_refspec(task_id, sha, branch):
-    """The push refspec is built from the request, so both parts are validated before git sees them: a full
-    40-hex lowercase object id (git would resolve a truncated sha, and a + prefix forces the push) and the task's
-    own branch task/<task_id>-a<attempt> (a --... value would be read as a git option). The core's check
-    (fenced_write.checks[push_refspec]) additionally compares the branch with the lease's own branch, attempt
-    included; the adapter has no lease, so shape and task scope are its fence."""
+    """Validate a full lowercase Git object ID and a task-scoped branch before constructing a refspec."""
     return (isinstance(sha, str) and _SHA_RE.fullmatch(sha) is not None
             and isinstance(branch, str) and _BRANCH_RE.fullmatch(branch) is not None
             and _BRANCH_RE.fullmatch(branch).group(1) == task_id)
@@ -345,7 +357,7 @@ def exclude_pathspecs(patterns):
 
 class RealGit(Git):
     """git_write_tree_oid is the one tree identity function: a temporary index, `git add -A` with the manifest's
-    excludes, `git write-tree`. The stop check and the preserve commit both go through it."""
+    excludes, `git write-tree`. The scan and commit both use the resulting tree object."""
 
     def __init__(self, layout, remote_path, excludes, credentials, extra_env=None, remote_url=None):
         self.layout, self.remote, self.excludes = layout, str(remote_path), list(excludes)
@@ -354,19 +366,42 @@ class RealGit(Git):
         self.clone = layout.clone
         self.env = rv_remote.git_env(layout.home)
         self.env.update(extra_env or {})
+        self.env["GIT_NO_REPLACE_OBJECTS"] = "1"
 
     # ---- plumbing
-    def _git(self, args, cwd=None, env=None, check=True, timeout=120, errors=None):
+    def _git(self, args, cwd=None, env=None, check=True, timeout=120, *, text=True):
         full = dict(self.env)
         full.update(env or {})
-        res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=True,
-                             timeout=timeout, errors=errors)
+        try:
+            res = subprocess.run(["git"] + list(args), cwd=cwd or self.clone, env=full, capture_output=True, text=text,
+                                 timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if not check:
+                raise
+            # A timed-out blob read may have captured part of the file.
+            raise CommitFailed("git_timeout") from None
         if check and res.returncode != 0:
             self._raise(res)
         return res
 
+    def _preserve_git(self, args, worktree, *, env=None, text=True):
+        # Inspect the object named by the tree even if the clone has a replacement ref.
+        preserve_env = {**(env or {}), "GIT_NO_REPLACE_OBJECTS": "1"}
+        try:
+            res = self._git(args, cwd=worktree, env=preserve_env, text=False)
+            # Fail closed on warnings printed to stderr even when Git exits 0 (e.g. unreadable dirs).
+            if res.stderr:
+                raise CommitFailed("git_error")
+            return res.stdout.decode("ascii") if text else res.stdout
+        except (OSError, subprocess.TimeoutExpired, UnicodeError, CommitFailed):
+            raise CommitFailed("git_error") from None
+
     def _raise(self, res):
-        text = (res.stderr or "") + (res.stdout or "")
+        if isinstance(res.stderr, bytes):
+            # A failed blob read must never put captured contents into diagnostics.
+            text = res.stderr.decode("utf-8", errors="replace")
+        else:
+            text = (res.stderr or "") + (res.stdout or "")
         if _FULL_RE.search(text):
             raise DiskFullError(text.strip())
         if _LOCK_RE.search(text):
@@ -393,75 +428,125 @@ class RealGit(Git):
     def _tmp_index(self):
         return str(self.layout.tmp / f"index.{os.getpid()}.{new_id('')[:8]}")
 
-    def _staged(self, worktree, excludes):
-        """(tree oid, {path: (mode, blob)}) of what the manifest puts into the tree, via a temporary index."""
+    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
+        """Stage the preservation manifest in a temporary index and return its tree OID."""
         idx = self._tmp_index()
         env = {"GIT_INDEX_FILE": idx}
         try:
-            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in excludes]
-            self._git(["add", "-A", "--", "."] + spec, cwd=worktree, env=env)
-            oid = self._git(["write-tree"], cwd=worktree, env=env).stdout.strip()
-            listing = self._git(["ls-files", "-s", "-z"], cwd=worktree, env=env).stdout
+            spec = exclude_pathspecs(self.excludes) + [f":(exclude,literal){e}" for e in (excludes or ())]
+            self._preserve_git(["add", "-A", "--", "."] + spec, worktree, env=env)
+            return self._preserve_git(["write-tree"], worktree, env=env).strip()
         finally:
             for suffix in ("", ".lock"):
                 with contextlib.suppress(OSError):
                     os.unlink(idx + suffix)
-        files = {}
-        for ent in filter(None, listing.split("\0")):
-            meta, path = ent.split("\t", 1)
-            mode, blob, _stage = meta.split()
-            files[path] = (mode, blob)
-        return oid, files
 
-    # ---- the one tree identity function
-    def git_write_tree_oid(self, worktree, includes=None, excludes=()):
-        return self._staged(worktree, tuple(excludes or ()))[0]
+    def _commit_meta(self, worktree, commit_sha):
+        if not isinstance(commit_sha, str) or _SHA_RE.fullmatch(commit_sha) is None:
+            raise CommitFailed("git_error")
+        if self._preserve_git(["rev-parse", "--verify", f"{commit_sha}^{{commit}}"], worktree).strip() != commit_sha:
+            raise CommitFailed("git_error")
+        raw = self._preserve_git(["cat-file", "commit", commit_sha], worktree, text=False)
+        header_bytes, sep, body_bytes = raw.partition(b"\n\n")
+        if not sep:
+            raise CommitFailed("git_error")
+        tree_oid = None
+        try:
+            for line in header_bytes.split(b"\n"):
+                if line.startswith(b"tree "):
+                    if tree_oid is not None:
+                        raise CommitFailed("git_error")
+                    tree_oid = line[5:].decode("ascii")
+        except UnicodeError:
+            raise CommitFailed("git_error") from None
+        if not tree_oid or _SHA_RE.fullmatch(tree_oid) is None:
+            raise CommitFailed("git_error")
+        return {"tree": tree_oid, "body": body_bytes, "header": header_bytes}
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        try:
+            return self._commit_meta(worktree, commit_sha)["tree"]
+        except CommitFailed:
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def _ls_tree(self, worktree, tree_oid):
+        listing = self._preserve_git(["ls-tree", "-r", "-z", "--full-tree", tree_oid], worktree, text=False)
+        entries = []
+        for entry in filter(None, listing.split(b"\0")):
+            meta, path = entry.split(b"\t", 1)
+            _mode, kind, oid = meta.split()
+            oid_str = oid.decode("ascii")
+            if _SHA_RE.fullmatch(oid_str) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            entries.append((kind, oid_str, os.fsdecode(path)))
+        return entries
 
     def included_files(self, worktree, excludes=()):
-        _oid, files = self._staged(worktree, tuple(excludes))
-        out = {}
-        for path, (mode, _blob) in files.items():
-            full = os.path.join(worktree, path)
-            try:
-                if mode == "120000":
-                    out[path] = os.readlink(full)
-                else:
-                    with open(full, "rb") as f:
-                        out[path] = f.read().decode("utf-8", errors="replace")
-            except OSError:
-                out[path] = ""
-        return out
+        return {rel: secret_scan.decode_blob(data) for rel, data in super().included_files(worktree, excludes).items()}
 
-    def history_texts(self, worktree, base_sha):
-        """The commits the preserve push adds: base..HEAD, message and patch text per commit (label
-        `commit:<sha>`). -m shows a diff for each parent of a merge, --first-parent keeps it to the
-        branch's own side. Force raw text even for binary/-diff paths and disable textconv: Git's
-        presentation defaults must not hide credentials. Invalid UTF-8 bytes are replaced, leaving
-        ASCII credential shapes intact. An unreadable range raises QueryUnavailable: the push is
-        then refused, never sent unscanned."""
-        res = self._git(["log", "--format=%H", "-z", f"{base_sha}..HEAD"], cwd=worktree, check=False)
-        if res.returncode != 0:
-            raise QueryUnavailable((res.stderr or res.stdout).strip()[-200:])
-        out = {}
-        for sha in filter(None, res.stdout.split("\0")):
-            show = self._git(["show", "-m", "--first-parent", "--no-color", "--no-ext-diff",
-                              "--no-textconv", "--text", "--format=%B", "--patch", sha],
-                             cwd=worktree, check=False, errors="replace")
-            if show.returncode != 0:
-                raise QueryUnavailable((show.stderr or show.stdout).strip()[-200:])
-            out[f"commit:{sha}"] = show.stdout
-        return out
+    def iter_tree_files(self, worktree, tree_oid):
+        try:
+            if not isinstance(tree_oid, str) or _SHA_RE.fullmatch(tree_oid) is None:
+                raise CommitFailed("preserve_scan_incomplete")
+            for kind, oid, rel in self._ls_tree(worktree, tree_oid):
+                if kind != b"blob":
+                    raise CommitFailed("unsupported_preserve_entry")
+                yield rel, self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
+
+    def head_sha(self, worktree):
+        return self._preserve_git(["rev-parse", "--verify", "HEAD^{commit}"], worktree).strip()
+
+    def history_texts(self, worktree, base_sha, tip):
+        """Use the lease base, not a moving tracking ref. Include every parent of merges.
+        Raw patches cover deletions. Full blobs catch wide encodings and escaped JSON that
+        cannot be decoded reliably from a diff. Do not run diff drivers or textconv.
+        """
+        try:
+            if not all(isinstance(x, str) and _SHA_RE.fullmatch(x) for x in (base_sha, tip)):
+                raise CommitFailed("invalid_history_range")
+            if self._preserve_git(["rev-parse", "--is-shallow-repository"], worktree).strip() != "false":
+                raise CommitFailed("shallow_history")
+            base_tree = self.commit_tree_oid(worktree, base_sha)
+            commits = self._preserve_git(["rev-list", tip, "--not", base_sha], worktree).splitlines()
+            seen_trees = {base_tree}
+            seen_entries = None
+            for sha in commits:
+                meta = self._commit_meta(worktree, sha)
+                yield f"{sha[:12]}:<commit-header>", meta["header"]
+                yield f"{sha[:12]}:<commit-message>", meta["body"]
+                patch = self._preserve_git(
+                    ["show", "--format=", "--root", "-m", "--no-renames", "--no-color", "--no-ext-diff",
+                     "--no-textconv", "--text", "--patch", sha, "--"], worktree, text=False)
+                yield f"{sha[:12]}:<patch>", patch
+                tree = meta["tree"]
+                if tree in seen_trees:
+                    continue
+                seen_trees.add(tree)
+                if seen_entries is None:
+                    seen_entries = set(self._ls_tree(worktree, base_tree))
+                for entry in self._ls_tree(worktree, tree):
+                    if entry in seen_entries:
+                        continue
+                    seen_entries.add(entry)
+                    kind, oid, rel = entry
+                    if kind != b"blob":
+                        raise CommitFailed("unsupported_preserve_entry")
+                    yield f"{sha[:12]}:{rel}", self._preserve_git(["cat-file", "blob", oid], worktree, text=False)
+        except (CommitFailed, ValueError):
+            raise CommitFailed("preserve_scan_incomplete") from None
 
     # ---- Git port
-    def preserve_commit(self, worktree, branch, message, excludes=()):
-        tree = self.git_write_tree_oid(worktree, excludes=excludes)
-        head = self._git(["rev-parse", "HEAD"], cwd=worktree).stdout.strip()
-        # bring the worktree's own index in line with the preserved tree: this is the step that meets index.lock
-        self._git(["read-tree", tree], cwd=worktree)
-        commit = self._git(["commit-tree", tree, "-p", head, "-m", message], cwd=worktree).stdout.strip()
-        self._git(["update-ref", f"refs/heads/{branch}", commit], cwd=worktree)
-        self._git(["update-ref", "--no-deref", "HEAD", commit], cwd=worktree)
-        actual = self._git(["rev-parse", f"{commit}^{{tree}}"], cwd=worktree).stdout.strip()
+    def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
+        # Both the tree and its parent are pinned by the scan.
+        self._preserve_git(["read-tree", tree_oid], worktree)
+        commit = self._preserve_git(["commit-tree", tree_oid, "-p", parent_sha, "-m", message], worktree).strip()
+        actual = self._preserve_git(["rev-parse", f"{commit}^{{tree}}"], worktree).strip()
+        if actual != tree_oid:
+            raise CommitFailed("tree_oid_mismatch")
+        self._preserve_git(["update-ref", f"refs/heads/{branch}", commit], worktree)
+        self._preserve_git(["update-ref", "--no-deref", "HEAD", commit], worktree)
         return {"commit_tree_oid": actual, "wip_commit_sha": commit}
 
     def _branch_task(self, branch):
@@ -519,14 +604,18 @@ class RealGit(Git):
         return sorted(p for p in res.stdout.split("\0") if p)
 
 
+def receiver_rejection(res):
+    match = re.search(r"RV-REJECT (\w+)", (res.stderr or "") + (res.stdout or ""))
+    return match.group(1) if match else None
+
+
 def classify_push_failure(res):
-    text = (res.stderr or "") + (res.stdout or "")
-    m = re.search(r"RV-REJECT (\w+)", text)
-    if m:
-        reason = m.group(1)
+    reason = receiver_rejection(res)
+    if reason:
         if reason in ("protected_branch", "ref_not_allowed"):
             return "protected_branch"
         return "permission_denied"
+    text = (res.stderr or "") + (res.stdout or "")
     if re.search(r"Connection refused|unable to connect|Could not resolve|does not appear to be a git repository|"
                  r"Could not read from remote|timed out|Network is unreachable", text, re.I):
         return "network"
@@ -558,34 +647,44 @@ class PushRemote(Remote):
     """The fenced write after the core's checks passed: the daemon pushes with the lease's builder write credential.
     pr_update has no target at a bare repository and is recorded as such."""
 
-    def __init__(self, layout, git, credentials):
-        self.layout, self.git, self.credentials = layout, git, credentials
+    def __init__(self, layout, git, credentials, store):
+        self.layout, self.git, self.credentials, self.store = layout, git, credentials, store
 
     def execute(self, kind, task_id, request):
         if kind != "push":
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "no pull request API at the test remote",
                                                                     "ns": now_ns()})
-            return
-        if not valid_push_refspec(task_id, request.get("sha"), request.get("branch")):
-            # the raw values are untrusted: record the refusal, not the payload
+            return False
+        # Bind the ref and the credential to the request. The receiver rechecks the lease even after upload.
+        lease = self.store.snapshot()["tasks"].get(task_id, {}).get("lease_record")
+        if not isinstance(lease, dict) or lease.get("status") != "active":
+            raise StaleWrite()
+        lease_id = lease.get("lease_id")
+        if not isinstance(lease_id, str) or not lease_id or lease_id != request.get("lease_id"):
+            raise StaleWrite()
+        branch = lease.get("branch")
+        sha = request.get("sha")
+        if not valid_push_refspec(task_id, sha, branch) or branch != request.get("branch"):
             append_jsonl(self.layout.root / "remote_writes.jsonl", {"kind": kind, "task_id": task_id, "executed": False,
                                                                     "reason": "invalid_refspec", "ns": now_ns()})
             raise PushFailed("other")
         credential = self.credentials.entry("builder_write_credential", task_id)
-        if (not credential or credential.get("revoked_ns")
-                or credential.get("lease_id") != request.get("lease_id")):
+        if not credential or credential.get("revoked_ns") or credential.get("lease_id") != lease_id:
             raise PushFailed("permission_denied")
         token = credential["token"]
-        res = self.git._git(["push", self.git.url, "--", f"{request['sha']}:refs/heads/{request['branch']}"],
+        res = self.git._git(["push", self.git.url, "--", f"{sha}:refs/heads/{branch}"],
                             env={"RV_PUSH_CREDENTIAL": token or "", "RV_PUSH_CLIENT": "daemon-fenced"}, check=False,
                             timeout=60)
         append_jsonl(self.layout.root / "remote_writes.jsonl", {
-            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": request["branch"],
+            "kind": kind, "task_id": task_id, "executed": res.returncode == 0, "branch": branch,
             "lease_generation": request.get("lease_generation"), "envelope_id": request.get("envelope_id"),
             "ns": now_ns()})
         if res.returncode != 0:
+            if receiver_rejection(res) in ("lease_not_current_or_not_active", "lease_expired"):
+                raise StaleWrite()
             raise PushFailed(classify_push_failure(res))
+        return True
 
 
 # ---------------------------------------------------------------- builders and guards
@@ -604,12 +703,24 @@ class ProbedBuilderPool(BuilderPool):
 
     def __init__(self, layout, builders):
         self.layout, self.builders = layout, builders
+        self._available_names = ContextVar("available_builders")
 
     def _unavailable(self):
         return set((read_json(self.layout.root / "unavailable.json", []) or []))
 
+    @contextlib.contextmanager
+    def probed(self):
+        unavailable = self._unavailable()
+        names = frozenset(b["name"] for b in self.builders
+                          if b["name"] not in unavailable and probe_runner(b["probe"]))
+        token = self._available_names.set(names)
+        try:
+            yield
+        finally:
+            self._available_names.reset(token)
+
     def _ok(self, b):
-        return b["name"] not in self._unavailable() and probe_runner(b["probe"])
+        return b["name"] in self._available_names.get()
 
     def _avail(self):
         return [b for b in self.builders if self._ok(b)]
@@ -668,13 +779,14 @@ def build_ports(layout, faults=None, net_block=False, git_env=None):
     url = "git://127.0.0.1:9/blocked.git" if net_block else cfg["remote"]
     excludes = Rules(read_json(cfg["rules"])).view["preserve_manifest"]["excludes"]
     git = RealGit(layout, cfg["remote"], excludes, credentials, extra_env=git_env, remote_url=url)
+    store = FileStore(layout, faults)
     pool = ProbedBuilderPool(layout, cfg["builders"])
     tasks = read_json(cfg["tasks"])["tasks"]
     ports = RealPorts(
-        clock=clock, store=FileStore(layout, faults), sender=FileSender(layout, process), process=process,
+        clock=clock, store=store, sender=FileSender(layout, process), process=process,
         credentials=credentials, worktree=FsWorktree(layout), git=git, guards=PoolGuards(pool), builders=pool,
         catalog=_Catalog(tasks, f"file://{layout.daemon_inbox}"), ids=UniqueIds(), faults=faults,
-        remote=PushRemote(layout, git, credentials), reviewers=MockReviewers(cfg["builders"]))
+        remote=PushRemote(layout, git, credentials, store), reviewers=MockReviewers(cfg["builders"]))
     return ports
 
 

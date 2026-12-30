@@ -163,11 +163,26 @@ def render_purpose(text, index, tasks):
     return "".join(lines)
 
 
+def check_record_links(root, index):
+    """Every published DEC pointer must lead to non-empty local evidence."""
+    directory = (root / DOCS / "decisions").resolve(strict=True)
+    for gate, entry in index.items():
+        if entry["record_ref"] is None:
+            if entry["status"] != "open":
+                raise ValueError(f"{gate}: unresolved record link")
+            continue
+        path = root / entry["record_ref"]
+        if (path.is_symlink() or path.resolve().parent != directory or not path.is_file()
+                or not path.read_text(encoding="utf-8").strip()):
+            raise ValueError(f"{gate}: missing or empty decision evidence")
+
+
 def projections(root):
     ledger = (root / LEDGER).read_text(encoding="utf-8")
     record_names = {path.stem for path in (root / DOCS / "decisions").glob("DEC-*.md") if path.is_file()}
     registry = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
     index = build_index(ledger_metadata(ledger, record_names), registry["tasks"])
+    check_record_links(root, index)
     registry["decision_index"] = index
     yield REGISTRY, json.dumps(registry, ensure_ascii=False, indent=2) + "\n"
     for path in GATE_TABLES:

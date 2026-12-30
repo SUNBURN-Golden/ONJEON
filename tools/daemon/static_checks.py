@@ -1,17 +1,46 @@
 """Static checks over the daemon sources (done_criteria of T-OP-00). Each returns a list of violations."""
 import ast
+import argparse
 import json
 import re
+import sys
+from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE / "core"
-FORBIDDEN_IMPORTS = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib", "requests", "subprocess",
-                     "asyncio", "multiprocessing", "xmlrpc", "telnetlib", "pty"}
-FORBIDDEN_CALLS = {"system", "popen", "execv", "execvp", "execl", "spawnl", "spawnv", "fork", "urlopen"}
+# Review additions here: unlisted modules/submodules and external members fail closed.
+ALLOWED_IMPORTS = {
+    "abc": {"ABC", "abstractmethod"},
+    "argparse": {"ArgumentParser", "RawDescriptionHelpFormatter"},
+    "contextlib": {"contextmanager", "nullcontext", "suppress"},
+    "contextvars": {"ContextVar"},
+    "copy": {"deepcopy"},
+    "fnmatch": {"fnmatch", "fnmatchcase"},
+    "hashlib": {"sha1"},
+    "json": {"dumps", "loads", "load", "JSONDecodeError"},
+    "os": {"path"},
+    "os.path": {"join"},
+    "pathlib": {"Path"},
+    "re": {"S", "compile", "fullmatch", "search", "split"},
+    "sys": {"exit", "path"},
+    "threading": {"Lock", "RLock", "Thread"},
+    "traceback": {"format_exc"},
+}
+ALLOWED_LOCAL_MODULES = {
+    "daemon", "daemon.core", "daemon.bench", "daemon.dry_run", "daemon.mock_adapters",
+    "daemon.mock_env", "daemon.scenarios", "daemon.scenarios_flow", "daemon.spec_gaps", "daemon.static_checks",
+    *("daemon.core." + name for name in (
+        "effects", "engine", "envelope_validator", "fencing", "gate_evaluator", "handoff", "lease",
+        "observation", "ports", "records", "recovery", "rules", "secret_scan", "transition_engine", "usage")),
+}
+FORBIDDEN_CALLS = {"system", "popen", "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe",
+                   "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
+                   "posix_spawn", "posix_spawnp", "fork", "forkpty", "startfile", "urlopen"}
 # Dynamic code execution and import: the daemon runs only the code that is in its sources.
-FORBIDDEN_DYNAMIC_IMPORTS = {"importlib", "runpy", "builtins", "code", "codeop", "imp", "pkgutil"}
-FORBIDDEN_DYNAMIC_NAMES = {"eval", "exec", "compile", "__import__"}
+FORBIDDEN_DYNAMIC_NAMES = {"eval", "exec", "compile", "__import__", "__builtins__"}
+FORBIDDEN_MEMBERS = FORBIDDEN_CALLS | FORBIDDEN_DYNAMIC_NAMES | {"import_module"}
 _MODEL_WORDS = ["son" + "net", "op" + "us", "hai" + "ku", "fa" + "ble", "gr" + "ok", "g" + "pt", "g" + "lm",
                 "dev" + "in", "swe" + "2", "cur" + "sor", "cla" + "ude", "anth" + "ropic", "mist" + "ral", "gem" + "ini"]
 
@@ -20,13 +49,38 @@ RUNNER_VERIFY = HERE / "runner_verify"   # T-OP-09: the real-runner verification
 
 
 def _py_files(root, include_self=False):
-    """The checker itself is left out: it has to name the patterns it looks for. So is runner_verify/ (T-OP-09):
+    """Only this exact checker is left out: other files with the same name are checked. So is runner_verify/ (T-OP-09):
     it needs subprocess, time and signal by design, and the mock-daemon rules here do not apply to it."""
-    return sorted(p for p in root.rglob("*.py") if (include_self or p.name != "static_checks.py") and RUNNER_VERIFY not in p.parents)
+    return sorted(p for p in Path(root).rglob("*.py")
+                  if (include_self or p.resolve() != Path(__file__).resolve()) and RUNNER_VERIFY not in p.resolve().parents)
+
+
+class _Source:
+    def __init__(self, path):
+        self.path = path
+        self.text = path.read_text(encoding="utf-8")
+
+    @cached_property
+    def tree(self):
+        return ast.parse(self.text, filename=str(self.path))
+
+
+# Only checks in the same all_static() run share source text and read-only trees.
+_SOURCES = ContextVar("static_sources", default=None)
+
+
+def _source(path):
+    path = Path(path)
+    sources = _SOURCES.get()
+    if sources is None:
+        return _Source(path)
+    if path not in sources:
+        sources[path] = _Source(path)
+    return sources[path]
 
 
 def _parse(path):
-    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return _source(path).tree
 
 
 def no_natural_language_reads():
@@ -40,7 +94,7 @@ def no_natural_language_reads():
                     continue
                 if v in ("when", "note") or (v.startswith("_") and not v.startswith("__") and len(v) > 1):
                     bad.append(f"{p.name}:{node.lineno}: string {v!r}")
-    rules_src = (CORE / "rules.py").read_text(encoding="utf-8")
+    rules_src = _source(CORE / "rules.py").text
     for m in re.finditer(r"""["'](when|note)["']""", rules_src):
         line = rules_src[: m.start()].count("\n") + 1
         text = rules_src.splitlines()[line - 1]
@@ -54,7 +108,7 @@ def outside_reads_only_in_observation():
     layer; no core module reads the raw file."""
     bad = []
     for p in _py_files(CORE):
-        src = p.read_text(encoding="utf-8")
+        src = _source(p).text
         if p.name not in ("observation.py", "rules.py") and ".outside(" in src:
             bad.append(f"{p.name}: Rules.outside() outside the observation layer")
         if p.name != "rules.py" and re.search(r"\.raw\b", src):
@@ -65,7 +119,7 @@ def outside_reads_only_in_observation():
 def no_dry_run_branch_in_core():
     bad = []
     for p in _py_files(CORE):
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        for i, line in enumerate(_source(p).text.splitlines(), 1):
             if re.search(r"dry[_ -]?run|mock", line, re.I):
                 bad.append(f"{p.name}:{i}: {line.strip()}")
     return bad
@@ -84,35 +138,128 @@ def no_merge_api():
     return bad
 
 
-def no_network_or_cli(root=HERE):
-    """No network, CLI or process launch, and no dynamic code (eval, exec, compile, __import__, importlib ...).
+def _import_module(node, path, root):
+    """Resolve relative imports within the checked daemon package, never above it."""
+    if not node.level:
+        return node.module or ""
+    package = ["daemon", *path.relative_to(root).parent.parts]
+    if node.level > len(package):
+        return ""  # Outside the reviewed package.
+    return ".".join(package[:len(package) - node.level + 1] + ([node.module] if node.module else []))
 
-    A bare name is flagged wherever it appears (a call, an alias such as `f = eval`, a default argument), so
-    `re.compile` is fine and `compile(...)` is not. `builtins.eval(...)` is caught by the `builtins` import ban."""
+
+def _references(node, bindings):
+    """Resolve import aliases and simple assignment aliases conservatively, across scopes.
+
+    Bindings accumulate rather than trusting reassignment or execution order. This is
+    deliberately not general data-flow analysis; returned objects are not module aliases.
+    """
+    if isinstance(node, ast.Name):
+        return bindings.get(node.id, {node.id})
+    if isinstance(node, ast.Attribute):
+        return {base + "." + node.attr for base in _references(node.value, bindings)}
+    if isinstance(node, ast.Call) and "getattr" in _references(node.func, bindings) and len(node.args) >= 2:
+        member = node.args[1]
+        if isinstance(member, ast.Constant) and isinstance(member.value, str):
+            return {base + "." + member.value for base in _references(node.args[0], bindings)}
+    return set()
+
+
+def _module_bindings(tree, path, root):
+    bindings = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name.split(".")[0], set()).add(
+                    alias.name if alias.asname else alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            module = _import_module(node, path, root)
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name, set()).add(module + "." + alias.name)
+    assignments = [node for node in ast.walk(tree) if isinstance(node, (ast.Assign, ast.AnnAssign))]
+    # A finite number of passes handles forward aliases without evaluating any source.
+    for _ in range(len(assignments) + 1):
+        changed = False
+        for node in assignments:
+            # Only module objects and getattr need assignment tracking. Avoid
+            # expanding arbitrary data expressions or cyclic attribute chains.
+            refs = {ref for ref in _references(node.value, bindings)
+                    if ref in ALLOWED_IMPORTS or ref == "getattr"}
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and refs:
+                    previous = bindings.setdefault(target.id, set())
+                    additions = refs - previous
+                    if additions:
+                        previous.update(additions)
+                        changed = True
+        if not changed:
+            break
+    return bindings
+
+
+def _allowed_import(module, member=None):
+    if module in ALLOWED_IMPORTS:
+        return member is None or member in ALLOWED_IMPORTS[module]
+    if module not in ALLOWED_LOCAL_MODULES:
+        return False
+    if member is None:
+        return True
+    if member == "*":
+        return False
+    if module in {"daemon", "daemon.core"}:
+        return module + "." + member in ALLOWED_LOCAL_MODULES or (
+            module == "daemon.core" and member in {"DaemonCore", "Rules"})
+    return True  # Members of reviewed local source modules are checked in their definitions.
+
+
+def no_network_or_cli(root=HERE):
+    """AST allowlist for imports and external module members, plus dynamic-code guards.
+
+    No imports or calls from checked sources are executed. Unknown imports/members,
+    wildcard imports and computed getattr on external modules require policy review.
+    Ordinary port/data getattr and re.compile remain allowed. This is not a sandbox.
+    """
     bad = []
+    root = Path(root)
     for p in _py_files(root):
-        for node in ast.walk(_parse(p)):
+        tree = _parse(p)
+        bindings = _module_bindings(tree, p, root)
+        for node in ast.walk(tree):
+            reason = None
             if isinstance(node, ast.Import):
-                for a in node.names:
-                    top = a.name.split(".")[0]
-                    if top in FORBIDDEN_IMPORTS or top in FORBIDDEN_DYNAMIC_IMPORTS:
-                        bad.append(f"{p.name}:{node.lineno}: import {a.name}")
-            elif isinstance(node, ast.ImportFrom) and node.module and (
-                    node.module.split(".")[0] in FORBIDDEN_IMPORTS or node.module.split(".")[0] in FORBIDDEN_DYNAMIC_IMPORTS):
-                bad.append(f"{p.name}:{node.lineno}: from {node.module}")
-            elif isinstance(node, ast.ImportFrom) and not node.module:
-                for a in node.names:  # `from . import importlib` style relative imports
-                    if a.name in FORBIDDEN_DYNAMIC_IMPORTS:
-                        bad.append(f"{p.name}:{node.lineno}: from . import {a.name}")
+                for alias in node.names:
+                    if not _allowed_import(alias.name):
+                        bad.append(f"{p.name}:{node.lineno}: import not allowed: {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                module = _import_module(node, p, root)
+                for alias in node.names:
+                    if not _allowed_import(module, alias.name):
+                        bad.append(f"{p.name}:{node.lineno}: import not allowed: from {module or '.'} import {alias.name}")
+            elif isinstance(node, ast.Attribute):
+                for base in _references(node.value, bindings):
+                    if base in ALLOWED_IMPORTS and node.attr not in ALLOWED_IMPORTS[base]:
+                        reason = f"member not allowed: {base}.{node.attr}"
             elif isinstance(node, ast.Call):
-                f = node.func
-                name = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
-                if name in FORBIDDEN_CALLS:
-                    bad.append(f"{p.name}:{node.lineno}: call {name}")
+                refs = _references(node.func, bindings)
+                if "getattr" in refs and len(node.args) >= 2:
+                    member = node.args[1]
+                    literal = member.value if isinstance(member, ast.Constant) and isinstance(member.value, str) else None
+                    if literal in FORBIDDEN_MEMBERS:
+                        reason = f"forbidden getattr {literal}"
+                    for base in _references(node.args[0], bindings):
+                        if base in ALLOWED_IMPORTS and literal not in ALLOWED_IMPORTS[base]:
+                            reason = f"getattr member not allowed: {base}.{literal or '<computed>'}"
+                if any(ref.rsplit(".", 1)[-1] in FORBIDDEN_CALLS for ref in refs):
+                    reason = "forbidden process call"
             if isinstance(node, ast.Name) and node.id in FORBIDDEN_DYNAMIC_NAMES:
-                bad.append(f"{p.name}:{node.lineno}: dynamic code {node.id}")
-            elif isinstance(node, ast.Attribute) and node.attr in ("__import__", "import_module"):
-                bad.append(f"{p.name}:{node.lineno}: dynamic import {node.attr}")
+                reason = f"dynamic code {node.id}"
+            elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_MEMBERS - {"compile"}:
+                reason = f"forbidden member {node.attr}"
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "__builtins__":
+                reason = "builtins mapping access"
+            if reason:
+                bad.append(f"{p.name}:{node.lineno}: {reason}")
     return bad
 
 
@@ -130,14 +277,22 @@ def no_wall_clock():
     return bad
 
 
-def no_scheduler_or_runner():
+def no_scheduler_or_runner(root=HERE):
     """No start-up feature: no scheduler, loop-forever or process launching in the daemon sources."""
     bad = []
-    for p in _py_files(HERE):
-        src = p.read_text(encoding="utf-8")
-        for pat in (r"\bsched\b", r"while True", r"apscheduler", r"cron", r"signal\.signal", r"os\.fork"):
+    for p in _py_files(root):
+        src = _source(p).text
+        for pat in (r"\bsched\b", r"apscheduler", r"cron", r"signal\.signal", r"os\.fork"):
             for m in re.finditer(pat, src):
                 bad.append(f"{p.name}: {pat}")
+        for node in ast.walk(_parse(p)):
+            if isinstance(node, ast.While):
+                try:
+                    always_true = bool(ast.literal_eval(node.test))
+                except (ValueError, TypeError):
+                    always_true = False  # Input-dependent loops are permitted; no source code is executed.
+                if always_true:
+                    bad.append(f"{p.name}:{node.lineno}: while with truthy literal condition")
     return bad
 
 
@@ -211,11 +366,11 @@ def no_cost_cap(rules_raw=None, tasks_path=None):
     behavior (events, transitions, lease_guards, instruction required list, hard_stop.trigger) name none."""
     bad = []
     for p in _py_files(CORE):
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        for i, line in enumerate(_source(p).text.splitlines(), 1):
             if re.search(r"\b(?:budget|reserv|exhaust|cost_cap|max_cost|max_calls)", line, re.I):
                 bad.append(f"core/{p.name}:{i}: {line.strip()}")
     if tasks_path is not None:
-        text = Path(tasks_path).read_text(encoding="utf-8")
+        text = _source(tasks_path).text
         for m in re.finditer(r'"(budget[a-z_]*|max_cost[a-z_]*|max_calls)"', text):
             bad.append(f"{Path(tasks_path).name}: {m.group(0)}")
     if rules_raw is not None:
@@ -236,7 +391,7 @@ def single_tree_identity_function():
     """No second hash definition: no sha256 etc., and tree hashing is only called from git_write_tree_oid."""
     bad = []
     for p in _py_files(HERE):
-        src = p.read_text(encoding="utf-8")
+        src = _source(p).text
         for pat in (r"sha256", r"sha512", r"blake2", r"md5", r"crc32"):
             if re.search(pat, src):
                 bad.append(f"{p.name}: {pat}")
@@ -252,7 +407,7 @@ def single_tree_identity_function():
 
         visit(tree, None)
     for p in _py_files(CORE):
-        if "hashlib" in p.read_text(encoding="utf-8"):
+        if "hashlib" in _source(p).text:
             bad.append(f"core/{p.name}: hashlib in the core")
     return bad
 
@@ -261,7 +416,7 @@ def no_model_identifiers(extra_files=()):
     bad = []
     files = [p for p in HERE.rglob("*") if p.is_file() and p.suffix in (".py", ".json") and RUNNER_VERIFY not in p.parents] + [Path(x) for x in extra_files]
     for p in files:
-        text = p.read_text(encoding="utf-8").lower()
+        text = _source(p).text.lower()
         for w in _MODEL_WORDS:
             if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", text):
                 bad.append(f"{p.name}: {w}")
@@ -269,8 +424,15 @@ def no_model_identifiers(extra_files=()):
 
 
 def all_static(rules_path, tasks_path=None):
-    raw = json.loads(Path(rules_path).read_text(encoding="utf-8"))
-    tasks_path = tasks_path or HERE / "mock_tasks.json"
+    token = _SOURCES.set({})
+    try:
+        raw = json.loads(_source(rules_path).text)
+        return _all_checks(raw, tasks_path or HERE / "mock_tasks.json")
+    finally:
+        _SOURCES.reset(token)
+
+
+def _all_checks(raw, tasks_path):
     return [
         ("코어가 when·note·_ 키를 읽지 않음", no_natural_language_reads()),
         ("읽기 목록 밖 값은 관측 계층의 Rules.outside()로만", outside_reads_only_in_observation()),
@@ -286,3 +448,26 @@ def all_static(rules_path, tasks_path=None):
         ("비용 상한·예산 예약·소진 정지 표현 없음(코어·모의 과제·규칙의 동작 필드)", no_cost_cap(raw, tasks_path)),
         ("모델 식별자 문자열 없음", no_model_identifiers()),
     ]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rules", type=Path, default=HERE.parents[1] / "docs/blueprint/proposals/설계검토_결과/daemon_rules.json")
+    parser.add_argument("--tasks", type=Path, default=HERE / "mock_tasks.json")
+    args = parser.parse_args(argv)
+    try:
+        checks = all_static(args.rules, args.tasks)
+    except (OSError, UnicodeError, SyntaxError, ValueError, KeyError, TypeError) as exc:
+        print(f"[ERROR] static checks could not complete: {exc}", file=sys.stderr)
+        return 2
+    for name, violations in checks:
+        print(f"[{'FAIL' if violations else 'PASS'}] {name}")
+        for violation in violations:
+            print(f"  {violation}")
+    failed = sum(bool(violations) for _name, violations in checks)
+    print(f"Checks: {len(checks)}, failed: {failed}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

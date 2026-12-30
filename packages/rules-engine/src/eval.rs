@@ -1,8 +1,7 @@
 //! Deterministic evaluation with three-valued logic and blocker tracking.
 //!
-//! Every unknown value carries the set of unknown inputs that caused it
-//! (`blockers`). A definite result (for example `false AND unknown`) has no
-//! blockers, so `missing_inputs` lists only inputs that actually matter.
+//! Unknown values carry the missing inputs and calculation issues that caused them.
+//! A definite result (for example `false AND unknown`) discards those causes.
 
 use crate::date::{add_days, add_months_clamped, civil_from_days, parse_date};
 use crate::rule::{Boundary, CmpOp, ContractEffect, DurUnit, Expr, InputType, Rounding, Rule};
@@ -23,9 +22,12 @@ pub enum EvalError {
         name: String,
         expected: &'static str,
     },
+    // Keep diagnostics compact on the evaluation stack at the maximum DSL depth.
     Type {
-        path: String,
-        message: String,
+        path: Box<str>,
+        message: Box<str>,
+        /// Direct operands a caller can correct. Empty for rule-computed failures.
+        input_names: Box<[String]>,
     },
     Overflow {
         path: String,
@@ -46,7 +48,7 @@ impl fmt::Display for EvalError {
             EvalError::BadInput { name, expected } => {
                 write!(f, "input `{name}` must be {expected} or null")
             }
-            EvalError::Type { path, message } => write!(f, "type error at {path}: {message}"),
+            EvalError::Type { path, message, .. } => write!(f, "type error at {path}: {message}"),
             EvalError::Overflow { path } => write!(f, "arithmetic overflow at {path}"),
             EvalError::DateOutOfRange { path } => write!(
                 f,
@@ -101,11 +103,26 @@ pub enum ContractEffectOut {
     Undetermined { conditional_effect: ContractEffect },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalculationIssueCode {
+    ZeroDenominator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct CalculationIssue {
+    pub code: CalculationIssueCode,
+    /// Expression path in the same format as the evaluation trace.
+    pub path: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EvaluationResult {
     pub rule_id: String,
     /// Content version of the rule that produced this result.
     pub rule_version: String,
+    /// Publication state of the rule that produced this result.
+    pub publication_state: String,
     /// Dataset release the rule came from (`None` only for fixtures).
     pub release_id: Option<String>,
     /// Hash of the exact rule content used.
@@ -118,39 +135,136 @@ pub struct EvaluationResult {
     pub payout: Payout,
     pub contract_effect: ContractEffectOut,
     pub missing_inputs: Vec<String>,
+    /// Calculation issues that prevent an amount from being determined.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub amount_issues: Vec<CalculationIssue>,
     pub trace: Vec<TraceEntry>,
     pub input_snapshot_hash: String,
 }
 
+#[derive(Default)]
+struct UnknownCauses {
+    blockers: BTreeSet<String>,
+    issues: BTreeSet<CalculationIssue>,
+}
+
 struct Ev {
     v: Value,
-    blockers: BTreeSet<String>,
+    causes: UnknownCauses,
 }
 
 impl Ev {
     fn known(v: Value) -> Ev {
         Ev {
             v,
-            blockers: BTreeSet::new(),
+            causes: UnknownCauses::default(),
         }
     }
-    fn unknown(blockers: BTreeSet<String>) -> Ev {
+    fn unknown(causes: UnknownCauses) -> Ev {
         Ev {
             v: Value::Unknown,
-            blockers,
+            causes,
         }
     }
+
+    fn missing_input(name: &str) -> Ev {
+        Ev::unknown(UnknownCauses {
+            blockers: BTreeSet::from([name.to_owned()]),
+            ..UnknownCauses::default()
+        })
+    }
+
+    fn zero_denominator(path: &str) -> Ev {
+        Ev::unknown(UnknownCauses {
+            issues: BTreeSet::from([CalculationIssue {
+                code: CalculationIssueCode::ZeroDenominator,
+                path: path.to_owned(),
+            }]),
+            ..UnknownCauses::default()
+        })
+    }
+}
+
+// The snapshot preserves the cause of a failed judgement even if a decisive
+// branch absorbs it. Ordinary inputs keep their existing typed JSON encoding.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum InputValue {
+    DateOutOfRange,
+    #[serde(untagged)]
+    Value(Value),
 }
 
 struct Ctx<'a> {
-    inputs: &'a BTreeMap<String, Value>,
+    inputs: &'a BTreeMap<String, InputValue>,
     trace: Vec<TraceEntry>,
 }
 
-fn type_err(path: &str, message: impl Into<String>) -> EvalError {
+impl Ctx<'_> {
+    fn input(&self, name: &str, path: &str) -> Result<&Value, EvalError> {
+        match self.inputs.get(name) {
+            Some(InputValue::Value(value)) => Ok(value),
+            Some(InputValue::DateOutOfRange) => Err(EvalError::DateOutOfRange {
+                path: path.to_owned(),
+            }),
+            None => Err(EvalError::UnknownInput(name.to_owned())),
+        }
+    }
+
+    fn max_over(&self, name: &str, path: &str) -> Result<Ev, EvalError> {
+        let list = match self.input(name, path)? {
+            Value::List(items) => items,
+            Value::Unknown => return Ok(Ev::missing_input(name)),
+            other => {
+                return Err(type_err(
+                    path,
+                    format!("max_over needs a list, found {}", other.type_name()),
+                ))
+            }
+        };
+        // An event with an unknown amount may be the largest of its class, so the total is unknown.
+        if list.iter().any(|it| it.krw.is_none()) {
+            return Ok(Ev::missing_input(name));
+        }
+        let mut best: BTreeMap<&str, i64> = BTreeMap::new();
+        for it in list {
+            let k = it.krw.expect("checked above");
+            let slot = best.entry(it.class.as_str()).or_insert(0);
+            *slot = (*slot).max(k);
+        }
+        let mut total = 0_i64;
+        for v in best.values() {
+            total = total.checked_add(*v).ok_or_else(|| EvalError::Overflow {
+                path: path.to_string(),
+            })?;
+        }
+        Ok(Ev::known(Value::Money(total)))
+    }
+}
+
+fn type_err(path: &str, message: impl Into<Box<str>>) -> EvalError {
     EvalError::Type {
-        path: path.to_string(),
+        path: path.into(),
         message: message.into(),
+        input_names: Box::default(),
+    }
+}
+
+// An input constrained by another input or a literal can be corrected by the
+// caller. A failed constraint on a rule-computed operand needs rule review.
+fn operand_error(path: &str, message: impl Into<Box<str>>, operands: &[&Expr]) -> EvalError {
+    let mut input_names = Vec::new();
+    for operand in operands {
+        match operand {
+            Expr::Input(name) => input_names.push(name.clone()),
+            Expr::Lit(_) => {}
+            _ => return type_err(path, message),
+        }
+    }
+    EvalError::Type {
+        path: path.into(),
+        message: message.into(),
+        input_names: input_names.into_boxed_slice(),
     }
 }
 
@@ -166,22 +280,21 @@ fn to_tri(ev: &Ev, path: &str) -> Result<Tri, EvalError> {
     }
 }
 
-fn from_tri(t: Tri, blockers: BTreeSet<String>) -> Ev {
+fn from_tri(t: Tri, causes: UnknownCauses) -> Ev {
     match t {
         Tri::True => Ev::known(Value::Bool(true)),
         Tri::False => Ev::known(Value::Bool(false)),
-        Tri::Unknown => Ev::unknown(blockers),
+        Tri::Unknown => Ev::unknown(causes),
     }
 }
 
-fn union_unknown<'a>(items: impl IntoIterator<Item = &'a Ev>) -> BTreeSet<String> {
-    let mut s = BTreeSet::new();
+fn union_unknown<'a>(items: impl IntoIterator<Item = &'a Ev>) -> UnknownCauses {
+    let mut causes = UnknownCauses::default();
     for e in items {
-        if e.v.is_unknown() {
-            s.extend(e.blockers.iter().cloned());
-        }
+        causes.blockers.extend(e.causes.blockers.iter().cloned());
+        causes.issues.extend(e.causes.issues.iter().cloned());
     }
-    s
+    causes
 }
 
 fn compare(a: &Value, b: &Value, path: &str) -> Result<Ordering, EvalError> {
@@ -337,11 +450,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
     match expr {
         Expr::Lit(v) => Ok(Ev::known(v.clone())),
         Expr::Input(name) => {
-            let v = ctx.inputs.get(name).cloned().unwrap_or(Value::Unknown);
+            let v = ctx.input(name, path)?;
             if v.is_unknown() {
-                Ok(Ev::unknown(BTreeSet::from([name.clone()])))
+                Ok(Ev::missing_input(name))
             } else {
-                Ok(Ev::known(v))
+                Ok(Ev::known(v.clone()))
             }
         }
         Expr::All(children) | Expr::Any(children) => {
@@ -376,7 +489,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
         Expr::Not(inner) => {
             let e = eval(inner, &format!("{path}.not"), ctx)?;
             let t = !to_tri(&e, path)?;
-            Ok(from_tri(t, e.blockers))
+            Ok(from_tri(t, e.causes))
         }
         Expr::Cmp(op, l, r) => {
             let a = eval(l, &format!("{path}.{}[0]", expr.op_name()), ctx)?;
@@ -424,8 +537,8 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     let (a, b) = match (a, b) {
                         (Err(err), Err(_)) => return Err(err),
                         (a, b) => (
-                            a.unwrap_or_else(|_| Ev::unknown(BTreeSet::new())),
-                            b.unwrap_or_else(|_| Ev::unknown(BTreeSet::new())),
+                            a.unwrap_or_else(|_| Ev::unknown(UnknownCauses::default())),
+                            b.unwrap_or_else(|_| Ev::unknown(UnknownCauses::default())),
                         ),
                     };
                     if !a.v.is_unknown() && a.v == b.v {
@@ -434,9 +547,16 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                         // The condition is undecided and the branches disagree (or one is
                         // itself unknown or failed). Blockers are the condition's unknown
                         // inputs plus the unknown inputs inside any unknown branch.
-                        let mut blockers = cond.blockers;
-                        blockers.extend(union_unknown([&a, &b]));
-                        Ok(Ev::unknown(blockers))
+                        let mut causes = cond.causes;
+                        causes.blockers.extend(a.causes.blockers);
+                        causes.blockers.extend(b.causes.blockers);
+                        // A calculation issue in a speculative branch only prevents the
+                        // result if both branches have a calculation issue.
+                        if !a.causes.issues.is_empty() && !b.causes.issues.is_empty() {
+                            causes.issues.extend(a.causes.issues);
+                            causes.issues.extend(b.causes.issues);
+                        }
+                        Ok(Ev::unknown(causes))
                     }
                 }
             }
@@ -536,7 +656,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     // before counting: either a negative gap or clamping it to zero could
                     // incorrectly satisfy an elapsed-time threshold such as `lt 90`.
                     if diff < 0 {
-                        return Err(type_err(
+                        return Err(operand_error(
                             path,
                             format!(
                                 "days_between needs the first date on or before the second, \
@@ -544,6 +664,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                                  lt/gt instead",
                                 -diff
                             ),
+                            &[a, b],
                         ));
                     }
                     let n =
@@ -570,7 +691,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
             let n = match &c.v {
                 Value::Int(n) if *n >= 0 => *n,
                 Value::Int(n) => {
-                    return Err(type_err(path, format!("count must be >= 0, found {n}")))
+                    return Err(operand_error(
+                        path,
+                        format!("count must be >= 0, found {n}"),
+                        &[count],
+                    ))
                 }
                 other => {
                     return Err(type_err(
@@ -615,7 +740,11 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
             let p = eval(part, &format!("{path}.pro_rata[1]"), ctx)?;
             let w = eval(whole, &format!("{path}.pro_rata[2]"), ctx)?;
             if m.v.is_unknown() || p.v.is_unknown() || w.v.is_unknown() {
-                return Ok(Ev::unknown(union_unknown([&m, &p, &w])));
+                // A known zero whole is already enough to prevent division.
+                return Ok(match w.v {
+                    Value::Int(0) | Value::Money(0) => Ev::zero_denominator(path),
+                    _ => Ev::unknown(union_unknown([&m, &p, &w])),
+                });
             }
             let (pn, wn) = match (&p.v, &w.v) {
                 (Value::Int(a), Value::Int(b)) | (Value::Money(a), Value::Money(b)) => (*a, *b),
@@ -630,15 +759,25 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     ))
                 }
             };
-            if pn < 0 || wn < 0 {
-                return Err(type_err(path, "part and whole must be non-negative"));
+            for (value, operand) in [(pn, part), (wn, whole)] {
+                if value < 0 {
+                    return Err(operand_error(
+                        path,
+                        "part and whole must be non-negative",
+                        &[operand],
+                    ));
+                }
             }
             // A zero whole has no share: the answer is unknown, not an error and not zero.
             if wn == 0 {
-                return Ok(Ev::unknown(BTreeSet::new()));
+                return Ok(Ev::zero_denominator(path));
             }
             if pn > wn {
-                return Err(type_err(path, format!("part {pn} exceeds whole {wn}")));
+                return Err(operand_error(
+                    path,
+                    format!("part {pn} exceeds whole {wn}"),
+                    &[part, whole],
+                ));
             }
             Ok(Ev::known(scale_money(
                 &m.v, pn, wn, *rounding, *unit, path,
@@ -652,13 +791,20 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
         } => {
             let m = eval(money, &format!("{path}.divide_count[0]"), ctx)?;
             let c = eval(count, &format!("{path}.divide_count[1]"), ctx)?;
+            if matches!(c.v, Value::Int(0)) {
+                return Ok(Ev::zero_denominator(path));
+            }
             if m.v.is_unknown() || c.v.is_unknown() {
                 return Ok(Ev::unknown(union_unknown([&m, &c])));
             }
             let n = match &c.v {
                 Value::Int(n) if *n >= 0 => *n,
                 Value::Int(n) => {
-                    return Err(type_err(path, format!("count must be >= 0, found {n}")))
+                    return Err(operand_error(
+                        path,
+                        format!("count must be >= 0, found {n}"),
+                        &[count],
+                    ))
                 }
                 other => {
                     return Err(type_err(
@@ -670,10 +816,6 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                     ))
                 }
             };
-            // Dividing among zero has no answer: unknown, never zero.
-            if n == 0 {
-                return Ok(Ev::unknown(BTreeSet::new()));
-            }
             Ok(Ev::known(scale_money(&m.v, 1, n, *rounding, *unit, path)?))
         }
         Expr::AnniversaryBand {
@@ -698,12 +840,13 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                 ));
             };
             if ad < fd {
-                return Err(type_err(
+                return Err(operand_error(
                     path,
                     format!(
                         "anniversary_band needs `at` on or after `from`, found {} day(s) earlier",
                         fd - ad
                     ),
+                    &[from, at],
                 ));
             }
             let (years, exact) = completed_years(*fd, *ad);
@@ -724,37 +867,7 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
                 .expect("the first band always applies");
             Ok(Ev::known(value))
         }
-        Expr::MaxOver(name) => {
-            let list = match ctx.inputs.get(name) {
-                Some(Value::List(items)) => items,
-                Some(Value::Unknown) | None => {
-                    return Ok(Ev::unknown(BTreeSet::from([name.clone()])))
-                }
-                Some(other) => {
-                    return Err(type_err(
-                        path,
-                        format!("max_over needs a list, found {}", other.type_name()),
-                    ))
-                }
-            };
-            // An event with an unknown amount may be the largest of its class, so the total is unknown.
-            if list.iter().any(|it| it.krw.is_none()) {
-                return Ok(Ev::unknown(BTreeSet::from([name.clone()])));
-            }
-            let mut best: BTreeMap<&str, i64> = BTreeMap::new();
-            for it in list {
-                let k = it.krw.expect("checked above");
-                let slot = best.entry(it.class.as_str()).or_insert(0);
-                *slot = (*slot).max(k);
-            }
-            let mut total = 0_i64;
-            for v in best.values() {
-                total = total.checked_add(*v).ok_or_else(|| EvalError::Overflow {
-                    path: path.to_string(),
-                })?;
-            }
-            Ok(Ev::known(Value::Money(total)))
-        }
+        Expr::MaxOver(name) => ctx.max_over(name, path),
         Expr::DateAdd { date, value, unit } => {
             let d = eval(date, &format!("{path}.date_add[0]"), ctx)?;
             if d.v.is_unknown() {
@@ -783,8 +896,8 @@ fn eval_inner(expr: &Expr, path: &str, ctx: &mut Ctx<'_>) -> Result<Ev, EvalErro
     }
 }
 
-fn to_amount(ev: &Ev) -> Result<AmountOut, EvalError> {
-    match &ev.v {
+fn to_amount(value: &Value) -> Result<AmountOut, EvalError> {
+    match value {
         Value::Money(m) => Ok(AmountOut::Exact { krw: *m }),
         Value::MoneyRange { min, max } => Ok(AmountOut::Range {
             min_krw: *min,
@@ -797,7 +910,13 @@ fn to_amount(ev: &Ev) -> Result<AmountOut, EvalError> {
     }
 }
 
-fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, EvalError> {
+/// Engine input for an explicitly confirmed absence of events in a class-money list.
+/// Scenario intake is responsible for verifying the source and scope of the confirmation.
+pub fn confirmed_empty_class_money_list() -> J {
+    serde_json::json!({"confirmed_empty": true})
+}
+
+fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, InputValue>, EvalError> {
     let obj = inputs.as_object().ok_or(EvalError::InputsNotObject)?;
     for k in obj.keys() {
         if !rule.inputs.contains_key(k) {
@@ -828,8 +947,14 @@ fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, Ev
                     InputType::Str => {
                         Value::Str(j.as_str().ok_or_else(|| bad("a string"))?.to_string())
                     }
+                    InputType::ClassMoneyList if *j == confirmed_empty_class_money_list() => {
+                        Value::List(Vec::new())
+                    }
+                    InputType::ClassMoneyList if j.as_array().is_some_and(Vec::is_empty) => {
+                        Value::Unknown
+                    }
                     InputType::ClassMoneyList => {
-                        const WANT: &str = "a list of {class, krw} (class: non-empty string, krw: non-negative integer or null)";
+                        const WANT: &str = "a list of {class, krw} (class: non-empty string, krw: non-negative integer or null) or a confirmed empty list";
                         let arr = j
                             .as_array()
                             .filter(|a| a.len() <= 1000)
@@ -862,14 +987,14 @@ fn convert_inputs(rule: &Rule, inputs: &J) -> Result<BTreeMap<String, Value>, Ev
                 }
             }
         };
-        out.insert(name.clone(), v);
+        out.insert(name.clone(), InputValue::Value(v));
     }
     Ok(out)
 }
 
-fn snapshot_hash(inputs: &BTreeMap<String, Value>) -> String {
-    // Hash typed, converted inputs rather than display strings. Missing and null inputs
-    // are both Unknown; list order and every input name/string are preserved.
+fn snapshot_hash(inputs: &BTreeMap<String, InputValue>) -> String {
+    // Hash the typed inputs as canonical UTF-8 JSON. Missing and null inputs are both
+    // Unknown. List order, input names and string contents are preserved.
     let json = serde_json::to_value(inputs).expect("runtime input values always serialize");
     Sha256::digest(crate::canonical::canonical_bytes(&json))
         .iter()
@@ -878,45 +1003,63 @@ fn snapshot_hash(inputs: &BTreeMap<String, Value>) -> String {
 }
 
 impl Rule {
-    /// Evaluate the rule against an input snapshot (a JSON object; missing or null means unknown).
+    /// Evaluate against a JSON object. Missing or null inputs are unknown. For a class-money
+    /// list, an empty array is also unknown unless supplied as a confirmed empty list.
     pub fn evaluate(&self, inputs: &J) -> Result<EvaluationResult, EvalError> {
-        let values = convert_inputs(self, inputs)?;
+        self.evaluate_with_date_range_errors(inputs, std::iter::empty())
+    }
+
+    /// Evaluates with date-range failures reported by the input stage. A read of
+    /// a failed input follows the same branch and eligibility rules as a failed
+    /// DSL date calculation. Only the trusted stage supplies these names.
+    pub fn evaluate_with_date_range_errors<'a>(
+        &self,
+        inputs: &J,
+        failed_inputs: impl IntoIterator<Item = &'a str>,
+    ) -> Result<EvaluationResult, EvalError> {
+        let mut values = convert_inputs(self, inputs)?;
+        for name in failed_inputs {
+            let value = values
+                .get_mut(name)
+                .ok_or_else(|| EvalError::UnknownInput(name.to_owned()))?;
+            *value = InputValue::DateOutOfRange;
+        }
+        self.evaluate_inputs(&values)
+    }
+
+    fn evaluate_inputs(
+        &self,
+        values: &BTreeMap<String, InputValue>,
+    ) -> Result<EvaluationResult, EvalError> {
         let mut ctx = Ctx {
-            inputs: &values,
+            inputs: values,
             trace: Vec::new(),
         };
         let elig = eval(&self.eligibility, "eligibility", &mut ctx)?;
         let eligibility = to_tri(&elig, "eligibility")?;
-        let (payout, missing): (Payout, BTreeSet<String>) = match eligibility {
-            Tri::False => (Payout::NotPayable, BTreeSet::new()),
+        let (payout, causes) = match eligibility {
+            Tri::False => (Payout::NotPayable, UnknownCauses::default()),
             Tri::True => {
                 let amt = eval(&self.amount, "amount", &mut ctx)?;
-                let blockers = if amt.v.is_unknown() {
-                    amt.blockers.clone()
-                } else {
-                    BTreeSet::new()
-                };
                 (
                     Payout::Payable {
-                        amount: to_amount(&amt)?,
+                        amount: to_amount(&amt.v)?,
                     },
-                    blockers,
+                    amt.causes,
                 )
             }
             Tri::Unknown => {
                 // Payment might not be due, so an amount error must not prevent an
                 // undetermined result. Preserve the error in the trace, as for an `if` branch.
                 let amt = eval_deferred(&self.amount, "amount", &mut ctx)
-                    .unwrap_or_else(|_| Ev::unknown(BTreeSet::new()));
-                let mut blockers = elig.blockers.clone();
-                if amt.v.is_unknown() {
-                    blockers.extend(amt.blockers.iter().cloned());
-                }
+                    .unwrap_or_else(|_| Ev::unknown(UnknownCauses::default()));
+                let mut causes = amt.causes;
+                causes.blockers.extend(elig.causes.blockers);
                 (
                     Payout::Undetermined {
-                        conditional_amount: to_amount(&amt)?,
+                        conditional_amount: to_amount(&amt.v)?,
                     },
-                    blockers,
+                    causes,
                 )
             }
         };
@@ -930,6 +1073,7 @@ impl Rule {
         Ok(EvaluationResult {
             rule_id: self.rule_id.clone(),
             rule_version: self.rule_version.clone(),
+            publication_state: self.publication_state.clone(),
             release_id: self.release_id.clone(),
             rule_content_hash: self.content_hash.clone(),
             evidence_refs: self.evidence_refs.clone(),
@@ -938,9 +1082,10 @@ impl Rule {
             eligibility,
             payout,
             contract_effect,
-            missing_inputs: missing.into_iter().collect(),
+            missing_inputs: causes.blockers.into_iter().collect(),
+            amount_issues: causes.issues.into_iter().collect(),
             trace: ctx.trace,
-            input_snapshot_hash: snapshot_hash(&values),
+            input_snapshot_hash: snapshot_hash(values),
         })
     }
 }

@@ -19,7 +19,7 @@ fn every_supplement_extends_an_existing_table_without_changing_shared_cases() {
             let original = load_json(&fixtures_dir().join(relative));
             let extra = load_json(&path);
             assert_eq!(extra.as_object().unwrap().len(), 1, "cases only");
-            let mut combined = case_file(relative);
+            let mut combined = case_file_in(&fixtures_dir(), &root, relative);
             let cases = combined["cases"].as_array_mut().unwrap();
             let original_cases = original["cases"].as_array().unwrap();
             assert_eq!(&cases[..original_cases.len()], original_cases);
@@ -35,7 +35,7 @@ fn every_supplement_extends_an_existing_table_without_changing_shared_cases() {
             );
         }
     }
-    assert_eq!(added, 69, "all mutation boundary cases must remain loaded");
+    assert_eq!(added, 87, "all engine boundary cases must remain loaded");
 }
 
 #[test]
@@ -84,16 +84,21 @@ fn wholelife_replacements_add_only_the_coverage_start_guard_and_kill_the_origina
     assert_eq!(replacements.len(), 2);
     for kind in ["disease", "accident"] {
         let id = format!("kyobo-wholelife-{kind}-death");
-        let shared = load_json(&real_dir().join(format!("{id}.json")));
+        let revision = load_json(
+            &engine_fixtures_dir()
+                .join("real")
+                .join(format!("{id}.json")),
+        );
         let mut corrected = rules[&id].source_json().clone();
         let guard = corrected["eligibility"]["all"]
             .as_array_mut()
             .unwrap()
-            .remove(0);
+            .pop()
+            .unwrap();
         assert_eq!(guard, json!({"gte": ["death_date", "coverage_start_date"]}));
-        assert_eq!(corrected, shared, "{id}: no unrelated rule changes");
+        assert_eq!(corrected, revision, "{id}: no unrelated rule changes");
         assert_ne!(replacements[&id]["source"], replacements[&id]["supersedes"]);
-        let original = Rule::from_json(&shared).unwrap();
+        let original = Rule::from_json(&revision).unwrap();
         let mut regressions = 0;
         for (case, rule_id, inputs) in real_cases() {
             if rule_id != id {

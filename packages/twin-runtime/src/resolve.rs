@@ -19,7 +19,7 @@
 //! read from the rule artifact itself ([`load_rule_artifact`]), never from the request.
 
 use crate::config_select::{config_select, ConfigSelection};
-use crate::input_stage::{fill, load_rule_artifact, FillRequest, StageJudgement};
+use crate::input_stage::{fill, load_rule_artifact, FillRequest, JudgedBy, StageJudgement};
 use crate::snapshot::Snapshot;
 use onjeon_ontology::{resolve_chain as onto_resolve, Linked, Violation};
 use onjeon_rules_engine::{EvaluationResult, Rule};
@@ -285,7 +285,15 @@ pub fn evaluate_request(snap: &Snapshot, req: &Request<'_>) -> RequestOutcome {
         Ok(f) => f,
         Err(e) => return fail(format!("fill: {e}")),
     };
-    let eval = rule.evaluate(&Value::Object(filled.inputs.clone()));
+    // Match the scenario adapters: a time-stage boundary that left the supported
+    // range is a date-range error when the rule actually needs that input.
+    let date_range_errors = filled
+        .judgements
+        .iter()
+        .filter(|j| j.judged_by == JudgedBy::TimeStage && j.boundary.is_none())
+        .map(|j| j.input_name.as_str());
+    let eval = rule
+        .evaluate_with_date_range_errors(&Value::Object(filled.inputs.clone()), date_range_errors);
     RequestOutcome {
         integrity_findings: Vec::new(),
         request_error: None,

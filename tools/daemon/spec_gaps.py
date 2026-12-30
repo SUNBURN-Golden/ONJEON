@@ -11,8 +11,9 @@ fields (07_수정대응표 §1f, daemon_rules.json t_op_00_followups.gap_resolut
 core read those fields: `core_reads` says whether the core reads the field now ("yes" / "partly"), `core_took` says
 how, and `core_change` keeps what t_op_00_followups asked for. G47 stays partly: the read list itself lives in
 daemon_rules.json, outside this task's paths.
-G51-G57 were found while implementing M1-M25, M27, M31 and M32. They are open: the core applies the narrowest
-reading described in `core_took` and the design owner decides.
+G51-G57 were found while implementing M1-M25, M27, M31 and M32. G54 is partly closed by structured scope / PR body
+checks (Audit 3), and G56 is partly closed by the WIP self-report rows (Audit 9). Remaining interpretations are
+described in `core_took`.
 """
 
 D = "daemon_rules.json"
@@ -62,7 +63,7 @@ SPEC_GAPS = [
     {"id": "G20", "status": RESOLVED, "resolved_by": "core_contract.reads(정본 읽기 목록)",
      "field": "읽기 목록", "where": D, "need": "목록에 넣기", "core_took": "reads를 파싱해 뷰를 만든다(core/rules.py). EXTENSIONS는 없다(G32). 관측 계층의 reads 밖 값은 OUTSIDE_READS(G51)로만"},
     {"id": "G21", "status": RESOLVED, "resolved_by": "preserve_manifest.secret_patterns{patterns,scan,on_match}",
-     "field": "비밀값 패턴", "where": D, "need": "패턴 구조화", "core_took": "scan 세 지점(preserve_files·result_envelope·journal_text) 모두 검출 시 secret_detected(R-10). 일치한 문자열은 기록하지 않는다(G38)"},
+     "field": "비밀값 패턴", "where": D, "need": "패턴 구조화", "core_took": "scan 네 지점(preserve_files·preserve_history·result_envelope·journal_text) 모두 검출 시 secret_detected(R-10). 일치한 문자열은 기록하지 않는다(G38)"},
     {"id": "G22", "status": RESOLVED, "resolved_by": "coalesce(last_heartbeat_at, issued_at)+heartbeat_s*2를 detect·전이 cond에 같이 적용",
      "field": "만료 식", "where": D, "need": "같은 식", "core_took": "데이터대로"},
     {"id": "G23", "status": RESOLVED, "resolved_by": "lease_issue.atomic_record, issue_lease.effects_atomic(task_state·transition_record 포함)",
@@ -127,7 +128,7 @@ SPEC_GAPS = [
      "core_reads": "yes", "core_change": "confirm_quiescent 직후 패턴 검사에 걸리면 secret_detected를 내고 멈춘다(지금 코어는 걸린 파일만 보존에서 제외하고 계속). M36 코어 경로 시험을 이에 맞춘다",
      "field": "preserve_manifest.secret_patterns.on_match.event=secret_detected", "where": D,
      "need": "secret_detected 전이는 building에서만 있어 인계 중(보존 전 검출)에는 받을 전이가 없다. scan 대상 '봉투·로그'의 검출 지점도 정해져 있지 않다",
-     "core_took": "confirm_quiescent 직후 preserve_files, accept_envelope의 inbox_seen 전 result_envelope, 기록 추가 때 journal_text를 검사해 각 scan의 states에서 secret_detected(payload scan_id·match_count)를 낸다. 저널·failure_log의 일치 문자열은 가린다"},
+     "core_took": "정지 확인과 커밋·푸시 직전에 preserve_files와 preserve_history(새 커밋의 헤더·메시지·패치·blob), accept_envelope의 inbox_seen 전 result_envelope, 기록 추가 때 journal_text를 검사해 각 scan의 states에서 secret_detected(payload scan_id·match_count)를 낸다. 저널·failure_log의 일치 문자열은 가린다"},
     {"id": "G39", "status": RESOLVED, "resolved_by": "transitions[from=handoff,event=index_lock,to=handoff], handoff_failure_policy.retry_detail.index_lock.owner_alive_ref",
      "core_reads": "yes", "core_change": "M37의 rep.gap을 rep.eq로",
      "field": "handoff_failure_policy.retry_detail.index_lock.owner_alive_then", "where": D,
@@ -188,22 +189,26 @@ SPEC_GAPS = [
     {"id": "G51", "status": NEW, "field": "transitions[43~85](cond 없음. merge_wait로 들어가는 행의 병합 관문은 cond로 옮김), audit_triggers, record_separation, review_assignment, post_merge_states",
      "where": D,
      "need": "PR 이후 전이(ci·리뷰·감리·병합 관측·카운터)는 대부분 cond가 없고(blocked→queued는 선행 과제 cond prereq_tasks_in(post_merge_states)와 시작 관문 cond task.decision_gates.start subset_of task_state.decisions_recorded를 코어가 읽는다, audit1-start-gates-enforcement·audit2-spec-check-reads-prose-when. merge_wait로 들어가는 행과 사유 갱신 행의 병합 관문도 cond task.decision_gates.merge subset_of / not_subset_of로 들어갔다), 사건을 고르는 규칙은 when·immediate_rules[].rule·merge_observation_fields._rule·exclude_rule 같은 문장이거나 core_contract.reads 밖(post_merge_states, audit_triggers.periodic.every, audit_triggers.immediate_audit_paths, record_separation.merge_observation_fields)이다. (merged→audit_queued와 merged→done이 같은 (from, event)에 cond 없이 있던 문제는 cond event.docs_only로 해소했다, audit2-daemon-docs-pr-never-done.) merge_wait.reason을 담을 필드와 정하는 규칙도 없다",
-     "core_took": "core/observation.py가 04 §2.2·§4·§5의 규칙을 코드로 적용한다(가장 좁은 해석). blocked→queued는 선행 과제와 시작 관문을 모두 행의 cond로 평가하고(start가 목록이 아니면 blocked), 관측 계층은 같은 함수(prereq_tasks_in)로 선행이 찼을 때만 사건을 일으킨다. 병합 관문은 관측 계층이 사건(audit_not_required·audit_pass / decision_pending)을 고르고 행의 cond가 다시 검사한다. reads 밖 값 네 개는 Rules.outside()(OUTSIDE_READS)로만 읽는다. 즉시 감리는 경로 겹침과 task.immediate_audit만 보고 라벨·본문 표시는 보지 않는다. docs-only는 변경 경로가 모두 docs/** 이거나 라벨 docs-only이고, 관측 계층은 그 판정을 impl_counter_incremented의 event.docs_only로 넘길 뿐 목적지는 두 행의 cond(== true / != true)가 고른다. 병합 관측 유효 = merge_wait·reason ready·head_sha_at_merge == 승인 SHA·base 불변이고 네 SHA가 모두 값이 있을 때(없음 == 없음은 일치가 아니다). 리뷰 결과의 계열은 리뷰어 레지스트리에서 정하고(배정된 리뷰어만 보고할 수 있다), reviewer_family가 없거나 레지스트리와 다르거나 등록되지 않은 리뷰어면 거부한다(작성 계열이면 self_review_rejected). 호출자가 목적지를 지정하는 경로(to)는 없다"},
+     "core_took": "core/observation.py가 04 §2.2·§4·§5의 규칙을 코드로 적용한다(가장 좁은 해석). blocked→queued는 선행 과제와 시작 관문을 모두 행의 cond로 평가하고(start가 목록이 아니면 blocked), 관측 계층은 같은 함수(prereq_tasks_in)로 선행이 찼을 때만 사건을 일으킨다. 병합 관문은 관측 계층이 사건(audit_not_required·audit_pass / decision_pending)을 고르고 행의 cond가 다시 검사한다. reads 밖 값 네 개는 Rules.outside()(OUTSIDE_READS)로만 읽는다. 즉시 감리는 실제 diff의 경로 겹침과 task.immediate_audit만 보고 라벨·본문 표시는 보지 않는다. PR의 범위(changed_paths)는 빌더의 touched_paths 신고가 아니라 Git 어댑터의 실제 diff(merge-base(base, head)..head, rename은 삭제+추가)에서 오고(audit6-daemon-scope-from-real-diff), 신고는 diff와 다르면 진단(pr_claimed_paths_differ)으로만 남는다. diff를 계산할 수 없으면(diff_unavailable) 닫힌 쪽으로 실패한다: 즉시 감리 필수, docs-only 아님. docs-only는 실제 diff의 변경 경로가 모두 docs/** 이고 즉시 감리 경로가 하나도 없을 때만이며(라벨 docs-only는 기록만 하고 신뢰하지 않는다), 관측 계층은 그 판정을 impl_counter_incremented의 event.docs_only로 넘길 뿐 목적지는 두 행의 cond(== true / != true)가 고른다. 병합 관측 유효 = merge_wait·reason ready·head_sha_at_merge == 승인 SHA·base 불변이고 네 SHA가 모두 값이 있을 때(없음 == 없음은 일치가 아니다). 리뷰 결과의 계열은 리뷰어 레지스트리에서 정하고(배정된 리뷰어만 보고할 수 있다), reviewer_family가 없거나 레지스트리와 다르거나 등록되지 않은 리뷰어면 거부한다(작성 계열이면 self_review_rejected). 호출자가 목적지를 지정하는 경로(to)는 없다"},
     {"id": "G52", "status": NEW, "field": "noop_events(ci_passed_duplicate 등), 04 §2.2 '보류 큐'", "where": D,
      "need": "관측 사건의 멱등 키, *_duplicate noop 이름과 사건의 대응(noop_rules 없음), 순서가 뒤바뀐 사건을 보류할 조건·해제 시점이 구조화돼 있지 않다",
      "core_took": "키 = task_id + 관측 종류 + 대상 SHA(병합은 merge_commit_sha, 없으면 병합 시점 head·base·통합 검사 값, 결정은 decision_id). 대응표는 코드(DUPLICATE_NOOP, 그 밖은 notification_retry). 사건이 현재 상태에서 행이 없고 다른 열린 PR 상태(head_sha_changed의 from 상태)에서 행이 있으면 보류하고, 전이마다 다시 보아 SHA가 head와 다르면 버리고 R-04를 기록"},
     {"id": "G53", "status": NEW, "field": "transitions[head_sha_changed, merged_without_valid_approval, pr_merged_observed].side_effects", "where": D,
      "need": "R-04(옛 결과 무효)·R-12(무효 병합) 기록과 record_merge_observation(side_effect_ids에 있음)을 내는 전이가 없다. return_code·record_r_code를 단 행이 없다",
      "core_took": "관측 계층이 return_record(R-04·R-12)와 record_merge_observation을 직접 기록한다. task_state.return_code는 바꾸지 않는다(반송이 아니라 기록)"},
-    {"id": "G54", "status": NEW, "field": "결과 봉투 → 사건(result_<status>), 04 §1 (c) touched_paths ⊄ allowed_paths", "where": D,
+    {"id": "G54", "status": PARTLY, "field": "결과 봉투 → 사건(result_<status>), 04 §1 (c) touched_paths ⊄ allowed_paths", "where": D,
+     "resolved_by": "core_contract.operations.accept_envelope.checks_in_order(result_scope·pr_body_fields), pr_body_required_fields, on_fail, transitions[result_pr_opened·result_out_of_scope].cond",
+     "remaining": "경로 패턴 비교·정본 승인 예외의 해석은 gate_evaluator.paths_within_scope에 명시돼 있다. 실제 PR 본문 조회·출처 인증은 코어 밖 어댑터 책임이다",
      "need": "R-01 판정(결과 봉투의 touched_paths가 허용 경로 밖·금지 경로 안이면 result_out_of_scope)이 문장뿐이고, 경로 패턴 비교 방법과 canon_change 승인 범위의 예외가 구조화돼 있지 않다. subset_of(scope_within_allowed_paths)는 글자 그대로의 목록 비교라 allowed_paths가 글롭이면 정본 파일을 따로 적어야 한다",
-     "core_took": "touched 경로는 먼저 정규화한다: 빈 값·절대 경로·역슬래시·글롭 문자·'..' 조각은 비교하지 않고 범위 밖(R-01)으로 닫고, '.' 조각과 겹친 슬래시는 지운다. 그 뒤 경로마다: 승인 scope_paths에 있으면 통과, 아니면 allowed_paths 안(같음 또는 <dir>/**)이고 forbidden_paths 밖이어야 한다(forbidden_first). 금지 쪽은 닫힌 쪽으로 판정한다: <dir>/** 밖의 글롭(<dir>/*.csv 등)은 글자 그대로의 앞부분으로 읽어 그 아래 전부를 금지로 본다(patterns_overlap, G29와 같은 읽기). 아니면 result_out_of_scope(R-01)"},
+     "core_took": "gate_evaluator가 result_scope_valid·has_fields를 평가한다. touched_paths가 목록이 아니면 R-01로 닫는다. touched 경로는 먼저 정규화한다: 빈 값·절대 경로·역슬래시·글롭 문자·'..' 조각은 비교하지 않고 범위 밖(R-01)으로 닫고, '.' 조각과 겹친 슬래시는 지운다. 그 뒤 경로마다: 승인 scope_paths에 있으면 통과, 아니면 allowed_paths 안(같음 또는 <dir>/**)이고 forbidden_paths 밖이어야 한다(forbidden_first). 금지 쪽은 닫힌 쪽으로 판정한다: <dir>/** 밖의 글롭(<dir>/*.csv 등)은 글자 그대로의 앞부분으로 읽어 그 아래 전부를 금지로 본다(patterns_overlap, G29와 같은 읽기). 아니면 result_out_of_scope(R-01). pr_opened는 pr_body_required_fields의 비어 있지 않은 본문 필드가 필요하며 누락하면 R-09 noop으로 상태·임대를 유지한다. pr_open 행의 cond가 두 검사를 다시 본다"},
     {"id": "G55", "status": NEW, "field": "core_contract.store", "where": D,
      "need": "PR 기록(번호·head·base·변경 경로·리뷰/감리 결과·승인 SHA·merge_wait.reason), completion_facts, merged_impl_counter와 묶음, 보류 큐, 관측 멱등 키, 결정 기록 목록을 담을 store 항목이 없다",
      "core_took": "store에 pr, completion_facts(추가만), audit{merged_impl_counter, batches}, held, obs_seen, decisions를 둔다. 결정은 task_state.decisions_recorded에도 복사한다"},
-    {"id": "G56", "status": NEW, "field": "envelopes.result.status_values ↔ transitions", "where": D,
-     "need": "status wip_preserved·completed_no_change·switch_signal·lease_invalid 결과 봉투를 받을 행이 없다. hard_stop.procedure는 grace_s 안의 wip_preserved를 '자기 보고로만 기록(전이 없음)'이라 하고 receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하라 하지만, 현재 임대의 그런 봉투는 수락된 뒤 unmapped_condition(R-03)이 된다",
-     "core_took": "데이터대로(행이 없으면 unmapped_condition). 시나리오는 그 봉투를 현재 임대로 보내지 않는다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
+    {"id": "G56", "status": PARTLY, "field": "envelopes.result.status_values ↔ transitions", "where": D,
+     "resolved_by": "transitions[event=result_wip_preserved].cond·noop_event, transitions[event=result_out_of_scope]",
+     "need": "중단 유예 시간 안의 wip_preserved는 검증을 통과하면 자기 보고로 기록하고 범위 위반이면 R-01로 반송한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다",
+     "remaining": "현재 임대의 completed_no_change·switch_signal·lease_invalid 처리 규칙. receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하도록 명시한다",
+     "core_took": "현재 임대의 wip_preserved는 building의 담당자 중단 기한 또는 인계 stop 단계의 request_stop 기한 전에만 수신한다. 범위 안이면 wip_preserved_reported로 기록하고 범위 밖이면 result_out_of_scope로 반송한다. 수신 조건을 만족하지 않으면 진단만 남긴다. 미등록 결과 상태는 unmapped_condition으로 처리한다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
     {"id": "G57", "status": NEW, "field": "switch_policy.forbidden_switch_reasons, return_codes[R-03]", "where": D,
      "need": "R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다",
      "core_took": "허용 출처 밖의 신호는 switch_signal 행의 cond가 거짓이라 전이하지 않고 진단 기록만 남긴다(반송하지 않음)"},

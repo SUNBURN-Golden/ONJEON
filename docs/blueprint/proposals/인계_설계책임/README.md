@@ -23,8 +23,8 @@
 
 1. [PRINCIPLES](../../../PRINCIPLES.md): 불변 원칙 10개
 2. [BLUEPRINT](../../../BLUEPRINT.md): A·Q·L·I·M, 범위, 계층, 불변식, 마일스톤
-3. [SYSTEM_CONTRACT](../../SYSTEM_CONTRACT.md), [REQUIREMENTS](../../REQUIREMENTS.md)(R01~R26), [DECISIONS](../../DECISIONS.md)(D01~D18, O01~O17)
-4. PR #3 브랜치 `claude/app-site-dev-plan-0hftib`의 ADR-0018과 D19·O18: 정체성·범위에 대한 사용자 결정. main에는 아직 없다
+3. [SYSTEM_CONTRACT](../../SYSTEM_CONTRACT.md), [REQUIREMENTS](../../REQUIREMENTS.md)(R01~R26), [DECISIONS](../../DECISIONS.md)(BP-D-01~BP-D-18, O01~O17)
+4. PR #3 브랜치 `claude/app-site-dev-plan-0hftib`의 ADR-0018과 BP-D-19·O18: 정체성·범위에 대한 사용자 결정. main에는 아직 없다
 5. [설계 통합안(검토본)](../설계통합안_검토본.md): 전 기능 범위, 통합 구조, 토의와 정본의 충돌 X-01~X-15, 결정 분류
 6. [전체 구현 계획(검토본)](../구현계획_검토본.md): 완성품 기준, 다섯 평가 축, 트랙, 단계, 코드 구조, 계약(C-01~C-20), 작업 의존, PR 완료 기준, 감리 지점
 7. [온톨로지 설계안](../온톨로지/온톨로지_설계안.md): 개념·관계 의미·적용 범위와 시점·근거 역할·미확인과 충돌·정정 이력·일관성 제약 K1~K16, 실제 세 상품의 질문 → 지식 조회 → 규칙 실행 → 설명·근거 검증, 데이터 모델·규칙 엔진과의 책임 경계
@@ -57,7 +57,7 @@
 | `tools/verify_sources.py` | 보관본 재현(reproduce)과 현재 출처 변경 감지(detect) 분리 | 구현 | 같음, 수동 `sources` 워크플로 |
 | `tools/r2_budget.py`, `infra/r2/` | R2 폭주 완화 장치(실행 전 예약 원장, 요청 계량, 고정 119키 작업) | 구현, 수동 1환경 | 같음 |
 | `tools/html_content_hash.py` | HTML 본문 해시 정규화 | 구현 | 같음 |
-| `infra/s3/` | S3 버킷 정의(미배포, R2로 대체) | 보존 | — |
+| `infra/s3/` | R2가 대체한 AWS 공시 보관소 이력 | Audit 7에서 미배포 템플릿 삭제, 폐기 안내만 보존 | — |
 | `.github/workflows/ci.yml` | 어휘·검증 자료·Python 시험·Rust fmt/clippy/test | 구현 | PR마다 |
 | `.github/workflows/sources.yml` | 원본 재현·변경 감지(수동) | 구현 | 수동 |
 | (없음) | Flutter 앱, Rust API, 워커, docproc, ai-review, Next.js 웹·관제, DB 스키마, OpenAPI | **미구현** | — |

@@ -2,18 +2,23 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 import type {
+  AcquisitionStatus,
   AmountForm,
   AmountKind,
   AssertionOrigin,
+  CalculationIssueCode,
   Capability,
   CapabilityState,
   ConfirmParty,
+  ContractSnapshotSensitivity,
   ContractVersionMatch,
   CorrectionReason,
   Criticality,
+  DerivationKind,
   DiffGroup,
   DiffType,
   DisplayStatus,
+  DocRole,
   ErrorClass,
   EvidenceRole,
   FactSource,
@@ -25,10 +30,12 @@ import type {
   PlanAction,
   PriceBasis,
   PriceUnavailableReason,
+  PublicationState,
   ReviewStatus,
+  Rounding,
   RowLabel,
+  SaleStatus,
   ScopeRelation,
-  Sensitivity,
   Tri,
   UsageRestriction,
   ValueState,
@@ -205,7 +212,15 @@ export interface UnknownOverlap {
 }
 
 /**
- * 결론별 부분 보류 표시 (02 §1.6·§2.4)
+ * 결론의 보류 상태와 미확인 항목
+ */
+export interface DependencyStatus {
+  dependency_state: string;
+  unknown_overlap: UnknownOverlap[];
+}
+
+/**
+ * 개인 계약 합산 결론의 부분 보류 표시 (02 §1.6·§2.4)
  */
 export interface DependencyInfo {
   /**
@@ -268,7 +283,7 @@ export interface ViewLine {
   amounts?: Amount[];
   values?: ViewValue[];
   gaps?: string[];
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
 }
 
 /**
@@ -325,6 +340,10 @@ export interface CompareCell {
    */
   applicability: string;
   display_status: DisplayStatus;
+  /**
+   * 근거 참조. 확인된 값·적용 여부·금액을 표시하는 셀에는 필수(check_compare_view)
+   */
+  refs?: string[];
   amounts?: Amount[];
 }
 
@@ -451,7 +470,10 @@ export interface ContractSnapshot {
    * 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
    */
   usage_counters: unknown[];
-  sensitivity: Sensitivity;
+  /**
+   * 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
+   */
+  sensitivity: ContractSnapshotSensitivity;
   user_confirmed_at?: string;
 }
 
@@ -492,6 +514,103 @@ export interface CoverageDetail {
    */
   layers: DetailLayer[];
   result_state: ResultState;
+}
+
+/**
+ * DiscoveryListing
+ */
+export interface DiscoveryListing {
+  /**
+   * 공시실의 탭 분류
+   */
+  sale_status: SaleStatus;
+  request: DisclosureRequest;
+  observed_at?: string;
+  /**
+   * 실행 중 관측한 HTTP 상태
+   */
+  http_status?: number;
+  /**
+   * 파서에 전달된 목록 바이트의 해시
+   */
+  response_sha256?: string;
+  termination?: ListingTermination;
+  gap?: DiscoveryGap;
+  rows: DisclosedSaleRow[];
+}
+
+/**
+ * ListingTermination
+ */
+export interface ListingTermination {
+  /**
+   * 응답에서 확인한 목록 종료 방식
+   */
+  basis: string;
+  page_count: number;
+  /**
+   * 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+   */
+  row_count: number;
+}
+
+/**
+ * DiscoveryGap
+ */
+export interface DiscoveryGap {
+  acquisition_status: AcquisitionStatus;
+  reason: string;
+}
+
+/**
+ * DisclosedSaleRow
+ */
+export interface DisclosedSaleRow {
+  /**
+   * 출처 목록 안에서의 행 식별자
+   */
+  listing_row_id: string;
+  /**
+   * 응답 배열의 1부터 시작하는 위치
+   */
+  source_row_number: number;
+  /**
+   * 보험사가 게시한 코드
+   */
+  product_code: string;
+  reference_product_code?: string;
+  product_group_code?: string;
+  product_name: string;
+  sale_start: string;
+  /**
+   * 출처가 무기한을 표시하면 null
+   */
+  sale_end: string | null;
+  expected_documents: ExpectedDocument[];
+}
+
+/**
+ * 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+ */
+export interface DiscoveryManifest {
+  schema_version: string;
+  adapter_version: string;
+  source_id: string;
+  insurer_id: string;
+  /**
+   * 공시 조회 채널
+   */
+  channel: string;
+  /**
+   * 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+   */
+  fixture_only: boolean;
+  queried_doc_roles: DocRole[];
+  /**
+   * 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+   */
+  complete: boolean;
+  listings: DiscoveryListing[];
 }
 
 /**
@@ -537,6 +656,17 @@ export interface PayoutResult {
 }
 
 /**
+ * 금액을 결정할 수 없는 연산의 구조화된 사유
+ */
+export interface CalculationIssue {
+  code: CalculationIssueCode;
+  /**
+   * 원인이 발생한 연산의 평가 trace 경로
+   */
+  path: string;
+}
+
+/**
  * 평가 trace 한 노드
  */
 export interface TraceEntry {
@@ -570,12 +700,16 @@ export interface EvaluationResult {
   rule_id: string;
   rule_version: string;
   /**
-   * 규칙이 속한 릴리스. fixture 규칙만 null
+   * 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+   */
+  publication_state?: PublicationState;
+  /**
+   * 규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다
    */
   release_id: string | null;
   rule_content_hash: string;
   /**
-   * 규칙이 인코딩한 근거 조항(불변 원칙 5)
+   * 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
    */
   evidence_refs: string[];
   /**
@@ -590,6 +724,10 @@ export interface EvaluationResult {
    */
   contract_effect?: ContractEffectResult;
   missing_inputs: string[];
+  /**
+   * 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+   */
+  amount_issues?: CalculationIssue[];
   trace: TraceEntry[];
   input_snapshot_hash: string;
 }
@@ -599,7 +737,7 @@ export interface EvaluationResult {
  */
 export interface ChainStep {
   /**
-   * viewmodel, evaluation, rule, assertion, clause, segment, edition, raw, source, criterion (02 §2.4). 어휘 축 승격 대기
+   * viewmodel, evaluation, rule, assertion, clause, segment, edition, premium, raw, source, criterion (BLUEPRINT §5.2, 02 §2.4). 어휘 축 승격 대기
    */
   level: string;
   ref: string;
@@ -623,6 +761,37 @@ export interface EvidenceView {
    */
   quote_shown: boolean;
   result_state: ResultState;
+}
+
+/**
+ * DisclosureRequest
+ */
+export interface DisclosureRequest {
+  method: string;
+  url: string;
+  /**
+   * POST 폼 필드
+   */
+  form?: Record<string, string>;
+}
+
+/**
+ * 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+ */
+export interface ExpectedDocument {
+  expected_document_id: string;
+  listing_row_id: string;
+  doc_role: DocRole;
+  /**
+   * 종류별 기대 근거가 되는 출처 목록의 필드
+   */
+  source_field: string;
+  acquisition_status: AcquisitionStatus;
+  /**
+   * 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+   */
+  document_request?: DisclosureRequest;
+  gap_reason?: string;
 }
 
 /**
@@ -686,7 +855,7 @@ export interface NeedResult {
   reasons: NeedReason[];
   decisive_inputs: DecisiveInput[];
   deps?: ConclusionDependency;
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
   result_state: ResultState;
 }
 
@@ -838,25 +1007,114 @@ export interface PlanView {
 }
 
 /**
+ * 가격에 포함된 담보 한 건. 묶음 금액을 담보 단가로 배분하지 않는다
+ */
+export interface PremiumComponent {
+  cov_ref: string;
+  /**
+   * 원문에서 확인한 담보 가입금액. 미확인 시 생략하며 비교 자격은 보류한다
+   */
+  insured_amount_krw?: number;
+}
+
+/**
+ * 파생 계산에 들어간 원문 금액과 그 근거. 금액은 근거 구절의 전체 토큰과 일치해야 한다
+ */
+export interface PremiumDerivationInput {
+  amount_krw: number;
+  evidence_ref: string;
+}
+
+/**
+ * 파생 나눗셈의 반올림. 생략하면 정확히 나누어떨어져야 한다
+ */
+export interface PremiumDerivationRounding {
+  mode: Rounding;
+  unit_krw: number;
+}
+
+/**
+ * 파생 가격의 구조화된 계산 기록. 자유 문장이 아니라 입력·결과·횟수·반올림을 재현 가능하게 적는다
+ */
+export interface PremiumDerivation {
+  kind: DerivationKind;
+  result_krw: number;
+  inputs: PremiumDerivationInput[];
+  /**
+   * 나누는 납입 횟수. period_total_over_count·annual_over_12에서 필수
+   */
+  count?: number;
+  rounding?: PremiumDerivationRounding;
+  /**
+   * rate_table_reproduction의 요율표·산식 산출물 근거
+   */
+  rate_artifact_ref?: string;
+  /**
+   * rate_table_reproduction의 재현 기록 근거
+   */
+  reproduction_record_ref?: string;
+}
+
+/**
  * 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
  */
 export interface PremiumObservation {
   id: string;
   /**
+   * 공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다
+   */
+  product_ref?: string;
+  /**
+   * 가격이 적용되는 판매 구성 판(개정판·판매 채널 포함)
+   */
+  sales_config_ref?: string;
+  /**
+   * 가격이 특정 담보 행을 가리킬 때 그 담보. 상품·묶음 전체 가격에는 생략한다
+   */
+  coverage_ref?: string;
+  /**
+   * 가격이 포함하는 주계약·특약 담보와 담보별 가입금액. 구성을 모르는 원시 관측은 생략할 수 있다
+   */
+  components?: PremiumComponent[];
+  /**
    * 근거 1개 이상
    */
   evidence: EvidenceLink[];
   /**
-   * 원문 금액(정수 원). 공백이 있어도 보존한다
+   * 가격 원문 바이트의 불변 개정 식별자(raw:sha256). 같은 URL의 가격표 변경도 구분한다
    */
-  raw_amount: number;
+  source_revision?: string;
+  /**
+   * 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
+   */
+  raw_amount?: number;
   price_basis: PriceBasis;
+  /**
+   * 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
+   */
+  derivation_kind?: DerivationKind;
+  /**
+   * 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
+   */
+  derivation?: PremiumDerivation;
   observed_at: string;
   source_published_at?: string;
   /**
    * 소스가 밝힌 기준일
    */
   source_as_of?: string;
+  /**
+   * 원문 근거로 확인한 적용 시작일(포함)
+   */
+  effective_from?: string;
+  /**
+   * 원문 근거로 확인한 적용 종료일(포함). 미확인 또는 종료기한이 없으면 생략
+   */
+  effective_to?: string;
+  /**
+   * 종료기한 없이 적용됨이 확인된 경우 true. 종료일 미확인은 생략
+   */
+  effective_open_ended?: boolean;
   /**
    * 월납·연납 등. 연납÷12를 월납으로 쓰지 않는다. 어휘 축 승격 대기
    */
@@ -879,10 +1137,14 @@ export interface PremiumObservation {
   missing_dimensions: string[];
   comparison_basis_id?: string;
   /**
-   * 조건·구성·기준일이 모두 있고 accepted일 때만 true (K13)
+   * 금액, 가격 대상과 구성, 조건, 기준일을 덮는 적용 기간과 원문 판을 확인하고 accepted일 때만 true (K13)
    */
   comparison_eligible: boolean;
   value_state: ValueState;
+  /**
+   * 금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
+   */
+  unknown_reason?: string;
   review_status: ReviewStatus;
   review_decision_id?: string;
   /**
@@ -1015,11 +1277,18 @@ export interface ScenarioResult {
    * 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
    */
   evaluation?: EvaluationResult;
+  /**
+   * 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+   */
+  result_code?: string;
   judgements: InputJudgement[];
   blocked_by: BlockedBy[];
   remaining_gaps: string[];
   explain?: Explain;
+  /**
+   * 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
+   */
   display_status: DisplayStatus;
   result_state: ResultState;
-  dependency?: DependencyInfo;
+  dependency?: DependencyStatus;
 }

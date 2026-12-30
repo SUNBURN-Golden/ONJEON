@@ -57,8 +57,8 @@ def r12(rep, cx):
         w.queue_file(hb2, name=f"{time.time_ns()}-crash.json")
         res = w.drain(die_at=["drain:processed_unmoved"])
         snap_after_crash = snapshot_task(w, BASIC)
-        rep.ok("처리한 뒤 파일을 옮기기 전에 데몬이 죽었다: 파일은 큐에 남고 처리 결과는 저장되어 있다",
-               res.killed and any(p.name.endswith("crash.json") for p in w.layout.daemon_inbox.glob("*.json")))
+        rep.ok("처리한 뒤 보관하기 전에 데몬이 죽었다: 파일은 처리 중인 큐에 남고 처리 결과는 저장되어 있다",
+               res.killed and any(p.name.endswith("crash.json") for p in w.layout.daemon_inflight.glob("*.json")))
         m = w.mark()
         out = finished(drain_ok(w))
         rep.eq("재시작 뒤 같은 파일이 다시 전달되면 noop이고 상태는 첫 처리 뒤와 같다",
@@ -255,7 +255,6 @@ def r17(rep, cx):
 
 # =============================================================== R8
 def r8(rep, cx):
-    H1 = "1" * 40
     with cx.world() as w:
         go = str(w.layout.root / "go")
         w.init_task(GATED).result
@@ -263,13 +262,26 @@ def r8(rep, cx):
         w.grant(GATED).result
         instr = w.latest_instruction(GATED)
         touched = "tools/mock/gated/x.py"
-        h = w.start_builder(instr, [{"op": "first_heartbeat"}, {"op": "result", "status": "pr_opened",
-                                                                   "fields": {"pr_number": 9, "head_sha": H1, "touched_paths": [touched]}},
+        # audit6-daemon-scope-from-real-diff: the builder commits one file but claims another (both in scope);
+        # the daemon must take the scope from the real diff, not the claim
+        h = w.start_builder(instr, [{"op": "first_heartbeat"},
+                                    {"op": "write", "path": touched, "content": "x = 1\n"},
+                                    {"op": "git_commit", "message": "gated work"},
+                                    {"op": "result", "status": "pr_opened",
+                                     "fields": {"pr_number": 9, "head_sha": "@HEAD@",
+                                                "touched_paths": ["tools/mock/gated/claimed.py"]}},
                                     {"op": "sleep", "s": 3600}])
         w.wait_log(h, "result")
         m = w.mark()
         drain_ok(w)
-        w.observe(GATED, "ci", {"conclusion": "success", "sha": H1}).result
+        pr = w.snap()["pr"][GATED]
+        rep.eq("PR 범위는 실제 diff(merge-base..head), 빌더가 신고한 경로가 아니다(audit6)",
+               ([touched], False), (pr["changed_paths"], pr["diff_unavailable"]))
+        rep.eq("신고와 실제 diff가 다르면 진단 기록이 남는다",
+               [("pr_claimed_paths_differ", ["tools/mock/gated/claimed.py"], [touched])],
+               [(r["what"], r["claimed_paths"], r["diff_paths"]) for r in w.journal()[m:]
+                if r["kind"] == "diagnostic_record" and r["what"] == "pr_claimed_paths_differ"])
+        w.observe(GATED, "ci", {"conclusion": "success", "sha": pr["head_sha"]}).result
         pr = w.snap()["pr"][GATED]
         w.observe(GATED, "review_result", {"verdict": "approved", "sha": pr["head_sha"], "reviewer": pr["reviewer"],
                                            "reviewer_family": w.ports().builders.family(pr["reviewer"])}).result

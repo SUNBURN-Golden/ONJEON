@@ -17,6 +17,12 @@ pub const CONTRACT_EFFECTS: [&str; 3] = ["none", "void_refund_premium", "termina
 pub const UNKNOWN_POLICY: &str = "use_three_valued_logic_never_default_to_zero";
 /// Allowed `publication_state` values; must match `publication_state` in vocabulary.json.
 pub const PUBLICATION_STATES: [&str; 3] = ["fixture_only", "candidate", "released"];
+/// Optional provenance tags for synthetic and design-validation rules (`fixture_only`).
+pub const EXAMPLE_KINDS: [&str; 3] = [
+    "synthetic_not_a_real_product",
+    "real_clause_design_validation",
+    "ontology_case_validation",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputType {
@@ -297,7 +303,7 @@ pub struct Rule {
     pub(crate) rule_id: String,
     /// Version of this rule's content. Bump whenever the clause or its encoding changes.
     pub(crate) rule_version: String,
-    /// Dataset release that published this rule. Required unless `fixture_only`.
+    /// Dataset release for a candidate or released rule. Fixtures have no release ID.
     pub(crate) release_id: Option<String>,
     /// SHA-256 of the canonical rule JSON (keys sorted, `release_id` excluded).
     /// Identifies the exact content even if someone forgets to bump `rule_version`.
@@ -329,20 +335,99 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
     "contract_effect",
 ];
 
+/// Parse the complete artifact before extracting metadata and validating with [`Rule::from_json`].
+pub use crate::strict_json::from_slice as parse_rule_json;
+
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 8_192;
+
+fn is_rule_identifier(value: &str) -> bool {
+    // RuleEvidenceRef embeds both identifiers as [A-Za-z0-9._-]+ tokens.
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn is_release_id(value: &str) -> bool {
+    // Match the shared ReleaseId schema without interpreting the date or sequence.
+    value
+        .strip_prefix("rel:")
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(date, sequence)| {
+            date.len() == 8
+                && date.bytes().all(|byte| byte.is_ascii_digit())
+                && !sequence.is_empty()
+                && sequence.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+fn validate_json_size(root: &J) -> Result<(), RuleError> {
+    let mut pending = vec![(root, 1)];
+    let mut nodes = 1;
+    while let Some((value, depth)) = pending.pop() {
+        let children = value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(value.as_object().into_iter().flat_map(|obj| obj.values()));
+        for child in children {
+            if depth == MAX_DEPTH {
+                return Err(RuleError::at(
+                    "$",
+                    format!("rule JSON exceeds maximum depth of {MAX_DEPTH}"),
+                ));
+            }
+            // Count each child before pushing it so the traversal stays bounded.
+            if nodes == MAX_NODES {
+                return Err(RuleError::at(
+                    "$",
+                    format!("rule JSON exceeds maximum node count of {MAX_NODES}"),
+                ));
+            }
+            nodes += 1;
+            pending.push((child, depth + 1));
+        }
+    }
+    Ok(())
+}
+
 impl Rule {
+    /// Load rule JSON text, rejecting duplicate keys at every depth (including
+    /// keys that become equal after JSON escape decoding). After deserialization,
+    /// apply the tree limits in [`Rule::from_json`].
     pub fn from_json_str(s: &str) -> Result<Rule, RuleError> {
-        let v: J = serde_json::from_str(s)
+        let v = parse_rule_json(s.as_bytes())
             .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))?;
         Rule::from_json(&v)
     }
 
+    /// Load an already parsed JSON value. Duplicate members cannot be recovered
+    /// from a `Value`; use [`Rule::from_json_str`] for untrusted JSON text.
+    ///
+    /// Rule IDs and versions must match `^[A-Za-z0-9._-]+$`. A release ID,
+    /// when supplied as a string, must match `^rel:[0-9]{8}-[0-9]+$`.
+    ///
+    /// The whole rule is limited to 64 levels and 8,192 JSON values. The root
+    /// counts as both level one and one value. Object keys do not count as values.
+    /// The limits are checked before parsing expressions or hashing the rule.
     pub fn from_json(v: &J) -> Result<Rule, RuleError> {
         let obj = v
             .as_object()
             .ok_or_else(|| RuleError::at("$", "rule must be a JSON object"))?;
+        validate_json_size(v)?;
         for k in obj.keys() {
             if !TOP_LEVEL_KEYS.contains(&k.as_str()) {
                 return Err(RuleError::at("$", format!("unknown top-level key `{k}`")));
+            }
+        }
+        let example_kind = obj.get("example_kind");
+        if let Some(kind) = example_kind {
+            if !kind.as_str().is_some_and(|s| EXAMPLE_KINDS.contains(&s)) {
+                return Err(RuleError::at(
+                    "example_kind",
+                    format!("must be one of {}", EXAMPLE_KINDS.join("|")),
+                ));
             }
         }
         let get_str = |key: &str| -> Result<String, RuleError> {
@@ -351,18 +436,24 @@ impl Rule {
                 .map(str::to_string)
                 .ok_or_else(|| RuleError::at("$", format!("`{key}` must be a string")))
         };
-        let rule_id = get_str("rule_id")?;
-        if rule_id.trim().is_empty() {
-            return Err(RuleError::at("rule_id", "must not be empty"));
-        }
-        let rule_version = get_str("rule_version")?;
-        if rule_version.trim().is_empty() {
-            return Err(RuleError::at("rule_version", "must not be empty"));
-        }
+        let get_identifier = |key: &str| -> Result<String, RuleError> {
+            let value = get_str(key)?;
+            if !is_rule_identifier(&value) {
+                return Err(RuleError::at(key, "must match ^[A-Za-z0-9._-]+$"));
+            }
+            Ok(value)
+        };
+        let rule_id = get_identifier("rule_id")?;
+        let rule_version = get_identifier("rule_version")?;
         let release_id = match obj.get("release_id") {
             None | Some(J::Null) => None,
-            Some(J::String(r)) if !r.trim().is_empty() => Some(r.clone()),
-            _ => return Err(RuleError::at("release_id", "must be a non-empty string")),
+            Some(J::String(r)) if is_release_id(r) => Some(r.clone()),
+            _ => {
+                return Err(RuleError::at(
+                    "release_id",
+                    "must be a string matching ^rel:[0-9]{8}-[0-9]+$",
+                ))
+            }
         };
         let schema_version = get_str("schema_version")?;
         if schema_version != SCHEMA_VERSION && schema_version != SCHEMA_VERSION_0_2 {
@@ -420,6 +511,19 @@ impl Rule {
                 "must be fixture_only|candidate|released (packages/schemas/vocabulary.json)",
             ));
         }
+        let fixture_only = publication_state == "fixture_only";
+        if example_kind.is_some() && !fixture_only {
+            return Err(RuleError::at(
+                "example_kind",
+                "validation examples must have publication_state fixture_only",
+            ));
+        }
+        if fixture_only && release_id.is_some() {
+            return Err(RuleError::at(
+                "release_id",
+                "fixture_only rules cannot belong to a release",
+            ));
+        }
         let evidence_refs: Vec<String> = match obj.get("evidence_refs") {
             Some(J::Array(a)) => a
                 .iter()
@@ -446,13 +550,13 @@ impl Rule {
                 ));
             }
         }
-        if publication_state != "fixture_only" && evidence_refs.is_empty() {
+        if !fixture_only && evidence_refs.is_empty() {
             return Err(RuleError::at(
                 "evidence_refs",
                 "a publishable rule needs at least one evidence reference (principle 5)",
             ));
         }
-        if publication_state != "fixture_only" && release_id.is_none() {
+        if !fixture_only && release_id.is_none() {
             return Err(RuleError::at(
                 "release_id",
                 "a publishable rule must name the release it belongs to",
@@ -779,6 +883,10 @@ fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), Rule
                     Some((name, t)) => (Expr::Input(name.to_string()), Ty::from(t)),
                     None => return Err(RuleError::at(&p, "must name a declared input")),
                 },
+                "str" => a
+                    .as_str()
+                    .map(|s| (Expr::Lit(Value::Str(s.to_owned())), Ty::Str))
+                    .ok_or_else(|| RuleError::at(&p, "must be a string"))?,
                 "rate" => a
                     .as_str()
                     .and_then(parse_rate)

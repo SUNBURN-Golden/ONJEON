@@ -1,7 +1,7 @@
 """Rust emitter: vocabulary enums and wire structs (serde)."""
 from __future__ import annotations
 
-from schema_model import Model, Type, pascal
+from schema_model import Axis, Model, Type, pascal
 
 KEYWORDS = {
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if",
@@ -59,6 +59,31 @@ def field_ident(name: str) -> tuple[str, bool]:
     return (name + "_", True) if name in KEYWORDS else (name, False)
 
 
+def rust_string(value: str) -> str:
+    escapes = {'"': r'\"', "\\": r"\\"}
+    body = "".join(
+        f"\\u{{{ord(char):x}}}" if ord(char) < 32 or ord(char) == 127 else escapes.get(char, char)
+        for char in value
+    )
+    return f'"{body}"'
+
+
+def emit_metadata_lookup(axis: Axis, field: str, signature: str, describe: str, render, default: str) -> str:
+    out = [f"\n    /// {describe}\n    pub const fn {signature} {{\n"]
+    cases = [v for v in axis.values if v.get(field)]
+    if cases:
+        out.append("        match self {\n")
+        for v in cases:
+            out.append(f"            Self::{variant(v['code'])} => {render(v[field])},\n")
+        if len(cases) < len(axis.values):
+            out.append(f"            _ => {default},\n")
+        out.append("        }\n")
+    else:
+        out.append(f"        {default}\n")
+    out.append("    }\n")
+    return "".join(out)
+
+
 def emit_vocabulary(model: Model) -> str:
     out = [HEADER, "use serde::{Deserialize, Serialize};\n",
            f'/// Version of packages/schemas/vocabulary.json these enums were generated from.\npub const VOCABULARY_VERSION: &str = "{model.vocabulary_version}";\n']
@@ -83,10 +108,38 @@ def emit_vocabulary(model: Model) -> str:
         out.append("    pub fn as_str(self) -> &'static str {\n        match self {\n")
         for v in axis.values:
             out.append(f'            {name}::{variant(v["code"])} => "{v["code"]}",\n')
-        out.append("        }\n    }\n}\n\n")
+        out.append("        }\n    }\n")
+        out.append(emit_metadata_lookup(
+            axis, "screen_ko", "screen_ko(self) -> Option<&'static str>",
+            "Canonical Korean screen text. None means no direct display.",
+            lambda label: f"Some({rust_string(label)})", "None",
+        ))
+        out.append(emit_metadata_lookup(
+            axis, "deprecated_aliases", "deprecated_aliases(self) -> &'static [&'static str]",
+            "Historical spellings for reference. Wire decoding accepts canonical codes only.",
+            lambda aliases: "&[" + ", ".join(map(rust_string, aliases)) + "]", "&[]",
+        ))
+        if axis.has_maps_to:
+            out.append(emit_metadata_lookup(
+                axis, "maps_to", "maps_to(self) -> Option<AcquisitionStatus>",
+                "Vocabulary mapping to acquisition status. Archival requires separate evidence.",
+                lambda code: f"Some(AcquisitionStatus::{variant(code)})", "None",
+            ))
+        if axis.id == "diff_type":
+            groups = {v["code"] for v in model.axes["diff_group"].values}
+            out.append("\n    /// The group declared in the vocabulary for this change.\n")
+            out.append("    pub fn group(self) -> DiffGroup {\n        match self {\n")
+            for v in axis.values:
+                if v.get("group") not in groups:
+                    raise ValueError(f"diff_type.{v['code']}: group must be a diff_group code")
+                out.append(f"            Self::{variant(v['code'])} => DiffGroup::{variant(v['group'])},\n")
+            out.append("        }\n    }\n")
+        out.append("}\n\n")
     out.append("/// Every axis with its codes, in vocabulary order. Used by tests to compare with vocabulary.json.\n")
     out.append("pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {\n    vec![\n")
     for axis in model.axes.values():
+        if axis.source is not None:
+            continue
         name = pascal(axis.id)
         out.append(f"        ({name}::AXIS, {name}::ALL.iter().map(|v| v.as_str()).collect()),\n")
     out.append("    ]\n}\n")

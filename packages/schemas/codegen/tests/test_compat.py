@@ -390,6 +390,10 @@ class CheckCompatScript(unittest.TestCase):
         shutil.copytree(sm.SCHEMAS_DIR / "codegen", dst / "codegen", ignore=shutil.ignore_patterns("tests", "generated", "evidence", "__pycache__"))
         shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
         shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+        # The synthetic baseline is tagged contracts-0.1.0, so its package version
+        # stays 0.1.0 even after the live contract version moves forward.
+        cargo = dst / "Cargo.toml"
+        cargo.write_text(cargo.read_text(encoding="utf-8").replace('version = "0.2.0"', 'version = "0.1.0"', 1), encoding="utf-8")
         if generated:
             shutil.copytree(sm.SCHEMAS_DIR / "src" / "generated", dst / "src" / "generated")
             for lang in ("ts", "dart"):
@@ -403,6 +407,12 @@ class CheckCompatScript(unittest.TestCase):
             client.write_text(source.replace(before, after, 1), encoding="utf-8")
         if lockfile:
             shutil.copy(REPO_LOCK, root / "Cargo.lock")  # the script pins the probe with the repository lockfile
+            lock = root / "Cargo.lock"
+            lines = lock.read_text(encoding="utf-8").splitlines(True)
+            for i, line in enumerate(lines):
+                if line.strip() == 'name = "onjeon-contracts"' and lines[i + 1].strip() == 'version = "0.2.0"':
+                    lines[i + 1] = lines[i + 1].replace("0.2.0", "0.1.0")
+            lock.write_text("".join(lines), encoding="utf-8")
         self.git(root, "init", "-q")
         self.git(root, "add", "-A")
         self.git(root, "commit", "-q", "-m", "baseline")

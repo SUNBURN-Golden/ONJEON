@@ -72,7 +72,11 @@ impl<'de> Visitor<'de> for StrictVisitor {
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if values.contains_key(&key) {
-                return Err(de::Error::custom(format!("duplicate JSON key {key:?}")));
+                // Preserve both the quoted JSON diagnostic and the rule loader's key label.
+                return Err(de::Error::custom(format!(
+                    "duplicate JSON key {key:?} (duplicate JSON key `{}`)",
+                    key.escape_debug()
+                )));
             }
             let StrictValue(value) = map.next_value()?;
             values.insert(key, value);

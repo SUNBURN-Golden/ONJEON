@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from daemon import dry_run, scenarios as sc, scenarios_flow as fl, static_checks  # noqa: E402
 from daemon.core import Rules  # noqa: E402
+from daemon.core.ports import PreconditionFailed  # noqa: E402
 from daemon.mock_env import MockEnv  # noqa: E402
 
 RULES = ROOT / "docs/blueprint/proposals/설계검토_결과/daemon_rules.json"
@@ -95,6 +96,23 @@ class FencedWriteDedup(unittest.TestCase):
 
     def send(self, env, event, request):
         return env.event(event, sc.BASIC, **copy.deepcopy(request))
+
+    def use_file_store(self, env, layout):
+        from daemon.runner_verify.adapters import FileStore
+
+        class ReceiverStore(FileStore):
+            # MockRemote holds its store's _lock from the final lease read through the write.
+            # Bind that interface to the same task fence as the file-backed receive hook.
+            @property
+            def _lock(self):
+                return self.lease_fence(sc.BASIC)
+
+        store = FileStore(layout)
+        with store.transaction() as d:
+            d.update(env.snap())
+        env.ports.store = store
+        env.ports.remote.store = ReceiverStore(layout)
+        return store
 
     def test_replay_is_a_noop_even_after_core_restart(self):
         for event in self.EVENTS:
@@ -175,7 +193,7 @@ class FencedWriteDedup(unittest.TestCase):
         request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         store = mock.Mock()
         store.snapshot.return_value = {"tasks": {sc.BASIC: {"lease_record": {
-            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1"}}}}
+            "lease_id": "L1", "branch": "task/T-MOCK-BASIC-a1", "status": "active"}}}}
         for entry in (None, {"lease_id": "other", "token": "fixture-other"},
                       {"lease_id": "L1", "token": "fixture-revoked", "revoked_ns": 1}):
             with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
@@ -208,23 +226,21 @@ class FencedWriteDedup(unittest.TestCase):
                     env, request = self.ready()
                     if backend == "file":
                         layout = Layout(tmp).make()
-                        store = FileStore(layout)
-                        with store.transaction() as d:
-                            d.update(env.snap())
-                        env.ports.store = store
+                        self.use_file_store(env, layout)
                     ports = copy.copy(env.ports)
                     if backend == "file":
                         ports.store = FileStore(layout)  # independent adapter, same flock
                     other_core = DaemonCore(env.rules, ports)
                     result = env.builder_for(sc.BASIC).result_envelope(env.instr(sc.BASIC), "failed_tests")
                     started, release, attempting, replaced = Event(), Event(), Event(), Event()
-                    execute = env.ports.remote.execute
+                    # Pause the receiver at the write itself, after its final lease check.
+                    writes = env.ports.remote.writes
 
-                    def write(*args):
+                    def write(item):
                         started.set()
                         self.assertTrue(release.wait(timeout=10))
                         self.assertEqual(env.lease(sc.BASIC)["lease_generation"], request["lease_generation"])
-                        execute(*args)
+                        writes.append(item)
 
                     def replace():
                         attempting.set()
@@ -232,19 +248,47 @@ class FencedWriteDedup(unittest.TestCase):
                         replaced.set()
                         return out
 
-                    with mock.patch.object(env.ports.remote, "execute", side_effect=write), ThreadPoolExecutor(max_workers=2) as pool:
+                    with mock.patch.object(env.ports.remote, "writes", wraps=writes) as sink, ThreadPoolExecutor(max_workers=2) as pool:
+                        sink.append.side_effect = write
                         sending = pool.submit(self.send, env, event, request)
                         try:
                             self.assertTrue(started.wait(timeout=10))
                             replacing = pool.submit(replace)
                             self.assertTrue(attempting.wait(timeout=10))
                             self.assertFalse(replaced.wait(timeout=0.1), "lease replaced during remote execution")
+                            self.assertFalse(replacing.done())
                         finally:
                             release.set()
                         self.assertTrue(sending.result(timeout=10)["written"])
                         self.assertTrue(replacing.result(timeout=10)["accepted"])
                     self.assertEqual(env.lease(sc.BASIC)["lease_generation"], 2)
                     self.assertEqual(len(env.ports.remote.writes), 1)
+                    self.assertEqual(env.ports.remote.writes[0][2:], (request["lease_generation"], request["envelope_id"]))
+
+    def test_replacement_in_transit_rejects_the_previous_generations_write(self):
+        from daemon.runner_verify.common import Layout
+
+        for event in self.EVENTS:
+            for backend in ("memory", "file"):
+                with self.subTest(event=event, backend=backend), tempfile.TemporaryDirectory() as tmp:
+                    env, request = self.ready()
+                    if backend == "file":
+                        self.use_file_store(env, Layout(tmp).make())
+                    execute = env.ports.remote.execute
+
+                    def replace_before_receipt(*args):
+                        retry = env.builder_for(sc.BASIC).send_result(env.instr(sc.BASIC), "failed_tests")
+                        self.assertTrue(retry["accepted"])
+                        self.assertEqual(env.lease(sc.BASIC)["lease_generation"], 2)
+                        return execute(*args)
+
+                    with mock.patch.object(env.ports.remote, "execute", side_effect=replace_before_receipt):
+                        out = self.send(env, event, request)
+                    self.assertEqual((out["written"], out["noop"], out["return_code"]),
+                                     (False, "late_envelope_rejected", "R-11"))
+                    self.assertEqual(env.ports.remote.writes, [])
+                    self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+                    self.assertFalse(self.send(env, event, request)["written"])
 
     def test_file_dispatch_guard_blocks_another_process_without_a_transaction(self):
         import subprocess
@@ -263,7 +307,8 @@ class FencedWriteDedup(unittest.TestCase):
                       "with store.transaction() as d: d['tasks']['probe'] = 'after'\n")
             process = None
             try:
-                with store.dispatch_guard() as d:
+                with store.lease_fence("probe"):
+                    d = store.snapshot()
                     self.assertEqual(d["tasks"]["probe"], "before")
                     d["tasks"]["probe"] = "snapshot-only"
                     process = subprocess.Popen([sys.executable, "-I", "-c", source], stdout=subprocess.PIPE,
@@ -280,6 +325,49 @@ class FencedWriteDedup(unittest.TestCase):
                     if process.poll() is None:
                         process.kill()
                     process.communicate()
+
+    def test_heartbeats_commit_while_remote_dispatch_is_blocked(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from daemon.core import DaemonCore
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+        for event in self.EVENTS:
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                self.use_file_store(env, layout)
+                ports = copy.copy(env.ports)
+                ports.store = FileStore(layout)  # independent adapter, same flock
+                other_core = DaemonCore(env.rules, ports)
+                started, release = Event(), Event()
+                execute = env.ports.remote.execute
+
+                def write(*args):
+                    started.set()
+                    self.assertTrue(release.wait(timeout=10))
+                    return execute(*args)
+
+                def heartbeat(n):
+                    inst = env.instr(sc.BASIC)
+                    payload = env.builder_for(sc.BASIC).heartbeat_envelope(inst, envelope_id=f"DURING-WRITE-{n}")
+                    return other_core.submit_envelope(sc.BASIC, "heartbeat", payload)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=write), ThreadPoolExecutor(max_workers=2) as pool:
+                    sending = pool.submit(self.send, env, event, request)
+                    try:
+                        self.assertTrue(started.wait(timeout=5))
+                        for n in range(3):
+                            env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                            self.assertTrue(pool.submit(heartbeat, n).result(timeout=3)["accepted"])
+                            self.assertEqual(env.lease(sc.BASIC)["last_heartbeat_at"], env.clock.now())
+                        other_core.tick()
+                        self.assertEqual(env.lease(sc.BASIC)["status"], "active")
+                        self.assertFalse(sending.done())
+                    finally:
+                        release.set()
+                    self.assertTrue(sending.result(timeout=5)["written"])
+                self.assertEqual(len(env.ports.remote.writes), 1)
 
     def test_missing_identity_is_rejected_without_marking_seen(self):
         for event in self.EVENTS:
@@ -305,8 +393,8 @@ class FencedWriteDedup(unittest.TestCase):
                 active = []
 
                 @contextlib.contextmanager
-                def tracked():
-                    with transaction() as d:
+                def tracked(task_id=None):
+                    with transaction(task_id) as d:
                         active.append(True)
                         try:
                             yield d
@@ -323,6 +411,7 @@ class FencedWriteDedup(unittest.TestCase):
                     committed = env.snap()
                     self.assertEqual(len(committed["tasks"][task_id]["inbox_seen"]), len(before["inbox_seen"]) + 1)
                     self.assertEqual(sc.tr(committed["journal"])[-1], ("building", "building", event))
+                    return True
 
                 with mock.patch.object(env.store, "transaction", tracked), mock.patch.object(env.ports.remote, "execute", side_effect=execute) as remote:
                     self.assertTrue(self.send(env, event, request)["written"])
@@ -349,8 +438,8 @@ class FencedWriteDedup(unittest.TestCase):
                 transaction = env.store.transaction
 
                 @contextlib.contextmanager
-                def fail_commit():
-                    with transaction() as d:
+                def fail_commit(task_id=None):
+                    with transaction(task_id) as d:
                         yield d
                         raise OSError("commit failed")
 
@@ -445,30 +534,59 @@ class FencedWriteDedup(unittest.TestCase):
                 self.assertEqual(len(env.ports.remote.writes), 1)
 
     def test_file_store_releases_transaction_before_dispatch_and_persists_dedup(self):
-        from daemon.runner_verify.adapters import FileStore
         from daemon.runner_verify.common import Layout
         for event in self.EVENTS:
             with self.subTest(event=event), tempfile.TemporaryDirectory() as tmp:
                 env, request = self.ready()
-                store = FileStore(Layout(tmp).make())
-                with store.transaction() as d:
-                    d.update(env.snap())
-                env.ports.store = store
+                store = self.use_file_store(env, Layout(tmp).make())
                 execute = env.ports.remote.execute
 
                 def write(*args):
-                    # The committed snapshot is readable, but mutations must wait until dispatch finishes.
                     self.assertEqual(len(store.snapshot()["tasks"][sc.BASIC]["inbox_seen"]), 2)
-                    with self.assertRaises(RuntimeError):
-                        with store.transaction():
-                            pass
-                    execute(*args)
+                    with store.transaction() as d:
+                        d["dispatch_test"] = "committed"
+                        # Dispatch can open a transaction. A nested write must still fail before it can
+                        # overwrite the outer transaction's snapshot or block on its own store lock.
+                        with self.assertRaises(RuntimeError):
+                            with store.transaction():
+                                pass
+                    return execute(*args)
 
                 with mock.patch.object(env.ports.remote, "execute", side_effect=write):
                     self.assertTrue(self.send(env, event, request)["written"])
                 env.new_core()
+                self.assertEqual(env.snap()["dispatch_test"], "committed")
                 self.assertEqual(self.send(env, event, request)["noop"], "envelope_duplicate_delivery")
                 self.assertEqual(len(env.ports.remote.writes), 1)
+
+
+    def test_cancelled_pr_update_is_not_recorded_as_written(self):
+        from daemon.runner_verify.adapters import PushRemote
+        from daemon.runner_verify.common import Layout, read_jsonl
+
+        for backend in ("fixture", "bare_remote"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:
+                env, request = self.ready()
+                layout = Layout(tmp).make()
+                if backend == "bare_remote":
+                    env.ports.remote = PushRemote(layout, mock.Mock(), mock.Mock(), env.store)
+                    live = self.send(env, "pr_update_requested", dict(request, envelope_id="PR-STUB"))
+                    self.assertEqual((live["accepted"], live["written"]), (True, False))
+                execute = env.ports.remote.execute
+
+                def cancel_during_dispatch(*args):
+                    self.assertTrue(env.event("owner_cancelled", sc.BASIC)["applied"])
+                    return execute(*args)
+
+                with mock.patch.object(env.ports.remote, "execute", side_effect=cancel_during_dispatch):
+                    out = self.send(env, "pr_update_requested", request)
+                self.assertEqual((out["written"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                self.assertEqual(sc.se(env.journal(), "execute_write"), [])
+                if backend == "fixture":
+                    self.assertEqual(env.ports.remote.writes, [])
+                else:
+                    self.assertFalse(read_jsonl(layout.root / "remote_writes.jsonl")[-1]["executed"])
 
 
 class EnvelopeIdentityTypes(unittest.TestCase):
@@ -742,18 +860,18 @@ class PushRefspecFencing(unittest.TestCase):
     def test_the_dispatch_recheck_evaluates_the_same_check(self):
         from daemon.core import fencing
         env, request = self.ready()
-        with env.ports.store.dispatch_guard() as d:
-            failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
-                                         dict(request, kind="push", sha="--receive-pack=/bin/sh"), claimed=True)
-            self.assertEqual(failed["id"], "push_refspec")
-            failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
-                                         dict(request, kind="push", branch="task/T-MOCK-BASIC-a2"), claimed=True)
-            self.assertEqual(failed["id"], "push_refspec")
-            failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
-                                         dict(request, kind="push", via="builder"), claimed=True)
-            self.assertEqual(failed["id"], "via_daemon")
-            ok = fencing.check_write(env.core, d, sc.BASIC, "push_requested", dict(request, kind="push"), claimed=True)
-            self.assertIsNone(ok)
+        d = env.snap()
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", sha="--receive-pack=/bin/sh"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", branch="task/T-MOCK-BASIC-a2"), claimed=True)
+        self.assertEqual(failed["id"], "push_refspec")
+        failed = fencing.check_write(env.core, d, sc.BASIC, "push_requested",
+                                     dict(request, kind="push", via="builder"), claimed=True)
+        self.assertEqual(failed["id"], "via_daemon")
+        ok = fencing.check_write(env.core, d, sc.BASIC, "push_requested", dict(request, kind="push"), claimed=True)
+        self.assertIsNone(ok)
 
     def test_the_check_comes_from_the_rules_data(self):
         def drop(raw):
@@ -766,6 +884,252 @@ class PushRefspecFencing(unittest.TestCase):
         request.update(envelope_id="REFSPEC-MUT", via="daemon", sha="--receive-pack=/bin/sh")
         out = env.event("push_requested", sc.BASIC, **request)
         self.assertTrue(out["written"], "without the data check the malicious refspec reaches the remote adapter")
+
+
+class IsolateFlock(unittest.TestCase):
+    def setUp(self):
+        from daemon.core import DaemonCore, handoff
+        from daemon.runner_verify.adapters import FileStore
+        from daemon.runner_verify.common import Layout
+
+        self.env = env = MockEnv(str(RULES), str(TASKS))
+        env.bring_to_building(sc.HANDOFF)
+        env.bring_to_building(sc.OTHER)
+        inst = env.instr(sc.HANDOFF)
+        with mock.patch.object(handoff, "run"):
+            signal = env.builder_for(sc.HANDOFF).signal_envelope(inst)
+            self.assertTrue(env.submit(sc.HANDOFF, "switch_signal", signal)["accepted"])
+        self.layout = Layout(self.enterContext(tempfile.TemporaryDirectory())).make()
+        store = FileStore(self.layout)
+        with store.transaction() as d:
+            d.update(env.snap())
+            d["tasks"][sc.HANDOFF]["handoff_record"]["phase"] = "isolate"
+        env.ports.store = store
+        ports = copy.copy(env.ports)
+        ports.store = FileStore(self.layout)
+        self.other = DaemonCore(env.rules, ports)
+        self.before_restart = env.snap()
+
+    def results(self):
+        return [r for r in self.env.journal() if r["kind"] == "result_record" and r["action"] == "isolate"]
+
+    def test_isolation_does_not_block_heartbeats_or_publish_a_cancelled_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from daemon.core import handoff
+
+        env = self.env
+        started, release = Event(), Event()
+        readonly = env.ports.worktree.set_readonly
+
+        def block(path):
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            readonly(path)
+
+        with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=block), ThreadPoolExecutor(2) as pool:
+            isolating = pool.submit(handoff.step_isolate, env.core, sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                for _ in range(3):
+                    env.clock.sleep(env.rules.number("concurrency.lease.heartbeat_s"))
+                    heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                    self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                    .result(timeout=3)["accepted"])
+                pool.submit(self.other.tick).result(timeout=3)
+                self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                self.assertEqual(self.results(), [])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+                self.assertFalse(isolating.done())
+            finally:
+                release.set()
+            isolating.result(timeout=5)
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["phase"], "isolate")
+        self.assertEqual(self.results(), [])
+
+    def test_isolation_failure_leaves_the_phase_retryable(self):
+        from daemon.core import handoff
+
+        env = self.env
+        with mock.patch.object(env.ports.credentials, "revoke", side_effect=OSError("isolation interruption")):
+            with self.assertRaisesRegex(OSError, "isolation interruption"):
+                handoff.step_isolate(env.core, sc.HANDOFF)
+        self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "isolate" for r in env.journal()))
+        self.assertEqual(self.results(), [])
+        self.assertEqual(env.task(sc.HANDOFF)["handoff_record"]["phase"], "isolate")
+
+        handoff.step_isolate(self.other, sc.HANDOFF)
+        record = env.task(sc.HANDOFF)["handoff_record"]
+        self.assertEqual(record["phase"], "confirm_quiescent")
+        self.assertTrue(record["worktree_readonly"])
+        self.assertIn("builder_write_credential", record["credentials_revoked"])
+        self.assertEqual([r["outcome"] for r in self.results()], ["isolated"])
+
+    def test_restart_at_isolate_does_not_hold_the_store_during_cleanup(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        revoking, revoked, setting_readonly, readonly_set = (Event() for _ in range(4))
+        revoke = env.ports.credentials.revoke
+        readonly = env.ports.worktree.set_readonly
+
+        def pause_revocation(*args):
+            revoking.set()
+            self.assertTrue(revoked.wait(timeout=10))
+            return revoke(*args)
+
+        def pause_readonly(path):
+            setting_readonly.set()
+            self.assertTrue(readonly_set.wait(timeout=10))
+            return readonly(path)
+
+        with (mock.patch.object(env.ports.credentials, "revoke", side_effect=pause_revocation),
+              mock.patch.object(env.ports.worktree, "set_readonly", side_effect=pause_readonly),
+              ThreadPoolExecutor(2) as pool):
+            restarting = pool.submit(env.core.restart)
+            try:
+                for paused, released in ((revoking, revoked), (setting_readonly, readonly_set)):
+                    self.assertTrue(paused.wait(timeout=5))
+                    for _ in range(3):
+                        env.clock.advance(env.rules.number("concurrency.lease.heartbeat_s"))
+                        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                        self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                        .result(timeout=3)["accepted"])
+                    pool.submit(self.other.tick).result(timeout=3)
+                    self.assertEqual(env.lease(sc.OTHER)["status"], "active")
+                    self.assertTrue(any(r["kind"] == "intent_record" and r["action"] == "restart_cleanup"
+                                        for r in env.journal()))
+                    self.assertFalse(restarting.done())
+                    if paused is setting_readonly:
+                        cancelled = pool.submit(self.other.handle_event,
+                                                {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                        self.assertTrue(cancelled.result(timeout=3)["applied"])
+                    released.set()
+            finally:
+                revoked.set()
+                readonly_set.set()
+            self.assertTrue(restarting.result(timeout=5)["restart"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "cancelled")
+        self.assertFalse(env.task(sc.HANDOFF)["handoff_record"]["worktree_readonly"])
+        self.assertEqual(self.results(), [])
+
+    def test_interrupted_restart_cleanup_can_retry_before_terminal_transition(self):
+        env = self.env
+        for attempts in (0, 1):
+            with self.subTest(attempts=attempts):
+                with env.store.transaction() as d:
+                    d.update(copy.deepcopy(self.before_restart))
+                    d["tasks"][sc.HANDOFF]["handoff_record"]["restart_count"] = attempts
+                with mock.patch.object(env.ports.worktree, "set_readonly", side_effect=OSError("restart interrupted")):
+                    with self.assertRaisesRegex(OSError, "restart interrupted"):
+                        env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 1)
+                self.assertFalse(task["handoff_record"]["worktree_readonly"])
+                env.core.restart()
+                task = env.task(sc.HANDOFF)
+                self.assertEqual(task["task_state"]["state"], "handoff_blocked")
+                self.assertEqual(task["handoff_record"]["restart_count"], attempts + 2)
+                self.assertTrue(task["handoff_record"]["worktree_readonly"])
+
+    def test_heartbeat_keeps_another_tasks_pending_revocation_for_its_own_transaction(self):
+        env = self.env
+        with env.store.transaction() as d:
+            d["secret_hits"] = [{"task_id": sc.HANDOFF, "match_count": 1, "scan_id": "journal_text"}]
+        heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+        self.assertTrue(self.other.submit_envelope(sc.OTHER, "heartbeat", heartbeat)["accepted"])
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "handoff")
+        self.assertEqual([hit["task_id"] for hit in env.snap()["secret_hits"]], [sc.HANDOFF])
+
+        env.core.tick()
+        self.assertEqual(env.task(sc.HANDOFF)["task_state"]["state"], "returned")
+        self.assertEqual(env.snap().get("secret_hits", []), [])
+
+    def test_preserve_credential_issue_leaves_the_store_free_for_heartbeats(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        credentials = env.ports.credentials
+        issue = credentials.issue
+        started, release = Event(), Event()
+
+        def pause_issue(name, task_id, lease_id):
+            self.assertEqual((name, task_id, lease_id),
+                             ("preserve_credential", sc.HANDOFF, env.lease(sc.HANDOFF)["lease_id"]))
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            issue(name, task_id, lease_id)
+
+        with mock.patch.object(credentials, "issue", side_effect=pause_issue) as issuing, ThreadPoolExecutor(2) as pool:
+            restarting = pool.submit(env.core.restart)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                result = pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                self.assertTrue(result.result(timeout=3)["accepted"])
+                self.assertFalse(restarting.done())
+            finally:
+                release.set()
+            self.assertTrue(restarting.result(timeout=5)["restart"])
+            issuing.assert_called_once()
+        self.assertFalse(credentials.is_active("preserve_credential", sc.HANDOFF))
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (1, 1))
+        self.assertEqual(env.task(sc.HANDOFF)["lease_generation"], 2)
+
+    def test_interrupted_preserve_credential_issue_revokes_the_credential(self):
+        env = self.env
+        credentials = env.ports.credentials
+        issue = credentials.issue
+
+        def interrupt_after_issue(*args):
+            issue(*args)
+            raise OSError("credential reply lost")
+
+        with mock.patch.object(credentials, "issue", side_effect=interrupt_after_issue):
+            with self.assertRaisesRegex(OSError, "credential reply lost"):
+                env.core.restart()
+        self.assertFalse(credentials.is_active("preserve_credential", sc.HANDOFF))
+        self.assertEqual((env.ports.git.commit_count, env.ports.git.push_count), (0, 0))
+        self.assertEqual(env.task(sc.HANDOFF)["lease_generation"], 1)
+
+    def test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        env = self.env
+        with env.store.transaction() as d:
+            record = d["tasks"][sc.HANDOFF]["handoff_record"]
+            record.update(phase="preserve_remote", preservation_state="local_committed", wip_commit_sha="a" * 40)
+        started, release = Event(), Event()
+
+        def probe(branch):
+            self.assertEqual(branch, env.lease(sc.HANDOFF)["branch"])
+            started.set()
+            self.assertTrue(release.wait(timeout=10))
+            return "a" * 40
+
+        with mock.patch.object(env.ports.git, "remote_ref", side_effect=probe), ThreadPoolExecutor(2) as pool:
+            restarting = pool.submit(env.event, "daemon_restart_during_handoff", sc.HANDOFF)
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                heartbeat = env.builder_for(sc.OTHER).heartbeat_envelope(env.instr(sc.OTHER))
+                self.assertTrue(pool.submit(self.other.submit_envelope, sc.OTHER, "heartbeat", heartbeat)
+                                .result(timeout=3)["accepted"])
+                cancelled = pool.submit(self.other.handle_event, {"task_id": sc.HANDOFF, "event": "owner_cancelled"})
+                self.assertTrue(cancelled.result(timeout=3)["applied"])
+            finally:
+                release.set()
+            self.assertTrue(restarting.result(timeout=5)["applied"])
+        task = env.task(sc.HANDOFF)
+        self.assertEqual(task["task_state"]["state"], "cancelled")
+        self.assertEqual(task["handoff_record"]["preservation_state"], "local_committed")
+        self.assertFalse(any(r["kind"] == "transition_record" and r["event"] == "preserve_push_ok" for r in env.journal()))
 
 
 class PushRefspecAdapter(unittest.TestCase):
@@ -783,7 +1147,8 @@ class PushRefspecAdapter(unittest.TestCase):
         self.request = {"lease_id": "L1", "sha": "a" * 40, "branch": "task/T-MOCK-BASIC-a1"}
         self.store = FileStore(self.layout)
         with self.store.transaction() as d:
-            d["tasks"][sc.BASIC] = {"lease_record": {k: self.request[k] for k in ("lease_id", "branch")}}
+            d["tasks"][sc.BASIC] = {"lease_record": {
+                "lease_id": self.request["lease_id"], "branch": self.request["branch"], "status": "active"}}
         self.remote = PushRemote(self.layout, self.git, self.credentials, self.store)
 
     def tearDown(self):
@@ -887,6 +1252,20 @@ class PushRefspecAdapter(unittest.TestCase):
 
 
 class Coverage(unittest.TestCase):
+    def test_every_transition_event_has_a_row(self):
+        raw = raw_rules()
+        row_events = {row["event"] for row in raw["transitions"]}
+        self.assertEqual(set(raw["events"]) - row_events, set())
+
+    def test_wip_preserved_has_only_the_two_self_report_rows(self):
+        raw = raw_rules()
+        self.assertIn("result_wip_preserved", raw["events"])
+        self.assertIn("wip_preserved_reported", raw["noop_events"])
+        rows = [r for r in raw["transitions"] if r["event"] == "result_wip_preserved"]
+        self.assertCountEqual([(r["from"], r["to"], r["noop_event"]) for r in rows],
+                              [("building", "building", "wip_preserved_reported"),
+                               ("handoff", "handoff", "wip_preserved_reported")])
+
     def test_test_ids_are_the_ones_in_tasks_json(self):
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         required = [t for t in tasks if t["id"] == "T-OP-00"][0]["required_test_ids"]
@@ -1026,7 +1405,13 @@ class StructuredFieldsOnly(unittest.TestCase):
         for name, body in view["envelopes"].items():
             self.assertEqual(set(body), {"required"}, name)
         for tr in view["transitions"]:
-            self.assertEqual(set(tr) - {"from", "to", "event", "guard", "cond", "side_effects", "return_code", "on_cond_fail"}, set())
+            self.assertEqual(set(tr) - {"from", "to", "event", "guard", "cond", "side_effects",
+                                        "return_code", "on_cond_fail", "noop_event"}, set())
+            if tr["event"] == "result_wip_preserved":
+                self.assertEqual(set(tr), {"from", "to", "event", "cond", "noop_event"})
+                self.assertEqual(tr["noop_event"], "wip_preserved_reported")
+            else:
+                self.assertEqual(set(tr) - {"from", "to", "event", "guard", "cond", "side_effects", "return_code", "on_cond_fail"}, set())
         for rc in view["return_codes"]:
             self.assertEqual(set(rc), {"code"})
         self.assertEqual(len(view["transitions"]), len(raw["transitions"]))
@@ -1548,6 +1933,612 @@ class FollowupStructure(unittest.TestCase):
         doc = (ROOT / "docs/blueprint/proposals/설계검토_결과/07_수정대응표.md").read_text(encoding="utf-8")
         for n in range(29, 51):
             self.assertIn(f"G{n}", doc)
+
+
+class WipPreservedResult(unittest.TestCase):
+    def setUp(self):
+        self.task_id = sc.BASIC
+        self.env = MockEnv(str(RULES), str(TASKS))
+        self.env.bring_to_building(self.task_id)
+        self.builder = self.env.builder_for(self.task_id)
+        self.instr = self.env.instr(self.task_id)
+        self.grace = int(self.env.rules.number("hard_stop.grace_s"))
+
+    def report(self, **usage):
+        return self.builder.result_envelope(self.instr, "wip_preserved", **usage)
+
+    def submit(self, report):
+        return self.env.submit(self.task_id, "result", report)
+
+    def assert_self_report(self, report):
+        before = self.env.task(self.task_id)
+        mark = sc.mark(self.env)
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"], out["transition"], out["return_code"]),
+                         (True, "wip_preserved_reported", None, None))
+        after = self.env.task(self.task_id)
+        self.assertNotEqual(after.pop("inbox_seen"), before.pop("inbox_seen"))
+        self.assertEqual(after, before)
+        journal = self.env.journal()[mark:]
+        self.assertEqual(sc.tr(journal), [])
+        self.assertEqual(sc.noops(journal), [("wip_preserved_reported", None)])
+        record = next(row for row in journal if row["kind"] == "noop_record")
+        self.assertEqual(record["envelope_id"], report["envelope_id"])
+
+    def assert_report_rejected(self, report, diagnostic="cond_not_met"):
+        before = self.env.snap()
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"], out["transition"]), (False, None, None))
+        after = self.env.snap()
+        records = after.pop("journal")[len(before.pop("journal")):]
+        self.assertEqual(after, before)
+        self.assertEqual([(r["kind"], r.get("what")) for r in records], [("diagnostic_record", diagnostic)])
+
+    def test_owner_stop_report_is_recorded_once_and_keeps_deadline(self):
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace - 1)
+        report = self.report()
+        self.assert_self_report(report)
+
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"]), (False, "envelope_duplicate_delivery"))
+        self.env.submit(self.task_id, "heartbeat", self.builder.heartbeat_envelope(self.instr))
+        self.env.clock.advance(1)
+        self.env.core.tick()
+        self.assertEqual(self.env.state(self.task_id), "returned")
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+
+        out = self.submit(self.report())
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                         (False, "late_envelope_rejected", "R-11"))
+
+    def test_premature_report_leaves_key_and_usage_available(self):
+        report = self.report(calls=1, wall_s=2, cost_units=3)
+        self.assert_report_rejected(report)
+
+        self.env.event("owner_stop", self.task_id)
+        self.assert_self_report(dict(report, calls=9, wall_s=10, cost_units=11))
+        usage = self.env.snap()["usage_record"][0]
+        self.assertEqual((usage["calls"], usage["wall_s"], usage["cost_units"]), (9, 10, 11))
+
+    def test_out_of_scope_report_cannot_return_task_before_receipt_window(self):
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"], calls=1))
+
+    def test_out_of_scope_report_within_receipt_window_returns_r01(self):
+        self.env.event("owner_stop", self.task_id)
+        before = self.env.task(self.task_id)
+        out = self.submit(self.report(touched_paths=["docs/outside.md"], calls=1))
+        self.assertEqual((out["accepted"], out["transition"], out["return_code"]),
+                         (False, ("building", "returned", "result_out_of_scope"), "R-01"))
+        self.assertEqual(self.env.task(self.task_id)["inbox_seen"], before["inbox_seen"])
+        self.assertEqual(sc.noops(self.env.journal()), [])
+
+    def assert_report_enforces_owner_stop(self, report, state="building"):
+        before = self.env.snap()
+        mark = sc.mark(self.env)
+        out = self.submit(report)
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                         (False, "late_envelope_rejected", "R-11"))
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+        self.assertEqual(task["inbox_seen"], before["tasks"][self.task_id]["inbox_seen"])
+        self.assertEqual(self.env.snap()["usage_record"], before["usage_record"])
+        self.env.core.tick()
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+        self.assertEqual(sc.tr(self.env.journal()[mark:]), [(state, "returned", "hard_stop_deadline")])
+        self.assertEqual(sc.noops(self.env.journal()[mark:]), [("late_envelope_rejected", "R-11")])
+
+    def test_owner_stop_report_enforces_deadline_before_tick(self):
+        for paths in ([], ["docs/outside.md"]):
+            for delay in (0, 1):
+                with self.subTest(paths=paths, delay=delay):
+                    self.setUp()
+                    self.env.event("owner_stop", self.task_id)
+                    self.env.clock.advance(self.grace + delay)
+                    self.assert_report_enforces_owner_stop(self.report(touched_paths=paths, calls=1))
+
+    def test_owner_stop_report_enforces_deadline_if_scope_check_reaches_it(self):
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace - 1)
+
+        def scope_at_deadline(*args):
+            self.env.clock.advance(1)
+            return False
+
+        with mock.patch("daemon.core.engine.paths_within_scope", side_effect=scope_at_deadline):
+            self.assert_report_enforces_owner_stop(self.report(touched_paths=["docs/outside.md"]))
+
+    def test_pr_and_retry_enforce_owner_stop_if_scope_check_reaches_deadline(self):
+        for status in ("pr_opened", "failed_tests"):
+            for paths in ([], ["docs/outside.md"]):
+                with self.subTest(status=status, paths=paths):
+                    self.setUp()
+                    self.env.event("owner_stop", self.task_id)
+                    self.env.clock.advance(self.grace - 1)
+                    envelope = self.builder.result_envelope(self.instr, status, touched_paths=paths, calls=1)
+                    before = self.env.snap()
+
+                    def scope_at_deadline(*args):
+                        self.env.clock.advance(1)
+                        return not paths
+
+                    with mock.patch("daemon.core.engine.paths_within_scope", side_effect=scope_at_deadline):
+                        self.assert_report_enforces_owner_stop(envelope)
+                    self.assertEqual(self.env.snap().get("pr"), before.get("pr"))
+                    for key in ("lease_generation", "outbox"):
+                        self.assertEqual(self.env.task(self.task_id)[key], before["tasks"][self.task_id][key])
+
+    def test_owner_stop_deadline_wins_when_heartbeat_expiry_is_also_due(self):
+        heartbeat_timeout = 2 * int(self.env.rules.number("concurrency.lease.heartbeat_s"))
+        self.env.clock.advance(heartbeat_timeout - self.grace)
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace)
+        self.env.core.tick()
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+
+    def test_pr_result_at_or_after_owner_stop_deadline_expires_lease_before_tick(self):
+        for delay in (0, 1):
+            with self.subTest(delay=delay):
+                self.setUp()
+                self.env.event("owner_stop", self.task_id)
+                self.env.clock.advance(self.grace + delay)
+                before = self.env.snap()
+                mark = sc.mark(self.env)
+
+                out = self.builder.send_result(self.instr, "pr_opened", head_sha=fl.H1, calls=1)
+                self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                                 (False, "late_envelope_rejected", "R-11"))
+                task = self.env.task(self.task_id)
+                self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                                  task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+                self.assertEqual(task["inbox_seen"], before["tasks"][self.task_id]["inbox_seen"])
+                self.assertEqual(self.env.snap()["usage_record"], before["usage_record"])
+                self.assertEqual(self.env.snap().get("pr"), before.get("pr"))
+
+                self.env.core.tick()
+                ci = self.env.observe(self.task_id, "ci", conclusion="success", sha=fl.H1)
+                self.assertEqual((ci["applied"], ci["noop"]), (False, "unmapped_after_owner_stop"))
+                self.assertEqual(self.env.state(self.task_id), "returned")
+                self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+                self.assertEqual(sc.tr(self.env.journal()[mark:]), [("building", "returned", "hard_stop_deadline")])
+
+    def test_handoff_stop_report_does_not_advance_preservation(self):
+        self.env.ports.faults.arm("handoff:stop:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        task = self.env.task(self.task_id)
+        self.assertIsNone(task["task_state"]["stop_requested_at"])
+        handoff = task["handoff_record"]
+        self.assertEqual((handoff["phase"], handoff["preservation_state"]), ("stop", "none"))
+        self.assert_self_report(self.report())
+
+    def test_handoff_stop_out_of_scope_report_returns_r01(self):
+        self.env.ports.faults.arm("handoff:stop:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.env.clock.advance(self.grace - 1)
+        before = self.env.snap()
+        task = before["tasks"][self.task_id]
+        self.assertEqual((task["task_state"]["state"], task["handoff_record"]["phase"],
+                          task["lease_record"]["status"]), ("handoff", "stop", "active"))
+
+        out = self.submit(self.report(touched_paths=["docs/outside.md"], calls=1))
+        after = self.env.snap()
+        saved = after["tasks"][self.task_id]
+        journal = after["journal"][len(before["journal"]):]
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]), (False, None, "R-01"))
+        self.assertEqual((saved["task_state"]["return_code"], sc.rets(journal), out["transition"]),
+                         (out["return_code"], [out["return_code"]], ("handoff", "returned", "result_out_of_scope")))
+        self.assertEqual(sc.tr(journal), [out["transition"]])
+        self.assertEqual(saved["task_state"]["state"], out["transition"][1])
+        self.assertEqual(saved["lease_record"]["status"], "returned")
+        self.assertEqual(saved["inbox_seen"], task["inbox_seen"])
+        self.assertEqual(after["usage_record"], before["usage_record"])
+        self.assertEqual(sc.noops(journal), [])
+        self.assertFalse(any(row["kind"] == "diagnostic_record" for row in journal))
+
+    def test_handoff_other_results_keep_their_existing_scope_failure_transition(self):
+        for phase in ("stop", "isolate"):
+            for status in ("pr_opened", "failed_tests", "verdict_requested"):
+                with self.subTest(phase=phase, status=status):
+                    self.setUp()
+                    self.env.ports.faults.arm(f"handoff:{phase}:start")
+                    signal = self.builder.signal_envelope(self.instr)
+                    self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+                    before = self.env.snap()
+                    out = self.builder.send_result(self.instr, status, touched_paths=["docs/outside.md"], calls=1)
+                    after = self.env.snap()
+                    task = after["tasks"][self.task_id]
+                    journal = after["journal"][len(before["journal"]):]
+                    self.assertEqual(sc.tr(journal), [("handoff", "returned", "unmapped_condition")])
+                    self.assertEqual(sc.rets(journal), ["R-03"])
+                    self.assertEqual(task["lease_record"]["status"], "revoked")
+                    self.assertEqual(task["inbox_seen"], before["tasks"][self.task_id]["inbox_seen"])
+                    self.assertEqual(after["usage_record"], before["usage_record"])
+                    self.assertEqual((out["accepted"], out["transition"], out["return_code"]),
+                                     (False, sc.tr(journal)[0], task["task_state"]["return_code"]))
+
+    def test_handoff_scope_return_stops_the_running_handoff_and_survives_restart(self):
+        sender = self.env.ports.sender
+        request_stop = sender.request_stop
+        report = self.report(touched_paths=["docs/outside.md"], calls=1)
+
+        def report_during_stop(task_id, builder):
+            request_stop(task_id, builder)
+            self.assertEqual(self.submit(report)["transition"], ("handoff", "returned", "result_out_of_scope"))
+
+        mark = sc.mark(self.env)
+        with mock.patch.object(sender, "request_stop", side_effect=report_during_stop):
+            self.env.submit(self.task_id, "switch_signal", self.builder.signal_envelope(self.instr))
+        self.env.restart()
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"]), ("returned", "R-01"))
+        self.assertEqual(task["lease_generation"], self.instr["lease_generation"])
+        self.assertEqual(task["handoff_record"]["preservation_state"], "none")
+        self.assertTrue(task["handoff_record"]["worktree_readonly"])
+        self.assertCountEqual(task["handoff_record"]["credentials_revoked"], sc.ALWAYS_REVOKE)
+        for name in sc.ALWAYS_REVOKE:
+            self.assertFalse(self.env.ports.credentials.is_active(name, self.task_id))
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        self.assertEqual(sc.rets(self.env.journal()[mark:]), ["R-01"])
+        self.assertEqual(self.submit(report)["noop"], "late_envelope_rejected")
+        self.assertEqual(self.env.task(self.task_id), task)
+
+    def test_duplicate_init_keeps_pending_replacement_and_rejects_the_old_report(self):
+        old = self.report(calls=5)
+        self.env.ports.faults.arm("issue_lease:committed")
+        self.env.crash(lambda: self.builder.send_result(self.instr, "failed_tests"))
+        before = self.env.snap()
+        task = before["tasks"][self.task_id]
+        self.assertEqual(task["lease_generation"], 2)
+        self.assertEqual([row["status"] for row in task["outbox"]], ["sent", "pending"])
+        self.assertTrue(task["inbox_seen"])
+        for register in (self.env.core.initialize_task, self.env.core.register_task):
+            with self.assertRaises(PreconditionFailed):
+                register(self.task_id, decisions=["D-DUPLICATE"])
+            self.assertEqual(self.env.snap(), before)
+
+        self.env.restart()
+        self.env.run_builders()
+        self.assertEqual([row["status"] for row in self.env.task(self.task_id)["outbox"]], ["sent", "sent"])
+        self.env.event("owner_stop", self.task_id)
+        before = self.env.snap()
+        out = self.submit(old)
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                         (False, "late_envelope_rejected", "R-11"))
+        self.assertEqual(self.env.task(self.task_id), before["tasks"][self.task_id])
+        self.assertEqual(self.env.snap()["usage_record"], before["usage_record"])
+        current = self.env.instr(self.task_id)
+        self.assert_self_report(self.env.builder_for(self.task_id).result_envelope(current, "wip_preserved"))
+
+    def test_pending_stop_retry_noop_needs_no_runner_or_git_probe(self):
+        self.env.event("owner_stop", self.task_id)
+        before = self.env.task(self.task_id)
+        with (mock.patch.object(self.env.ports.builders, "probed", side_effect=OSError("offline")) as probe,
+              mock.patch.object(self.env.ports.git, "base_sha", side_effect=OSError("offline")) as base):
+            out = self.builder.send_result(self.instr, "failed_tests")
+        self.assertEqual((out["accepted"], out["noop"], out["transition"]),
+                         (True, "lease_change_ignored_during_owner_stop", None))
+        probe.assert_not_called()
+        base.assert_not_called()
+        after = self.env.task(self.task_id)
+        self.assertNotEqual(after.pop("inbox_seen"), before.pop("inbox_seen"))
+        self.assertEqual(after, before)
+
+    def test_retry_rechecks_owner_stop_after_lease_preparation(self):
+        base_sha = self.env.ports.git.base_sha
+
+        def stop_during_probe(task_id):
+            self.env.event("owner_stop", task_id)
+            self.env.clock.advance(self.grace)
+            return base_sha(task_id)
+
+        before = self.env.snap()
+        with mock.patch.object(self.env.ports.git, "base_sha", side_effect=stop_during_probe) as probe:
+            out = self.builder.send_result(self.instr, "failed_tests", calls=7)
+        probe.assert_called_once_with(self.task_id)
+        self.assertEqual((out["accepted"], out["noop"], out["return_code"]),
+                         (False, "late_envelope_rejected", "R-11"))
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["return_code"], task["lease_record"]["status"]), ("R-07", "expired"))
+        for key in ("lease_generation", "inbox_seen", "outbox"):
+            self.assertEqual(task[key], before["tasks"][self.task_id][key])
+        self.assertEqual(self.env.snap()["usage_record"], before["usage_record"])
+
+    def test_handoff_report_is_rejected_after_stop_phase(self):
+        self.env.ports.faults.arm("handoff:isolate:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.assertEqual(self.env.task(self.task_id)["handoff_record"]["phase"], "isolate")
+        self.assert_report_rejected(self.report())
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"], calls=1))
+
+    def start_legacy_handoff_after_owner_stop(self, crash_at="handoff:stop:start"):
+        # Older rules allowed the switch after an owner stop. Keep the saved journal and reopen it.
+        raw = raw_rules()
+        raw["noop_rules"] = [rule for rule in raw["noop_rules"]
+                             if rule["noop_event"] != "lease_change_ignored_during_owner_stop"]
+        self.env.core = type(self.env.core)(Rules(raw), self.env.ports)
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(1)
+        self.env.ports.faults.arm(crash_at)
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.env.new_core()
+
+    def test_handoff_stop_report_is_rejected_at_its_receipt_deadline(self):
+        self.env.ports.faults.arm("handoff:stop:start")
+        signal = self.builder.signal_envelope(self.instr)
+        self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+        self.env.clock.advance(self.grace)
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"]))
+        self.env.clock.advance(1)
+        self.assert_report_rejected(self.report(touched_paths=["docs/outside.md"], calls=1))
+
+    def test_handoff_scope_check_respects_stop_and_earlier_owner_deadlines(self):
+        def scope_at_deadline(*args):
+            self.env.clock.advance(1)
+            return False
+
+        for owner_stop in (False, True):
+            with self.subTest(owner_stop=owner_stop):
+                self.setUp()
+                deadline = self.env.clock.now() + self.grace
+                if owner_stop:
+                    self.start_legacy_handoff_after_owner_stop()
+                else:
+                    self.env.ports.faults.arm("handoff:stop:start")
+                    signal = self.builder.signal_envelope(self.instr)
+                    self.env.crash(lambda: self.env.submit(self.task_id, "switch_signal", signal))
+                self.env.clock.set(deadline - 1)
+                report = self.report(touched_paths=["docs/outside.md"], calls=1)
+                with mock.patch("daemon.core.engine.paths_within_scope", side_effect=scope_at_deadline):
+                    if owner_stop:
+                        self.assert_report_enforces_owner_stop(report, state="handoff")
+                    else:
+                        self.assert_report_rejected(report)
+
+    def test_legacy_handoff_report_enforces_earlier_owner_stop_deadline(self):
+        self.start_legacy_handoff_after_owner_stop()
+        self.env.clock.advance(self.grace - 2)
+        self.assert_self_report(self.report())
+        self.env.clock.advance(1)
+        self.assert_report_enforces_owner_stop(self.report(touched_paths=["docs/outside.md"]), state="handoff")
+
+    def test_pending_owner_stop_blocks_switch_and_retry_until_original_deadline(self):
+        self.env.event("owner_stop", self.task_id)
+        stopped_task = self.env.task(self.task_id)
+        self.env.clock.advance(self.grace - 1)
+        switched = self.env.submit(self.task_id, "switch_signal", self.builder.signal_envelope(self.instr))
+        retried = self.builder.send_result(self.instr, "failed_tests")
+        for out in (switched, retried):
+            self.assertEqual((out.get("noop"), out["transition"]),
+                             ("lease_change_ignored_during_owner_stop", None))
+        task = self.env.task(self.task_id)
+        self.assertEqual(task["task_state"], stopped_task["task_state"])
+        self.assertEqual(task["lease_record"], stopped_task["lease_record"])
+        self.assertEqual(task["outbox"], stopped_task["outbox"])
+        self.assertIsNone(task["handoff_record"])
+        self.assertEqual((self.env.ports.git.commit_count, self.env.ports.git.push_count), (0, 0))
+        repeated_stop = self.env.event("owner_stop", self.task_id)
+        self.assertEqual(repeated_stop["noop"], "owner_stop_already_requested")
+
+        self.assert_self_report(self.report())
+        self.env.core.tick()
+        self.assertEqual(self.env.state(self.task_id), "building")
+        self.env.clock.advance(1)
+        self.env.core.tick()
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+
+        self.env.event("owner_resolved", self.task_id, resolution_ref="R")
+        self.env.grant(self.task_id)
+        self.env.run_builders()
+        self.assertEqual(self.env.state(self.task_id), "building")
+        self.assertIsNone(self.env.task(self.task_id)["task_state"]["stop_requested_at"])
+        self.assertEqual(self.env.lease(self.task_id)["lease_generation"], self.instr["lease_generation"] + 1)
+
+    def test_legacy_handoff_cannot_issue_replacement_with_pending_owner_stop(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop()
+        self.env.restart()
+        task = self.env.task(self.task_id)
+        self.assertEqual(task["task_state"]["state"], "handoff")
+        self.assertEqual(task["handoff_record"]["preservation_state"], "remote_pushed")
+        self.assertEqual(task["lease_generation"], self.instr["lease_generation"])
+        self.assertEqual(len(task["outbox"]), 1)
+        with self.assertRaises(PreconditionFailed):
+            self.env.core.issue_lease(self.task_id, "handoff")
+        self.assertEqual(self.env.task(self.task_id), task)
+        self.env.clock.set(deadline)
+        self.env.core.tick()
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "handed_off"))
+
+    def test_restart_expires_overdue_handoff_before_preservation(self):
+        for crash_at in ("handoff:stop:start", "handoff:preserve:after_local_commit_recorded"):
+            with self.subTest(crash_at=crash_at):
+                self.setUp()
+                deadline = self.env.clock.now() + self.grace
+                self.start_legacy_handoff_after_owner_stop(crash_at=crash_at)
+                self.env.clock.set(deadline)
+                git = self.env.ports.git
+                counts = git.commit_count, git.push_count
+                mark = sc.mark(self.env)
+
+                self.env.restart()
+                task = self.env.task(self.task_id)
+                self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                                  task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+                self.assertEqual(task["lease_generation"], self.instr["lease_generation"])
+                self.assertEqual((git.commit_count, git.push_count), counts)
+                self.assertFalse(self.env.ports.credentials.is_active("preserve_credential", self.task_id))
+                self.env.restart()
+                self.assertEqual(sc.tr(self.env.journal()[mark:]), [("handoff", "returned", "hard_stop_deadline")])
+
+    def test_restart_before_deadline_stops_if_quiescence_reaches_deadline(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop(crash_at="handoff:confirm_quiescent:start")
+        self.env.clock.set(deadline - 1)
+
+        self.env.restart()
+
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"]), ("returned", "R-07"))
+        git = self.env.ports.git
+        self.assertEqual((git.commit_count, git.push_count), (0, 0))
+
+    def test_restart_before_deadline_skips_commit_if_credential_issue_reaches_deadline(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop()
+        credentials = self.env.ports.credentials
+        issue = credentials.issue
+
+        def issue_at_deadline(name, task_id, lease_id):
+            issue(name, task_id, lease_id)
+            self.env.clock.set(deadline)
+
+        with mock.patch.object(credentials, "issue", side_effect=issue_at_deadline):
+            self.env.restart()
+
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"]), ("returned", "R-07"))
+        git = self.env.ports.git
+        self.assertEqual((git.commit_count, git.push_count), (0, 0))
+        self.assertFalse(credentials.is_active("preserve_credential", self.task_id))
+
+    def test_restart_before_deadline_skips_push_if_commit_reaches_deadline(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop()
+        git = self.env.ports.git
+        commit = git.preserve_commit
+
+        def commit_at_deadline(*args, **kwargs):
+            result = commit(*args, **kwargs)
+            self.env.clock.set(deadline)
+            return result
+
+        with mock.patch.object(git, "preserve_commit", side_effect=commit_at_deadline):
+            self.env.restart()
+
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"]), ("returned", "R-07"))
+        self.assertEqual(task["handoff_record"]["preservation_state"], "local_committed")
+        self.assertEqual((git.commit_count, git.push_count), (1, 0))
+        self.assertFalse(self.env.ports.credentials.is_active("preserve_credential", self.task_id))
+
+    def test_restart_before_deadline_skips_commit_if_worktree_scan_reaches_deadline(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop(crash_at="handoff:preserve:start")
+        git = self.env.ports.git
+        iter_tree_files = git.iter_tree_files
+        credentials = self.env.ports.credentials
+        mark = sc.mark(self.env)
+        preservation_scan_reached_deadline = False
+
+        def scan_at_deadline(*args, **kwargs):
+            nonlocal preservation_scan_reached_deadline
+            files = iter_tree_files(*args, **kwargs)
+            # Restart repeats the quiescence scans before issuing the preservation credential.
+            if credentials.is_active("preserve_credential", self.task_id):
+                self.env.clock.set(deadline)
+                preservation_scan_reached_deadline = True
+            return files
+
+        with mock.patch.object(git, "iter_tree_files", side_effect=scan_at_deadline):
+            self.env.restart()
+
+        self.assertTrue(preservation_scan_reached_deadline)
+        self.assertEqual((git.commit_count, git.push_count), (0, 0))
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["handoff_record"]["preservation_state"]), ("returned", "R-07", "none"))
+        self.assertFalse(credentials.is_active("preserve_credential", self.task_id))
+        self.assertFalse(any(r.get("action") == "preserve_commit" for r in self.env.journal()[mark:]))
+
+    def test_owner_stop_deadline_revokes_legacy_handoff_preserve_credential(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop(crash_at="handoff:preserve:after_local_commit_unrecorded")
+        credentials = self.env.ports.credentials
+        self.assertTrue(credentials.is_active("preserve_credential", self.task_id))
+        self.env.clock.set(deadline)
+        self.env.core.tick()
+        task = self.env.task(self.task_id)
+        self.assertEqual((task["task_state"]["state"], task["task_state"]["return_code"],
+                          task["lease_record"]["status"]), ("returned", "R-07", "expired"))
+        self.assertFalse(credentials.is_active("preserve_credential", self.task_id))
+        self.assertEqual(self.env.ports.git.push_count, 0)
+
+    def test_interrupted_preservation_never_revokes_a_replacement_leases_credential(self):
+        deadline = self.env.clock.now() + self.grace
+        self.start_legacy_handoff_after_owner_stop(crash_at="handoff:preserve:start")
+        credentials, git = self.env.ports.credentials, self.env.ports.git
+        scan = git.iter_tree_files
+
+        def replace_during_scan(path, tree_oid):
+            files = scan(path, tree_oid)
+            if credentials.is_active("preserve_credential", self.task_id):
+                self.env.clock.set(deadline)
+                self.env.core.tick()
+                self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+                self.env.event("owner_resolved", self.task_id, resolution_ref="R")
+                self.env.grant(self.task_id)
+            return files
+
+        with (mock.patch.object(git, "iter_tree_files", side_effect=replace_during_scan),
+              mock.patch.object(credentials, "revoke", wraps=credentials.revoke) as revoke):
+            self.env.restart()
+
+        self.assertEqual(self.env.lease(self.task_id)["lease_generation"], 2)
+        self.assertEqual((git.commit_count, git.push_count), (0, 0))
+        revoked = [call.args[2] for call in revoke.call_args_list if call.args[0] == "preserve_credential"]
+        self.assertEqual(set(revoked), {self.instr["lease_id"]})
+        self.assertFalse(credentials.is_active("preserve_credential", self.task_id))
+
+    def test_legacy_handoff_timestamp_does_not_authorize_report_or_start_deadline(self):
+        handoff_started_at = self.env.clock.now()
+        self.env.submit(self.task_id, "switch_signal", self.builder.signal_envelope(self.instr))
+        self.env.run_builders()
+        new_instr = self.env.instr(self.task_id)
+        self.assertGreater(new_instr["lease_generation"], self.instr["lease_generation"])
+        # Pre-PR request_stop left this timestamp in the snapshot after issuing a replacement.
+        with self.env.store.transaction() as d:
+            d["tasks"][self.task_id]["task_state"]["stop_requested_at"] = handoff_started_at
+        self.env.new_core()
+        report = self.env.builder_for(self.task_id).result_envelope(new_instr, "wip_preserved", calls=1)
+        self.assert_report_rejected(report)
+        self.env.clock.set(handoff_started_at + self.grace)
+        self.env.core.tick()
+        self.assertEqual(self.env.state(self.task_id), "building")
+
+        self.assertEqual(self.env.event("owner_stop", self.task_id)["transition"],
+                         ("building", "building", "owner_stop"))
+        self.assert_self_report(report)
+
+    def test_pending_owner_stop_blocks_ci_retry_after_pr_opened(self):
+        self.env.event("owner_stop", self.task_id)
+        self.env.clock.advance(self.grace - 1)
+        opened = self.builder.send_result(self.instr, "pr_opened")
+        self.assertEqual(opened["transition"], ("building", "pr_open", "result_pr_opened"))
+        self.env.event("ci_failed", self.task_id)
+        retry = self.env.grant(self.task_id, reason="retry_ci")
+        self.assertEqual(retry["reason"], "guard_wait")
+        self.assertEqual(self.env.lease(self.task_id)["lease_generation"], self.instr["lease_generation"])
+        self.env.clock.advance(1)
+        self.env.core.tick()
+        self.assertEqual(self.env.task(self.task_id)["task_state"]["return_code"], "R-07")
+
+    def test_report_in_leased_state_cannot_return_task(self):
+        self.env = MockEnv(str(RULES), str(TASKS))
+        self.env.start_task(self.task_id)
+        self.env.grant(self.task_id)
+        builder = self.env.builder_for(self.task_id)
+        instr, = self.env.ports.sender.inboxes[builder.runner]
+        self.assertEqual(self.env.state(self.task_id), "leased")
+        self.assert_report_rejected(builder.result_envelope(instr, "wip_preserved"), diagnostic="no_row_for_state")
 
 
 class FollowupBehavior(unittest.TestCase):
@@ -2386,12 +3377,17 @@ class StartGateEnforcement(unittest.TestCase):
 
     def test_spec_tasks_with_a_start_gate_are_held(self):
         """Every task of the spec catalog has a list start gate (none is unevaluable), and the gated ones
-        (T-OP-03 D-02, T-OP-07 D-03, T-UX-01 D-16) would be held by the cond until their decision is recorded.
-        T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
+        (T-OP-03 D-02, T-OP-07 D-03, T-OP-11 D-03, T-UX-01 D-16) would be held by the cond until their
+        decision is recorded. T-OP-04's D-04 is resolved by the owner's existing-token risk acceptance."""
         tasks = json.loads(SPEC_TASKS.read_text(encoding="utf-8"))["tasks"]
         self.assertTrue(all(isinstance(t["decision_gates"]["start"], list) for t in tasks))
-        gated = {t["id"]: t["decision_gates"]["start"] for t in tasks if t["decision_gates"]["start"]}
+        # Preserve the original catalog's gates independently of the new D-03 consumer.
+        gated = {t["id"]: t["decision_gates"]["start"] for t in tasks
+                 if t["id"] != "T-OP-11" and t["decision_gates"]["start"]}
         self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-07": ["D-03"], "T-UX-01": ["D-16"]})
+        gated = {t["id"]: t["decision_gates"]["start"] for t in tasks if t["decision_gates"]["start"]}
+        self.assertEqual(gated, {"T-OP-03": ["D-02"], "T-OP-07": ["D-03"],
+                                 "T-OP-11": ["D-03"], "T-UX-01": ["D-16"]})
         for tid, start in sorted(gated.items()):
             env = self.env(list(start))
             env.start_task(fl.GATED)
@@ -2540,7 +3536,10 @@ class TerminalStatesIgnoreUnmapped(unittest.TestCase):
         for row in rows:
             excl = [c for c in row["cond"] if c["field"] == "task_state.state"]
             self.assertEqual([(c["op"], set(c["value"])) for c in excl], [("not_in", terminal)])
-        rule, = [r for r in raw["noop_rules"] if r["event"] == "unmapped_condition"]
+        self.assertCountEqual([r["noop_event"] for r in raw["noop_rules"] if r["event"] == "unmapped_condition"],
+                              [self.NOOP, "unmapped_after_owner_stop"])
+        rule, = [r for r in raw["noop_rules"] if r["noop_event"] == self.NOOP]
+        self.assertEqual(rule["event"], "unmapped_condition")
         self.assertEqual([(c["field"], c["op"], set(c["value"])) for c in rule["when"]],
                          [("task_state.state", "in", terminal)])
         self.assertIn(rule["noop_event"], raw["noop_events"])
@@ -3495,6 +4494,17 @@ class Cli(unittest.TestCase):
         self.assertIn("실제:", out)
         self.assertIn("실행하지 않은 시험 ID", out)
 
+    def test_absolute_path_rejection_uses_a_synthetic_path_in_reports(self):
+        published = (ROOT / "tools/daemon/reports/dry_run.log").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.json"
+            code, out = self.run_cli("--rules", str(RULES), "--tasks", str(TASKS), "--scenario", "M8",
+                                     "--report", str(report))
+            self.assertEqual(code, 0)
+            for content in (out, report.read_text(encoding="utf-8"), published):
+                self.assertIn("/mock-checkout/tools/mock/basic/ok.py", content)
+                self.assertFalse("/workspace/" in content, "report includes a workspace path")
+
     def test_pass_rows_print_the_full_transition_columns(self):
         """The report is what the final audit (T-OP-08) reads: no column is shortened, PASS rows included."""
         for mid in ("M1", "M5", "M10", "M17"):
@@ -3530,6 +4540,15 @@ class Cli(unittest.TestCase):
             provenance.append(line[0])
         self.assertEqual(provenance, [provenance[0]] * 3, "all three reports must identify the same run sources")
         self.assertIn("sha256:" + want, provenance[0])
+
+    def test_dry_run_summary_and_reports_share_provenance(self):
+        reports = ROOT / "tools/daemon/reports"
+        summary = SPEC_TASKS.parent / "검증/실행로그_dry_run.txt"
+        header = (reports / "dry_run.log").read_text(encoding="utf-8").splitlines()[:2]
+        self.assertTrue(header[0].startswith("# generated from parent commit "))
+        self.assertRegex(header[1], r"^# merge input main commit [0-9a-f]{40}$")
+        for path in (summary, reports / "unittest.log"):
+            self.assertEqual(path.read_text(encoding="utf-8").splitlines()[:2], header, path)
 
     def test_single_scenario_by_number_and_by_test_id(self):
         for sel in ("M41", "restart-ttl-expired-no-resend"):

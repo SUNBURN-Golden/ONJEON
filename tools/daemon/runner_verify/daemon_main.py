@@ -166,14 +166,13 @@ def op_serve(layout, core, args):
             with state["lock"]:
                 state["n"] += 1
                 n = state["n"]
-                try:
-                    body = json.loads(raw)
-                    res = {"ok": True, "outcome": outcome(handle_message(core, body))}
-                except Exception as exc:
-                    # the HTTP twin of the drain's quarantine: one bad message is an error answer, not a dead
-                    # request handler; the server keeps delivering the next ones
-                    body = None
-                    res = {"ok": False, "error": type(exc).__name__}
+            try:
+                body = json.loads(raw)
+                res = {"ok": True, "outcome": outcome(handle_message(core, body))}
+            except Exception as exc:
+                # A malformed message gets an error response while other requests keep running.
+                body = None
+                res = {"ok": False, "error": type(exc).__name__}
             env = body.get("envelope") if isinstance(body, dict) else None
             envelope_id = env.get("envelope_id") if isinstance(env, dict) else None
             record = {"n": n, "envelope_id": envelope_id if isinstance(envelope_id, str) else None,
@@ -249,9 +248,7 @@ def main(argv=None):
     try:
         layout, core, ports = build_core(args)
         if args.op == "init-task":
-            core.register_task(args.task, "blocked", decisions=args.decision)
-            core.evaluate_prereqs(args.task)
-            res = {"state": core.snapshot()["tasks"][args.task]["task_state"]["state"]}
+            res = core.initialize_task(args.task, decisions=args.decision)
         elif args.op == "event":
             res = outcome(core.handle_event({"event": args.name, "task_id": args.task,
                                              "payload": json.loads(args.payload)}))

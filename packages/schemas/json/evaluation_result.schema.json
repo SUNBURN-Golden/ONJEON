@@ -21,7 +21,7 @@
         "null"
       ],
       "pattern": "^rel:[0-9]{8}-[0-9]+$",
-      "description": "규칙이 속한 릴리스. fixture 규칙만 null"
+      "description": "규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다"
     },
     "rule_content_hash": {
       "$ref": "common.schema.json#/$defs/Sha256Hex"
@@ -32,7 +32,7 @@
         "type": "string",
         "minLength": 1
       },
-      "description": "규칙이 인코딩한 근거 조항(불변 원칙 5)"
+      "description": "규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다"
     },
     "schema_version": {
       "$ref": "common.schema.json#/$defs/Identifier",
@@ -205,6 +205,8 @@
   },
   "x-onjeon-invariants": [
     "publication_state가 있으면 fixture_only ⇒ release_id=null, candidate·released ⇒ release_id 필수",
+    "release_id가 있거나 publication_state가 candidate·released이면 evidence_refs는 비어 있지 않다. fixture_only만 빈 목록을 허용한다",
+    "publication_state를 생략한 이전 엔진 빌드 결과는 release_id=null과 evidence_refs 빈 목록을 허용한다(호환 경로)",
     "eligibility=true ⇒ payout.kind=payable, false ⇒ not_payable, unknown ⇒ undetermined",
     "payout.kind=payable ⇒ amount만, undetermined ⇒ conditional_amount만, not_payable ⇒둘 다 없음",
     "AmountOut.kind=exact ⇒ krw만, range ⇒ min_krw·max_krw(min ≤ max)만, unknown ⇒ 금액 없음",

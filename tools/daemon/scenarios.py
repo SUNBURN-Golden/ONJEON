@@ -598,9 +598,10 @@ def m33(rep, R, T):
     rep.eq("기록 순서: stop < isolate < confirm_quiescent < preserve(commit < push) < revoke_token < issue_lease",
            True, all(x is not None for x in order) and order == sorted(order))
     rep.eq("빌더 쓰기 자격 회수도 정지 확인보다 먼저", True, s_rev < s_conf)
-    kills = [r["args"]["terminated"] for r in js if r["kind"] == "side_effect_record" and r["id"] == "terminate_process"]
+    isolated = [r["args"]["terminated"] for r in js if r.get("id") == "terminate_process" and "terminated" in r["args"]]
+    lease_end = [r["outcome"] for r in js if r["kind"] == "result_record" and r["action"] == "terminate_process"]
     rep.eq("응답 없는 빌더: stop 기한이 지나 isolate가 프로세스 그룹을 종료(첫 기록 terminated=True), 임대 종료 때는 이미 없음",
-           [True, False], kills)
+           ([True], ["already_stopped"]), (isolated, lease_end))
     results = [r for r in js if r["kind"] == "result_record" and r["action"] == "stop"]
     rep.eq("stop 결과: 기한 경과", "grace_expired", results[0]["outcome"])
     trace = env.ports.git.trace
@@ -1046,7 +1047,7 @@ def m38(rep, R, T):
 # =============================================================== M30
 GUARD_FOR = {"conflict": "no_conflict_lease", "writer": "single_writer", "lock": "lock_acquired",
              "parallel": "max_parallel_leases", "slot": "usage_slot_ready", "envelope": "instruction_envelope_valid",
-             "builder": "builder_available"}
+             "builder": "builder_available", "owner_stop": "no_pending_owner_stop"}
 # no runner available also makes the candidate instruction unbuildable, so two guards fail together
 FAILS_WITH = {"builder": ["builder_available", "instruction_envelope_valid"]}
 ALL_TASKS = (BASIC, HANDOFF, OTHER)
@@ -1088,6 +1089,10 @@ def inject(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = None
     elif kind == "builder":
         env.ports.builders.unavailable.update({"mock-builder-1", "mock-builder-2"})
+    elif kind == "owner_stop":
+        # Isolate the common guard from the earlier switch and failed-test noops.
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "!="
 
 
 def release(env, kind, task):
@@ -1103,6 +1108,9 @@ def release(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = env._saved_inputs
     elif kind == "builder":
         env.ports.builders.unavailable.clear()
+    elif kind == "owner_stop":
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "=="
 
 
 def _to_pr_open(env, t):

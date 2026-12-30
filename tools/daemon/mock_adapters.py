@@ -48,27 +48,23 @@ class MemoryStore(Store):
     def __init__(self):
         self._data = {"tasks": {}, "journal": []}
         self._lock = threading.RLock()
-        self._dispatching = False
+        self._handoff_locks = {}
+        self._lease_fences = {}
 
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, task_id=None, *, lease_changes=True):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("store mutation during remote dispatch")
             work = copy.deepcopy(self._data)
             yield work
             self._data = work  # reached only when the body did not raise: all or nothing
 
-    @contextlib.contextmanager
-    def dispatch_guard(self):
+    def handoff_lock(self, task_id):
         with self._lock:
-            if self._dispatching:
-                raise RuntimeError("nested remote dispatch")
-            self._dispatching = True
-            try:
-                yield copy.deepcopy(self._data)
-            finally:
-                self._dispatching = False
+            return self._handoff_locks.setdefault(task_id, threading.Lock())
+
+    def lease_fence(self, task_id):
+        with self._lock:
+            return self._lease_fences.setdefault(task_id, threading.RLock())
 
     def snapshot(self):
         with self._lock:
@@ -125,14 +121,17 @@ class MockFaults(Faults):
 class MockCredentials(Credentials):
     def __init__(self):
         self.active = set()
+        self.leases = {}
         self.log = []
 
     def issue(self, name, task_id, lease_id):
         self.active.add((name, task_id))
+        self.leases[name, task_id] = lease_id
         self.log.append(("issue", name, task_id))
 
     def revoke(self, name, task_id, lease_id):
-        self.active.discard((name, task_id))
+        if lease_id is None or self.leases.get((name, task_id)) == lease_id:
+            self.active.discard((name, task_id))
         self.log.append(("revoke", name, task_id))
 
     def is_active(self, name, task_id):
@@ -209,6 +208,8 @@ class MockGit(Git):
         self.excludes = [e for e in excludes if pat.match(e)]
         self.ignored_exclude_entries = [e for e in excludes if not pat.match(e)]
         self.staged_trees = {}
+        self.heads = {}
+        self.history = {}
         self.commits = {}
         self.remote = {}
         self.pr_diffs = {}  # (task_id, base_sha, head_sha) -> the commit's real changed paths (bench ground truth)
@@ -274,6 +275,8 @@ class MockGit(Git):
         return leaves
 
     def iter_tree_files(self, worktree, tree_oid):
+        if tree_oid not in self.staged_trees:
+            raise CommitFailed("preserve_scan_incomplete")
         for rel, entry in sorted(self.staged_trees[tree_oid].items()):
             yield rel, entry["content"]
 
@@ -319,7 +322,46 @@ class MockGit(Git):
         return tree_sha(root) or hashlib.sha1(b"tree 0\0").hexdigest()
 
     # --- Git port
-    def preserve_commit(self, worktree, branch, message, *, tree_oid):
+    def head_sha(self, worktree):
+        return self.heads.get(worktree, self.base_sha(None))
+
+    def commit_tree_oid(self, worktree, commit_sha):
+        self._maybe_fail("commit_tree_oid")
+        if commit_sha not in self.commits:
+            raise CommitFailed("preserve_scan_incomplete")
+        return self.commits[commit_sha]["tree"]
+
+    def commit_local(self, worktree, message="local commit", parents=None):
+        """A builder commit can include files excluded from WIP staging."""
+        leaves = {rel: dict(e) for rel, e in self.wt.ensure(worktree)["files"].items() if e["kind"] != "dir"}
+        oid = f"local-tree-{len(self.commits)}"
+        self.staged_trees[oid] = leaves
+        sha = hashlib.sha1(f"local {len(self.commits)} {oid} {message}".encode()).hexdigest()
+        self.commits[sha] = {"tree": oid, "branch": None, "message": message, "paths": sorted(leaves),
+                             "parents": [self.head_sha(worktree)] if parents is None else list(parents)}
+        self.heads[worktree] = sha
+        return sha
+
+    def record_history(self, label, text):
+        self.history[label] = text
+
+    def history_texts(self, worktree, base_sha, tip):
+        self._maybe_fail("history_texts")
+        yield from self.history.items()
+        stack, seen = [tip], {base_sha}
+        while stack:
+            sha = stack.pop()
+            if sha in seen:
+                continue
+            seen.add(sha)
+            oid = self.commit_tree_oid(worktree, sha)
+            commit = self.commits[sha]
+            yield f"{sha[:12]}:<commit-message>", commit["message"]
+            for rel, content in self.iter_tree_files(worktree, oid):
+                yield f"{sha[:12]}:{rel}", content
+            stack.extend(commit["parents"])
+
+    def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
         self._maybe_fail("commit")
         for hook in self.before_commit:
             hook()
@@ -328,7 +370,8 @@ class MockGit(Git):
         self.trace.append(("commit", self.trace_len()))
         sha = hashlib.sha1(f"commit {self.commit_count} {tree_oid} {message}".encode()).hexdigest()
         self.commits[sha] = {"tree": tree_oid, "branch": branch, "message": message,
-                             "paths": paths}
+                             "paths": paths, "parents": [parent_sha]}
+        self.heads[worktree] = sha
         return {"commit_tree_oid": tree_oid, "wip_commit_sha": sha}
 
     def push(self, branch, sha):
@@ -412,12 +455,17 @@ class MockProcessControl(ProcessControl):
     def spawn(self, proc):
         self.procs[proc.task_id] = proc
 
-    def alive_count(self, task_id):
+    def _proc(self, task_id, lease_id):
         p = self.procs.get(task_id)
+        if p and (lease_id is None or p.path.rsplit("/", 1)[-1] == lease_id):
+            return p
+
+    def alive_count(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         return 1 if p and p.alive else 0
 
-    def terminate_group(self, task_id):
-        p = self.procs.get(task_id)
+    def terminate_group(self, task_id, *, lease_id=None):
+        p = self._proc(task_id, lease_id)
         if p:
             p.kill()
 
@@ -537,11 +585,19 @@ class MockGuards(GuardChecks):
 
 
 class MockRemote(Remote):
-    def __init__(self):
+    def __init__(self, store, clock):
+        self.store, self.clock = store, clock
         self.writes = []
 
     def execute(self, kind, task_id, request):
-        self.writes.append((kind, task_id, request.get("lease_generation"), request.get("envelope_id")))
+        with self.store._lock:
+            lease = self.store.snapshot()["tasks"][task_id]["lease_record"] or {}
+            if (lease.get("status") != "active" or lease["expires_at"] < self.clock.now()
+                    or any(lease.get(key) != request[key] for key in ("lease_id", "lease_generation", "fencing_token"))
+                    or (kind == "push" and lease.get("branch") != request.get("branch"))):
+                return False
+            self.writes.append((kind, task_id, request["lease_generation"], request["envelope_id"]))
+            return True
 
 
 def build_ports(clock, tasks, builders, excludes):
@@ -550,8 +606,9 @@ def build_ports(clock, tasks, builders, excludes):
     proc = MockProcessControl(clock)
     pool = MockBuilderPool(builders)
     catalog = MockCatalog(tasks)
+    store = MemoryStore()
     return Ports(
-        clock=clock, store=MemoryStore(), sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
+        clock=clock, store=store, sender=MockSender(proc), process=proc, credentials=creds, worktree=wt,
         git=MockGit(wt, excludes), guards=MockGuards(pool), builders=pool,
-        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(), reviewers=MockReviewers(builders),
+        catalog=catalog, ids=IdGen(), faults=MockFaults(), remote=MockRemote(store, clock), reviewers=MockReviewers(builders),
     )

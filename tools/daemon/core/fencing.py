@@ -2,7 +2,7 @@
 event transition. The checks, their fail keys and the on_fail table are all read from core_contract.operations."""
 import re
 
-from . import effects, envelope_validator as ev, observation, secret_scan, transition_engine, usage
+from . import effects, envelope_validator as ev, observation, recovery, secret_scan, transition_engine, usage
 from .ports import SpecGap
 
 _SCANNED = ("result", "signal", "heartbeat")  # secret_patterns.scan[result_envelope].target
@@ -34,8 +34,11 @@ def _report(core, d, task_id, on_fail, envelope, check_id, fkey):
         out.update(noop=on_fail["noop_event"], return_code=on_fail.get("return_code"))
     else:
         res = transition_engine.apply_event(core, d, task_id, on_fail["transition_event"], {}, envelope=envelope)
-        out.update(transition=res["transition"], post=res["post"], return_code=on_fail.get("return_code"),
-                   applied=res["applied"])
+        # A row's on_cond_fail can return the task through a different transition.
+        if not res["applied"] and res["emitted"]:
+            res, = res["emitted"]
+        code = d["tasks"][task_id]["task_state"]["return_code"] if res["applied"] else None
+        out.update(transition=res["transition"], post=res["post"], return_code=code, applied=res["applied"])
     return out
 
 
@@ -54,8 +57,20 @@ def _secret_check(core, d, task_id, msg_type, envelope):
             "secret_detected": n}
 
 
-def accept(core, d, task_id, msg_type, envelope):
-    """Run inside a transaction. Returns an outcome dict."""
+def _receipt(core, d, task_id, name, envelope, *, record):
+    """Return (receipt, rejection) after scope validation. An invalid report may only test the row."""
+    res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope, record_receipt=record)
+    if res.get("noop") is None:
+        return None, {"accepted": False, "noop": None, "return_code": None, "transition": None, "post": [],
+                      "reason": "receipt_not_allowed"}
+    return res, None
+
+
+def check_envelope(core, d, task_id, msg_type, envelope):
+    """Run the ordered checks and record a rejection, without claiming an admissible envelope."""
+    if msg_type == "result":
+        # Both the preflight and the final transaction must see an elapsed stop before any result check.
+        recovery.enforce_owner_stop(core, d, task_id)
     rules = core.rules
     t = d["tasks"][task_id]
     key = ev.dedup_key(rules, task_id, msg_type, envelope)
@@ -67,22 +82,58 @@ def accept(core, d, task_id, msg_type, envelope):
     }
     ctx = core.ctx(d, task_id, envelope=view, funcs=funcs)
     spec = rules.get("core_contract.operations.accept_envelope")
+    lease_checked = False
+    failed = None
     for check in spec["checks_in_order"]:
         ok, _rec = ctx.predicate(check["pred"])
-        if ok:
-            if check["id"] == core.envelope_secret_scan_after:
-                found = _secret_check(core, d, task_id, msg_type, envelope)
-                if found is not None:
-                    return found
-            continue
-        fkey = check["fail_key"]
-        return _report(core, d, task_id, spec["on_fail"][fkey], envelope, check["id"], fkey)
-    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
+        if not ok:
+            failed = check
+            break
+        if check["id"] == "lease_active_unexpired":
+            lease_checked = True
+        if check["id"] == core.envelope_secret_scan_after:
+            found = _secret_check(core, d, task_id, msg_type, envelope)
+            if found is not None:
+                return found
+    # Scope and body validation can cross the deadline. Check before claiming the
+    # result or applying its failure, preserving earlier identity and duplicate checks.
+    if msg_type == "result" and lease_checked and recovery.enforce_owner_stop(core, d, task_id):
+        return _report(core, d, task_id, spec["on_fail"]["expired"], envelope, "lease_active_unexpired", "expired")
+    if failed is None:
+        return None
+    fkey = failed["fail_key"]
+    on_fail = spec["on_fail"][fkey]
+    name = event_for(core, msg_type, envelope, task_id)
+    if "transition_event" in on_fail and name in core.receipt_only_events:
+        # A failed scope check may only transition the task while the receipt window is open.
+        _, rejected = _receipt(core, d, task_id, name, envelope, record=False)
+        if rejected is not None:
+            return rejected
+    return _report(core, d, task_id, on_fail, envelope, failed["id"], fkey)
+
+
+def accept(core, d, task_id, msg_type, envelope):
+    """Recheck against the state in the transaction that claims the envelope."""
+    rejected = check_envelope(core, d, task_id, msg_type, envelope)
+    if rejected is not None:
+        return rejected
+    name = event_for(core, msg_type, envelope, task_id)
+    if msg_type == "result" and core._issues_lease(name):
+        # Prepare before result accounting, which can consume a one-shot adapter failure.
+        transition_engine.require_event_preparation(core, d, task_id, name, {}, envelope=envelope)
     out = {"accepted": True, "noop": None, "return_code": None, "transition": None, "post": []}
+    res = None
+    if name in core.receipt_only_events:
+        res, rejected = _receipt(core, d, task_id, name, envelope, record=True)
+        if rejected is not None:
+            return rejected
+    t = d["tasks"][task_id]
+    key = ev.dedup_key(core.rules, task_id, msg_type, envelope)
+    t["inbox_seen"][key] = {"first_seen_at": core.clock.now(), "lease_generation": envelope.get("lease_generation")}
     if msg_type == "result":
         usage.record_result(core, d, task_id, envelope)  # record_after_result: never stops anything
-    name = event_for(core, msg_type, envelope, task_id)
-    res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
+    if res is None:
+        res = transition_engine.apply_event(core, d, task_id, name, {}, envelope=envelope)
     if res["transition"] and res["transition"][1] == "pr_open":
         observation.on_pr_opened(core, d, task_id, envelope)
     out["transition"] = res["transition"]
@@ -139,6 +190,14 @@ def reject_write(core, d, task_id, request, check):
     out = _report(core, d, task_id, spec["on_fail"][check["fail_key"]], request, check["id"], check["fail_key"])
     out["written"] = False
     return out
+
+
+def check_write_delivery(core, d, write, receiver_rejected_lease):
+    task_id, request = write["task_id"], write["request"]
+    check = check_write(core, d, task_id, write["event"], request, claimed=True)
+    if receiver_rejected_lease and (check is None or check["fail_key"] != "late"):
+        check = {"id": "receiver_lease", "fail_key": "late"}
+    return reject_write(core, d, task_id, request, check) if check else {}
 
 
 def fenced_write(core, d, task_id, event, kind, request):

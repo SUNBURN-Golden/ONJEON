@@ -22,7 +22,7 @@ pub use eval::{
     confirmed_empty_class_money_list, AmountOut, CalculationIssue, CalculationIssueCode,
     ContractEffectOut, EvalError, EvaluationResult, Payout, TraceEntry,
 };
-pub use rule::{ContractEffect, Rule, RuleError};
+pub use rule::{parse_rule_json, ContractEffect, Rule, RuleError};
 pub use tri::Tri;
 
 /// Evaluator version recorded in results and release manifests. The suffix identifies

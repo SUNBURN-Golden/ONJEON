@@ -1,4 +1,4 @@
-"""preserve_manifest.secret_patterns (G38): the three scan points and the redaction of journal text.
+"""preserve_manifest.secret_patterns (G38): the four scan points and the redaction of journal text.
 
 Matched text is never stored: a match leaves only scan_id, match_count and the file path or field name.
 Patterns come from the rule data, including quoted JSON assignments and provider token shapes.
@@ -25,7 +25,17 @@ _DIGEST_LABEL = re.compile(
     r"content[_-]?hash|tree[_-]?hash|commit[_-]?(?:id|hash)?|oid|hash)\Z"
 )
 _HEX_KEY = re.compile(r"(?:[A-Fa-f0-9]{32}|[A-Fa-f0-9]{64})")
-_PY_PASSWORD_REFERENCE = re.compile(r"password[ \t]*=[ \t]*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
+_PY_PASSWORD_REFERENCE = re.compile(r"password[ \t]*=[ \t]*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+(?=[ \t]*(?:$|[\r\n,;}]|[ \t]#))")
+# An escaped quote cannot start a literal. Skip it even when the outer literal is unterminated.
+_JSON_STRING = re.compile(r'(?<!\\)"[^"\\\x00-\x1f]*(?:\\.[^"\\\x00-\x1f]*)*"')
+_UTF32_BOMS = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_WIDE_ASCII_RUNS = (
+    ("utf-32-le", 4, re.compile(rb"(?:[ -~]\x00\x00\x00){4}")),
+    ("utf-32-be", 4, re.compile(rb"(?:\x00\x00\x00[ -~]){4}")),
+    ("utf-16-le", 2, re.compile(rb"(?:[ -~]\x00){4}")),
+    ("utf-16-be", 2, re.compile(rb"(?:\x00[ -~]){4}")),
+)
 
 
 class ScanIncomplete(ValueError):
@@ -52,21 +62,75 @@ def count(pats, text, *, field=None, path=None):
     """
     if not isinstance(text, str):
         return 0
-    digest_field = isinstance(field, str) and _DIGEST_LABEL.search(field) is not None
-    hits = sum(1 for p in pats for m in p.finditer(text)
-               if not _is_digest_value(text, m, digest_field) and not _is_source_password(text, m, path))
-    if hits or "\\" not in text or not text.lstrip(" \t\r\n").startswith(("{", "[")):
+    hits = _count_plain(pats, text, field, path)
+    if hits or '"' not in text:
         return hits
-    # JSON can hide a field name or value behind escapes. Keep each pair even when a later
+    text = text.lstrip("\ufeff \t\r\n")
+    if not text.startswith(("{", "[", '"')):
+        return hits
+    # Decode even without escapes. A closing JSON quote can hide the end of a
+    # password assignment inside a string. Keep each pair even when a later
     # duplicate key would otherwise overwrite it during decoding.
     try:
         decoded = json.loads(text, object_pairs_hook=lambda pairs: [{key: value} for key, value in pairs])
         return count_in(pats, decoded)
     except json.JSONDecodeError:
-        # Non-JSON text has already been checked by the text patterns.
-        return 0
+        # Even damaged JSON may include intact serialized credentials.
+        unescaped = _JSON_STRING.sub(_unescape_json_literal, text)
+        return count(pats, unescaped, path=path) if unescaped != text else 0
     except (ValueError, RecursionError):
         raise ScanIncomplete("JSON secret scan did not complete") from None
+
+
+def _count_plain(pats, text, field=None, path=None):
+    digest_field = isinstance(field, str) and _DIGEST_LABEL.search(field) is not None
+    return sum(1 for p in pats for m in p.finditer(text)
+               if not _is_digest_value(text, m, digest_field) and not _is_source_password(text, m, path))
+
+
+def _unescape_json_literal(match):
+    literal = match[0]
+    if "\\" in literal:
+        try:
+            return '"' + json.loads(literal) + '"'
+        except ValueError:
+            pass  # Keep malformed literals visible to the plaintext rules.
+    return literal
+
+
+def decode_blob(blob):
+    """The default text view of a Git blob. A wide BOM declares a strict encoding."""
+    try:
+        # UTF-32LE shares the UTF-16LE prefix.
+        if blob.startswith(_UTF32_BOMS):
+            return blob.decode("utf-32")
+        if blob.startswith(_UTF16_BOMS):
+            return blob.decode("utf-16")
+        return blob.decode("utf-8", errors="replace")
+    except UnicodeError:
+        raise ScanIncomplete("invalid wide blob") from None
+
+
+def count_file(pats, content, *, path=None):
+    """Scan complete file content and return the first matching text view's count."""
+    if not isinstance(content, bytes):
+        return count(pats, content, path=path)
+    matches = count(pats, decode_blob(content), path=path)
+    if matches:
+        return matches
+    if content.startswith(_UTF32_BOMS + _UTF16_BOMS):
+        # Retain the ASCII scan for mixed binary data even with a wide BOM.
+        return count(pats, content.decode("utf-8", errors="replace"), path=path)
+    if b"\x00" not in content:
+        return 0
+    # Scan for aligned ASCII anywhere in the blob. Non-ASCII text before a credential need not
+    # contain the same NUL pattern. Keep the default scan for binaries that contain plain text.
+    for encoding, width, signature in _WIDE_ASCII_RUNS:
+        if any(m.start() % width == 0 for m in signature.finditer(content)):
+            matches = count(pats, content.decode(encoding, errors="replace"), path=path)
+            if matches:
+                return matches
+    return 0
 
 
 def _is_source_password(text, match, path):
@@ -74,7 +138,9 @@ def _is_source_password(text, match, path):
         return False
     value = match.group(0)
     if path.endswith(".py"):
-        return _PY_PASSWORD_REFERENCE.fullmatch(value) is not None
+        # A long first identifier also matches the generic assignment rule up to the dot.
+        ref = _PY_PASSWORD_REFERENCE.match(text, match.start())
+        return ref is not None and ref.end() >= match.end()
     if path.endswith(".rs"):
         return (value == "password: Option<String>" and text.endswith("pub ", 0, match.start()))
     if path.endswith(".dart"):
@@ -107,6 +173,10 @@ def _before_quote_and_space(text, end):
         end -= 1
     if end and text[end - 1] in "'\"":
         end -= 1
+        # A serialized JSON assignment may also occur in a diff hunk. Its
+        # escaped quotes still delimit only the immediately adjacent digest.
+        if end and text[end - 1] == "\\" and text[end] == '"':
+            end -= 1
         while end and text[end - 1] in " \t":
             end -= 1
     return end
@@ -116,7 +186,7 @@ def _count_string(pats, value, field):
     hits = count(pats, value, field=field)
     # A structured credential assignment can be recognized by the same rules as file text.
     if not hits and isinstance(field, str):
-        hits = count(pats, f"{json.dumps(field)}: {json.dumps(value)}")
+        hits = _count_plain(pats, f"{json.dumps(field)}: {json.dumps(value)}")
     return hits
 
 

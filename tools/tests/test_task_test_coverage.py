@@ -65,6 +65,7 @@ class ProductCoverageContract(unittest.TestCase):
 
     def test_existing_prose_obligations_are_registered_on_their_own_tasks(self):
         expected = {
+            "T-KN-03": {"provider_sdk_only_here"},
             "T-KN-06": {"review-provider-run-evidence"},
             "T-OP-03": {"review-pilot-measurement-evidence"},
             "T-OP-06": {"security-inspection-evidence"},
@@ -92,6 +93,40 @@ class ProductCoverageContract(unittest.TestCase):
         # the runner's empty-list fast path.
         with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, test_id):
             coverage.run_task(Path(root), task, io.StringIO())
+
+    def test_underscored_completion_test_cannot_disappear_with_its_prose_entry(self):
+        task = copy.deepcopy(next(t for t in PRODUCTS if t["id"] == "T-KN-03"))
+        test_id = "provider_sdk_only_here"
+        self.assertTrue(any(f"시험 {test_id}가" in c for c in task["done_criteria"]))
+        task["required_test_ids"] = []
+        task["tests"] = [t for t in task["tests"] if not t.startswith("시험 ")]
+        self.assertIn(test_id, " ".join(self.problems([task])))
+        with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, test_id):
+            coverage.run_task(Path(root), task, io.StringIO())
+
+    def test_gateway_adapter_requires_one_exact_native_pass(self):
+        task = next(t for t in PRODUCTS if t["id"] == "T-KN-03")
+        passed = ("running 1 test\ntest provider_sdk_only_here ... ok\n\n"
+                  "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s\n")
+        empty = ("running 0 tests\n\n"
+                 "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s\n")
+        ignored = ("running 1 test\ntest provider_sdk_only_here ... ignored\n\n"
+                   "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 2 filtered out; finished in 0.01s\n")
+        for code, output, expected in (
+            (0, passed, 0),
+            (0, empty, 1),
+            (0, ignored, 1),
+            (0, passed.replace("provider_sdk_only_here", "provider_sdk_only_here_other"), 1),
+            (0, passed.split("test result:")[0], 1),
+            (0, passed.replace("1 passed", "2 passed"), 1),
+            (1, passed, 1),
+        ):
+            result = subprocess.CompletedProcess([], code, output, "")
+            with self.subTest(code=code, output=output), mock.patch("subprocess.run", return_value=result) as run:
+                stream = io.StringIO()
+                self.assertEqual(coverage.run_task(ROOT, task, stream), expected, stream.getvalue())
+                run.assert_called_once()
+                self.assertIn("--exact", run.call_args.args[0])
 
     def test_work_spec_lists_each_suite_command_and_required_ids(self):
         spec = (ROOT / coverage.REGISTRY.parent / "03_작업명세.md").read_text(encoding="utf-8")
@@ -169,6 +204,16 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.run_task(), 0)
         self.assertIn('required=2, ran=2', self.output.getvalue())
 
+    def test_registration_import_cannot_exit_successfully(self):
+        for statement in ("raise SystemExit(0)", "raise SystemExit"):
+            with self.subTest(statement=statement):
+                self.path.write_text(self.source + statement + "\n")
+                result = self.cli()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("coverage FAIL", result.stderr)
+                self.assertIn("SystemExit", result.stderr)
+                self.assertNotIn("coverage=PASS", result.stdout)
+
     def test_removing_each_registration_or_method_fails(self):
         for test_id, target in coverage.inventory(self.path, self.task['required_test_ids']):
             with self.subTest(test_id=test_id):
@@ -231,6 +276,20 @@ class Contract(unittest.TestCase):
         return super().run(result)
 ''')
                 self.assertEqual(self.cli().returncode, 1)
+
+    def test_constructor_cannot_alias_two_registered_methods(self):
+        self.path.write_text(self.source + '''
+    def __init__(self, methodName):
+        super().__init__(methodName)
+        self.test_second = self.test_first
+''')
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("second-id", result.stderr)
+        self.assertIn("reuses the test implementation of Contract.test_first", result.stderr)
+        self.assertNotIn("coverage=PASS", result.stdout)
+        with self.assertRaisesRegex(ValueError, "reuses the test implementation"):
+            self.run_task()
 
     def test_duplicate_success_cannot_cover_another_registered_method(self):
         self.path.write_text(self.source + '''

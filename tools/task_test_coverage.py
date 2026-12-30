@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = Path("docs/blueprint/proposals/설계검토_결과/tasks.json")
 TASK_ID = re.compile(r"T-[A-Z]{2}-\d{2}")
 # Preserve the case of named checks such as O03-label-promotion.
-TEST_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[a-z0-9]+)+")
+TEST_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][a-z0-9]+)+")
 
 
 def require(condition, message):
@@ -80,10 +80,8 @@ class RequiredResult(unittest.TextTestResult):
         self.pending = registered.copy()
 
     @staticmethod
-    def track_method(test, name):
+    def track_method(test, name, method):
         # Wrap the registered method before a custom run() can redirect it.
-        method = getattr(test, name)
-
         @functools.wraps(method)
         def counted_method(*args, **kwargs):
             test._required_counting = True
@@ -173,21 +171,25 @@ def run_task(root, task, stream):
         for test_id, target in entries:
             cls_name, method = target.split(".")
             cls = getattr(module, cls_name, None)
-            function = getattr(cls, method, None) if isinstance(cls, type) else None
+            declared = getattr(cls, method, None) if isinstance(cls, type) else None
             require(isinstance(cls, type) and issubclass(cls, unittest.TestCase)
-                    and cls.__module__ == module.__name__ and callable(function),
+                    and cls.__module__ == module.__name__ and callable(declared),
                     f"{test_id}: missing local unittest {target}")
-            # Distinct target strings can alias one implementation (test_b = test_a,
-            # assignment, inheritance). Compare resolved identities, not names.
-            alias = next((prev for fn, prev in implementations if fn is function), None)
-            require(alias is None,
-                    f"{test_id}: {target} reuses the test implementation of {alias}")
-            implementations.append((function, target))
             case = cls(method)
             require(type(case) is cls and case._testMethodName == method,
                     f"{test_id}: test target changed during construction")
+            # __init__ can alias methods on the instance. Compare the underlying
+            # functions across cases and wrap the exact callable we inspected.
+            bound = getattr(case, method, None)
+            function = getattr(bound, "__func__", bound)
+            alias = next((prev for fn, prev in implementations if fn is function), None)
+            require(alias is None,
+                    f"{test_id}: {target} reuses the test implementation of {alias}")
+            require(callable(bound) and function is getattr(declared, "__func__", declared),
+                    f"{test_id}: {target} implementation changed during construction")
+            implementations.append((function, target))
             print(f"{test_id} -> {target}", file=stream)
-            RequiredResult.track_method(case, method)
+            RequiredResult.track_method(case, method, bound)
             registered[id(case), method] = (test_id, case)
             suite.addTest(case)
         result_class = functools.partial(RequiredResult, registered=registered)
@@ -198,6 +200,8 @@ def run_task(root, task, stream):
               f"skipped={len(result.skipped)}, expected_failures={len(result.expectedFailures)}, "
               f"coverage={'PASS' if ok else 'FAIL'}", file=stream)
         return 0 if ok else 1
+    except SystemExit as exc:
+        raise ValueError(f"premature SystemExit({exc.code!r}) in {path}") from exc
     finally:
         if previous is None:
             sys.modules.pop(spec.name, None)

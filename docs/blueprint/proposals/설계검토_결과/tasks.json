@@ -3349,6 +3349,7 @@
       "tests": [
         "cargo test -p onjeon-ai-gateway",
         "cargo test -p onjeon-ai-gateway provider_sdk_only_here",
+        "시험 provider_sdk_only_here: cargo metadata로 작업 공간의 다른 크레이트가 제공자 SDK에 직접 의존하지 않는지 검사한다",
         "python3 -I tools/task_test_coverage.py --task T-KN-03"
       ],
       "done_criteria": [
@@ -3357,7 +3358,9 @@
         "호출 기록에 프롬프트 본문·문서 본문이 없다",
         "python3 -I tools/task_test_coverage.py --task T-KN-03"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "provider_sdk_only_here"
+      ],
       "features": [
         "ai-review",
         "cost"

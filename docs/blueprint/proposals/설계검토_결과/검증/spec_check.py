@@ -129,7 +129,7 @@ def product_test_contract_problems(tasks):
     products = [t for t in tasks.values() if t["id"] not in DAEMON_RECORD_TASKS]
     if not products:
         return ["no product tasks"]
-    test_id = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[a-z0-9]+)+")
+    test_id = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][a-z0-9]+)+")
     for t in products:
         tid = t["id"]
         command = f"python3 -I tools/task_test_coverage.py --task {tid}"

@@ -6,3 +6,4 @@ credentials*
 .aws/
 *.tfstate
 .venv/
+*.sqlite3

@@ -49,6 +49,15 @@ def table_row(cells):
     return "| " + " | ".join(cells) + " |"
 
 
+def resolve_decision_id(name):
+    """Map a legacy blueprint ID without coalescing approval IDs of the form D-NN."""
+    if re.fullmatch(r"D(?:0[1-9]|1[0-9]|20)", name):
+        return "BP-D-" + name[1:]
+    if re.fullmatch(r"BP-D-(?:0[1-9]|1[0-9]|20)|D-[0-9]{2}|O[0-9]{2}", name):
+        return name
+    raise ValueError("ambiguous decision identifier")
+
+
 def ledger_metadata(ledger, record_names):
     _, source, _ = region(ledger, SOURCE)
     index, seen = {}, set()
@@ -120,27 +129,52 @@ def render_purpose(text, index, tasks):
         task["id"]: set().union(*(task["decision_gates"][phase] for phase in PHASES))
         for task in tasks
     }
+    header = None
+    status_column = scope_column = None
     lines = []
     for line in text.splitlines(keepends=True):
-        if line.startswith("| # |") and table_cells(line.rstrip())[-2] != PURPOSE_COLUMN:
-            raise ValueError(f"missing purpose column: {PURPOSE_COLUMN}")
+        if line.startswith("| # |"):
+            header = table_cells(line.rstrip())
+            if PURPOSE_COLUMN not in header:
+                raise ValueError(f"missing purpose column: {PURPOSE_COLUMN}")
+            status_column = header.index(PURPOSE_COLUMN)
+            scope_column = next((i for i, cell in enumerate(header)
+                                 if cell.startswith("축소·후속")), len(header) - 1)
+            lines.append(line)
+            continue
         if re.match(r"^\| P\d{2} \|", line):
+            if header is None:
+                raise ValueError("purpose row appears before its column header")
             cells = line.split("|")
             purpose_id, task_refs = cells[1].strip(), cells[7]
-            if len(cells) != 13:
-                raise ValueError(f"{purpose_id}: expected 11 purpose columns")
+            if len(cells) != len(header) + 2:
+                raise ValueError(f"{purpose_id}: expected {len(header)} purpose columns")
             refs = [ref.strip().strip("`") for ref in task_refs.split(",")]
             if set(refs) - task_gates.keys():
                 raise ValueError(f"{purpose_id}: unknown implementation task")
             gates = set().union(*(task_gates[ref] for ref in refs))
-            scope_gates = re.findall(rf"(?<!BP-)\b{GATE_ID}\b", cells[-2], re.ASCII)
+            scope_gates = re.findall(rf"(?<!BP-)\b{GATE_ID}\b", cells[scope_column + 1], re.ASCII)
             gates.update(set(scope_gates) & index.keys())
             entries = [f"{record_link(gate, index[gate])} ‒ {STATUS_LABELS[index[gate]['status']]}"
                        for gate in sorted(gates)]
-            cells[-3] = f" {'<br>'.join(entries) or '—'} "
+            cells[status_column + 1] = f" {'<br>'.join(entries) or '—'} "
             line = "|".join(cells)
         lines.append(line)
     return "".join(lines)
+
+
+def check_record_links(root, index):
+    """Every published DEC pointer must lead to non-empty local evidence."""
+    directory = (root / DOCS / "decisions").resolve(strict=True)
+    for gate, entry in index.items():
+        if entry["record_ref"] is None:
+            if entry["status"] != "open":
+                raise ValueError(f"{gate}: unresolved record link")
+            continue
+        path = root / entry["record_ref"]
+        if (path.is_symlink() or path.resolve().parent != directory or not path.is_file()
+                or not path.read_text(encoding="utf-8").strip()):
+            raise ValueError(f"{gate}: missing or empty decision evidence")
 
 
 def projections(root):
@@ -148,6 +182,7 @@ def projections(root):
     record_names = {path.stem for path in (root / DOCS / "decisions").glob("DEC-*.md") if path.is_file()}
     registry = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
     index = build_index(ledger_metadata(ledger, record_names), registry["tasks"])
+    check_record_links(root, index)
     registry["decision_index"] = index
     yield REGISTRY, json.dumps(registry, ensure_ascii=False, indent=2) + "\n"
     for path in GATE_TABLES:

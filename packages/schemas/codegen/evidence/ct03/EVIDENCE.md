@@ -11,7 +11,7 @@
 | 부모 커밋(로그 생성 시 HEAD) | `7d61a403145c6fa12bba135c0116ec53e3b9eec3`(main 병합 포함, 어휘 1.6.0) + 이 라운드의 변경(커밋·푸시는 감독자) |
 | `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `39c0c6e99d9bfccafcdaa42ed7798d0d3ff62432c385278af268511dd1cb111f` |
 | 계산 명령 | `bash packages/schemas/codegen/tree_hash.sh` |
-| 대상 SHA(PR head) | **감독자가 채운다.** 그 커밋에서 `tree_hash.sh`가 위 값을 내면 이 로그는 그 커밋의 코드에서 나온 것이다. 다르면 낡은 로그이므로 §3 명령을 다시 돌린다 |
+| 검증 대상 커밋 | `eb2cd565d1f51386290c6ddd36ba585a615d81ce`. 해당 스키마 트리의 SHA-256을 위 값과 대조했다 |
 | 실행 일시 | 2026-10-17 (VM 시계) |
 
 ## 2. 도구 버전

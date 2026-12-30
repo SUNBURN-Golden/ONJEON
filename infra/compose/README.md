@@ -10,6 +10,7 @@
 bash infra/compose/up.sh            # 처음 한 번: 자격 증명 생성 + 기동 + 버킷 생성. 몇 번을 다시 실행해도 안전
 bash infra/compose/down.sh          # 컨테이너·네트워크 제거, 데이터 볼륨은 남김
 bash infra/compose/down.sh --purge  # 볼륨과 생성 파일까지 제거(DB를 처음부터 다시 만들고 싶을 때)
+bash infra/compose/smoke.sh         # 시험(아래)
 ```
 
 필요한 것: Docker Engine(또는 Docker Desktop)과 compose v2 플러그인, bash. `up.sh`는 `.env.example`을 `infra/compose/.env`로 복사하고 비어 있는 비밀값만 `/dev/urandom` 무작위 값으로 채운다. `.env`와 `.generated/`는 Git에 올라가지 않는다(`.gitignore`). 이미 채워진 값은 바꾸지 않는다.
@@ -31,8 +32,6 @@ bash infra/compose/down.sh --purge  # 볼륨과 생성 파일까지 제거(DB를
 | `s3-public`, `s3-private` | `chrislusf/seaweedfs:4.48` | 영역별 독립 서버. 각 서버가 자체 S3·master·volume·filer를 실행한다 |
 | `s3-init-public`, `s3-init-private` | `amazon/aws-cli:2.38.1` | 자기 영역의 관리 키로 각각 공개 버킷 둘과 개인 버킷 하나를 생성한다(멱등) |
 | `s3-check-public`, `s3-check-private` | 같음 | 자기 영역의 앱 키로 객체와 권한을 검사한다(`--profile check`). 공개 시험에는 `smoke.sh`가 원본 표본 키를 전달한다 |
-
-Compose 설정과 갱신 시험 픽스처에는 버전 태그 뒤에 `@sha256:` 다이제스트를 붙여 가져올 이미지를 고정한다. 이미지 버전을 바꿀 때는 새 태그와 `docker buildx imagetools inspect IMAGE:TAG`의 최상위 `Digest`를 함께 기록한다. 이 값은 멀티플랫폼 인덱스를 가리켜 Docker가 호스트에 맞는 이미지를 선택할 수 있게 한다. [Audit 8 이미지 고정 검증](../../docs/blueprint/audits/2026-11-30_compose_image_digests.md)
 
 ### 공개 영역과 개인 영역은 이렇게 갈라진다
 
@@ -67,26 +66,24 @@ Compose 설정과 갱신 시험 픽스처에는 버전 태그 뒤에 `@sha256:` 
 
 ## 시험
 
-저장소 루트에서 정적 시험에 쓸 Python 환경을 준비하고 스모크 시험을 실행한다.
+저장소 루트에서 시험용 가상 환경에 PyYAML을 설치하고 실행한다.
 
 ```bash
-python3 -m venv target/compose-test-venv
-target/compose-test-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt
-PATH="$PWD/target/compose-test-venv/bin:$PATH" bash infra/compose/smoke.sh
+python3 -m venv target/compose-venv
+target/compose-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt
+bash infra/compose/smoke.sh
 ```
 
-1. **정적 시험**(Docker 불필요, `tests/`). 비밀값 비노출, 포트·이미지 고정, 공개·개인 구성 분리, `.env` 생성과 재실행, 신원 파일의 정확한 버킷별 권한과 파일 모드, 셸 문법을 검사한다. 가짜 명령으로 연결 실패나 엉뚱한 오류가 403·412 검사를 통과시키지 않는지, 원본 정리가 합성 표본 키에만 실행되는지도 확인한다.
+`smoke.sh`는 작업 트리의 `target/compose-venv/bin/python`을 우선 사용한다. 이 경로에 실행 가능한 파일이 없으면 `PATH`의 `python3`을 사용한다. 아래 갱신 시험에도 같은 준비 절차가 적용된다.
+
+1. **정적 시험**(Docker 불필요, `tests/`). 비밀값 비노출, 포트·이미지 고정, 공개·개인 구성 분리, `.env` 생성과 재실행, 신원 파일의 정확한 버킷별 권한과 파일 모드, 셸 문법을 검사한다. YAML에서 `services.db-private.command`의 PostgreSQL 로그 설정을 확인한다. 가짜 명령으로 연결 실패나 엉뚱한 오류가 403·412 검사를 통과시키지 않는지, 원본 정리가 합성 표본 키에만 실행되는지도 확인한다.
 2. **실제 기동 시험**(docker compose 필요). 격리된 임시 프로젝트에 이전 `s3` 컨테이너·포트·볼륨을 만든 뒤 `up.sh`를 두 번 실행한다. 공개 S3 포트 유지, 영역 표지, 큐 넣기·꺼내기, 앱 역할 권한, 공개↔개인 자격 거부(DB 4방향), 네트워크 분리(대조 포함), 신원 파일을 비root 컨테이너 사용자(uid 65534)로 읽기, 개인 DB 서버 로그(대조 포함)를 확인한다. S3 검사는 원본 버킷의 조건부 PUT·권한·바이트 일치, 파생·개인 버킷의 쓰기·읽기 바이트 일치, 영역별 버킷 목록과 버킷 생성 거부를 확인한다. 일반 종료 뒤에는 이전 볼륨이 남고, `down.sh --purge` 뒤에는 시험 프로젝트의 컨테이너·볼륨·네트워크가 모두 사라지며 다른 프로젝트의 대조용 `s3-data`는 남아야 한다.
 
 자격 거부는 인증 실패·권한 거부 사유를, DB 간 도달 불가는 `pg_isready`의 "응답 없음"(종료 코드 2)을, 객체 권한은 접근 거부 응답(403)을, 조건부 재쓰기는 전제조건 실패(412)를 요구한다.
 
 객체 저장소는 Docker에서 얻은 양쪽 컨테이너 IP에 직접 TCP 연결을 시도한다. 각 포트에서 같은 영역 연결이 성공해야 하며, 상대 영역 연결은 시간 초과 또는 네트워크·호스트 도달 불가로 끝나야 한다. 두 검사 컨테이너에서 방향을 바꾸어 실행한다.
 
-실기동 시험은 기본적으로 이전 공개 S3 포트도 임의로 배정받는다. 포트 18334가 비어 있는 호스트에서는 위에서 준비한 Python 환경을 사용해 해당 포트를 쓰던 설치의 갱신을 재현할 수 있다.
-
-```bash
-ONJEON_SMOKE_LEGACY_PORT=18334 PATH="$PWD/target/compose-test-venv/bin:$PATH" bash infra/compose/smoke.sh
-```
+실기동 시험은 기본적으로 이전 공개 S3 포트도 임의로 배정받는다. 포트 18334가 비어 있는 호스트에서는 `ONJEON_SMOKE_LEGACY_PORT=18334 bash infra/compose/smoke.sh`로 해당 포트를 쓰던 설치의 갱신을 재현할 수 있다.
 
 docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 코드 1이다. 정적 시험만 돌리려면 `ONJEON_SMOKE_STATIC_ONLY=1`(이때는 `LIVE: SKIPPED`, 종료 코드 0이며 완료의 근거가 아니다). 완료의 근거는 `LIVE: PASSED`뿐이다.
 
@@ -120,9 +117,10 @@ docker가 없으면 2단계를 못 돌린 것이므로 `LIVE: FAILED`와 종료 
 
 ## 알려진 한계와 선택
 
-- **객체 저장소가 MinIO가 아니다.** ADR-0001·§48.2는 "S3 호환(로컬 MinIO)"을 제안(미확정)으로 적었다. 이 작업을 한 2026-10-16에 `minio/minio`·`minio/mc` 이미지는 Docker Hub에서 조회되지 않았고 MinIO 저장소는 보관(archived) 상태였다(GitHub API `archived: true`, 마지막 푸시 2026-04-24). 고정할 수 있는 이미지가 없어 같은 요건(S3 호환, 신원별 버킷 권한, 로컬 실행)을 충족하고 태그를 확인한 SeaweedFS를 썼다. 객체 저장소는 S3 API로만 쓰므로 바꿔도 코드가 영향받지 않는다. 문서(§48.2, ADR-0001)의 MinIO 표기는 이 과제의 허용 경로 밖이라 고치지 않았다. **문서 갱신이 필요하다.**
+- 로컬 S3 호환 객체 저장소는 SeaweedFS다. T-OP-01에서 로컬 실행과 신원별 버킷 권한을 충족하는 이미지를 확인해 사용했다. 제3부 §48.2의 MinIO는 최초 후보 기록이다. [ADR-0001](../../docs/decisions/ADR-0001-기술-스택.md).
 - 로컬 S3 API에서 공개 관리 신원은 원본의 무조건 쓰기와 삭제 권한을 가진다. 로컬 보존 잠금·버전 관리는 설정하지 않는다. R2 보관 도구는 모든 PUT에 `If-None-Match: *`를 보내며, R2 쓰기 토큰의 덮어쓰기·삭제를 저장소에서 차단하려면 O14 버킷 잠금 승인이 필요하다. [ADR-0016](../../docs/decisions/ADR-0016-원본-보관소-R2.md) · [R2 버킷 잠금 범위](../r2/README.md#4-버킷-잠금-정책-초안-o14-승인-전-적용하지-않음)
 - 각 영역 안에서 자체 filer 등 보조 포트에 연결할 수 있다. S3 신원 권한은 S3 API에 적용된다. 같은 영역의 직접 filer 접근에는 이 권한이 적용되지 않으며, 익명 쓰기 차단 여부는 이번 시험 범위 밖이다. [분리 결정](../../docs/decisions/audit8-s3-single-gateway-zones.md)
 - pgvector는 넣지 않았다(검색은 계산 권위 데이터가 아니고 이 과제 범위 밖). 필요해지면 공개 영역 이미지만 바꾼다.
 - 신원 파일 `.generated/s3-public.json`·`.generated/s3-private.json`(비밀키 포함)은 **644**이고 디렉터리 `.generated/`는 **700**이다. 컨테이너에 바인드 마운트되는 것은 파일이라, 컨테이너 사용자가 root도 호스트 사용자도 아닐 때(비root 이미지, rootless Docker) 600이면 읽지 못한다(변이로 확인). 다른 호스트 사용자는 디렉터리에서 막힌다. 비밀값 보호를 디렉터리 권한에 맡기므로 `ONJEON_COMPOSE_STATE_DIR`를 다른 곳으로 둘 때도 `render_s3_config`가 디렉터리를 700으로 만든다. 현재 이미지는 root로 돈다(uid 0 확인).
+- 이미지 태그는 고정했고(세 태그 모두 실제로 당겨 기동했다) 다이제스트로 고정하지는 않았다.
 - 개인 DB는 ERROR·WARNING을 서버 로그에서 뺀다(`log_min_messages=log`). 개발 중 개인 DB의 SQL 오류는 클라이언트 출력으로만 보인다. 서버 로그 설정은 I11의 일부일 뿐이고 앱 로그·분석 쪽 누출 시험은 후속 과제다.

@@ -224,12 +224,12 @@ class SerialDaemonPrerequisite(unittest.TestCase):
                 self.assertEqual([], task["prereq_tasks"])
                 self.assertEqual([], task["decision_gates"]["start"])
 
-    def test_only_the_final_audit_depends_on_daemon_tasks(self):
+    def test_no_product_task_depends_on_daemon_tasks(self):
         dependants = {task_id for task_id, task in self.tasks.items()
                       if task_id not in self.DAEMON and self.DAEMON & set(task["prereq_tasks"])}
-        self.assertEqual({self.FINAL_AUDIT}, dependants)
+        self.assertEqual(set(), dependants)
 
-    def test_final_audit_dependency_is_release_reporting_only(self):
+    def test_final_audit_includes_operational_reporting(self):
         audit = self.tasks[self.FINAL_AUDIT]
         self.assertIs(True, audit["final_gate"])
         self.assertTrue(any("자동 개발 운영 기록" in item and "축 5" in item
@@ -240,7 +240,7 @@ class SerialDaemonPrerequisite(unittest.TestCase):
     def test_handover_note_supersedes_the_serial_restriction(self):
         self.assertIn("제품 과제(T-CT-01 등)는 임대하지 않는다", self.stages)
         for phrase in ("직렬 제한 해제", "그 제한을 대체한다", "제품 과제를 막지 않는다",
-                       "병행한다", "T-OP-08", "SerialDaemonPrerequisite"):
+                       "2026-12-01", "T-OP-08", "미검증 항목"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, self.note)
         self.assertIn("[상태 기록 2026-10-26]", self.first_tasks)
@@ -265,8 +265,9 @@ class SerialDaemonPrerequisite(unittest.TestCase):
         self.assertIn(self.RECORD, targets)
         self.assertIn(ROOT / "docs/vm_check/2026-10-16/RESULTS.md", targets)
         record = self.RECORD.read_text(encoding="utf-8")
-        self.assertIn("except the final pre-release audit T-OP-08", record)
-        self.assertIn("other than T-OP-08", record)
+        current = ROOT / "docs/decisions/audit9-daemon-in-final-gate.md"
+        self.assertIn(current, targets)
+        self.assertIn(f"]({current.name})", record)
 
 
 if __name__ == "__main__":

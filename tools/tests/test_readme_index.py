@@ -32,6 +32,7 @@ def listed_adr_numbers(text):
 class DecisionsRow(unittest.TestCase):
     def test_every_adr_number_is_listed(self):
         text = row("docs/decisions/")
+        self.assertIn("](docs/BLUEPRINT.md#11-현재-위치)", text)
         listed = set(listed_adr_numbers(text))
         on_disk = {
             m.group(1)
@@ -102,6 +103,8 @@ class IndexedPaths(unittest.TestCase):
             "docs/blueprint/validation/",
             "docs/blueprint/proposals/설계검토_결과/",
             "data/registry/",
+            "packages/schemas/",
+            "infra/compose/",
             "infra/r2/",
             "infra/s3/",
             "tools/",
@@ -109,6 +112,13 @@ class IndexedPaths(unittest.TestCase):
         ):
             with self.subTest(path=cell):
                 row(cell)
+
+    def test_contracts_and_local_compose_rows_link_to_usage_docs(self):
+        for directory in ("packages/schemas/", "infra/compose/"):
+            with self.subTest(directory=directory):
+                guide = f"{directory}README.md"
+                self.assertIn(f"]({guide})", row(directory))
+                self.assertTrue((ROOT / guide).is_file())
 
     def test_tools_row_points_to_collection_storage_and_checks(self):
         text = row("tools/")
@@ -159,6 +169,17 @@ class IndexedPaths(unittest.TestCase):
 
 
 class ProductScope(unittest.TestCase):
+    def test_introduction_links_to_existing_partial_implementations(self):
+        intro = README.split("## ", 1)[0]
+        for path in (
+            "tools/crawler/",
+            "apps/mobile/README.md",
+            "services/scenario-api/README.md",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(f"]({path})", intro)
+                self.assertTrue((ROOT / path).exists())
+
     def test_introduction_points_to_scope_and_product_completion_criteria(self):
         intro = README.split("## ", 1)[0]
         self.assertIn("[BLUEPRINT §11](docs/BLUEPRINT.md#11-현재-위치)", intro)
@@ -170,7 +191,7 @@ class ProductScope(unittest.TestCase):
         ):
             self.assertIn(f"]({path})", intro)
             self.assertTrue((ROOT / path).is_file())
-        for required in ("내부 전용", "픽스처", "미완료"):
+        for required in ("내부 전용", "픽스처", "HTTP 라우팅은 미완료", "연결은 미완료"):
             self.assertIn(required, intro)
         self.assertNotIn("앱·크롤러·API는 아직 없다", intro)
 
@@ -178,7 +199,7 @@ class ProductScope(unittest.TestCase):
 class AuditFindingRegressions(unittest.TestCase):
     def test_reported_drift_is_rejected_by_the_guards(self):
         decisions = row("docs/decisions/")
-        truncated = re.sub(r", 0012 .*?(?=\. 결정 기록)", "", decisions)
+        truncated = re.sub(r", 0012 .*?(?=\. )", "", decisions, count=1)
         self.assertNotEqual(decisions, truncated)
         priority = (
             "문서 간 우선순위와 사용자 결정의 적용은 "
@@ -187,8 +208,13 @@ class AuditFindingRegressions(unittest.TestCase):
         self.assertIn(priority, README)
         old_priority = "우선순위는 불변 원칙 → 제2부 → 제3부 → 제1부 순이다."
         cases = [
+            ("old app, crawler and API status", "앱·크롤러·API는 아직 없다.\n" + README,
+             ProductScope, "test_introduction_points_to_scope_and_product_completion_criteria"),
             ("ADRs stop at 0011", README.replace(decisions, truncated),
              DecisionsRow, "test_every_adr_number_is_listed"),
+            ("DEC pointer omitted", README.replace(
+                "[결정 색인](docs/decisions/README.md)", "결정 색인", 1),
+             DecisionsRow, "test_dec_records_exist_and_are_pointed_to"),
             ("old hierarchy replaces delegation", README.replace(priority, old_priority),
              DocumentHierarchy, "test_priority_points_to_blueprint_section_0_1"),
             ("old hierarchy alongside delegation", README + "\n" + old_priority,
@@ -198,7 +224,7 @@ class AuditFindingRegressions(unittest.TestCase):
             ("unqualified blueprint override", README + "\n다른 문서와 충돌하면 설계도를 따른다.",
              DocumentHierarchy, "test_replaced_masterplan_priority_is_not_present"),
         ]
-        for path in ("tools/", "infra/r2/", "data/registry/"):
+        for path in ("tools/", "packages/schemas/", "infra/compose/", "infra/r2/", "data/registry/"):
             cases.append((f"missing {path}", README.replace(row(path), ""),
                           IndexedPaths, "test_required_rows_present"))
         for label, mutated, case, method in cases:

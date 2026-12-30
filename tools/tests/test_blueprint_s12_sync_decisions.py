@@ -25,7 +25,8 @@ SETTLED = (
     ("사건 입력·청구 안내", "DEC-D-06",
      ("PDF만·사진 없음", "진단서 입력은 별도 ADR", "게이트 등록")),
     ("소비자 앱 원문 이미지·발췌 표시(D-12·O16)", "DEC-D-12",
-     ("원문 이미지·발췌 표시 허용", "공개 저장소의 새 원문 발췌 추가는 승인하지 않음", "O16 잔여")),
+     ("원문 이미지·발췌 표시 허용", "공개 저장소의 새 원문 발췌 추가는 승인하지 않음",
+      "O16 잔여", "표시 플래그", "게이트 등록", "조항 참조·출처 링크", "그 밖의 재배포")),
     ("정보 공백 외부 문의", "DEC-D-14",
      ("첫 출시에 공백 관리·초안 생성·회신 보존·주장별 평가 포함", "사용자 승인 뒤 사람이 수동 발송")),
     ("개인자료 외부 AI·삭제 정책(O08·O09)", "DEC-D-17",
@@ -102,6 +103,23 @@ class BlueprintS12SyncDecisions(unittest.TestCase):
         for record in sorted({record for _, record, _ in SETTLED}):
             with self.subTest(record=record):
                 self.assertNotIn(record, self.open_items)
+
+    def test_archive_provider_and_app_display_match_the_ledger(self):
+        ledger = read(ROOT / "docs/blueprint/DECISIONS.md")
+        archive = self.settled_row("원본·파생 보관소(O13)")
+        o13 = next(line for line in rows(ledger) if line.startswith("| O13 |"))
+        for phrase in ("58키·파생 v2 61키", "바이트 일치", "O14"):
+            self.assertIn(phrase, archive)
+            self.assertIn(phrase, o13)
+        for phrase in ("Cloudflare R2", "ADR-0016", "2026-10-09", "O17", "O19", "해결"):
+            self.assertIn(phrase, archive)
+        self.assertIn("해결(기록 범위)", o13)
+        display = self.settled_row("소비자 앱 원문 이미지·발췌 표시(D-12·O16)")
+        o16 = next(line for line in rows(ledger) if line.startswith("| O16 |"))
+        for phrase in ("원문 이미지·발췌 표시 허용", "저장소 공개 범위", "그 밖의 재배포", "게이트 등록"):
+            self.assertIn(phrase, display)
+            self.assertIn(phrase, o16)
+        self.assertNotRegex("\n".join(rows(self.open_items)), r"\bO(?:13|16)\b")
 
     def test_every_linked_decision_record_exists(self):
         links = DEC_LINK.findall(self.section)

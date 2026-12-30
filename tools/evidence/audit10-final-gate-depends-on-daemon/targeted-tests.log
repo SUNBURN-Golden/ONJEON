@@ -1,0 +1,18 @@
+$ python3 -m unittest -v tools.tests.test_audit10_final_gate_depends_on_daemon
+test_freeze_decisions_and_v1_status_support_the_pause (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_freeze_decisions_and_v1_status_support_the_pause) ... ok
+test_record_links_and_revisit_conditions_resolve (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_record_links_and_revisit_conditions_resolve) ... ok
+test_record_states_the_release_gate_and_the_freeze (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_record_states_the_release_gate_and_the_freeze) ... ok
+test_stale_audit1_claim_is_corrected_not_reasserted (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit1_claim_is_corrected_not_reasserted) ... ok
+test_stale_audit5_claim_is_corrected_not_reasserted (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit5_claim_is_corrected_not_reasserted) ... ok
+test_stale_audit7_and_audit8_claims_are_corrected_not_reasserted (tools.tests.test_audit10_final_gate_depends_on_daemon.DecisionProse.test_stale_audit7_and_audit8_claims_are_corrected_not_reasserted) ... ok
+test_daemon_reports_are_axis_five_sources_not_prerequisites (tools.tests.test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_daemon_reports_are_axis_five_sources_not_prerequisites) ... ok
+test_every_product_task_is_upstream_and_the_daemon_is_not (tools.tests.test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_every_product_task_is_upstream_and_the_daemon_is_not) ... ok
+test_final_gate_requires_only_product_work (tools.tests.test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_final_gate_requires_only_product_work) ... ok
+test_no_non_daemon_task_gains_a_daemon_prerequisite (tools.tests.test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_no_non_daemon_task_gains_a_daemon_prerequisite) ... ok
+test_purpose_table_keeps_the_daemon_out_of_product_completion (tools.tests.test_audit10_final_gate_depends_on_daemon.FinalGatePrerequisites.test_purpose_table_keeps_the_daemon_out_of_product_completion) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.005s
+
+OK
+exit 0

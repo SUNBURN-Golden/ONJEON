@@ -12,10 +12,10 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `ff69d51a23e3ac85c433c7d298c37440cabd96ec` |
+| 수집 시작 시 HEAD | `3fcc382bd63d7446b8e7b6095a002c6702f0431b` |
 | 작업 트리 | 수집 시작 시 HEAD와 동일 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `be3823210d89559b3230fcf67fe3a8f44e1854da74c4ee9ac48a88b594a44345` |
-| 로그 묶음 sha256 | `632a1271f017f4f37a01252ea1fd4e1ab881c03eb84eae20c495f49fb532c147` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `ceb2909e5752ef586d767f44bd9a9b855586501eed314df884f012db3d193bc9` |
+| 로그 묶음 sha256 | `a8567206d932f6a67f8217128b0b1918f3a0633cb65658892288ce5b7492149f` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-23 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

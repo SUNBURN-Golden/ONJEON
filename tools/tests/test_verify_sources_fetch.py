@@ -222,6 +222,28 @@ OUTAGE = "<html><title>안내</title><h1>대국민 서비스 일시 중단 안�
 
 
 class SourceHostRegistry(unittest.TestCase):
+
+    def test_only_https_on_initial_and_redirect_even_for_registered_hosts(self):
+        host = "www.kyobo.com"
+        other = "www.example.org"
+        src = "https://" + host + "/document"
+        with mock.patch.object(vs, "registered_source_hosts", return_value={host, other}), \
+                mock.patch.object(vs, "check_recorded_robots_policy") as gate:
+            self.assertEqual(vs.source_origin(src), ("https", host, 443))
+            with self.assertRaises(vs.FetchRejected):
+                vs.source_origin("http://" + host + "/document")
+            vs.check_redirect(src, "https://" + host.upper() + ":443/next")
+            gate.assert_called_with("https://" + host.upper() + ":443/next")
+            for target in ("http://" + host + "/next", "https://" + other + "/next",
+                           "https://" + host + ":444/next", "https://" + host + "./next"):
+                with self.subTest(target=target), self.assertRaises(vs.FetchRejected):
+                    vs.check_redirect(src, target)
+
+    def test_noncanonical_source_authorities_are_rejected(self):
+        for invalid_host in ("www.kyobo.com:", "www.kyobo.com.", "www%2ekyobo.com"):
+            with self.subTest(invalid_host=invalid_host), self.assertRaises(ValueError):
+                vs.sm.https_origin("https://" + invalid_host + "/document")
+
     def test_registry_is_explicit_and_covers_recorded_sources_and_samples(self):
         hosts = vs.registered_source_hosts()
         self.assertNotIn("example.org", hosts)
@@ -899,6 +921,15 @@ class ResponseAdmission(unittest.TestCase):
                 with self.assertRaises(vs.FetchTooLarge):
                     self.fetch_with(response, max_bytes=10)
                 self.assertEqual(sum(response.read_sizes), 11)
+
+    def test_ambiguous_framing_does_not_start_a_stream(self):
+        for key, value in (("Content-Length", "2"), ("Transfer-Encoding", "chunked"),
+                           ("Content-Encoding", "gzip")):
+            response = Response(PDF, length=len(PDF))
+            response.headers[key] = value
+            with self.subTest(key=key), self.assertRaises(vs.FetchRejected):
+                self.fetch_with(response)
+            self.assertEqual(response.read_sizes, [])
 
     def test_size_limit_cannot_be_disabled_or_raised(self):
         for cap in (0, -1, True, vs.MAX_FETCH_BYTES + 1):

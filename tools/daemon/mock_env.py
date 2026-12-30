@@ -108,7 +108,7 @@ class MockEnv:
         excludes = self.rules.view["preserve_manifest"]["excludes"]
         self.ports = build_ports(self.clock, self.cfg["tasks"], self.cfg["builders"], excludes)
         self.core = DaemonCore(self.rules, self.ports)
-        self.ports.git.trace_len = lambda: len(self.ports.store._data["journal"])
+        self.ports.git.trace_len = lambda: len(self.journal())
         self.builders = {b["name"]: MockBuilder(self, b["name"], b["runner"]) for b in self.cfg["builders"]}
 
     @property
@@ -152,8 +152,7 @@ class MockEnv:
 
     def start_task(self, task_id):
         """Register the task as blocked; the core moves it to queued when its prerequisites and start gates hold."""
-        self.core.register_task(task_id, "blocked")
-        self.core.evaluate_prereqs(task_id)
+        self.core.initialize_task(task_id)
 
     def grant(self, task_id, reason="from_queue"):
         return self.event("lease_granted", task_id, reason=reason)
@@ -186,7 +185,8 @@ class MockEnv:
         return self.snap()["journal"]
 
     def bring_to_building(self, task_id):
-        self.start_task(task_id)
+        if task_id not in self.snap()["tasks"]:
+            self.start_task(task_id)
         self.grant(task_id)
         self.run_builders()
         assert self.state(task_id) == "building", self.state(task_id)

@@ -49,6 +49,15 @@ def table_row(cells):
     return "| " + " | ".join(cells) + " |"
 
 
+def resolve_decision_id(name):
+    """Map a legacy blueprint ID without coalescing approval IDs of the form D-NN."""
+    if re.fullmatch(r"D(?:0[1-9]|1[0-9]|20)", name):
+        return "BP-D-" + name[1:]
+    if re.fullmatch(r"BP-D-(?:0[1-9]|1[0-9]|20)|D-[0-9]{2}|O[0-9]{2}", name):
+        return name
+    raise ValueError("ambiguous decision identifier")
+
+
 def ledger_metadata(ledger, record_names):
     _, source, _ = region(ledger, SOURCE)
     index, seen = {}, set()

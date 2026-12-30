@@ -10,7 +10,7 @@ After a daemon restart the transitions decide where to resume (daemon_restart_du
 {check, then, else}: an existing local commit is found by its tree OID and an existing remote ref is compared with
 wip_commit_sha there, G31). The step functions below only do their own step.
 """
-from . import effects, lease as lease_mod, secret_scan
+from . import effects, lease as lease_mod, recovery, secret_scan
 from .ports import CommitFailed, DiskFullError, IndexLockError, PushFailed, SimulatedCrash, SpecGap
 
 WAIT = "wait"
@@ -144,10 +144,13 @@ def _commit_part(core, task_id):
     if hr["preservation_state"] != "none":
         return None
     msg = f"WIP lease_id={hr['lease_id']} lease_generation={lease['lease_generation']} tree={hr['quiescent_tree_oid']}"
-    with core.ports.store.transaction(task_id) as d:
-        core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=hr["quiescent_tree_oid"])
     try:
-        res = core.ports.git.preserve_commit(path, lease["branch"], msg, excludes=tuple(secret_files(core, path)[0]))
+        excludes = tuple(secret_files(core, path)[0])
+        with core._transaction(task_id) as d:
+            if _preservation_stopped(core, d, task_id, hr):
+                return HANDLED
+            core.rec.intent(d, task_id, "preserve_commit", quiescent_tree_oid=hr["quiescent_tree_oid"])
+        res = core.ports.git.preserve_commit(path, lease["branch"], msg, excludes=excludes)
     except IndexLockError as e:
         return ("index_lock", {"owner_pid_alive": e.owner_pid_alive})
     except DiskFullError:
@@ -169,7 +172,9 @@ def _push_part(core, task_id):
     if hr["preservation_state"] != "local_committed":
         return None
     core.ports.faults.check("handoff:preserve:after_local_commit_recorded")
-    with core.ports.store.transaction(task_id) as d:
+    with core._transaction(task_id) as d:
+        if _preservation_stopped(core, d, task_id, hr):
+            return HANDLED
         core.rec.intent(d, task_id, "preserve_push", wip_commit_sha=hr["wip_commit_sha"])
     try:
         ref = core.ports.git.push(lease["branch"], hr["wip_commit_sha"])
@@ -184,26 +189,41 @@ def _push_part(core, task_id):
     return None
 
 
+def _preservation_stopped(core, d, task_id, hr):
+    return (not _at_phase(d, task_id, hr["lease_id"], hr["phase"])
+            or recovery.enforce_owner_stop(core, d, task_id))
+
+
 def _with_preserve_credential(core, task_id, fn):
-    t, hr, lease, path = _info(core, task_id)
     name = effects.credential_name(core, "revoke_preserve_credential")
-    with core.ports.store.lease_fence(task_id):
-        effects.finish_lease_cleanup(core, task_id)
-        core.ports.credentials.issue(name, task_id, hr["lease_id"])
-    with core.ports.store.transaction(task_id) as d:
-        rec = d["tasks"][task_id]["handoff_record"]
-        if name in rec["credentials_revoked"]:
-            rec["credentials_revoked"].remove(name)  # issued again for this attempt
+    hr = core.snapshot()["tasks"][task_id]["handoff_record"]
+    lease_id = None
     crashed = False
     try:
+        # Serialize issuance with lease changes, without holding the store during credential I/O.
+        with core.ports.store.lease_fence(task_id):
+            effects.finish_lease_cleanup(core, task_id)
+            with core._transaction(task_id) as d:
+                if _preservation_stopped(core, d, task_id, hr):
+                    return HANDLED
+                lease_id = hr["lease_id"]
+            core.ports.credentials.issue(name, task_id, lease_id)
+            with core._transaction(task_id) as d:
+                if _preservation_stopped(core, d, task_id, hr):
+                    return HANDLED
+                rec = d["tasks"][task_id]["handoff_record"]
+                if name in rec["credentials_revoked"]:
+                    rec["credentials_revoked"].remove(name)  # issued again for this attempt
         return fn()
     except SimulatedCrash:
         crashed = True  # a dead process runs no finally
         raise
     finally:
-        if not crashed:
+        # Issuance can succeed even if the response is lost. Cleanup belongs to that lease,
+        # including when the task has already moved to the next generation.
+        if lease_id is not None and not crashed:
             with core._transaction(task_id) as d:
-                _effect(core, d, task_id, "revoke_preserve_credential")
+                _effect(core, d, task_id, "revoke_preserve_credential", lease_id=lease_id)
 
 
 def step_preserve(core, task_id):

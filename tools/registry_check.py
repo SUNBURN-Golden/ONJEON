@@ -687,13 +687,41 @@ def access_matches(name, line, column, code, raw, fail):
         fail(name, line, f"{column}={code!r} disagrees with raw access evidence {raw!r} ({expected})")
 
 
+def source_map(root):
+    """Join validated evidence to its entity without counting historical rows as live."""
+    problems, denominator, _ = _inspect(root)
+    if problems:
+        raise ValueError("invalid registry: " + problems[0])
+    live = set(denominator)
+    links = {}
+    for table in ENTITY_TABLES:
+        with (Path(root) / "data/registry" / table).open(encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f, strict=True):
+                key = row["insurer_id"]
+                refs = sorted(s for s in row.get("listed_in", "").split(";") if s)
+                if key in links or len(set(refs)) != len(refs):
+                    raise ValueError("ambiguous registry mapping")
+                links[key] = {"table": table, "in_denominator": key in live, "source_ids": refs}
+    if not live <= links.keys():
+        raise ValueError("missing institution in registry mapping")
+    return links
+
+
 def main():
     parser = argparse.ArgumentParser(description="Validate the institution registry.")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--denominator", action="store_true", help="print the validated institution IDs")
     output.add_argument("--access-digests", action="store_true", help="print the validated access digest CSV")
     output.add_argument("--registry-dir", type=Path, help="check only cross-references in a standalone CSV export")
+    output.add_argument("--source-map", action="store_true", help="print validated joins as JSON")
     args = parser.parse_args()
+    if args.source_map:
+        try:
+            print(json.dumps(source_map(ROOT), ensure_ascii=False, sort_keys=True))
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+        return 0
     if args.registry_dir is not None:
         problems = check_references(args.registry_dir)
         if problems:

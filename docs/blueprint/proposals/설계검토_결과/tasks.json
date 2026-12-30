@@ -3785,6 +3785,7 @@
       "tests": [
         "cd services/docproc && python3 -m pytest -q",
         "bash services/docproc/test_sandbox.sh",
+        "시험 clause-id-reextract-new: 같은 구획을 다른 추출기 판으로 재추출하면 구획 ID는 그대로이고 ClauseOccurrence ID는 추출 판에 따라 달라진다",
         "python3 -I tools/task_test_coverage.py --task T-DT-02"
       ],
       "done_criteria": [
@@ -3795,7 +3796,9 @@
         "원문 발췌는 저장소에 커밋되지 않는다(시험 자료는 합성 PDF)",
         "python3 -I tools/task_test_coverage.py --task T-DT-02"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "clause-id-reextract-new"
+      ],
       "features": [
         "restore"
       ],

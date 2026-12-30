@@ -75,12 +75,32 @@ class RequiredResult(unittest.TextTestResult):
     Only assertions run inside the registered test method count. Assertions
     in setUp/tearDown/cleanup fixtures cannot satisfy an empty method.
     """
+    def __init__(self, *args, registered, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pending = registered.copy()
+
+    @staticmethod
+    def track_method(test, name):
+        # Wrap the registered method before a custom run() can redirect it.
+        method = getattr(test, name)
+
+        @functools.wraps(method)
+        def counted_method(*args, **kwargs):
+            test._required_counting = True
+            try:
+                value = method(*args, **kwargs)
+                test._required_method = name
+                return value
+            finally:
+                test._required_counting = False
+
+        setattr(test, name, counted_method)
+
     def startTest(self, test):
         super().startTest(test)
         test._required_assertions = 0
         test._required_counting = False
-        test._required_method_ran = False
-        test._required_outcome = False
+        test._required_method = None
         for name in dir(unittest.TestCase):
             if name.startswith("assert") and callable(getattr(unittest.TestCase, name)):
                 method = getattr(test, name)
@@ -90,54 +110,26 @@ class RequiredResult(unittest.TextTestResult):
                         test._required_assertions += 1
                     return _method(*args, **kwargs)
                 setattr(test, name, counted)
-        if isinstance(test, unittest.TestCase):
-            name = test._testMethodName
-            method = getattr(test, name)
-            @functools.wraps(method)
-            def counted_method(*args, _method=method, **kwargs):
-                test._required_counting = True
-                test._required_method_ran = True
-                try:
-                    return _method(*args, **kwargs)
-                finally:
-                    test._required_counting = False
-            setattr(test, name, counted_method)
 
     def addSuccess(self, test):
-        test._required_outcome = True
-        if not getattr(test, "_required_method_ran", False) or not test._required_assertions:
+        method = getattr(test, "_required_method", None)
+        if not method or not test._required_assertions:
             error = AssertionError("required-ID test ran no unittest assertions")
-            self.addFailure(test, (AssertionError, error, None))
+        elif self.pending.pop((id(test), method), None) is None:
+            error = AssertionError("duplicate or unregistered required-ID test success")
         else:
             super().addSuccess(test)
+            return
+        self.addFailure(test, (AssertionError, error, None))
 
-    def addFailure(self, test, err):
-        test._required_outcome = True
-        super().addFailure(test, err)
-
-    def addError(self, test, err):
-        test._required_outcome = True
-        super().addError(test, err)
-
-    def addSkip(self, test, reason):
-        test._required_outcome = True
-        super().addSkip(test, reason)
-
-    def addExpectedFailure(self, test, err):
-        test._required_outcome = True
-        super().addExpectedFailure(test, err)
-
-    def addUnexpectedSuccess(self, test):
-        test._required_outcome = True
-        super().addUnexpectedSuccess(test)
-
-    def stopTest(self, test):
-        # A custom TestCase.run() can call startTest/stopTest without executing
-        # the method or recording a result. That must not count as a pass.
-        if not getattr(test, "_required_outcome", False) or not getattr(test, "_required_method_ran", False):
-            error = AssertionError("required-ID test did not execute and record a result")
-            self.addFailure(test, (AssertionError, error, None))
-        super().stopTest(test)
+    def stopTestRun(self):
+        # A custom run() can increment testsRun and omit stopTest entirely.
+        # Report missing successes before unittest prints an otherwise clean run.
+        if self.wasSuccessful() and not self.skipped and not self.expectedFailures:
+            for test_id, case in self.pending.values():
+                error = AssertionError(f"{test_id}: did not record a validated success")
+                self.addFailure(case, (AssertionError, error, None))
+        super().stopTestRun()
 
 
 def run_task(root, task, stream):
@@ -156,6 +148,13 @@ def run_task(root, task, stream):
             described.append(match[1])
     require(set(described) == set(required) and len(described) == len(set(described)),
             "required IDs and prose descriptions must match exactly once")
+    # Completion criteria can refer to a test inline, e.g. "(시험 some-id)".
+    # These references must be registered even if the tests entry is removed.
+    criteria = task.get("done_criteria", [])
+    require(isinstance(criteria, list) and all(isinstance(c, str) for c in criteria), "invalid done_criteria")
+    for criterion in criteria:
+        for ref in re.findall(rf"\b시험\s+({TEST_ID.pattern})(?![A-Za-z0-9_-])", criterion):
+            require(ref in required, f"unregistered prose test in done_criteria: {ref}")
     path = root / "tools/task_tests" / tid / "coverage.py"
     if not required and not path.exists():
         print(f"{tid}: required_test_ids=[] (no required-ID tests declared)", file=stream)
@@ -169,6 +168,7 @@ def run_task(root, task, stream):
         spec.loader.exec_module(module)
         require(module.TEST_IDS == entries, "TEST_IDS changed during module execution")
         suite = unittest.TestSuite()
+        registered = {}
         implementations = []
         for test_id, target in entries:
             cls_name, method = target.split(".")
@@ -187,9 +187,12 @@ def run_task(root, task, stream):
             require(type(case) is cls and case._testMethodName == method,
                     f"{test_id}: test target changed during construction")
             print(f"{test_id} -> {target}", file=stream)
+            RequiredResult.track_method(case, method)
+            registered[id(case), method] = (test_id, case)
             suite.addTest(case)
-        result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=RequiredResult).run(suite)
-        ok = (result.wasSuccessful() and result.testsRun == len(required)
+        result_class = functools.partial(RequiredResult, registered=registered)
+        result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=result_class).run(suite)
+        ok = (not result.pending and result.wasSuccessful() and result.testsRun == len(required)
               and not result.skipped and not result.expectedFailures)
         print(f"{tid}: required={len(required)}, ran={result.testsRun}, "
               f"skipped={len(result.skipped)}, expected_failures={len(result.expectedFailures)}, "

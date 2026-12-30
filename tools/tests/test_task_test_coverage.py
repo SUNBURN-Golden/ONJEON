@@ -71,6 +71,7 @@ class ProductCoverageContract(unittest.TestCase):
             "T-UX-01": {"user-comprehension-evidence", "ux-confirmation-round-passed"},
             "T-OP-07": {"rehearsal-operation-evidence"},
             "T-CT-08": {"amount-evidence-axes-required"},
+            "T-DT-02": {"clause-id-reextract-new"},
             "T-KN-05": {"O03-label-promotion"},
             "T-OP-08": {"evidence-provenance-recorded", "ux-confirmation-round-passed"},
         }
@@ -79,6 +80,18 @@ class ProductCoverageContract(unittest.TestCase):
             with self.subTest(task=tid):
                 self.assertLessEqual(ids, set(tasks[tid]["required_test_ids"]))
                 self.assertEqual(self.problems([tasks[tid]]), [])
+
+    def test_named_completion_test_cannot_disappear_with_its_prose_entry(self):
+        task = copy.deepcopy(next(t for t in PRODUCTS if t["id"] == "T-DT-02"))
+        test_id = "clause-id-reextract-new"
+        self.assertTrue(any(f"(시험 {test_id})" in c for c in task["done_criteria"]))
+        task["required_test_ids"] = []
+        task["tests"] = [t for t in task["tests"] if not t.startswith("시험 ")]
+        self.assertIn(test_id, " ".join(self.problems([task])))
+        # No coverage.py to catch the omission. The criterion alone must block
+        # the runner's empty-list fast path.
+        with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, test_id):
+            coverage.run_task(Path(root), task, io.StringIO())
 
     def test_work_spec_lists_each_suite_command_and_required_ids(self):
         spec = (ROOT / coverage.REGISTRY.parent / "03_작업명세.md").read_text(encoding="utf-8")
@@ -196,6 +209,40 @@ class Contract(unittest.TestCase):
                     source = source.replace('self.assertEqual(2 + 2, 4)', 'self.fail("expected")')
                 self.path.write_text(source)
                 self.assertEqual(self.cli().returncode, 1)
+
+    def test_start_without_stop_or_result_cannot_pass(self):
+        self.path.write_text(self.source + '''
+    def run(self, result):
+        result.startTest(self)
+        return result
+''')
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('did not record a validated success', result.stdout)
+        self.assertIn('required=2, ran=2', result.stdout)
+        self.assertIn('coverage=FAIL', result.stdout)
+
+    def test_custom_run_cannot_redirect_both_ids_to_one_method(self):
+        for redirect in ('self._testMethodName = "test_first"', 'self.test_second = self.test_first'):
+            with self.subTest(redirect=redirect):
+                self.path.write_text(self.source + f'''
+    def run(self, result):
+        {redirect}
+        return super().run(result)
+''')
+                self.assertEqual(self.cli().returncode, 1)
+
+    def test_duplicate_success_cannot_cover_another_registered_method(self):
+        self.path.write_text(self.source + '''
+    def run(self, result):
+        result.startTest(self)
+        getattr(self, self._testMethodName)()
+        if self._testMethodName == "test_first":
+            result.addSuccess(self)
+            result.addSuccess(self)
+        return result
+''')
+        self.assertEqual(self.cli().returncode, 1)
 
     def test_required_list_empty_drift_duplicate_unknown_and_prose_cannot_pass(self):
         for ids in ([], ['new-id'], ['first-id'], ['first-id', 'first-id'], None, 'first-id'):

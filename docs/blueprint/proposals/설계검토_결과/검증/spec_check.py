@@ -145,8 +145,17 @@ def product_test_contract_problems(tasks):
         if tests.count(command) != 1:
             problems.append(f"{tid}: must run exactly once: {command}")
         criteria = t.get("done_criteria")
-        if not isinstance(criteria, list) or criteria.count(command) != 1:
+        if not isinstance(criteria, list) or not all(isinstance(c, str) for c in criteria):
+            problems.append(f"{tid}: invalid done_criteria")
+            continue
+        if criteria.count(command) != 1:
             problems.append(f"{tid}: expected one required-ID completion criterion")
+        # Inline references in completion criteria do not replace the single
+        # description required in tests. Each must belong to this task.
+        for criterion in criteria:
+            for ref in re.findall(rf"\b시험\s+({test_id.pattern})(?![A-Za-z0-9_-])", criterion):
+                if ref not in ids:
+                    problems.append(f"{tid}: unregistered prose test in done_criteria: {ref}")
         if any(not isinstance(t.get(field), list) or scope not in t[field]
                for field in ("allowed_paths", "conflict_paths")):
             problems.append(f"{tid}: coverage suite needs allowed/conflict path {scope}")

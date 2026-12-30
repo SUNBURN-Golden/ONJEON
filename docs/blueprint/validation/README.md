@@ -15,7 +15,9 @@
 | `REVERIFY_AUDIT1_STORAGE_DOCS.md` | BLUEPRINT의 R2 보존 완료·남은 조건·코드 목록 수정과 회귀 시험, 기존 R2 기록 대조 |
 | `REVERIFY_AUDIT1_DEC_RECORDS.md` | BLUEPRINT §0.1의 DEC 결정 게이트 기록 정의와 결정 원장 §3의 세 기록·상태 등록, 회귀 시험과 프로젝트 검사 결과 |
 
-실제 조항에서 만든 규칙은 `publication_state=fixture_only`로 고정된다. `encoded/*.json`의 `rules[].file`이 현행 규칙 위치를 가리킨다. 교보 암 주계약·종신 재해사망·질병사망의 개정 규칙은 `packages/rules-engine/tests/fixtures/real/`에 있고, 해당 규칙의 이전 판과 나머지 규칙은 `packages/fixtures/rules/real/`에 있다.
+실제 조항에서 만든 규칙은 `publication_state=fixture_only`로 고정된다. 공유 원본은 `packages/fixtures/rules/real/`에, 교보 암 주계약과 종신 재해사망·질병사망의 개정판은 `packages/rules-engine/tests/fixtures/real/`에 있다.
+
+`encoded/*.json`의 `rules[].file`은 규칙의 출처를 가리킨다. 종신 사망 두 규칙은 `file`에 보장개시일 하한을 추가한 교체 파일을, `revision`에 계약자와 수익자의 고의를 구분하는 개정판을 기록한다. `tools/rule_fixture_catalog.py`는 `packages/rules-engine/fixtures/rules/replacements.json`에 고정된 원본·교체 경로와 해시를 대조한다. 문서 검증과 엔진 시험은 교체 파일에서 바뀐 조건이 `death_date >= coverage_start_date` 하나인지 확인한 뒤 이 조건을 개정판에 적용한다.
 
 V1 종료의 담당·순서·필수 증거와 미재생성 6건 목록은 [Audit 2 V1 종료 결정](../../decisions/audit2-v1-gate-closure.md)을 따른다. 현재 관문은 미통과이며, 로컬 시험 통과와 DEC-D-02 기록만으로 재현·교차 검수 완료로 바꾸지 않는다.
 

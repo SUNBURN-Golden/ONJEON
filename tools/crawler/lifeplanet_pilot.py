@@ -1,11 +1,10 @@
-"""Run the LifePlanet listing pilot and publish one local discovery manifest."""
+"""Replay LifePlanet listing fixtures into a local discovery manifest."""
 
 import argparse
 import hashlib
 import json
 import os
 import sys
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -14,15 +13,11 @@ from .adapters.lifeplanet import (
     ADAPTER_VERSION, DOCUMENT_FIELDS, INSURER_ID, LISTINGS, SOURCE_ID,
     ListingBlocked, ListingChanged, parse_listing,
 )
-from .config import ConfigError, load_config
-from .hostlimit import HostRateLimiter
-from .polite import PoliteFetcher
-from .robots import RobotsCache
-from .transport import ENV_ALLOW_NETWORK, TransportError, UrllibTransport
+from .product_lists import MAX_LIST_BYTES as PAGE_LIMIT
+from .transport import TransportError
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "data" / "manifests" / INSURER_ID
-PAGE_LIMIT = 8 * 1024 * 1024
 
 
 def _listing(sale_status):
@@ -50,14 +45,14 @@ def _parse_into(listing, body):
         listing["termination"] = {"basis": "embedded_outData.prdList", "page_count": 1, "row_count": len(rows)}
 
 
-def _manifest(listings, *, fixture_only):
+def _manifest(listings):
     return {
         "schema_version": "1.0.0",
         "adapter_version": ADAPTER_VERSION,
         "source_id": SOURCE_ID,
         "insurer_id": INSURER_ID,
         "channel": "insurer_disclosure",
-        "fixture_only": fixture_only,
+        "fixture_only": True,
         "queried_doc_roles": list(DOCUMENT_FIELDS),
         "complete": all("termination" in listing for listing in listings),
         "listings": listings,
@@ -82,25 +77,32 @@ def replay(captures):
             _gap(listing, "failed", "listing_size_limit")
             continue
         _parse_into(listing, body)
-    return _manifest(listings, fixture_only=True)
+    return _manifest(listings)
 
 
-def enumerate_live(fetcher, page_limit, *, fixture_only=True):
-    """Enumerate the listings through a fetcher. The live CLI explicitly marks observations."""
+def replay_responses(responses):
+    """Consume simulated crawler outcomes in tab order, stopping on a host block."""
+    responses = iter(responses)
     listings = []
     stop = False
-    for status, url in LISTINGS.items():
+    for status in LISTINGS:
         listing = _listing(status)
         listings.append(listing)
         if stop:
             _gap(listing, "unqueried", "previous_listing_fetch_stopped")
             continue
-        outcome = fetcher.fetch(url, SOURCE_ID, headers={"Accept": "text/html"}, max_bytes=page_limit)
+        outcome = next(responses, None)
+        if outcome is None:
+            _gap(listing, "unqueried", "capture_unavailable")
+            continue
         listing["observed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if outcome.status is not None:
             listing["http_status"] = outcome.status
         try:
-            if outcome.kind != "success":
+            if outcome.url != LISTINGS[status]:
+                _gap(listing, "failed", "unexpected_listing_url")
+                stop = True
+            elif outcome.kind != "success":
                 blocked = outcome.kind in {"blocked", "redirect", "rate_limited", "deferred_cap"}
                 _gap(listing, "blocked" if blocked else "failed", outcome.reason)
                 stop = True
@@ -108,14 +110,30 @@ def enumerate_live(fetcher, page_limit, *, fixture_only=True):
                 _gap(listing, "failed", "unexpected_http_status")
                 stop = True
             else:
-                _parse_into(listing, b"".join(outcome.body_iter))
+                body = bytearray()
+                for chunk in outcome.body_iter:
+                    if len(body) + len(chunk) > PAGE_LIMIT:
+                        _gap(listing, "failed", "listing_size_limit")
+                        stop = True
+                        break
+                    body.extend(chunk)
+                if stop:
+                    continue
+                headers = outcome.headers or {}
+                length = headers.get("content-length")
+                if ("transfer-encoding" not in headers and length is not None
+                        and (length.strip().lstrip("0") or "0") != str(len(body))):
+                    _gap(listing, "failed", "listing_length_mismatch")
+                    stop = True
+                    continue
+                _parse_into(listing, body)
                 stop = listing.get("gap", {}).get("acquisition_status") == "blocked"
         except (TransportError, OSError):
             _gap(listing, "failed", "listing_body_unreadable")
             stop = True
         finally:
             outcome.close()
-    return _manifest(listings, fixture_only=fixture_only)
+    return _manifest(listings)
 
 
 def write_manifest(manifest, output):
@@ -147,26 +165,11 @@ def main(argv=None):
     local = commands.add_parser("replay", help="replay two local captures as test evidence")
     local.add_argument("--on-sale", type=Path, required=True)
     local.add_argument("--discontinued", type=Path, required=True)
-    live = commands.add_parser("live", help="manual T-DT-04 execution in the approved O19 environment")
-    live.add_argument("--crawler-config", type=Path, required=True)
-    live.add_argument("--o19-approved", action="store_true", help="confirm the designated O19 environment is approved")
     args = parser.parse_args(argv)
-
     try:
-        if args.command == "replay":
-            manifest = replay({"on_sale": args.on_sale, "discontinued": args.discontinued})
-        else:
-            if not args.o19_approved:
-                parser.error("live enumeration needs the approved O19 environment")
-            config = load_config(args.crawler_config)
-            if not config.network_enabled or os.environ.get(ENV_ALLOW_NETWORK) != "1":
-                parser.error(f"live enumeration needs network_enabled and {ENV_ALLOW_NETWORK}=1")
-            config = replace(config, max_attempts=1, daily_request_cap_default=min(3, config.daily_request_cap_default))
-            transport = UrllibTransport(config)
-            fetcher = PoliteFetcher(transport, RobotsCache.from_config(transport, config), HostRateLimiter(config), config)
-            manifest = enumerate_live(fetcher, min(PAGE_LIMIT, config.object_cap_bytes), fixture_only=False)
+        manifest = replay({"on_sale": args.on_sale, "discontinued": args.discontinued})
         destination = write_manifest(manifest, OUTPUT)
-    except (ConfigError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         print(f"pilot failed: {error}", file=sys.stderr)
         return 2
 

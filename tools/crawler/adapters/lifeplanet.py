@@ -1,4 +1,8 @@
-"""Parse the two LifePlanet disclosure listings documented by the 2026-10-10 survey."""
+"""Build per-occurrence manifest evidence from the two LifePlanet listing fixtures.
+
+The product list parser filters products for the registry. Replay needs the raw
+row positions, explicit missing references and a verified inline assignment.
+"""
 
 import hashlib
 import json
@@ -8,6 +12,7 @@ from datetime import date
 from html.parser import HTMLParser
 
 from ..polite import DEFAULT_BLOCK_MARKERS, DEFAULT_GEO_MARKERS
+from ..product_lists import PDF_NAME
 
 INSURER_ID = "life-kyobo-lifeplanet"
 SOURCE_ID = f"disclosure_{INSURER_ID}"
@@ -58,7 +63,6 @@ _SCRIPT_TOKEN = re.compile(rf"""
     | ` (?: \\. | [^`\\] )* (?: ` | \Z )
     | (?P<assignment> (?: ^ | (?<=;) ) [^\S\r\n]* {_RESULT_ASSIGNMENT} )
 """, re.VERBOSE | re.MULTILINE | re.DOTALL)
-_FILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.pdf", re.IGNORECASE)
 _DATE = re.compile(r"[0-9]{8}")
 
 
@@ -232,7 +236,7 @@ def _expected_documents(row, row_id):
         raw = row[field]
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             document.update(acquisition_status="not_found", gap_reason="filename_missing")
-        elif isinstance(raw, str) and _FILE_NAME.fullmatch(raw):
+        elif isinstance(raw, str) and PDF_NAME.fullmatch(raw):
             document.update(acquisition_status="unqueried", document_request={
                 "method": "POST",
                 "url": DOWNLOAD_URL,

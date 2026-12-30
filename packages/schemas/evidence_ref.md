@@ -1,6 +1,6 @@
 # evidence_ref 문법
 
-정본은 `docs/blueprint/proposals/설계검토_결과/02_구현계약.md` §6.1(검토용 묶음, 채택 전)이다. 이 문서는 그 문법을 `json/common.schema.json`의 정규식으로 옮긴 것이고, 정규식과 이 표가 어긋나면 시험이 실패한다(`codegen/tests/test_schemas.py` `EvidenceRefs`). 문법을 검사하는 파서·검증기·픽스처 ID 변환기는 `src/evidence_ref.rs`(T-CT-04)이고 `cargo test -p onjeon-contracts evidence_ref`로 시험한다.
+문법의 설계 출처는 `docs/blueprint/proposals/설계검토_결과/02_구현계약.md` §6.1(검토용 제안, 채택된 정본 아님)이다. 02는 설계 근거이며 정본이 아니고, T-CT-04의 수락 기준은 [ADR-0019](../../docs/decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md)로 한정 채택된 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 과제 계약이다. 이 문서는 그 문법을 `json/common.schema.json`의 정규식으로 옮긴 것이고, 정규식과 이 표가 어긋나면 시험이 실패한다(`codegen/tests/test_schemas.py` `EvidenceRefs`). 문법을 검사하는 파서·검증기·픽스처 ID 변환기는 `src/evidence_ref.rs`(T-CT-04)이고 `cargo test -p onjeon-contracts evidence_ref`로 시험한다.
 
 | 스키마 정의 | 형식 | 비고 |
 |---|---|---|

@@ -65,7 +65,7 @@ class MockBuilder:
         env = {"envelope_id": self._eid(), "task_id": instr["task_id"], "attempt": instr["attempt"],
                "lease_id": instr["lease_id"], "lease_generation": instr["lease_generation"],
                "fencing_token": instr["fencing_token"], "builder": instr["builder"], "runner": instr["runner"],
-               "status": status, "branch": instr["branch"], "head_sha": "h" * 40, "touched_paths": [],
+               "status": status, "branch": instr["branch"], "head_sha": "a" * 40, "touched_paths": [],
                "tests_run": [], "test_log_ref": "mock://log", "signals_seen": [], "cost_units": 0,
                "calls": 0, "wall_s": 0}
         env.update(over)
@@ -108,7 +108,7 @@ class MockEnv:
         excludes = self.rules.view["preserve_manifest"]["excludes"]
         self.ports = build_ports(self.clock, self.cfg["tasks"], self.cfg["builders"], excludes)
         self.core = DaemonCore(self.rules, self.ports)
-        self.ports.git.trace_len = lambda: len(self.ports.store._data["journal"])
+        self.ports.git.trace_len = lambda: len(self.journal())
         self.builders = {b["name"]: MockBuilder(self, b["name"], b["runner"]) for b in self.cfg["builders"]}
 
     @property
@@ -152,8 +152,7 @@ class MockEnv:
 
     def start_task(self, task_id):
         """Register the task as blocked; the core moves it to queued when its prerequisites and start gates hold."""
-        self.core.register_task(task_id, "blocked")
-        self.core.evaluate_prereqs(task_id)
+        self.core.initialize_task(task_id)
 
     def grant(self, task_id, reason="from_queue"):
         return self.event("lease_granted", task_id, reason=reason)
@@ -186,7 +185,8 @@ class MockEnv:
         return self.snap()["journal"]
 
     def bring_to_building(self, task_id):
-        self.start_task(task_id)
+        if task_id not in self.snap()["tasks"]:
+            self.start_task(task_id)
         self.grant(task_id)
         self.run_builders()
         assert self.state(task_id) == "building", self.state(task_id)

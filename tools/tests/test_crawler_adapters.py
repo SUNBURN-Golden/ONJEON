@@ -382,20 +382,22 @@ class StaticSafetyTest(unittest.TestCase):
             self.assertIn(b"origin=fixture", path.read_bytes(), path.name)
 
     def test_adapters_are_pure_stdlib_parsers_with_no_fetch_or_identity_changes(self):
-        allowed = {"codecs", "collections", "dataclasses", "datetime", "hashlib", "html.parser", "json",
-                   "re", "typing", "urllib.parse"}
+        allowed = {"codecs", "dataclasses", "html.parser", "re", "typing", "urllib.parse"}
         forbidden_calls = {"open", "read_bytes", "read_text", "write_bytes", "write_text", "request",
                            "fetch", "connect", "urlopen", "getenv", "sleep", "system", "popen"}
         root = Path(__file__).resolve().parent.parent / "crawler" / "adapters"
         for path in root.glob("*.py"):
+            imports = allowed
+            if path.name == "lifeplanet.py":
+                imports = allowed | {"collections", "datetime", "hashlib", "json"}
             text = path.read_text()
             self.assertNotRegex(text, re.compile(r"proxy|proxies|vpn|rotat\w*|spoof\w*|x-forwarded|"
                                                  r"user.?agent|robots.*(?:ignore|skip)|selenium|playwright", re.I))
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.Import):
-                    self.assertLessEqual({a.name for a in node.names}, allowed)
+                    self.assertLessEqual({a.name for a in node.names}, imports)
                 elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                    self.assertIn(node.module, allowed)
+                    self.assertIn(node.module, imports)
                 elif isinstance(node, ast.Call):
                     called = getattr(node.func, "attr", getattr(node.func, "id", ""))
                     self.assertNotIn(called, forbidden_calls, f"{path.name}:{node.lineno}")

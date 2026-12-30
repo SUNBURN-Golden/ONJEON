@@ -1,9 +1,11 @@
 """Event dispatch over transitions[]: pick the row by from/event, evaluate cond and guard, apply side_effects.
 
 Everything a row does comes from its own fields: cond, guard, side_effects (in order; order=before_cond
-effects run before any cond of the event is looked at, once), return_code, on_cond_fail. noop_rules decide
-which events are noops. Events that no row maps are unmapped_condition (returned, R-03). A lease guard that fails
-runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48). A failure that only waits is marked
+effects run before any cond of the event is looked at, once), return_code, on_cond_fail. A row with noop_event
+records receipt without applying a transition. noop_rules are checked before row selection.
+Receipt-only events need a matching row. Other events without a row become unmapped_condition (returned, R-03).
+A lease guard that fails runs its own on_fail (lease_guards[].on_fail: wait, or emit_event, G48).
+A failure that only waits is marked
 `guard_wait` in the outcome when the row has no explicit on_cond_fail fallback; the caller's transaction is then
 discarded (operations.issue_lease.on_guard_wait, engine._txn), so nothing the event wrote before the guard was looked at stays (audit2-daemon-guard-fail-partial-commit).
 
@@ -41,6 +43,20 @@ def _noop_rule(core, d, task_id, name, payload, envelope):
         if ok:
             return rule
     return None
+
+
+def require_event_preparation(core, d, task_id, name, payload, *, envelope=None):
+    # The result preflight runs before apply_event. A matching noop rule takes precedence
+    # over every lease-issuing row, just as it does during dispatch.
+    if envelope is not None and _noop_rule(core, d, task_id, name, payload, envelope) is not None:
+        return
+    state = d["tasks"][task_id]["task_state"]["state"]
+    for tr in core.rules.transitions:
+        if tr["event"] == name and tr["from"] in (state, "*"):
+            reason = _issue_reason(tr)
+            if reason is not None and payload.get("reason") in (None, reason):
+                core.require_lease_preparation(task_id)
+                return
 
 
 def _guard_on_fail(core, d, task_id, gr, out, event, tr, payload, envelope):
@@ -87,7 +103,7 @@ def try_event(core, d, task_id, name, payload=None):
     return None
 
 
-def settle_secrets(core, d):
+def settle_secrets(core, d, scope):
     """journal_text hits queued by the recorder become secret_detected in the states the scan names."""
     hits = d.pop("secret_hits", [])
     if not hits:
@@ -96,8 +112,14 @@ def settle_secrets(core, d):
     event = core.rules.get("preserve_manifest.secret_patterns.on_match.event")
     totals = {}
     for h in hits:
-        if h["task_id"] in d["tasks"]:
-            totals[h["task_id"]] = totals.get(h["task_id"], 0) + h["match_count"]
+        task_id = h["task_id"]
+        if task_id not in d["tasks"]:
+            continue
+        if scope is not None and task_id != scope:
+            # A secret event can revoke a lease. Keep it for a transaction with the right task scope.
+            d.setdefault("secret_hits", []).append(h)
+        else:
+            totals[task_id] = totals.get(task_id, 0) + h["match_count"]
     for task_id, n in totals.items():
         if d["tasks"][task_id]["task_state"]["state"] in spec["states"]:
             apply_event(core, d, task_id, event, secret_scan.event_payload(core.rules, "journal_text", n))
@@ -105,9 +127,10 @@ def settle_secrets(core, d):
             core.rec.diagnostic(d, task_id, "secret_redacted_outside_scan_states", match_count=n)
 
 
-def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True):
+def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=True, *, record_receipt=True):
     """recount=False: the event is fed back by an effect of the row that already counted it (before_cond
-    increment_counter), so the counter is not incremented a second time."""
+    increment_counter), so the counter is not incremented a second time.
+    record_receipt=False checks a receipt row without recording acceptance of an invalid envelope."""
     rules = core.rules
     t = d["tasks"][task_id]
     ts = t["task_state"]
@@ -131,9 +154,14 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     cands.sort(key=lambda tr: tr["from"] == "*")
     if name in rules.noop_events or not cands:
         core.rec.diagnostic(d, task_id, "no_row_for_state", event=name, state=ts["state"])
+        if name in core.receipt_only_events:
+            out["rejected"] = ("state", ts["state"])
+            return out
         if name == "unmapped_condition":
             raise SpecGap("unmapped_condition has no row")
         return apply_event(core, d, task_id, "unmapped_condition", {"original_event": name}, envelope)
+    if core._issues_lease(name):
+        require_event_preparation(core, d, task_id, name, payload)
     # order=before_cond effects: once per distinct effect, before any cond of this event is evaluated
     pre, seen = [], set()
     for tr in cands:
@@ -164,7 +192,12 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
             if first_fail is None:
                 first_fail = (tr, recs)
             continue
-        _apply(core, d, task_id, tr, recs, payload, envelope, out)
+        if "noop_event" in tr:
+            out["noop"] = tr["noop_event"]
+            if record_receipt:
+                core.rec.noop(d, task_id, tr["noop_event"], envelope_id=(envelope or payload).get("envelope_id"))
+        else:
+            _apply(core, d, task_id, tr, recs, payload, envelope, out)
         return out
     tr, recs = first_fail if first_fail else (None, [])
     core.rec.diagnostic(d, task_id, "cond_not_met", event=name, state=ts["state"], cond=recs)
@@ -176,10 +209,18 @@ def apply_event(core, d, task_id, name, payload=None, envelope=None, recount=Tru
     return out
 
 
-def _apply(core, d, task_id, tr, recs, payload, envelope, out):
+def apply_restart(core, d, pending, path, out):
+    _apply(core, d, pending["task_id"], pending["tr"], pending["recs"], pending["payload"],
+           None, out, restart_cleanup={"path": path})
+
+
+def _apply(core, d, task_id, tr, recs, payload, envelope, out, restart_cleanup=None):
     t = d["tasks"][task_id]
     ts = t["task_state"]
     frm, to, name = ts["state"], tr["to"], tr["event"]
+    if name == "daemon_restart_during_handoff" and restart_cleanup is None:
+        out["restart_cleanup"] = effects.stage_restart_cleanup(core, d, task_id, tr, payload, recs)
+        return
     effs = tr.get("side_effects", [])
     issues = any(e["id"] == "issue_lease" for e in effs)
     out["applied"] = True
@@ -188,7 +229,7 @@ def _apply(core, d, task_id, tr, recs, payload, envelope, out):
         # a row that issues a lease gets its transition record and its new state from issue_lease (effects_atomic)
         core.rec.transition(d, task_id, frm, to, name, recs)
         ts["state"] = to
-    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs)
+    env = effects.Env(tr=tr, payload=payload, envelope=envelope, out=out, recs=recs, restart_cleanup=restart_cleanup)
     effects.run_effects(core, d, task_id, effs, env, skip_before_cond=True)
     code = tr.get("return_code")
     if code and not any(e["id"] == "record_r_code" for e in effs):

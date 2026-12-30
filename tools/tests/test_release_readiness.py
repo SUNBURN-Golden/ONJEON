@@ -18,6 +18,16 @@ SPEC = importlib.util.spec_from_file_location("release_readiness_check", SCRIPT)
 C = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(C)
 
+# Independent expectations from 09 P01/P18, §6 and tasks.json entry-points.
+RETAINED_TESTS = {
+    "P01": ("history-editions-enumerated", "denominator-two-path-survey",
+            "denominator-agreement-not-completeness", "coverage-denominator-basis-independent",
+            "daily-check-achievement-rate", "Q10"),
+    "P18": ("flutter integration_test entry_points", "누출 시험: 전환 전 서버 요청 본문에 건강 필드 없음",
+            "condition-labels-factual", "ux-prereg-frozen", "ux-confirmation-round-passed",
+            "ux-u7-explanation-vs-source"),
+}
+
 ROW_RUNS = {
     "P04": ("label-kinds-complete", ("disclosure", "d02", "label_dictionary")),
     "P06": ("profile-historical-vs-service",
@@ -86,10 +96,12 @@ class ReleaseReadinessTests(unittest.TestCase):
             f"| P{i:02} | T-AA-{i:02} | E-P{i:02} |\n" for i in range(1, 21))
         self.manifest = {
             "version": 1,
-            "rows": {f"P{i:02}": self.record(f"P{i:02}") for i in range(1, 21)},
+            "rows": {f"P{i:02}": self.record(f"P{i:02}", RETAINED_TESTS.get(f"P{i:02}")) for i in range(1, 21)},
             "features": {"feature": self.record("feature", ["screen flow", "data trace"])},
             "evidence_records": {},
         }
+        self.manifest["rows"]["P18"]["evidence"].append("conditions.capture")
+        (self.evidence / "conditions.capture").write_text("Synthetic factual labels")
         self.write_example_traces()
         self.add_ux_confirmation()
         self.ledger = {"version": 1, "tasks": {}}
@@ -558,6 +570,49 @@ class ReleaseReadinessTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("purpose-rows-all-closed: open=0, closed=20, excluded=0", result.stdout)
         self.assertIn("release-readiness-rejects-incomplete: open=0, closed=1, excluded=0", result.stdout)
+
+    def test_partial_scope_keeps_each_release_requirement(self):
+        # Preserve the real scope notes alongside synthetic task references.
+        table = C.PURPOSE.read_text(encoding="utf-8").splitlines()
+        notes = {}
+        for row, marker in (("P01", "공제 제외"), ("P18", "A7")):
+            note = next(line for line in table if line.startswith(f"| {row} |")).split("|")[-3]
+            self.assertIn(marker, note)
+            notes[row] = note.strip()
+        self.table = "| # | 구현 작업 | 축소·후속(근거) | 증거 ID |\n|---|---|---|---|\n" + "".join(
+            f"| {row} | T-AA-{row[1:]} | {notes.get(row, '—')} | E-{row} |\n"
+            for row in self.manifest["rows"])
+        self.assertEqual(20, self.report(0)["rows_counts"]["closed"])
+        for row, names in RETAINED_TESTS.items():
+            logs = self.manifest["rows"][row]["acceptance_tests"]
+            for log, name in zip(logs, names, strict=True):
+                with self.subTest(row=row, missing=name):
+                    log["name"] = "unrelated passing test"
+                    report = self.report(1)
+                    self.assert_open(report, row, f"missing acceptance test: {name}")
+                    self.assertEqual({"open": 1, "closed": 19, "excluded": 0}, report["rows_counts"])
+                    log["name"] = name
+
+    def test_partial_scope_still_requires_report_and_capture(self):
+        for row, path, kind in (("P01", "P01.txt", "coverage_report"),
+                                ("P18", "conditions.capture", "screen_capture")):
+            with self.subTest(row=row):
+                record = self.manifest["evidence_records"][self.record_id(path)]
+                record["kind"] = "release_record"
+                self.assert_open(self.report(1), row, f"missing evidence kind: {kind}")
+                record["kind"] = kind
+
+    def test_partial_scope_claim_does_not_suppress_outstanding_obligations(self):
+        for row, decision in (("P01", "ADR-0018"), ("P18", "BLUEPRINT §1 A7")):
+            self.manifest["rows"][row] = {"excluded": True, "scope_decision": decision}
+            del self.ledger["tasks"][f"T-AA-{row[1:]}"]
+        report = self.report(1)
+        self.assertEqual({"open": 2, "closed": 18, "excluded": 0}, report["rows_counts"])
+        for row in RETAINED_TESTS:
+            for reason in ("unsupported exclusion", "not post_merge", "missing/invalid evidence",
+                           "missing acceptance_tests execution logs"):
+                self.assert_open(report, row, reason)
+        self.assert_open(report, "P18", "missing D-16 confirmation-round result")
 
     def test_unsupported_exclusions_including_partial_scope_and_pending_gates(self):
         for key in ("P01", "P02", "P18", "P20", "feature"):

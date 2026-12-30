@@ -103,7 +103,10 @@ class PurposeProgress(unittest.TestCase):
             "rows": {"P01": {
                 "environment": "release",
                 "evidence": ["artifact.md"],
-                "acceptance_tests": [{"name": "acceptance", "log": "test.log", "exit_code": 0}],
+                "acceptance_tests": [{"name": name, "log": "test.log", "exit_code": 0}
+                                     for name in ("history-editions-enumerated", "denominator-two-path-survey",
+                                                  "denominator-agreement-not-completeness", "coverage-denominator-basis-independent",
+                                                  "daily-check-achievement-rate", "Q10")],
             }},
             "features": {},
         }

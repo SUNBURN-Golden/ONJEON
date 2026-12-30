@@ -18,6 +18,14 @@ class DecisionStatusSync(unittest.TestCase):
         self.record_names = {path.stem for path in (self.root / "docs/decisions").glob("DEC-*.md")}
         self.metadata = sync.ledger_metadata(self.ledger, self.record_names)
 
+    def test_linked_release_decision_requires_real_record(self):
+        for gate in ("D-12", "O16"):
+            entry = self.index[gate]
+            sync.check_record_links(self.root, {gate: entry})
+            for path in (None, "docs/decisions/not-a-file.md", "README.md"):
+                with self.subTest(gate=gate, path=path), self.assertRaises(ValueError):
+                    sync.check_record_links(self.root, {gate: dict(entry, record_ref=path)})
+
     def test_generated_outputs_match_committed_tables(self):
         for path, expected in sync.projections(self.root):
             with self.subTest(path=path):

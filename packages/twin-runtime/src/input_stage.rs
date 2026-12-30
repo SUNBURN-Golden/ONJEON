@@ -460,6 +460,18 @@ fn judge(o: &OutsideInput, req: &FillRequest<'_>) -> Result<(Value, StageJudgeme
     }
 }
 
+/// Calendar-month addition that may leave the supported year range.
+/// The caller checks whether the period end itself is supported.
+fn add_months_unbounded(days: i64, months: i64) -> Option<i64> {
+    use onjeon_rules_engine::date as d;
+    let (y, m, day) = d::civil_from_days(days);
+    let total = y.checked_mul(12)?.checked_add(m - 1)?.checked_add(months)?;
+    let ny = total.div_euclid(12);
+    let nm = total.rem_euclid(12) + 1;
+    let nd = day.min(d::days_in_month(ny, nm));
+    Some(d::days_from_civil(ny, nm, nd))
+}
+
 /// Period boundary judgement (C-26 `judge_time`): `anchor` is a `YYYY-MM-DD` fact,
 /// `duration` the period length in the source's own unit. `anchor_day_counted` is the
 /// source's 기산일 rule: `Some(true)` the anchor day is day one, `Some(false)` it is not,
@@ -490,16 +502,16 @@ pub fn judge_time(
             duration.unit.as_str()
         ));
     }
+    // Compute the advanced date even when it falls one day past the supported
+    // range. An inclusive window (anchor day counted) ends on advanced - 1, so
+    // the end can still be the last supported day.
     let advanced = match duration.unit {
-        DurUnit::Day => d::add_days(a, duration.value),
-        DurUnit::CalendarMonth => d::add_months_clamped(a, duration.value),
-        DurUnit::CalendarYear => d::add_months_clamped(
-            a,
-            duration
-                .value
-                .checked_mul(12)
-                .ok_or_else(|| "duration years overflow".to_string())?,
-        ),
+        DurUnit::Day => a.checked_add(duration.value),
+        DurUnit::CalendarMonth => add_months_unbounded(a, duration.value),
+        DurUnit::CalendarYear => duration
+            .value
+            .checked_mul(12)
+            .and_then(|months| add_months_unbounded(a, months)),
     };
     let Some(advanced) = advanced else {
         return Ok(TimeJudgement {
@@ -524,20 +536,14 @@ pub fn judge_time(
         }
     }
     // counted: [anchor, advanced - 1]; not counted: [anchor + 1, advanced]
-    let end = if counted {
-        match d::add_days(advanced, -1) {
-            Some(e) => e,
-            None => {
-                return Ok(TimeJudgement {
-                    value: None,
-                    within: vec![onjeon_contracts::Tri::Unknown; dates.len()],
-                    assumptions,
-                })
-            }
-        }
-    } else {
-        advanced
-    };
+    let end = if counted { advanced - 1 } else { advanced };
+    if !d::in_supported_range(end) {
+        return Ok(TimeJudgement {
+            value: None,
+            within: vec![onjeon_contracts::Tri::Unknown; dates.len()],
+            assumptions,
+        });
+    }
     let first = if counted { a } else { a + 1 };
     let mut within = Vec::new();
     for date in dates {

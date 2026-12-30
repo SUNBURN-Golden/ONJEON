@@ -1290,6 +1290,9 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
   if (readers.hasField(fields, "evaluation")) {
     result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
   }
+  if (readers.hasField(fields, "result_code")) {
+    result.result_code = readers.readString(fields.result_code, `${path}.result_code`);
+  }
   if (readers.hasField(fields, "explain")) {
     result.explain = parseExplain(fields.explain, `${path}.explain`);
   }

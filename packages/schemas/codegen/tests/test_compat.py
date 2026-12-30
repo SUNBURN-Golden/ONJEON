@@ -404,6 +404,12 @@ class CheckCompatScript(unittest.TestCase):
             client.write_text(source.replace(before, after, 1), encoding="utf-8")
         if lockfile:
             shutil.copy(REPO_LOCK, root / "Cargo.lock")  # the script pins the probe with the repository lockfile
+            lock = root / "Cargo.lock"
+            lines = lock.read_text(encoding="utf-8").splitlines(True)
+            for i, line in enumerate(lines):
+                if line.strip() == 'name = "onjeon-contracts"' and lines[i + 1].strip() == 'version = "0.2.0"':
+                    lines[i + 1] = lines[i + 1].replace("0.2.0", "0.1.0")
+            lock.write_text("".join(lines), encoding="utf-8")
         self.git(root, "init", "-q")
         self.git(root, "add", "-A")
         self.git(root, "commit", "-q", "-m", "baseline")

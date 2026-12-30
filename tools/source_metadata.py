@@ -30,6 +30,8 @@ def https_origin(url):
     if (p.scheme != "https" or not p.hostname
             or p.username is not None or p.password is not None):
         raise ValueError("source URL must use HTTPS without credentials")
+    if p.netloc.endswith(":") or "%" in p.netloc or p.hostname.endswith("."):
+        raise ValueError("ambiguous HTTPS authority")
     port = p.port if p.port is not None else 443
     if port == 0:
         raise ValueError("invalid port")

@@ -4468,7 +4468,7 @@
         "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "D-12는 인용·페이지 이미지 플래그만 막는다",
+      "blocked_by": "DEC-D-12로 앱 표시 범위 해결. D-12 release 게이트 등록과 표시 플래그 적용·검증은 별도·잔여 조건이다. 인용·페이지 이미지 표시는 플래그와 검증 결과를 따른다",
       "notes": ""
     },
     {
@@ -8495,7 +8495,7 @@
         "docs/release-readiness/evidence/T-OP-07/**"
       ],
       "immediate_audit": false,
-      "blocked_by": "시작: D-03(운영 환경). 출시: D-12·D-17·D-18(해당 기능 켜기). 리허설 기록의 병합은 막히지 않는다",
+      "blocked_by": "시작: D-03(운영 환경). 출시: D-12·D-17·D-18(해당 기능 켜기). DEC-D-12로 앱 표시 범위 해결. D-12 release 게이트 등록과 표시 플래그 적용은 별도·잔여 조건이다. 리허설 기록의 병합은 막히지 않는다",
       "notes": ""
     },
     {

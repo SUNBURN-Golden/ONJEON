@@ -79,6 +79,8 @@ class RequiredResult(unittest.TextTestResult):
         super().startTest(test)
         test._required_assertions = 0
         test._required_counting = False
+        test._required_method_ran = False
+        test._required_outcome = False
         for name in dir(unittest.TestCase):
             if name.startswith("assert") and callable(getattr(unittest.TestCase, name)):
                 method = getattr(test, name)
@@ -94,6 +96,7 @@ class RequiredResult(unittest.TextTestResult):
             @functools.wraps(method)
             def counted_method(*args, _method=method, **kwargs):
                 test._required_counting = True
+                test._required_method_ran = True
                 try:
                     return _method(*args, **kwargs)
                 finally:
@@ -101,11 +104,40 @@ class RequiredResult(unittest.TextTestResult):
             setattr(test, name, counted_method)
 
     def addSuccess(self, test):
-        if not test._required_assertions:
+        test._required_outcome = True
+        if not getattr(test, "_required_method_ran", False) or not test._required_assertions:
             error = AssertionError("required-ID test ran no unittest assertions")
             self.addFailure(test, (AssertionError, error, None))
         else:
             super().addSuccess(test)
+
+    def addFailure(self, test, err):
+        test._required_outcome = True
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        test._required_outcome = True
+        super().addError(test, err)
+
+    def addSkip(self, test, reason):
+        test._required_outcome = True
+        super().addSkip(test, reason)
+
+    def addExpectedFailure(self, test, err):
+        test._required_outcome = True
+        super().addExpectedFailure(test, err)
+
+    def addUnexpectedSuccess(self, test):
+        test._required_outcome = True
+        super().addUnexpectedSuccess(test)
+
+    def stopTest(self, test):
+        # A custom TestCase.run() can call startTest/stopTest without executing
+        # the method or recording a result. That must not count as a pass.
+        if not getattr(test, "_required_outcome", False) or not getattr(test, "_required_method_ran", False):
+            error = AssertionError("required-ID test did not execute and record a result")
+            self.addFailure(test, (AssertionError, error, None))
+        super().stopTest(test)
 
 
 def run_task(root, task, stream):

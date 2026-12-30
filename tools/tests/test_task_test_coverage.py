@@ -188,6 +188,7 @@ class Contract(unittest.TestCase):
             ('    def test_first', '    @unittest.skip("missing evidence")\n    def test_first'),
             ('    def test_first', '    @unittest.expectedFailure\n    def test_first'),
             ('class Contract(unittest.TestCase):', 'class Contract(unittest.TestCase):\n    def run(self, result):\n        return result'),
+            ('class Contract(unittest.TestCase):', 'class Contract(unittest.TestCase):\n    def run(self, result):\n        result.startTest(self)\n        result.stopTest(self)'),
         ):
             with self.subTest(edit=edit):
                 source = self.source.replace(*edit)

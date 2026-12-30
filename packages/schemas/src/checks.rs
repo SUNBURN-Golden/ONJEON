@@ -924,6 +924,18 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
 /// conclusion: an explanation, `display_status=confirmed` or `display_status=not_applicable`.
 pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
     let mut out = Vec::new();
+    if let Some(code) = &s.result_code {
+        if code != crate::errors::DATE_OUT_OF_RANGE
+            || s.display_status != DisplayStatus::Hold
+            || s.evaluation.is_some()
+            || !s.blocked_by.is_empty()
+        {
+            out.push(v(
+                "date_range_result_means_hold",
+                "date-range failure requires a held result without an evaluation or link blockers",
+            ));
+        }
+    }
     if !s.blocked_by.is_empty() && (s.evaluation.is_some() || s.explain.is_some()) {
         out.push(v(
             "blocked_means_no_engine_call",

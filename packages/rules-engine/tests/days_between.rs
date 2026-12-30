@@ -19,10 +19,15 @@ fn rule(version: &str, eligibility: Value) -> Rule {
     .unwrap()
 }
 
-fn assert_reversed_error(error: EvalError, expected_path: &str) {
+fn assert_reversed_error(error: EvalError, expected_path: &str, expected_inputs: &[&str]) {
     match error {
-        EvalError::Type { path, message } => {
-            assert_eq!(path, expected_path);
+        EvalError::Type {
+            path,
+            message,
+            input_names,
+        } => {
+            assert_eq!(input_names.as_ref(), expected_inputs);
+            assert_eq!(path.as_ref(), expected_path);
             assert!(
                 message.contains("first date on or before the second"),
                 "{message}"
@@ -52,6 +57,7 @@ fn reversed_dates_cannot_satisfy_comparison_thresholds() {
                             rule.evaluate(&json!({"start": start, "end": end}))
                                 .unwrap_err(),
                             &format!("eligibility.{op}[0]"),
+                            &["start", "end"],
                         );
                     }
                 }
@@ -73,7 +79,11 @@ fn reversed_literal_and_computed_dates_are_also_rejected() {
                     json!({"lt": [days(start, json!({"date": "2026-01-01"}), s, e), 90]}),
                 );
                 // The rule is well typed; chronological order is checked when evaluated.
-                assert_reversed_error(rule.evaluate(&json!({})).unwrap_err(), "eligibility.lt[0]");
+                assert_reversed_error(
+                    rule.evaluate(&json!({})).unwrap_err(),
+                    "eligibility.lt[0]",
+                    &[],
+                );
             }
         }
     }

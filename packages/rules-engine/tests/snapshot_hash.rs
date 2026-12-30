@@ -185,6 +185,25 @@ fn runtime_types_and_string_bytes_remain_distinct() {
                 "{ty}: {value}"
             );
         }
+        let window = rule(version, json!({"x":"bool"}));
+        let inputs = json!({"x":null});
+        let failed = window
+            .evaluate_with_date_range_errors(&inputs, ["x"])
+            .unwrap();
+        let canonical = br#"{"x":{"type":"date_out_of_range"}}"#;
+        assert_eq!(
+            failed.input_snapshot_hash,
+            format!("{:x}", Sha256::digest(canonical))
+        );
+        assert!(hashes.insert(failed.input_snapshot_hash));
+        assert!(matches!(
+            window.evaluate(&json!({"x":{"type":"date_out_of_range"}})),
+            Err(onjeon_rules_engine::EvalError::BadInput { .. })
+        ));
+        assert!(matches!(
+            window.evaluate_with_date_range_errors(&inputs, ["other"]),
+            Err(onjeon_rules_engine::EvalError::UnknownInput(name)) if name == "other"
+        ));
     }
 }
 

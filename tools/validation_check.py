@@ -312,7 +312,9 @@ def real_clause_rule_paths(root):
         if path.name not in paths:
             raise ValueError(f"real-clause revision has no shared original: {path.name}")
         paths[path.name] = path
-    return sorted(paths.values())
+    extended = root / "packages/rules-engine/tests/fixtures/real-0.2"
+    return sorted([*paths.values(), *(p for p in extended.glob("*.json")
+                                      if not p.name.endswith(".cases.json"))])
 
 
 def current_rules(root, catalog):
@@ -451,7 +453,7 @@ def check_family(fam, d, data, samples, errors, index):
         refs_ok(r["relation_id"], r["evidence_refs"])
         gaps_ok(r["relation_id"], r.get("gaps"))
         hold_ok(r["relation_id"], r)
-    for r in d.get("rules", []):
+    for r in d.get("rules", []) + d.get("rules_02", []):
         owner = r.get("rule_id") or r.get("benefit")
         if r["status"] not in RULE_STATUS:
             errors.append(f"{where}: rule {owner} status must be one of {sorted(RULE_STATUS)}")

@@ -18,7 +18,7 @@ COPY_FILES = {
     ".toml", ".ts", ".tsx", ".txt", ".xml", ".yaml", ".yml",
 }
 IGNORE = ("**/test/**", "**/tests/**", "**/__tests__/**", "**/integration_test/**",
-          "**/evidence/**", "**/build/**", "**/.next/**", "**/target/**", "**/tool/**",
+          "evidence/**", "**/build/**", "**/.next/**", "**/target/**", "**/tool/**",
           "**/*_test.*", "**/*.test.*", "**/*.spec.*", "**/README.md")
 PATTERNS = {phrase: re.compile(r"\s*".join(phrase.replace(" ", "")))
             for phrase in ("전문가 검수", "검수 완료")}
@@ -58,6 +58,9 @@ def selftest():
         ("API presentation template", {"services/api/src/display/notice.rs": "검수\n완료"}, "COPY-I15"),
         ("allowed explanation", {"apps/mobile/lib/a.dart": "공시 자료와 출처 확인"}, None),
         ("test fixture", {"apps/web/app/help/page.test.tsx": "전문가 검수"}, None),
+        ("mobile evidence artifacts", {"apps/mobile/evidence/PR_NOTES.md": "전문가 검수"}, None),
+        ("mobile feature evidence copy", {"apps/mobile/lib/features/evidence/screen.dart": "전문가 검수"}, "COPY-I15"),
+        ("API public evidence copy", {"services/api/src/public/evidence/copy.rs": "검수 완료"}, "COPY-I15"),
     ], check)
 
 

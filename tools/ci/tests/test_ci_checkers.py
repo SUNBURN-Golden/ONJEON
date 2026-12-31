@@ -87,6 +87,21 @@ class ReleaseCopy(unittest.TestCase):
         for path in paths:
             self.assertIn(f"[COPY-I15] {path}", result.stdout)
 
+    def test_nested_evidence_directories_are_release_copy(self):
+        paths = {
+            "apps/mobile/lib/features/evidence/screen.dart": 'Text("전문가 검수");',
+            "services/api/src/public/evidence/copy.rs": 'const COPY: &str = "검수 완료";',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, paths)
+            write(tmp, {"apps/mobile/evidence/PR_NOTES.md": "전문가 검수"})
+            result = subprocess.run([sys.executable, "-I", str(CI / "check_release_copy.py"), "--root", tmp],
+                                    capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for path in paths:
+            self.assertIn(f"[COPY-I15] {path}", result.stdout)
+        self.assertNotIn("apps/mobile/evidence/PR_NOTES.md", result.stdout)
+
 
 class RollbackDrill(unittest.TestCase):
     script = C.ROOT / "tools/drills/rollback.sh"

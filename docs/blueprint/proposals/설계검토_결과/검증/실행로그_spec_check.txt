@@ -105,7 +105,7 @@ PASS [본문 검증 수준 정정(검토서 본문, 번호 없음)] (기계) G12
 PASS [F08 점유 만료·중단 뒤 이전 작성자 차단] (존재 검사) G14 실제 실행기 검증 과제(verification_kind=real_executor)가 dry-run 과제와 분리되고 중단·재개·늦은 결과·중복 실행 시험을 가짐
 PASS [F08 점유 만료·중단 뒤 이전 작성자 차단] (기계) G15 daemon_rules.safety_verification_status가 있고 어느 장치도 '검증됨'이 아님
 PASS [본문 검증 수준 정정(검토서 본문, 번호 없음)] (존재 검사) G16 07_수정대응표.md가 지적마다 변경 위치·시험 종류·증명 범위·미검증 칸을 가짐
-PASS [F05 허용·금지 경로 충돌과 공용 파일 잠금] (기계) G17 공용 manifest·lockfile(Cargo·npm·Flutter·Python 등)을 고치는 과제가 그 파일을 잠근다(검사한 파일 31개)
+PASS [F05 허용·금지 경로 충돌과 공용 파일 잠금] (기계) G17 공용 manifest·lockfile(Cargo·npm·Flutter·Python 등)을 고치는 과제가 그 파일을 잠근다(검사한 파일 30개)
 PASS [F05 허용·금지 경로 충돌과 공용 파일 잠금] (기계) G18 각 과제의 산출물 경로가 그 과제의 허용 경로 안
 PASS [F04 먼저 통과해야 할 시험의 구현이 후속 작업에] (기계) G19 도구에 기대는 공통 완료 기준이 그 도구를 만드는 과제 이후에만 적용됨(applies_after)
 PASS [F06 최종 감리가 전체 완성품을 요구하지 않음] (존재 검사) G20 feature_registry 항목마다 필수 과제·관찰 가능한 실제 증거·수락 시험(제외는 승인된 범위 결정 근거)

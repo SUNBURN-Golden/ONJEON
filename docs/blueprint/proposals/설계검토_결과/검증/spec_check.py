@@ -407,13 +407,17 @@ SHARED_MANIFEST_NAMES = frozenset({
     "yarn.lock", "pubspec.yaml", "pubspec.lock", "pyproject.toml", "poetry.lock",
     "go.mod", "go.sum",
 })
+# 로컬 빌드 산출물과 설치된 의존성의 manifest는 저장소 공용 파일이 아니다.
+MANIFEST_SKIP_DIRS = frozenset({
+    ".dart_tool", ".git", ".next", ".venv", "build", "dist", "node_modules", "target",
+})
 
 
 def shared_manifest_paths(repo, tasks):
     """저장소의 공용 manifest·lockfile 경로(상대·슬래시)와 과제가 명시한 미생성 경로."""
     out = set()
     for root, dirs, files in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in (".git", "target", "node_modules")]
+        dirs[:] = [d for d in dirs if d not in MANIFEST_SKIP_DIRS]
         for name in files:
             if name in SHARED_MANIFEST_NAMES:
                 out.add(os.path.relpath(os.path.join(root, name), repo).replace(os.sep, "/"))

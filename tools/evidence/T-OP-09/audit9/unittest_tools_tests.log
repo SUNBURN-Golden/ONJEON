@@ -1,5 +1,5 @@
-# capture HEAD: 4c81baa4b74298ad86a3e7478cd337edd20233cc
-# tools unittest source sha256: 1becc9fc87c9c205e20a15119238e990d7bf03a05edbd1d5082e5d7efbcbae56
+# capture HEAD: d4a14db4f87531b92c4c20e62f460439cc14078a
+# tools unittest source sha256: 3af797c9be0cfa14de8e9d857da519e978007a2c4affd9cd3ec94e15184c1a0d
 $ target/test-venv/bin/python -m unittest discover -s tools/tests -v
 test_guard_rejects_adding_02_to_rank_four (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_adding_02_to_rank_four) ... ok
 test_guard_rejects_removing_an_adopted_contract (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_removing_an_adopted_contract) ... ok
@@ -260,6 +260,7 @@ test_section_six_removal_fails_g12c_as_drift (test_audit9_spec_check_blind_spots
 test_unparseable_or_empty_section_six_fails_closed (test_audit9_spec_check_blind_spots.G12PurposeTestIds.test_unparseable_or_empty_section_six_fails_closed) ... ok
 test_allowed_flutter_lock_without_conflict_fails (test_audit9_spec_check_blind_spots.G17SharedManifests.test_allowed_flutter_lock_without_conflict_fails) ... ok
 test_allowed_npm_manifest_without_conflict_fails (test_audit9_spec_check_blind_spots.G17SharedManifests.test_allowed_npm_manifest_without_conflict_fails) ... ok
+test_build_outputs_do_not_change_the_manifest_set (test_audit9_spec_check_blind_spots.G17SharedManifests.test_build_outputs_do_not_change_the_manifest_set) ... ok
 test_manifest_glob_in_conflict_paths_still_locks (test_audit9_spec_check_blind_spots.G17SharedManifests.test_manifest_glob_in_conflict_paths_still_locks) ... ok
 test_no_manifests_found_fails_instead_of_passing_vacuously (test_audit9_spec_check_blind_spots.G17SharedManifests.test_no_manifests_found_fails_instead_of_passing_vacuously) ... ok
 test_non_cargo_manifests_are_locked (test_audit9_spec_check_blind_spots.G17SharedManifests.test_non_cargo_manifests_are_locked) ... ok
@@ -2620,7 +2621,7 @@ test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSo
 test_partial_detect_marks_publication_ready_without_masking_exit_status (test_workflow_sources.WorkflowSources.test_partial_detect_marks_publication_ready_without_masking_exit_status) ... ok
 
 ----------------------------------------------------------------------
-Ran 2562 tests in 503.440s
+Ran 2563 tests in 505.115s
 
 OK (skipped=8)
 check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass

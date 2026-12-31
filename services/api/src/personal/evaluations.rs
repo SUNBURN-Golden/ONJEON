@@ -126,19 +126,29 @@ impl PrivateApi {
                     "display_status":"hold","result_state":self.result_state(true),
                     "blocked_by":[{"reason":"edition_identity_unconfirmed","held_conclusions":["accident"]}]})
             };
-            let hold = !matched || scenario["display_status"] == "input_missing";
+            let missing = scenario["display_status"] == "input_missing";
+            let hold = !matched
+                || missing
+                || scenario["evaluation"].is_null()
+                || scenario["blocked_by"]
+                    .as_array()
+                    .is_none_or(|v| !v.is_empty())
+                || scenario["remaining_gaps"]
+                    .as_array()
+                    .is_none_or(|v| !v.is_empty())
+                || scenario["result_state"]["usage_restriction"] != "none";
             let mut overlap = vec![];
             if hold {
                 if let Some(key) = &contract {
                     excluded.push(key.clone());
                 }
-                let reference = if event && matched {
+                let reference = if event && missing {
                     "disease_code"
                 } else {
                     contract.as_deref().unwrap_or(&cov)
                 };
                 overlap.push(
-                    json!({"ref":reference,"state":if matched {"input_missing"}else{"ambiguous"}}),
+                    json!({"ref":reference,"state":if !matched {"ambiguous"} else if missing {"input_missing"} else {"hold"}}),
                 );
                 unknown.extend(overlap.iter().cloned());
                 scenario["result_state"] = self.result_state(true);

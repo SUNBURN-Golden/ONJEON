@@ -108,6 +108,16 @@ def run(out):
                 and sorted(decision["provider_family_labels"]) == families
                 and decision["audit_log_sha256"] == release["decision_hashes"][decision["id"]], "review linkage")
     e = release["evidence"]
+    def record_hash(value):
+        return sha(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+
+    records = {record_hash(r): r for r in audit["review_records"]}
+    require(release["review_decisions"] == audit["decisions"]
+            and release["review_records"] == audit["review_records"][:-1], "frozen reviews")
+    for assertion in e["assertions"]:
+        record = records[release["decision_hashes"][assertion["review_decision_id"]]]
+        require(record["assertion_sha256"] == record_hash(assertion)
+                and record["clause_sha256"] == record_hash(e["clause"]), "reviewed evidence mismatch")
     n_words = validate_source(e)
     manifest = release["manifest"]
     rule = json.loads(release["rule_file"])

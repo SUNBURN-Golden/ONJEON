@@ -92,9 +92,15 @@ def check_decision(audit, commit):
               and ref != "DEC-D-03", "missing D-03 follow-up decision")
     decision = git("cat-file", "blob", f"{commit}:docs/decisions/{ref}.md")
     text = decision.decode()
-    p.require(sha256(decision) == audit["decision_sha256"] and "D-03" in text
-              and re.search(r"리허설|rehearsal", text, re.I),
-              "missing reviewed D-03 rehearsal scope")
+    # A follow-up needs an explicit owner disposition. Narrative mentions
+    # (including a refusal or a quotation) confer no staging authority.
+    rows = re.findall(r"^\|[ \t]*(decision_id|scope|decision|decided_by)[ \t]*\|([^|\n]+)\|[ \t]*$", text, re.M | re.I)
+    expected = {"decision_id": ref, "scope": "DEC-D-03 rehearsal",
+                "decision": "approved", "decided_by": "owner"}
+    p.require(sha256(decision) == audit["decision_sha256"] and len(rows) == len(expected)
+              and len([line for line in text.splitlines() if line.strip()]) == len(rows)
+              and {key.lower(): value.strip() for key, value in rows} == expected,
+              "missing explicit owner approval for D-03 rehearsal")
 
 
 def deployment():

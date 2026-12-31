@@ -325,6 +325,11 @@ impl EvidenceChain<'_> {
             .any(|id| {
                 matches!(validate(id), Ok(ParsedRef::Edition(_)))
                     && self
+                        .coverage_id
+                        .strip_prefix("cov:")
+                        .and_then(|s| s.split_once('/'))
+                        .is_some_and(|(edition, key)| edition == id && !key.is_empty())
+                    && self
                         .manifest
                         .members
                         .terms_editions

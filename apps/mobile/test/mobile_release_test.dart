@@ -9,6 +9,8 @@ import 'package:onjeon_api/onjeon_api.dart' show ScenarioRequest;
 import 'package:onjeon_api/public_client.dart';
 import 'package:onjeon_contracts/onjeon_contracts.dart';
 import 'package:onjeon_mobile/app/routes.dart';
+import 'package:onjeon_mobile/features/coverage_detail/reading.dart';
+import 'package:onjeon_mobile/features/evidence/source.dart';
 import 'package:onjeon_mobile/session/app_session.dart';
 
 import 'support/pump_app.dart';
@@ -131,6 +133,53 @@ bool _hasScore(WidgetTester tester) => tester
     );
 
 void main() {
+  test('held limits in another layer prevent a benefit reading', () async {
+    final reader = _Replay();
+    final layers = reader.data['coverage']['layers'] as List;
+    final limit =
+        (layers[1]['lines'] as List).firstWhere(
+              (line) => line['kind'] == 'limit',
+            )
+            as Map<String, dynamic>;
+    layers.add({
+      'layer': 'limits_renewal',
+      'lines': [
+        {
+          ...limit,
+          'dependency': {
+            'dependency_state': 'held',
+            'unknown_overlap': [
+              {'ref': 'limit', 'state': 'hold'},
+            ],
+          },
+        },
+      ],
+    });
+    await expectLater(
+      Reading.load(reader, reader.id),
+      throwsA(same(brokenSource)),
+    );
+  });
+
+  test('missing decisive condition prevents a benefit reading', () async {
+    for (final kind in [
+      'waiting',
+      'exclusion',
+      'reduction',
+      'limit',
+      'missing_inputs',
+    ]) {
+      final reader = _Replay();
+      (reader.data['coverage']['layers'][1]['lines'] as List).removeWhere(
+        (line) => line['kind'] == kind,
+      );
+      await expectLater(
+        Reading.load(reader, reader.id),
+        throwsA(same(brokenSource)),
+      );
+    }
+  });
+
   testWidgets(
     'MB03 first-view-priority on routed S1 home shows situation and conditions',
     (tester) async {

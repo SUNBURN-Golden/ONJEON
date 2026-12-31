@@ -297,6 +297,17 @@ fn evaluate(
         result_state: ctx.result_state.clone(),
         dependency: None,
     };
+    // Reproduction of a stored result is independent of permission to calculate anew.
+    if ctx.result_state.knowledge_freshness == onjeon_contracts::KnowledgeFreshness::Withdrawn
+        || ctx.result_state.usage_restriction != onjeon_contracts::UsageRestriction::None
+    {
+        result.display_status = DisplayStatus::Hold;
+        result.blocked_by.push(BlockedBy {
+            reason: "simulate_blocked".into(),
+            held_conclusions: vec![coverage.into()],
+        });
+        return Ok(result);
+    }
     let linked = match resolve_request(ctx.snapshot, ctx.candidates, ctx.contract_date, coverage) {
         Chain::Blocked(blocked) => {
             result.display_status = DisplayStatus::Hold;

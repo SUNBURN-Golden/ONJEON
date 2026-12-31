@@ -30,7 +30,22 @@ class Reading {
         .where((l) => l.layer == 'what_is_covered')
         .expand((l) => l.lines)
         .toList();
-    if (conditions.isEmpty || benefits.isEmpty) throw brokenSource;
+    const requiredKinds = {
+      'waiting',
+      'exclusion',
+      'reduction',
+      'limit',
+      'missing_inputs',
+    };
+    if (benefits.isEmpty ||
+        !detail.layers
+            .where((l) => l.layer == 'when_not_paid')
+            .expand((l) => l.lines)
+            .map((line) => line.kind)
+            .toSet()
+            .containsAll(requiredKinds)) {
+      throw brokenSource;
+    }
     if (detail.displayStatus != DisplayStatus.confirmed) {
       throw ReadIssue(ScreenState.undecidable, detail.displayStatus.screenKo);
     }

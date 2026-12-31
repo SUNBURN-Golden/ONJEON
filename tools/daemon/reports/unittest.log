@@ -1,5 +1,5 @@
-# generated from parent commit fde00194d1aab6f499ffb1049264d669389aaf5c + tree hash of tools/daemon sources sha256:cf31cde956d1db1f720f8005ce01f283bd39087b77c38538934febd38c649eac
-# merge input main commit d4a9de153d3f5c9909e5377a8ca41f42d6ea04e3
+# generated from parent commit 58e51dff6aab4612623a6a26497d71c0c2bb807f + tree hash of tools/daemon sources sha256:d3fc9545cf7d1d724b26104eadfc2c755a1eb3f4ca919f1e75d6937c5eed9248
+# merge input main commit 27a00b95d153b533ae43951d2ed0de55342bba11
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -241,6 +241,7 @@ test_stale_or_expired_secret_result_cannot_revoke_current_lease (tools.tests.tes
 test_stale_result_cannot_trigger_scope_or_body_rejection (tools.tests.test_daemon_dry_run.ResultGates.test_stale_result_cannot_trigger_scope_or_body_rejection) ... ok
 test_claimed_family_must_match_the_registry (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_claimed_family_must_match_the_registry) ... ok
 test_family_comes_from_the_registry (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_family_comes_from_the_registry) ... ok
+test_held_review_must_match_later_assignment (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_held_review_must_match_later_assignment) ... ok
 test_missing_or_empty_family_is_rejected (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_missing_or_empty_family_is_rejected) ... ok
 test_only_the_assigned_reviewer_may_report (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_only_the_assigned_reviewer_may_report) ... ok
 test_self_review_of_an_assigned_author_family_is_rejected_end_to_end (tools.tests.test_daemon_dry_run.ReviewerFamilyIsRegistered.test_self_review_of_an_assigned_author_family_is_rejected_end_to_end)
@@ -396,6 +397,6 @@ test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemo
 test_retry_rechecks_owner_stop_after_lease_preparation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_retry_rechecks_owner_stop_after_lease_preparation) ... ok
 
 ----------------------------------------------------------------------
-Ran 370 tests in 83.442s
+Ran 371 tests in 83.687s
 
 OK

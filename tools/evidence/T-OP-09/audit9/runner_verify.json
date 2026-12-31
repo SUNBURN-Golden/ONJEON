@@ -1,11 +1,11 @@
 {
  "tool": "tools/daemon/runner_verify",
  "task": "T-OP-09",
- "generated_at": "2026-12-31T06:07:06Z",
+ "generated_at": "2026-12-31T11:48:57Z",
  "target": {
-  "parent_commit": "fde00194d1aab6f499ffb1049264d669389aaf5c",
-  "branch": "grokbot/onjeon-final-ultra",
-  "tree_hash": "c46ccca3080e620cac1a8d1388ebd3072232880dffb1bc82424fc4c05e616738"
+  "parent_commit": "79e3b9e328545db6174ad352044e45bf7151b03a",
+  "branch": "grokbot/onjeon-full-review-fixes",
+  "tree_hash": "dc2505e7b217cc6e812df4bd3758318c8954cf6417e1adabb95a25fe3a117167"
  },
  "environment": {
   "host_hash": "4aa651d9ea11c72e",
@@ -207,8 +207,8 @@
   }
  },
  "product_branch_check": {
-  "head_before": "fde00194d1aab6f499ffb1049264d669389aaf5c",
-  "head_after": "fde00194d1aab6f499ffb1049264d669389aaf5c",
+  "head_before": "79e3b9e328545db6174ad352044e45bf7151b03a",
+  "head_after": "79e3b9e328545db6174ad352044e45bf7151b03a",
   "refs_unchanged": true,
   "remotes_unchanged": true,
   "test_remote_pushes": {
@@ -226,7 +226,7 @@
    "test_id": "late-write-fenced",
    "title": "늦은 결과: 만료된 임대의 푸시",
    "status": "PARTIAL",
-   "seconds": 1.4,
+   "seconds": 1.5,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -326,13 +326,13 @@
      "name": "원격에는 B의 브랜치(task/…-a2)가 B의 커밋으로 생겼고 A의 브랜치·main은 그대로",
      "status": "PASS",
      "expected": [
-      "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104",
-      "9e6230f558a245cebba39194d14c96c8c410abec",
+      "baf92c7bf2719df94383d084046d679b2eefc9d8",
+      "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
       null
      ],
      "actual": [
-      "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104",
-      "9e6230f558a245cebba39194d14c96c8c410abec",
+      "baf92c7bf2719df94383d084046d679b2eefc9d8",
+      "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
       null
      ]
     },
@@ -385,12 +385,12 @@
      "name": "원격 ref는 A의 늦은 푸시 전후로 같다(브랜치 SHA 불변)",
      "status": "PASS",
      "expected": {
-      "refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec",
-      "refs/heads/task/T-MOCK-BASIC-a2": "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104"
+      "refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
+      "refs/heads/task/T-MOCK-BASIC-a2": "baf92c7bf2719df94383d084046d679b2eefc9d8"
      },
      "actual": {
-      "refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec",
-      "refs/heads/task/T-MOCK-BASIC-a2": "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104"
+      "refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
+      "refs/heads/task/T-MOCK-BASIC-a2": "baf92c7bf2719df94383d084046d679b2eefc9d8"
      }
     },
     {
@@ -433,7 +433,7 @@
        "builder_write_credential"
       ],
       [
-       "01RVA9780AA8B3CB4E6FBF6E69"
+       "01RV4702D1E70ED24ABB9A852C"
       ]
      ],
      "actual": [
@@ -441,7 +441,7 @@
        "builder_write_credential"
       ],
       [
-       "01RVA9780AA8B3CB4E6FBF6E69"
+       "01RV4702D1E70ED24ABB9A852C"
       ]
      ]
     },
@@ -493,54 +493,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "9e6230f558a245cebba39194d14c96c8c410abec",
+        "base_sha": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
         "branch": "task/T-MOCK-BASIC-a2",
         "builder": "standin-builder-1",
-        "expires_at": 1798701334,
+        "expires_at": 1798721845,
         "fencing_token": 2,
-        "issued_at": 1798697734,
-        "last_heartbeat_at": 1798697734,
+        "issued_at": 1798718245,
+        "last_heartbeat_at": 1798718245,
         "lease_generation": 2,
-        "lease_id": "01RV89B19907A2D14F3695EFB0",
+        "lease_id": "01RV71745D58935B4C7B85173D",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697132,
-         "envelope_id": "01RV5D90FA3E8A3244149EA105",
+         "created_at": 1798717643,
+         "envelope_id": "01RV0A03B53BEE5145F499F762",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RVA9780AA8B3CB4E6FBF6E69",
-         "sent_at": 1798697132,
+         "lease_id": "01RV4702D1E70ED24ABB9A852C",
+         "sent_at": 1798717643,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697734,
-         "envelope_id": "01RV0611AFBABED54726B6AE2D",
+         "created_at": 1798718245,
+         "envelope_id": "01RV044EF68742774094AEE236",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV89B19907A2D14F3695EFB0",
-         "sent_at": 1798697734,
+         "lease_id": "01RV71745D58935B4C7B85173D",
+         "sent_at": 1798718245,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|signal|555E76D18DAC48D98B77EC9AAC": {
-         "first_seen_at": 1798697133,
+        "T-MOCK-BASIC|1|signal|4A0F889AEB234DF6A5DCBE256F": {
+         "first_seen_at": 1798717643,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|8545AD65A5F1434B8F2624F336": {
-         "first_seen_at": 1798697734,
+        "T-MOCK-BASIC|2|signal|2D938306413041628D296C86A4": {
+         "first_seen_at": 1798718245,
          "lease_generation": 2
         },
-        "T-MOCK-BASIC|2|signal|B8FF964037C346BA862D566DC6": {
-         "first_seen_at": 1798697734,
+        "T-MOCK-BASIC|2|signal|8EBBEB65EDFB4E2CB3C2E91DA4": {
+         "first_seen_at": 1798718245,
          "lease_generation": 2
         }
        },
@@ -561,54 +561,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "9e6230f558a245cebba39194d14c96c8c410abec",
+        "base_sha": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
         "branch": "task/T-MOCK-BASIC-a2",
         "builder": "standin-builder-1",
-        "expires_at": 1798701334,
+        "expires_at": 1798721845,
         "fencing_token": 2,
-        "issued_at": 1798697734,
-        "last_heartbeat_at": 1798697734,
+        "issued_at": 1798718245,
+        "last_heartbeat_at": 1798718245,
         "lease_generation": 2,
-        "lease_id": "01RV89B19907A2D14F3695EFB0",
+        "lease_id": "01RV71745D58935B4C7B85173D",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697132,
-         "envelope_id": "01RV5D90FA3E8A3244149EA105",
+         "created_at": 1798717643,
+         "envelope_id": "01RV0A03B53BEE5145F499F762",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RVA9780AA8B3CB4E6FBF6E69",
-         "sent_at": 1798697132,
+         "lease_id": "01RV4702D1E70ED24ABB9A852C",
+         "sent_at": 1798717643,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697734,
-         "envelope_id": "01RV0611AFBABED54726B6AE2D",
+         "created_at": 1798718245,
+         "envelope_id": "01RV044EF68742774094AEE236",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV89B19907A2D14F3695EFB0",
-         "sent_at": 1798697734,
+         "lease_id": "01RV71745D58935B4C7B85173D",
+         "sent_at": 1798718245,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|signal|555E76D18DAC48D98B77EC9AAC": {
-         "first_seen_at": 1798697133,
+        "T-MOCK-BASIC|1|signal|4A0F889AEB234DF6A5DCBE256F": {
+         "first_seen_at": 1798717643,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|8545AD65A5F1434B8F2624F336": {
-         "first_seen_at": 1798697734,
+        "T-MOCK-BASIC|2|signal|2D938306413041628D296C86A4": {
+         "first_seen_at": 1798718245,
          "lease_generation": 2
         },
-        "T-MOCK-BASIC|2|signal|B8FF964037C346BA862D566DC6": {
-         "first_seen_at": 1798697734,
+        "T-MOCK-BASIC|2|signal|8EBBEB65EDFB4E2CB3C2E91DA4": {
+         "first_seen_at": 1798718245,
          "lease_generation": 2
         }
        },
@@ -643,34 +643,34 @@
    ],
    "evidence": {
     "timeline": {
-     "a_lease": "01RVA9780AA8B3CB4E6FBF6E69",
-     "b_lease": "01RV89B19907A2D14F3695EFB0",
+     "a_lease": "01RV4702D1E70ED24ABB9A852C",
+     "b_lease": "01RV71745D58935B4C7B85173D",
      "late_push_log": [
       {
        "client": "builder",
        "credential_name": "builder_write_credential",
        "decision": "rejected",
        "event": "pre_receive",
-       "lease_id": "01RVA9780AA8B3CB4E6FBF6E69",
-       "new": "2f3101d05a0305b81c70e7536fbaeda5e01dc50f",
+       "lease_id": "01RV4702D1E70ED24ABB9A852C",
+       "new": "22ee3007541311c7703f25e64abe68ab92cdf31b",
        "old": "0000000000000000000000000000000000000000",
        "reason": "credential_revoked",
        "ref": "refs/heads/task/T-MOCK-BASIC-a1",
        "task_id": "T-MOCK-BASIC",
-       "ts_ns": 1798697133878263549
+       "ts_ns": 1798717644744985400
       },
       {
        "client": "builder",
        "credential_name": "builder_write_credential",
        "decision": "rejected",
        "event": "pre_receive",
-       "lease_id": "01RVA9780AA8B3CB4E6FBF6E69",
-       "new": "2f3101d05a0305b81c70e7536fbaeda5e01dc50f",
+       "lease_id": "01RV4702D1E70ED24ABB9A852C",
+       "new": "22ee3007541311c7703f25e64abe68ab92cdf31b",
        "old": "0000000000000000000000000000000000000000",
        "reason": "credential_revoked",
        "ref": "refs/heads/task/T-MOCK-BASIC-a1",
        "task_id": "T-MOCK-BASIC",
-       "ts_ns": 1798697133921316987
+       "ts_ns": 1798717644793178734
       },
       {
        "client": "builder",
@@ -678,20 +678,20 @@
        "decision": "rejected",
        "event": "pre_receive",
        "lease_id": null,
-       "new": "2f3101d05a0305b81c70e7536fbaeda5e01dc50f",
-       "old": "9e6230f558a245cebba39194d14c96c8c410abec",
+       "new": "22ee3007541311c7703f25e64abe68ab92cdf31b",
+       "old": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
        "reason": "protected_branch",
        "ref": "refs/heads/main",
        "task_id": null,
-       "ts_ns": 1798697133964173029
+       "ts_ns": 1798717644838866871
       }
      ],
      "refs_before": {
-      "refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec"
+      "refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9"
      },
      "refs_after": {
-      "refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec",
-      "refs/heads/task/T-MOCK-BASIC-a2": "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104"
+      "refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9",
+      "refs/heads/task/T-MOCK-BASIC-a2": "baf92c7bf2719df94383d084046d679b2eefc9d8"
      },
      "late_outcomes": [
       {
@@ -860,58 +860,58 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "505d2d93bfe640ac5a62aef11574833cda776980",
+        "base_sha": "36aa335f2059d1fcddc6cdf5f58249075195f472",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-2",
-        "expires_at": 1798700860,
+        "expires_at": 1798721371,
         "fencing_token": 2,
-        "issued_at": 1798697260,
-        "last_heartbeat_at": 1798697260,
+        "issued_at": 1798717771,
+        "last_heartbeat_at": 1798717771,
         "lease_generation": 2,
-        "lease_id": "01RVC78757FB736943D186A709",
+        "lease_id": "01RVF946168092364697A05E8E",
         "runner": "standin-runner-2",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697134,
-         "envelope_id": "01RVDA9AD707BDE94654A9E349",
+         "created_at": 1798717645,
+         "envelope_id": "01RV18F4EE8D703D48A291130E",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RVE6DC4A4B59484AB8A75739",
-         "sent_at": 1798697134,
+         "lease_id": "01RVCA169BD0559949C2B02D12",
+         "sent_at": 1798717645,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697260,
-         "envelope_id": "01RVA0A0569259FD4ACE8CB6E4",
+         "created_at": 1798717771,
+         "envelope_id": "01RV9374DBAF4E4049A48AC454",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RVC78757FB736943D186A709",
-         "sent_at": 1798697260,
+         "lease_id": "01RVF946168092364697A05E8E",
+         "sent_at": 1798717771,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|91C1A5C1A14849ECAC8EC164CF": {
-         "first_seen_at": 1798697134,
+        "T-MOCK-HANDOFF|1|signal|C78CAD3FE30D4978A513A547E2": {
+         "first_seen_at": 1798717645,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|EBEDF8561BBC483CA849322013": {
-         "first_seen_at": 1798697134,
+        "T-MOCK-HANDOFF|1|signal|E245F5A590594ADF80CE5D1E7D": {
+         "first_seen_at": 1798717645,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|0DC7CF81124A414E8805BACD92": {
-         "first_seen_at": 1798697260,
+        "T-MOCK-HANDOFF|2|signal|4C692377FA6541558A7BF4831D": {
+         "first_seen_at": 1798717771,
          "lease_generation": 2
         },
-        "T-MOCK-HANDOFF|2|signal|AD786C99E5F14D2B871BA48944": {
-         "first_seen_at": 1798697260,
+        "T-MOCK-HANDOFF|2|signal|DDDD885137A0423B98AEAAF509": {
+         "first_seen_at": 1798717771,
          "lease_generation": 2
         }
        },
@@ -932,58 +932,58 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "505d2d93bfe640ac5a62aef11574833cda776980",
+        "base_sha": "36aa335f2059d1fcddc6cdf5f58249075195f472",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-2",
-        "expires_at": 1798700860,
+        "expires_at": 1798721371,
         "fencing_token": 2,
-        "issued_at": 1798697260,
-        "last_heartbeat_at": 1798697260,
+        "issued_at": 1798717771,
+        "last_heartbeat_at": 1798717771,
         "lease_generation": 2,
-        "lease_id": "01RVC78757FB736943D186A709",
+        "lease_id": "01RVF946168092364697A05E8E",
         "runner": "standin-runner-2",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697134,
-         "envelope_id": "01RVDA9AD707BDE94654A9E349",
+         "created_at": 1798717645,
+         "envelope_id": "01RV18F4EE8D703D48A291130E",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RVE6DC4A4B59484AB8A75739",
-         "sent_at": 1798697134,
+         "lease_id": "01RVCA169BD0559949C2B02D12",
+         "sent_at": 1798717645,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697260,
-         "envelope_id": "01RVA0A0569259FD4ACE8CB6E4",
+         "created_at": 1798717771,
+         "envelope_id": "01RV9374DBAF4E4049A48AC454",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RVC78757FB736943D186A709",
-         "sent_at": 1798697260,
+         "lease_id": "01RVF946168092364697A05E8E",
+         "sent_at": 1798717771,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|91C1A5C1A14849ECAC8EC164CF": {
-         "first_seen_at": 1798697134,
+        "T-MOCK-HANDOFF|1|signal|C78CAD3FE30D4978A513A547E2": {
+         "first_seen_at": 1798717645,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|EBEDF8561BBC483CA849322013": {
-         "first_seen_at": 1798697134,
+        "T-MOCK-HANDOFF|1|signal|E245F5A590594ADF80CE5D1E7D": {
+         "first_seen_at": 1798717645,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|0DC7CF81124A414E8805BACD92": {
-         "first_seen_at": 1798697260,
+        "T-MOCK-HANDOFF|2|signal|4C692377FA6541558A7BF4831D": {
+         "first_seen_at": 1798717771,
          "lease_generation": 2
         },
-        "T-MOCK-HANDOFF|2|signal|AD786C99E5F14D2B871BA48944": {
-         "first_seen_at": 1798697260,
+        "T-MOCK-HANDOFF|2|signal|DDDD885137A0423B98AEAAF509": {
+         "first_seen_at": 1798717771,
          "lease_generation": 2
         }
        },
@@ -1038,12 +1038,12 @@
    ],
    "evidence": {
     "handoff_timeline_ns": {
-     "stop(SIGTERM 요청)": 1798697134660312633,
-     "isolate(프로세스 그룹 종료)": 1798697141276082559,
-     "빌더 쓰기 자격 회수": 1798697141277280093,
-     "preserve(보존 자격의 푸시를 원격이 수락)": 1798697141655476936,
-     "builder_token 회수": 1798697141736460044,
-     "issue_next_lease(다음 지시 봉투 발송)": 1798697141822895121
+     "stop(SIGTERM 요청)": 1798717645558335148,
+     "isolate(프로세스 그룹 종료)": 1798717652194190693,
+     "빌더 쓰기 자격 회수": 1798717652195570223,
+     "preserve(보존 자격의 푸시를 원격이 수락)": 1798717652572799897,
+     "builder_token 회수": 1798717652666732092,
+     "issue_next_lease(다음 지시 봉투 발송)": 1798717652763590769
     },
     "late_outcomes": [
      {
@@ -1082,7 +1082,7 @@
    "test_id": "late-write-fenced",
    "title": "교체 전후 동시 쓰기",
    "status": "PASS",
-   "seconds": 9.0,
+   "seconds": 8.9,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -1099,12 +1099,12 @@
      "name": "쓰기 자격 구간이 임대마다 하나씩(A, B)",
      "status": "PASS",
      "expected": [
-      "01RVC9789DD11B2E4F409A1B3F",
-      "01RV02C0A721C9BE4CA08C1ED3"
+      "01RVA0B1938028BF4999AEBD88",
+      "01RV26211DE0F9D842EE804E71"
      ],
      "actual": [
-      "01RVC9789DD11B2E4F409A1B3F",
-      "01RV02C0A721C9BE4CA08C1ED3"
+      "01RVA0B1938028BF4999AEBD88",
+      "01RV26211DE0F9D842EE804E71"
      ]
     },
     {
@@ -1114,11 +1114,11 @@
      "actual": true,
      "detail": {
       "A": [
-       1798697142846917517,
-       1798697149832943014
+       1798717653730949717,
+       1798717660651658663
       ],
       "B": [
-       1798697150488864261,
+       1798717661281243167,
        null
       ]
      }
@@ -1168,14 +1168,14 @@
     {
      "name": "격리 뒤 A 트리의 최대 mtime은 더 변하지 않는다",
      "status": "PASS",
-     "expected": 1798697149821163351,
-     "actual": 1798697149821163351
+     "expected": 1798717660647423569,
+     "actual": 1798717660647423569
     },
     {
      "name": "보존 커밋의 tree OID == 정지 확인의 quiescent_tree_oid",
      "status": "PASS",
-     "expected": "59bef99c3ba75c935c5c5245929a7a743ac3a6b8",
-     "actual": "59bef99c3ba75c935c5c5245929a7a743ac3a6b8"
+     "expected": "9c8763d2017a98a5047e7f53b89f22e064661571",
+     "actual": "9c8763d2017a98a5047e7f53b89f22e064661571"
     },
     {
      "name": "원격이 수락한 푸시: A 임대에 대한 데몬 보존 자격 하나, 그다음 B의 빌더 자격 하나(A의 빌더 자격 푸시 0건)",
@@ -1183,21 +1183,21 @@
      "expected": [
       [
        "preserve_credential",
-       "01RVC9789DD11B2E4F409A1B3F"
+       "01RVA0B1938028BF4999AEBD88"
       ],
       [
        "builder_write_credential",
-       "01RV02C0A721C9BE4CA08C1ED3"
+       "01RV26211DE0F9D842EE804E71"
       ]
      ],
      "actual": [
       [
        "preserve_credential",
-       "01RVC9789DD11B2E4F409A1B3F"
+       "01RVA0B1938028BF4999AEBD88"
       ],
       [
        "builder_write_credential",
-       "01RV02C0A721C9BE4CA08C1ED3"
+       "01RV26211DE0F9D842EE804E71"
       ]
      ]
     },
@@ -1205,12 +1205,12 @@
      "name": "원격 브랜치 끝 == B의 커밋(A의 WIP 위에 B가 쌓음)",
      "status": "PASS",
      "expected": [
-      "3155c4bb792ca1882dc84e31a27b228099fbfd81",
-      "dae73f4d7176ca4289df80e39258063a6792e061"
+      "dd12c796db3bd0f2b73656c5731b6f8cd93fa43f",
+      "b4a4fd4316419f57a57d0bed36095e362b7d4e13"
      ],
      "actual": [
-      "3155c4bb792ca1882dc84e31a27b228099fbfd81",
-      "dae73f4d7176ca4289df80e39258063a6792e061"
+      "dd12c796db3bd0f2b73656c5731b6f8cd93fa43f",
+      "b4a4fd4316419f57a57d0bed36095e362b7d4e13"
      ]
     },
     {
@@ -1236,11 +1236,11 @@
    "evidence": {
     "credential_intervals_ns": {
      "A": [
-      1798697142846917517,
-      1798697149832943014
+      1798717653730949717,
+      1798717660651658663
      ],
      "B": [
-      1798697150488864261,
+      1798717661281243167,
       null
      ]
     }
@@ -1258,7 +1258,7 @@
    "test_id": "resume-after-interrupt",
    "title": "중단·재개",
    "status": "PASS",
-   "seconds": 1.9,
+   "seconds": 2.0,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -1306,7 +1306,7 @@
        "applied": false,
        "restart": true
       },
-      "instance_id": "01RV8306A564BA05488CAA3921"
+      "instance_id": "01RV7735AF0D57F24463816866"
      }
     },
     {
@@ -1314,16 +1314,16 @@
      "status": "PASS",
      "expected": [
       [
-       "01RV4892DCD8387B466F921241",
-       "01RV4892DCD8387B466F921241"
+       "01RV0BEA7DC77F554267904322",
+       "01RV0BEA7DC77F554267904322"
       ],
       "sent",
       1
      ],
      "actual": [
       [
-       "01RV4892DCD8387B466F921241",
-       "01RV4892DCD8387B466F921241"
+       "01RV0BEA7DC77F554267904322",
+       "01RV0BEA7DC77F554267904322"
       ],
       "sent",
       1
@@ -1373,7 +1373,7 @@
        "applied": false,
        "restart": true
       },
-      "instance_id": "01RVF713BCD685E54A5FAF3F45"
+      "instance_id": "01RVACF4FE96FCD346249DD5C0"
      }
     },
     {
@@ -1381,13 +1381,13 @@
      "status": "PASS",
      "expected": [
       "1",
-      "59d4a1a296beac569203ac6d24aba87390a7f356",
+      "1abd811ac7baca7f89eb3e62e587089b37069bd0",
       "leased",
       2
      ],
      "actual": [
       "1",
-      "59d4a1a296beac569203ac6d24aba87390a7f356",
+      "1abd811ac7baca7f89eb3e62e587089b37069bd0",
       "leased",
       2
      ]
@@ -1416,13 +1416,13 @@
      "expected": [
       [
        "preserve_credential",
-       "01RV273EBAB7E6284612AEFEAA"
+       "01RV22014C20C3064343AC1B01"
       ]
      ],
      "actual": [
       [
        "preserve_credential",
-       "01RV273EBAB7E6284612AEFEAA"
+       "01RV22014C20C3064343AC1B01"
       ]
      ]
     },
@@ -1479,7 +1479,7 @@
      "expected": true,
      "actual": true,
      "detail": {
-      "holder": "01RV8982DB89E1CE478E83EA4A"
+      "holder": "01RV344B0A3ED0664686826AD4"
      }
     },
     {
@@ -1559,7 +1559,7 @@
      "expected": true,
      "actual": true,
      "detail": {
-      "holder": "01RVA83B2E6C2F2044DC91B9FB"
+      "holder": "01RV95C1C443155447AEAD16BE"
      }
     },
     {
@@ -2190,47 +2190,47 @@
         "decisions_recorded": [],
         "return_code": "R-07",
         "state": "returned",
-        "stop_requested_at": 1798697159,
+        "stop_requested_at": 1798717670,
         "task_id": "T-MOCK-OTHER"
        },
        "lease_record": {
-        "base_sha": "27c687221efe28f424be64d87d6979cd710dc176",
+        "base_sha": "2ed4df76a386f0d6d9a27347976f47e1e633bb2d",
         "branch": "task/T-MOCK-OTHER-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700867,
+        "expires_at": 1798721378,
         "fencing_token": 1,
-        "issued_at": 1798697159,
-        "last_heartbeat_at": 1798697267,
+        "issued_at": 1798717670,
+        "last_heartbeat_at": 1798717778,
         "lease_generation": 1,
-        "lease_id": "01RV08DCB18E70334D5EA97E58",
+        "lease_id": "01RVAC975D4CB6B2468586E480",
         "runner": "standin-runner-1",
         "status": "expired",
         "task_id": "T-MOCK-OTHER"
        },
        "outbox": [
         {
-         "created_at": 1798697159,
-         "envelope_id": "01RVC0755074FF0B44DB8D41E7",
+         "created_at": 1798717670,
+         "envelope_id": "01RVE20CF584ED554D5E8CDA03",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV08DCB18E70334D5EA97E58",
-         "sent_at": 1798697159,
+         "lease_id": "01RVAC975D4CB6B2468586E480",
+         "sent_at": 1798717670,
          "status": "sent",
          "task_id": "T-MOCK-OTHER",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-OTHER|1|signal|0AD45052492C4B40A51171B4E9": {
-         "first_seen_at": 1798697219,
+        "T-MOCK-OTHER|1|signal|195D205D0A2644EAA259442463": {
+         "first_seen_at": 1798717778,
          "lease_generation": 1
         },
-        "T-MOCK-OTHER|1|signal|2362D388F7F14E2B9EBE5F58E3": {
-         "first_seen_at": 1798697267,
+        "T-MOCK-OTHER|1|signal|2EBAF7B5D5FC4A499F7E1DB4A4": {
+         "first_seen_at": 1798717670,
          "lease_generation": 1
         },
-        "T-MOCK-OTHER|1|signal|DB3B1B78BD2748A28E0E740F5B": {
-         "first_seen_at": 1798697159,
+        "T-MOCK-OTHER|1|signal|55D05BDDD2B1449E87C52596DA": {
+         "first_seen_at": 1798717730,
          "lease_generation": 1
         }
        },
@@ -2247,47 +2247,47 @@
         "decisions_recorded": [],
         "return_code": "R-07",
         "state": "returned",
-        "stop_requested_at": 1798697159,
+        "stop_requested_at": 1798717670,
         "task_id": "T-MOCK-OTHER"
        },
        "lease_record": {
-        "base_sha": "27c687221efe28f424be64d87d6979cd710dc176",
+        "base_sha": "2ed4df76a386f0d6d9a27347976f47e1e633bb2d",
         "branch": "task/T-MOCK-OTHER-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700867,
+        "expires_at": 1798721378,
         "fencing_token": 1,
-        "issued_at": 1798697159,
-        "last_heartbeat_at": 1798697267,
+        "issued_at": 1798717670,
+        "last_heartbeat_at": 1798717778,
         "lease_generation": 1,
-        "lease_id": "01RV08DCB18E70334D5EA97E58",
+        "lease_id": "01RVAC975D4CB6B2468586E480",
         "runner": "standin-runner-1",
         "status": "expired",
         "task_id": "T-MOCK-OTHER"
        },
        "outbox": [
         {
-         "created_at": 1798697159,
-         "envelope_id": "01RVC0755074FF0B44DB8D41E7",
+         "created_at": 1798717670,
+         "envelope_id": "01RVE20CF584ED554D5E8CDA03",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV08DCB18E70334D5EA97E58",
-         "sent_at": 1798697159,
+         "lease_id": "01RVAC975D4CB6B2468586E480",
+         "sent_at": 1798717670,
          "status": "sent",
          "task_id": "T-MOCK-OTHER",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-OTHER|1|signal|0AD45052492C4B40A51171B4E9": {
-         "first_seen_at": 1798697219,
+        "T-MOCK-OTHER|1|signal|195D205D0A2644EAA259442463": {
+         "first_seen_at": 1798717778,
          "lease_generation": 1
         },
-        "T-MOCK-OTHER|1|signal|2362D388F7F14E2B9EBE5F58E3": {
-         "first_seen_at": 1798697267,
+        "T-MOCK-OTHER|1|signal|2EBAF7B5D5FC4A499F7E1DB4A4": {
+         "first_seen_at": 1798717670,
          "lease_generation": 1
         },
-        "T-MOCK-OTHER|1|signal|DB3B1B78BD2748A28E0E740F5B": {
-         "first_seen_at": 1798697159,
+        "T-MOCK-OTHER|1|signal|55D05BDDD2B1449E87C52596DA": {
+         "first_seen_at": 1798717730,
          "lease_generation": 1
         }
        },
@@ -2502,7 +2502,7 @@
    "test_id": "handoff-quiescent-before-preserve",
    "title": "정지 확인 뒤 보존",
    "status": "PARTIAL",
-   "seconds": 12.3,
+   "seconds": 11.8,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -2563,21 +2563,21 @@
      "name": "격리 뒤 mtime 불변, tree OID 두 번 일치, 둘 다 quiescent_tree_oid와 같다",
      "status": "PASS",
      "expected": [
-      1798697172929176474,
-      "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba",
-      "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"
+      1798717683423420830,
+      "84f0937b8d3fbe0d1e45acb3d51669b79132ec44",
+      "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"
      ],
      "actual": [
-      1798697172929176474,
-      "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba",
-      "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"
+      1798717683423420830,
+      "84f0937b8d3fbe0d1e45acb3d51669b79132ec44",
+      "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"
      ]
     },
     {
      "name": "보존 커밋의 tree OID == quiescent_tree_oid",
      "status": "PASS",
-     "expected": "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba",
-     "actual": "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"
+     "expected": "84f0937b8d3fbe0d1e45acb3d51669b79132ec44",
+     "actual": "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"
     },
     {
      "name": "다른 세션에 남은 쓰기 프로세스의 격리 뒤 쓰기는 실제로 실패했고(EACCES) 보존본에 섞이지 않았다",
@@ -2589,8 +2589,8 @@
     {
      "name": "보존 커밋의 파일 내용 == 격리 시점 디스크의 내용(격리 뒤 쓰기 없음)",
      "status": "PASS",
-     "expected": "tick 1387\n",
-     "actual": "tick 1387\n"
+     "expected": "tick 1369\n",
+     "actual": "tick 1369\n"
     },
     {
      "name": "원격이 수락한 푸시는 데몬 보존 자격 하나뿐, 빌더 토큰·자격으로 푸시된 보존 커밋 0건",
@@ -2598,13 +2598,13 @@
      "expected": [
       [
        "preserve_credential",
-       "01RV3212ADB49D0F499FB102A6"
+       "01RVD3C36C179AA04208B5C3B9"
       ]
      ],
      "actual": [
       [
        "preserve_credential",
-       "01RV3212ADB49D0F499FB102A6"
+       "01RVD3C36C179AA04208B5C3B9"
       ]
      ]
     },
@@ -2655,14 +2655,14 @@
      "expected": [
       0,
       {
-       "refs/heads/main": "568c8f27b748fc1311ae71738d2b27139ec117b6"
+       "refs/heads/main": "8c1f65e4e1c14673e6e921600b8e6e761408dd6a"
       },
       0
      ],
      "actual": [
       0,
       {
-       "refs/heads/main": "568c8f27b748fc1311ae71738d2b27139ec117b6"
+       "refs/heads/main": "8c1f65e4e1c14673e6e921600b8e6e761408dd6a"
       },
       0
      ]
@@ -2698,8 +2698,8 @@
     {
      "name": "보존 커밋의 tree OID == quiescent_tree_oid",
      "status": "PASS",
-     "expected": "db76e490b773fa2d44e3aed0d1d0f1e8dc40c26e",
-     "actual": "db76e490b773fa2d44e3aed0d1d0f1e8dc40c26e"
+     "expected": "1df8b717c15a048923ee676b8dc8f8648e0adcc4",
+     "actual": "1df8b717c15a048923ee676b8dc8f8648e0adcc4"
     },
     {
      "name": "[R11 실제 CLI 변형] stop을 무시하고 루프로 파일을 쓰는 실제 벤더 CLI 프로세스",
@@ -2799,39 +2799,39 @@
        "task_id": "T-MOCK-BASIC"
       },
       "lease_record": {
-       "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+       "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
        "branch": "task/T-MOCK-BASIC-a1",
        "builder": "standin-builder-1",
-       "expires_at": 1798700778,
+       "expires_at": 1798721288,
        "fencing_token": 1,
-       "issued_at": 1798697177,
-       "last_heartbeat_at": 1798697178,
+       "issued_at": 1798717687,
+       "last_heartbeat_at": 1798717688,
        "lease_generation": 1,
-       "lease_id": "01RV87510581C32345F48F9F4C",
+       "lease_id": "01RVB6A031EF45A6427DA1A892",
        "runner": "standin-runner-1",
        "status": "active",
        "task_id": "T-MOCK-BASIC"
       },
       "outbox": [
        {
-        "created_at": 1798697177,
-        "envelope_id": "01RVF7710708A4E345A5A58ACC",
+        "created_at": 1798717687,
+        "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
         "envelope_kind": "instruction",
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
-        "sent_at": 1798697177,
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
+        "sent_at": 1798717687,
         "status": "sent",
         "task_id": "T-MOCK-BASIC",
         "void_reason": null
        }
       ],
       "inbox_seen": {
-       "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-        "first_seen_at": 1798697178,
+       "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+        "first_seen_at": 1798717688,
         "lease_generation": 1
        },
-       "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-        "first_seen_at": 1798697178,
+       "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+        "first_seen_at": 1798717688,
         "lease_generation": 1
        }
       },
@@ -2849,39 +2849,39 @@
        "task_id": "T-MOCK-BASIC"
       },
       "lease_record": {
-       "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+       "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
        "branch": "task/T-MOCK-BASIC-a1",
        "builder": "standin-builder-1",
-       "expires_at": 1798700778,
+       "expires_at": 1798721288,
        "fencing_token": 1,
-       "issued_at": 1798697177,
-       "last_heartbeat_at": 1798697178,
+       "issued_at": 1798717687,
+       "last_heartbeat_at": 1798717688,
        "lease_generation": 1,
-       "lease_id": "01RV87510581C32345F48F9F4C",
+       "lease_id": "01RVB6A031EF45A6427DA1A892",
        "runner": "standin-runner-1",
        "status": "active",
        "task_id": "T-MOCK-BASIC"
       },
       "outbox": [
        {
-        "created_at": 1798697177,
-        "envelope_id": "01RVF7710708A4E345A5A58ACC",
+        "created_at": 1798717687,
+        "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
         "envelope_kind": "instruction",
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
-        "sent_at": 1798697177,
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
+        "sent_at": 1798717687,
         "status": "sent",
         "task_id": "T-MOCK-BASIC",
         "void_reason": null
        }
       ],
       "inbox_seen": {
-       "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-        "first_seen_at": 1798697178,
+       "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+        "first_seen_at": 1798717688,
         "lease_generation": 1
        },
-       "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-        "first_seen_at": 1798697178,
+       "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+        "first_seen_at": 1798717688,
         "lease_generation": 1
        }
       },
@@ -2917,43 +2917,43 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+        "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700778,
+        "expires_at": 1798721288,
         "fencing_token": 1,
-        "issued_at": 1798697177,
-        "last_heartbeat_at": 1798697178,
+        "issued_at": 1798717687,
+        "last_heartbeat_at": 1798717688,
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697177,
-         "envelope_id": "01RVF7710708A4E345A5A58ACC",
+         "created_at": 1798717687,
+         "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV87510581C32345F48F9F4C",
-         "sent_at": 1798697177,
+         "lease_id": "01RVB6A031EF45A6427DA1A892",
+         "sent_at": 1798717687,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
         "T-MOCK-BASIC|1|signal|R12-HB2": {
-         "first_seen_at": 1798697178,
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         }
        },
@@ -2979,43 +2979,43 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+        "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700778,
+        "expires_at": 1798721288,
         "fencing_token": 1,
-        "issued_at": 1798697177,
-        "last_heartbeat_at": 1798697178,
+        "issued_at": 1798717687,
+        "last_heartbeat_at": 1798717688,
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697177,
-         "envelope_id": "01RVF7710708A4E345A5A58ACC",
+         "created_at": 1798717687,
+         "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV87510581C32345F48F9F4C",
-         "sent_at": 1798697177,
+         "lease_id": "01RVB6A031EF45A6427DA1A892",
+         "sent_at": 1798717687,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
         "T-MOCK-BASIC|1|signal|R12-HB2": {
-         "first_seen_at": 1798697178,
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         }
        },
@@ -3063,47 +3063,47 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+        "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700778,
+        "expires_at": 1798721288,
         "fencing_token": 1,
-        "issued_at": 1798697177,
-        "last_heartbeat_at": 1798697178,
+        "issued_at": 1798717687,
+        "last_heartbeat_at": 1798717688,
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
         "runner": "standin-runner-1",
         "status": "completed",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697177,
-         "envelope_id": "01RVF7710708A4E345A5A58ACC",
+         "created_at": 1798717687,
+         "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV87510581C32345F48F9F4C",
-         "sent_at": 1798697177,
+         "lease_id": "01RVB6A031EF45A6427DA1A892",
+         "sent_at": 1798717687,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|1392B3DAB88E44098AD69FC225": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|result|1A4A93A25EB5484AB298D0B4BC": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
         "T-MOCK-BASIC|1|signal|R12-HB2": {
-         "first_seen_at": 1798697178,
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         }
        },
@@ -3129,47 +3129,47 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17",
+        "base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700778,
+        "expires_at": 1798721288,
         "fencing_token": 1,
-        "issued_at": 1798697177,
-        "last_heartbeat_at": 1798697178,
+        "issued_at": 1798717687,
+        "last_heartbeat_at": 1798717688,
         "lease_generation": 1,
-        "lease_id": "01RV87510581C32345F48F9F4C",
+        "lease_id": "01RVB6A031EF45A6427DA1A892",
         "runner": "standin-runner-1",
         "status": "completed",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697177,
-         "envelope_id": "01RVF7710708A4E345A5A58ACC",
+         "created_at": 1798717687,
+         "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV87510581C32345F48F9F4C",
-         "sent_at": 1798697177,
+         "lease_id": "01RVB6A031EF45A6427DA1A892",
+         "sent_at": 1798717687,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|1392B3DAB88E44098AD69FC225": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|result|1A4A93A25EB5484AB298D0B4BC": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {
-         "first_seen_at": 1798697178,
+        "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         },
         "T-MOCK-BASIC|1|signal|R12-HB2": {
-         "first_seen_at": 1798697178,
+         "first_seen_at": 1798717688,
          "lease_generation": 1
         }
        },
@@ -3238,7 +3238,7 @@
    "test_id": "retry-new-idempotency-key",
    "title": "재시도 새 키",
    "status": "PASS",
-   "seconds": 5.2,
+   "seconds": 5.4,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -3297,54 +3297,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "6218c22128c67f8d216b9b48ecb2ef8e4b0d0895",
+        "base_sha": "44714c564266e8f085223b3e91a602fa881a17cc",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700780,
+        "expires_at": 1798721291,
         "fencing_token": 2,
-        "issued_at": 1798697180,
-        "last_heartbeat_at": 1798697180,
+        "issued_at": 1798717690,
+        "last_heartbeat_at": 1798717691,
         "lease_generation": 2,
-        "lease_id": "01RV4A1467C34A354634B4935C",
+        "lease_id": "01RVEFB314D459AA44E08D18B3",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697180,
-         "envelope_id": "01RVDB5C8DA312644477A201F8",
+         "created_at": 1798717690,
+         "envelope_id": "01RVC641CB30E65743C4B7C391",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV2613A9ABAB2D4320870BFD",
-         "sent_at": 1798697180,
+         "lease_id": "01RV9F3A9E510FF244AE827B90",
+         "sent_at": 1798717690,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697180,
-         "envelope_id": "01RV4B1400F8865B4477834CF3",
+         "created_at": 1798717690,
+         "envelope_id": "01RVB156E9F63DC746419E591A",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV4A1467C34A354634B4935C",
-         "sent_at": 1798697180,
+         "lease_id": "01RVEFB314D459AA44E08D18B3",
+         "sent_at": 1798717690,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|BC47032A4DC74FD5957D424331": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|1|result|DE5863E73C4A4D99BBD99D4530": {
+         "first_seen_at": 1798717690,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|398729E0B15343A2A49C8F3046": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|1|signal|21C710915D984275A11992AA54": {
+         "first_seen_at": 1798717690,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|63E3D73996E4467A87736BBA0D": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|2|signal|5743211BC893479EB38228C108": {
+         "first_seen_at": 1798717691,
          "lease_generation": 2
         }
        },
@@ -3370,54 +3370,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "6218c22128c67f8d216b9b48ecb2ef8e4b0d0895",
+        "base_sha": "44714c564266e8f085223b3e91a602fa881a17cc",
         "branch": "task/T-MOCK-BASIC-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700780,
+        "expires_at": 1798721291,
         "fencing_token": 2,
-        "issued_at": 1798697180,
-        "last_heartbeat_at": 1798697180,
+        "issued_at": 1798717690,
+        "last_heartbeat_at": 1798717691,
         "lease_generation": 2,
-        "lease_id": "01RV4A1467C34A354634B4935C",
+        "lease_id": "01RVEFB314D459AA44E08D18B3",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697180,
-         "envelope_id": "01RVDB5C8DA312644477A201F8",
+         "created_at": 1798717690,
+         "envelope_id": "01RVC641CB30E65743C4B7C391",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV2613A9ABAB2D4320870BFD",
-         "sent_at": 1798697180,
+         "lease_id": "01RV9F3A9E510FF244AE827B90",
+         "sent_at": 1798717690,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697180,
-         "envelope_id": "01RV4B1400F8865B4477834CF3",
+         "created_at": 1798717690,
+         "envelope_id": "01RVB156E9F63DC746419E591A",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV4A1467C34A354634B4935C",
-         "sent_at": 1798697180,
+         "lease_id": "01RVEFB314D459AA44E08D18B3",
+         "sent_at": 1798717690,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|BC47032A4DC74FD5957D424331": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|1|result|DE5863E73C4A4D99BBD99D4530": {
+         "first_seen_at": 1798717690,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|398729E0B15343A2A49C8F3046": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|1|signal|21C710915D984275A11992AA54": {
+         "first_seen_at": 1798717690,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|63E3D73996E4467A87736BBA0D": {
-         "first_seen_at": 1798697180,
+        "T-MOCK-BASIC|2|signal|5743211BC893479EB38228C108": {
+         "first_seen_at": 1798717691,
          "lease_generation": 2
         }
        },
@@ -3483,54 +3483,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "36953f141ab252495056b30a4b78c39f7555d36f",
+        "base_sha": "631f04f27dfe6ff397b65d44350a20693154bd35",
         "branch": "task/T-MOCK-BASIC-a2",
         "builder": "standin-builder-1",
-        "expires_at": 1798700781,
+        "expires_at": 1798721292,
         "fencing_token": 2,
-        "issued_at": 1798697181,
-        "last_heartbeat_at": 1798697181,
+        "issued_at": 1798717691,
+        "last_heartbeat_at": 1798717692,
         "lease_generation": 2,
-        "lease_id": "01RV4287072926EA407F805B27",
+        "lease_id": "01RV2F5CA63DD1B84B65B66B9E",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697181,
-         "envelope_id": "01RVD5DCE4E8E94949A19B24AF",
+         "created_at": 1798717691,
+         "envelope_id": "01RVFEDA33F024F54580B05BE4",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV285E6E2DAF4F4112B5E165",
-         "sent_at": 1798697181,
+         "lease_id": "01RVE118C02E36A3433180D5C0",
+         "sent_at": 1798717691,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697181,
-         "envelope_id": "01RV7C0A79241CC648639FC34A",
+         "created_at": 1798717691,
+         "envelope_id": "01RVF6CB4864E009465A8B2525",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV4287072926EA407F805B27",
-         "sent_at": 1798697181,
+         "lease_id": "01RV2F5CA63DD1B84B65B66B9E",
+         "sent_at": 1798717691,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|30C38BFC0DFA4007B3AEEB9A8B": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|1|result|FFBC02D9D88A474AA95DF9BBC7": {
+         "first_seen_at": 1798717691,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|263B0163010247EC946DAD1928": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|1|signal|3B19966E3AEC4DDCA3EC63D524": {
+         "first_seen_at": 1798717691,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|801A25DDB1714B47A71275B8E4": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|2|signal|9B60E83277BB48B49199EAEAB8": {
+         "first_seen_at": 1798717692,
          "lease_generation": 2
         }
        },
@@ -3556,54 +3556,54 @@
         "task_id": "T-MOCK-BASIC"
        },
        "lease_record": {
-        "base_sha": "36953f141ab252495056b30a4b78c39f7555d36f",
+        "base_sha": "631f04f27dfe6ff397b65d44350a20693154bd35",
         "branch": "task/T-MOCK-BASIC-a2",
         "builder": "standin-builder-1",
-        "expires_at": 1798700781,
+        "expires_at": 1798721292,
         "fencing_token": 2,
-        "issued_at": 1798697181,
-        "last_heartbeat_at": 1798697181,
+        "issued_at": 1798717691,
+        "last_heartbeat_at": 1798717692,
         "lease_generation": 2,
-        "lease_id": "01RV4287072926EA407F805B27",
+        "lease_id": "01RV2F5CA63DD1B84B65B66B9E",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-BASIC"
        },
        "outbox": [
         {
-         "created_at": 1798697181,
-         "envelope_id": "01RVD5DCE4E8E94949A19B24AF",
+         "created_at": 1798717691,
+         "envelope_id": "01RVFEDA33F024F54580B05BE4",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV285E6E2DAF4F4112B5E165",
-         "sent_at": 1798697181,
+         "lease_id": "01RVE118C02E36A3433180D5C0",
+         "sent_at": 1798717691,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         },
         {
-         "created_at": 1798697181,
-         "envelope_id": "01RV7C0A79241CC648639FC34A",
+         "created_at": 1798717691,
+         "envelope_id": "01RVF6CB4864E009465A8B2525",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV4287072926EA407F805B27",
-         "sent_at": 1798697181,
+         "lease_id": "01RV2F5CA63DD1B84B65B66B9E",
+         "sent_at": 1798717691,
          "status": "sent",
          "task_id": "T-MOCK-BASIC",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-BASIC|1|result|30C38BFC0DFA4007B3AEEB9A8B": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|1|result|FFBC02D9D88A474AA95DF9BBC7": {
+         "first_seen_at": 1798717691,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|1|signal|263B0163010247EC946DAD1928": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|1|signal|3B19966E3AEC4DDCA3EC63D524": {
+         "first_seen_at": 1798717691,
          "lease_generation": 1
         },
-        "T-MOCK-BASIC|2|signal|801A25DDB1714B47A71275B8E4": {
-         "first_seen_at": 1798697181,
+        "T-MOCK-BASIC|2|signal|9B60E83277BB48B49199EAEAB8": {
+         "first_seen_at": 1798717692,
          "lease_generation": 2
         }
        },
@@ -3669,54 +3669,54 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "1933e0516a7fcc8e16dab6b94f90d903d1a5a5b0",
+        "base_sha": "e1ec0312b34561c88fce1701fe81f22e3d4ebf1b",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-2",
-        "expires_at": 1798700788,
+        "expires_at": 1798721298,
         "fencing_token": 2,
-        "issued_at": 1798697187,
-        "last_heartbeat_at": 1798697188,
+        "issued_at": 1798717698,
+        "last_heartbeat_at": 1798717698,
         "lease_generation": 2,
-        "lease_id": "01RV9717B0118D2842B9A47A02",
+        "lease_id": "01RV3339AAFF83FA42269E951A",
         "runner": "standin-runner-2",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697182,
-         "envelope_id": "01RVB55649EBF4D044D59CCA3F",
+         "created_at": 1798717692,
+         "envelope_id": "01RV3BA624BB43EB4EAA90DEAA",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV4A7BA9AA8B434C44A16CA8",
-         "sent_at": 1798697182,
+         "lease_id": "01RVB1F9EEA90A484A7C99616C",
+         "sent_at": 1798717692,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697187,
-         "envelope_id": "01RV3F9AAB5AE0B94C4AB2AE25",
+         "created_at": 1798717698,
+         "envelope_id": "01RVBA9495A5A06E4A46B74534",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV9717B0118D2842B9A47A02",
-         "sent_at": 1798697187,
+         "lease_id": "01RV3339AAFF83FA42269E951A",
+         "sent_at": 1798717698,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|2B69D41AD66F48349A9FCF2C27": {
-         "first_seen_at": 1798697182,
+        "T-MOCK-HANDOFF|1|signal|628ABC523FE24A618557432696": {
+         "first_seen_at": 1798717692,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|B436BAB3D21E4AAEA396C7F293": {
-         "first_seen_at": 1798697182,
+        "T-MOCK-HANDOFF|1|signal|A539E934152C4B2FA13926DEA1": {
+         "first_seen_at": 1798717692,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|18F129B6EEE94046B7F08347C6": {
-         "first_seen_at": 1798697188,
+        "T-MOCK-HANDOFF|2|signal|E3536B45B4A6430A9CF1947A60": {
+         "first_seen_at": 1798717698,
          "lease_generation": 2
         }
        },
@@ -3742,54 +3742,54 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "1933e0516a7fcc8e16dab6b94f90d903d1a5a5b0",
+        "base_sha": "e1ec0312b34561c88fce1701fe81f22e3d4ebf1b",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-2",
-        "expires_at": 1798700788,
+        "expires_at": 1798721298,
         "fencing_token": 2,
-        "issued_at": 1798697187,
-        "last_heartbeat_at": 1798697188,
+        "issued_at": 1798717698,
+        "last_heartbeat_at": 1798717698,
         "lease_generation": 2,
-        "lease_id": "01RV9717B0118D2842B9A47A02",
+        "lease_id": "01RV3339AAFF83FA42269E951A",
         "runner": "standin-runner-2",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697182,
-         "envelope_id": "01RVB55649EBF4D044D59CCA3F",
+         "created_at": 1798717692,
+         "envelope_id": "01RV3BA624BB43EB4EAA90DEAA",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV4A7BA9AA8B434C44A16CA8",
-         "sent_at": 1798697182,
+         "lease_id": "01RVB1F9EEA90A484A7C99616C",
+         "sent_at": 1798717692,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697187,
-         "envelope_id": "01RV3F9AAB5AE0B94C4AB2AE25",
+         "created_at": 1798717698,
+         "envelope_id": "01RVBA9495A5A06E4A46B74534",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV9717B0118D2842B9A47A02",
-         "sent_at": 1798697187,
+         "lease_id": "01RV3339AAFF83FA42269E951A",
+         "sent_at": 1798717698,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|2B69D41AD66F48349A9FCF2C27": {
-         "first_seen_at": 1798697182,
+        "T-MOCK-HANDOFF|1|signal|628ABC523FE24A618557432696": {
+         "first_seen_at": 1798717692,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|B436BAB3D21E4AAEA396C7F293": {
-         "first_seen_at": 1798697182,
+        "T-MOCK-HANDOFF|1|signal|A539E934152C4B2FA13926DEA1": {
+         "first_seen_at": 1798717692,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|18F129B6EEE94046B7F08347C6": {
-         "first_seen_at": 1798697188,
+        "T-MOCK-HANDOFF|2|signal|E3536B45B4A6430A9CF1947A60": {
+         "first_seen_at": 1798717698,
          "lease_generation": 2
         }
        },
@@ -3867,54 +3867,54 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "0e6ed804e8ab99927df3f77a1696e59324f4c9a8",
+        "base_sha": "e0adcd119234aeccd573d7731b682968af92ef47",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700789,
+        "expires_at": 1798721300,
         "fencing_token": 2,
-        "issued_at": 1798697189,
-        "last_heartbeat_at": 1798697189,
+        "issued_at": 1798717699,
+        "last_heartbeat_at": 1798717700,
         "lease_generation": 2,
-        "lease_id": "01RV06535C7083594C1DB3B1B8",
+        "lease_id": "01RV47DBE42ABC8B4BABAED02E",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697183,
-         "envelope_id": "01RV08C38608AF514CE1AD166D",
+         "created_at": 1798717694,
+         "envelope_id": "01RV7411FADC048E4D608A614C",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV72A2B0F5764842C2BA78F7",
-         "sent_at": 1798697183,
+         "lease_id": "01RVBE13338123E8431CA2ED49",
+         "sent_at": 1798717694,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697189,
-         "envelope_id": "01RV751C4405098E42B29C7FD5",
+         "created_at": 1798717699,
+         "envelope_id": "01RVE7C8A4ABD7CB4CDA9DCD6B",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV06535C7083594C1DB3B1B8",
-         "sent_at": 1798697189,
+         "lease_id": "01RV47DBE42ABC8B4BABAED02E",
+         "sent_at": 1798717699,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|3977A71D9E544B668BF9CD8AEF": {
-         "first_seen_at": 1798697183,
+        "T-MOCK-HANDOFF|1|signal|ABE38D8A229541DD94E78701AB": {
+         "first_seen_at": 1798717694,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|A7EFFB2498514C56B3081E26C5": {
-         "first_seen_at": 1798697184,
+        "T-MOCK-HANDOFF|1|signal|DB2F8FC3874945F0B1D34F0BF0": {
+         "first_seen_at": 1798717694,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|C9362A3408F5496BB124CB82A9": {
-         "first_seen_at": 1798697189,
+        "T-MOCK-HANDOFF|2|signal|2327ABFAE3D34198A733B11889": {
+         "first_seen_at": 1798717700,
          "lease_generation": 2
         }
        },
@@ -3940,54 +3940,54 @@
         "task_id": "T-MOCK-HANDOFF"
        },
        "lease_record": {
-        "base_sha": "0e6ed804e8ab99927df3f77a1696e59324f4c9a8",
+        "base_sha": "e0adcd119234aeccd573d7731b682968af92ef47",
         "branch": "task/T-MOCK-HANDOFF-a1",
         "builder": "standin-builder-1",
-        "expires_at": 1798700789,
+        "expires_at": 1798721300,
         "fencing_token": 2,
-        "issued_at": 1798697189,
-        "last_heartbeat_at": 1798697189,
+        "issued_at": 1798717699,
+        "last_heartbeat_at": 1798717700,
         "lease_generation": 2,
-        "lease_id": "01RV06535C7083594C1DB3B1B8",
+        "lease_id": "01RV47DBE42ABC8B4BABAED02E",
         "runner": "standin-runner-1",
         "status": "active",
         "task_id": "T-MOCK-HANDOFF"
        },
        "outbox": [
         {
-         "created_at": 1798697183,
-         "envelope_id": "01RV08C38608AF514CE1AD166D",
+         "created_at": 1798717694,
+         "envelope_id": "01RV7411FADC048E4D608A614C",
          "envelope_kind": "instruction",
          "lease_generation": 1,
-         "lease_id": "01RV72A2B0F5764842C2BA78F7",
-         "sent_at": 1798697183,
+         "lease_id": "01RVBE13338123E8431CA2ED49",
+         "sent_at": 1798717694,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         },
         {
-         "created_at": 1798697189,
-         "envelope_id": "01RV751C4405098E42B29C7FD5",
+         "created_at": 1798717699,
+         "envelope_id": "01RVE7C8A4ABD7CB4CDA9DCD6B",
          "envelope_kind": "instruction",
          "lease_generation": 2,
-         "lease_id": "01RV06535C7083594C1DB3B1B8",
-         "sent_at": 1798697189,
+         "lease_id": "01RV47DBE42ABC8B4BABAED02E",
+         "sent_at": 1798717699,
          "status": "sent",
          "task_id": "T-MOCK-HANDOFF",
          "void_reason": null
         }
        ],
        "inbox_seen": {
-        "T-MOCK-HANDOFF|1|signal|3977A71D9E544B668BF9CD8AEF": {
-         "first_seen_at": 1798697183,
+        "T-MOCK-HANDOFF|1|signal|ABE38D8A229541DD94E78701AB": {
+         "first_seen_at": 1798717694,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|1|signal|A7EFFB2498514C56B3081E26C5": {
-         "first_seen_at": 1798697184,
+        "T-MOCK-HANDOFF|1|signal|DB2F8FC3874945F0B1D34F0BF0": {
+         "first_seen_at": 1798717694,
          "lease_generation": 1
         },
-        "T-MOCK-HANDOFF|2|signal|C9362A3408F5496BB124CB82A9": {
-         "first_seen_at": 1798697189,
+        "T-MOCK-HANDOFF|2|signal|2327ABFAE3D34198A733B11889": {
+         "first_seen_at": 1798717700,
          "lease_generation": 2
         }
        },
@@ -4020,7 +4020,7 @@
    "test_id": "preserve-manifest-same-function",
    "title": "보존 manifest",
    "status": "PASS",
-   "seconds": 2.4,
+   "seconds": 2.5,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -4126,8 +4126,8 @@
     {
      "name": "원격 ref == 보존 커밋",
      "status": "PASS",
-     "expected": "52a100837c1dd2bce83c47e82bc34126b0c254de",
-     "actual": "52a100837c1dd2bce83c47e82bc34126b0c254de"
+     "expected": "e62b077e212f52ef75638df0e9963a7a1cb2e446",
+     "actual": "e62b077e212f52ef75638df0e9963a7a1cb2e446"
     },
     {
      "name": "비밀값 모양 파일: handoff → returned(secret_detected, R-10)",
@@ -4151,14 +4151,14 @@
      "expected": [
       0,
       {
-       "refs/heads/main": "a05a87f82191df8c1cdb49fe13661bf98b4aae1c"
+       "refs/heads/main": "0dafff203e1c24308b31338063662a0adc8ba1fc"
       },
       0
      ],
      "actual": [
       0,
       {
-       "refs/heads/main": "a05a87f82191df8c1cdb49fe13661bf98b4aae1c"
+       "refs/heads/main": "0dafff203e1c24308b31338063662a0adc8ba1fc"
       },
       0
      ]
@@ -4188,7 +4188,7 @@
    "test_id": "preserve-failure-recoverable-stop",
    "title": "보존 실패 정리",
    "status": "PARTIAL",
-   "seconds": 9.5,
+   "seconds": 9.3,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -4322,12 +4322,12 @@
      "expected": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "fcdad1268de9138134185445484a373390465ed5"
+      "b53087b6c37bb45f93a631fb81f1b33b0229cf99"
      ],
      "actual": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "fcdad1268de9138134185445484a373390465ed5"
+      "b53087b6c37bb45f93a631fb81f1b33b0229cf99"
      ]
     },
     {
@@ -4450,12 +4450,12 @@
      "expected": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "1ea4cf6146cb537b49986140d93b9cccf586c1be"
+      "d6f50488f8975364980df9efc17083b0d4b5fe51"
      ],
      "actual": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "1ea4cf6146cb537b49986140d93b9cccf586c1be"
+      "d6f50488f8975364980df9efc17083b0d4b5fe51"
      ]
     },
     {
@@ -4585,12 +4585,12 @@
      "expected": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "67b6b6abdfb2cd506fcccd25ee4a1f170888e42d"
+      "42e3b72761d16dee60cfd31d2491f618fecb3809"
      ],
      "actual": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "67b6b6abdfb2cd506fcccd25ee4a1f170888e42d"
+      "42e3b72761d16dee60cfd31d2491f618fecb3809"
      ]
     },
     {
@@ -4719,12 +4719,12 @@
      "expected": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "3d0204f74adc78cce142523101c5f09951c464de"
+      "fbd2b5f77f74f7b739db8d0d850c5fb06800fad3"
      ],
      "actual": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "3d0204f74adc78cce142523101c5f09951c464de"
+      "fbd2b5f77f74f7b739db8d0d850c5fb06800fad3"
      ]
     },
     {
@@ -4853,12 +4853,12 @@
      "expected": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "60bdfbd2bb38bc26144b15c20cdb7185cb9bf040"
+      "55da537e5222ad8bea50a5ecc446b670f64c6c67"
      ],
      "actual": [
       1,
       "920cbc88c3a5da20347ebcc83a64df9422893cd4",
-      "60bdfbd2bb38bc26144b15c20cdb7185cb9bf040"
+      "55da537e5222ad8bea50a5ecc446b670f64c6c67"
      ]
     },
     {
@@ -4881,7 +4881,7 @@
    "test_id": "daemon-restart-during-handoff",
    "title": "인계 도중 데몬 재시작",
    "status": "PASS",
-   "seconds": 13.5,
+   "seconds": 12.3,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -4951,11 +4951,11 @@
      "name": "[stop 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "e885a224bdeaf47eb566839733a9dd9b0ae7c6e9",
+      "51992b16939df15b1295c73c264873589dc2c1ad",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "e885a224bdeaf47eb566839733a9dd9b0ae7c6e9",
+      "51992b16939df15b1295c73c264873589dc2c1ad",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5030,11 +5030,11 @@
      "name": "[isolate 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "b3dae58bc341fa3c63747d672cefda3de5af32d6",
+      "606af25be9577b8d44c9ccac4702e07837b66b0e",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "b3dae58bc341fa3c63747d672cefda3de5af32d6",
+      "606af25be9577b8d44c9ccac4702e07837b66b0e",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5109,11 +5109,11 @@
      "name": "[confirm_quiescent 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "34d5b8889f181811134d97ce606dfc33e45d0e27",
+      "1fee40832a65b5a522dc2cf2e69ccc4b21ee3d08",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "34d5b8889f181811134d97ce606dfc33e45d0e27",
+      "1fee40832a65b5a522dc2cf2e69ccc4b21ee3d08",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5188,11 +5188,11 @@
      "name": "[preserve 단계(로컬 커밋 전)] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "ccd39ae5d033932ff649d00bc9fc4ec5b2d81ce8",
+      "9eee4f2547b176498522f3338fa8936a8ba2ae0e",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "ccd39ae5d033932ff649d00bc9fc4ec5b2d81ce8",
+      "9eee4f2547b176498522f3338fa8936a8ba2ae0e",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5267,11 +5267,11 @@
      "name": "[로컬 커밋 직후·기록 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "51dab206bcf2e649811e1fde5c770e6565ae2693",
+      "11f3daeb5de44764cc9e7fae21231862ef4b8ba2",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "51dab206bcf2e649811e1fde5c770e6565ae2693",
+      "11f3daeb5de44764cc9e7fae21231862ef4b8ba2",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5346,11 +5346,11 @@
      "name": "[로컬 커밋 기록 뒤·푸시 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "2fe9b0674563f5fbe95466e9a703c867ab1662e0",
+      "c0d28d789b8cf67fa1f40ae16a3a7db4b878d8e4",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "2fe9b0674563f5fbe95466e9a703c867ab1662e0",
+      "c0d28d789b8cf67fa1f40ae16a3a7db4b878d8e4",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5425,11 +5425,11 @@
      "name": "[푸시 직후·기록 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "91a4869dbe7d63c3f7ae97b83f40e682068b2bde",
+      "212162530f37b25aeb4066c6cec9025092e3c1e4",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "91a4869dbe7d63c3f7ae97b83f40e682068b2bde",
+      "212162530f37b25aeb4066c6cec9025092e3c1e4",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5504,11 +5504,11 @@
      "name": "[issue_next_lease 단계(토큰 폐기 뒤·다음 발급 전)] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid",
      "status": "PASS",
      "expected": [
-      "5e433eb7dc0719b8c72562f4de4198b9be9f46af",
+      "a2f4be58648f14863e8e353ede752d3e79c49c8a",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ],
      "actual": [
-      "5e433eb7dc0719b8c72562f4de4198b9be9f46af",
+      "a2f4be58648f14863e8e353ede752d3e79c49c8a",
       "920cbc88c3a5da20347ebcc83a64df9422893cd4"
      ]
     },
@@ -5626,7 +5626,7 @@
    "test_id": "envelope-id-distinct-events",
    "title": "봉투 식별",
    "status": "PASS",
-   "seconds": 1.9,
+   "seconds": 2.1,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -5784,7 +5784,7 @@
    "test_id": "lease-issue-atomic-single-owner",
    "title": "발급 원자성",
    "status": "PASS",
-   "seconds": 9.2,
+   "seconds": 10.4,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",
@@ -6394,14 +6394,14 @@
       2,
       true,
       [
-       "01RVC5AE0702C255464F8623E7"
+       "01RVEE355E4CD1004723B0186B"
       ]
      ],
      "actual": [
       2,
       true,
       [
-       "01RVC5AE0702C255464F8623E7"
+       "01RVEE355E4CD1004723B0186B"
       ]
      ]
     },
@@ -6409,10 +6409,10 @@
      "name": "두 번째 재시작은 새 임대를 그대로 둔다(발송 1건 유지)",
      "status": "PASS",
      "expected": [
-      "01RVC5AE0702C255464F8623E7"
+      "01RVEE355E4CD1004723B0186B"
      ],
      "actual": [
-      "01RVC5AE0702C255464F8623E7"
+      "01RVEE355E4CD1004723B0186B"
      ]
     }
    ],
@@ -6575,7 +6575,7 @@
        "send_envelope"
       ],
       [
-       "01RV7EA7AE8BD77D4EEC96DA97"
+       "01RV0AAE46585E8144BC82F047"
       ]
      ],
      "actual": [
@@ -6584,7 +6584,7 @@
        "send_envelope"
       ],
       [
-       "01RV7EA7AE8BD77D4EEC96DA97"
+       "01RV0AAE46585E8144BC82F047"
       ]
      ]
     },
@@ -6710,7 +6710,7 @@
    "test_id": "restart-corrupt-record-returned",
    "title": "손상 기록",
    "status": "PASS",
-   "seconds": 2.3,
+   "seconds": 2.2,
    "real_components": [
     "OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL)",
     "실제 파일 시스템(권한·mtime·/proc 핸들 검사)",

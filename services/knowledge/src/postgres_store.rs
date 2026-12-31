@@ -51,6 +51,28 @@ fn dual_reference(value: &Value) -> bool {
 /// The row shape sent to the public table. Only the closed mapping above changes anything.
 fn sql_shape(section: &str, value: &Value) -> Value {
     let mut sql = value.clone();
+    if section == "assertions" {
+        for field in [
+            "effective_from",
+            "effective_to",
+            "recorded_at",
+            "observed_at",
+            "judged_as_of",
+        ] {
+            if let Some(v) = value["time"].get(field) {
+                sql[field] = v.clone();
+            }
+        }
+        for (key, column) in [
+            ("tool", "extractor_tool"),
+            ("version", "extractor_version"),
+            ("prompt_version", "prompt_version"),
+        ] {
+            if let Some(v) = value["extractor"].get(key) {
+                sql[column] = v.clone();
+            }
+        }
+    }
     if section == "assertions" && dual_reference(value) {
         sql.as_object_mut().unwrap().remove("value");
     }
@@ -78,7 +100,7 @@ impl PostgresStore {
         )))
     }
 
-    pub fn snapshot(&self) -> Result<Snapshot, KnowledgeError> {
+    pub fn snapshot(&self, candidate: bool) -> Result<Snapshot, KnowledgeError> {
         let mut client = self.0.lock().map_err(|_| KnowledgeError::Immutable)?;
         let mut tx = client
             .build_transaction()
@@ -100,6 +122,13 @@ impl PostgresStore {
             "premium_observations",
             "knowledge.raw_premium_observation",
         ))) {
+            // Old comparison flags remain immutable for historical replay. Only a
+            // currently qualified price can enter a new candidate as eligible.
+            let table = if candidate && table == "public.premium_observation" {
+                "public.premium_candidate_members"
+            } else {
+                table
+            };
             for row in tx
                 .query(
                     &format!("SELECT to_jsonb(t) FROM {table} t ORDER BY id"),

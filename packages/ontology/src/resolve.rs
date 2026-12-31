@@ -105,15 +105,26 @@ pub fn simulate_allowed(view: &View, cov: &str) -> (bool, Vec<String>) {
         .filter(|a| scope.contains(&a.subject) && a.criticality == "C0" && !a.accepted())
         .map(|a| format!("{}:{}", a.id, a.review_status.as_str()))
         .collect();
-    if !cur
-        .iter()
-        .any(|a| a.subject == cov && a.predicate == "implemented_by" && a.accepted())
-    {
-        bad.push("implemented_by 없음".to_string());
+    let links = |predicate: &str| {
+        cur.iter()
+            .copied()
+            .filter(|a| a.subject == cov && a.predicate == predicate)
+            .collect::<Vec<_>>()
+    };
+    match links("implemented_by").as_slice() {
+        [] => bad.push("implemented_by 없음".to_string()),
+        [a] if !a.accepted() => bad.push("implemented_by 없음".to_string()),
+        [a] if a.accepted() => (),
+        _ => bad.push("implemented_by 미확인 또는 복수".into()),
+    }
+    match links("uses_definition").as_slice() {
+        [] => (),
+        [a] if a.accepted() && a.object.is_some() => (),
+        _ => bad.push("uses_definition 미확인 또는 복수".into()),
     }
     let about: BTreeSet<&str> = cur
         .iter()
-        .filter(|a| a.subject == cov)
+        .filter(|a| scope.contains(&a.subject))
         .map(|a| a.id.as_str())
         .collect();
     if view.conflicts.iter().any(|c| {
@@ -244,9 +255,17 @@ pub fn resolve_chain(view: &View, configs: &[&str], as_of: &str, requested_cov: 
     }
 
     // where an edition is defined (in_edition) differs from where it applies (applies_to)
-    let rule_a = cur
+    let mut rules = cur
         .iter()
-        .find(|a| a.subject == requested_cov && a.predicate == "implemented_by" && a.accepted());
+        .filter(|a| a.subject == requested_cov && a.predicate == "implemented_by" && a.accepted());
+    let rule_a = rules.next();
+    if rules.next().is_some() {
+        return block(
+            BlockReason::MultipleCandidates,
+            vec!["implemented_by 복수".into()],
+            sc_opt,
+        );
+    }
     let covered_eds: BTreeSet<String> = match rule_a.and_then(|a| a.covers_editions.clone()) {
         Some(l) => l.into_iter().collect(),
         None => [ed.to_string()].into_iter().collect(),
@@ -282,6 +301,18 @@ pub fn resolve_chain(view: &View, configs: &[&str], as_of: &str, requested_cov: 
                 .collect(),
             sc_opt,
         );
+    }
+    for link in applies {
+        let other = link.subject.as_str();
+        if other != ed
+            && !edition_status(view, other).is_ok_and(|s| s.state == EditionState::Confirmed)
+        {
+            return block(
+                BlockReason::EditionIdentityUnconfirmed,
+                vec![format!("{other}:identity_unconfirmed")],
+                sc_opt,
+            );
+        }
     }
     let others: Vec<&str> = used_eds.iter().copied().filter(|e| *e != ed).collect();
     if !others.is_empty() {
@@ -325,7 +356,7 @@ pub fn resolve_chain(view: &View, configs: &[&str], as_of: &str, requested_cov: 
     };
     let category = cur
         .iter()
-        .find(|a| a.subject == requested_cov && a.predicate == "uses_definition")
+        .find(|a| a.subject == requested_cov && a.predicate == "uses_definition" && a.accepted())
         .and_then(|a| a.object.clone());
     Chain::Linked(Linked {
         sales_config: sc.to_string(),

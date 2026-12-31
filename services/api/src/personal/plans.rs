@@ -29,10 +29,19 @@ impl PrivateApi {
         if req.supersedes.as_ref() != active {
             return Err(409);
         }
-        if let Some(key) = req.supersedes {
-            self.retired.insert(key);
-        }
-        let key = self.next_id("assume");
+        let key = if let Some(previous) = req.supersedes {
+            let (id, version) = previous.rsplit_once('@').ok_or(409u16)?;
+            let next = version
+                .parse::<u64>()
+                .ok()
+                .and_then(|v| v.checked_add(1))
+                .ok_or(409u16)?;
+            let key = format!("{id}@{next}");
+            self.retired.insert(previous);
+            key
+        } else {
+            format!("{}@1", self.next_id("assume"))
+        };
         self.assumptions.insert(key.clone(), body);
         Ok(json!({"release_id":self.release(),"assumption_ref":key}))
     }

@@ -33,7 +33,7 @@
       "rules/fixed-accident.json": "cc61b44a697bc82436dc649e6554cdbe3ec42ab09fcaa73246276414dc26fd3d"
     },
     "input_stage_edition": "fixed-1",
-    "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
+    "content_sha256": "5d15f4986badc5d2153a1d1d09d5ff4ad73a91022a4f1d61c4b8a73f7df619ef",
     "onto_version": "onto-0.2",
     "vocabulary_version": "1.12.0",
     "label_dictionary_version": "test-only",
@@ -233,7 +233,147 @@
     "scenario": true
   },
   "decision_hashes": {
-    "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV": "f89fac302aa2ecaa953b354d95f760e2b38cdb1b8cd1291f8b27d204c01c145f",
-    "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY": "9e47d643137086988389eef7681f2943ceb8ce6fdf5716af357cf918074adeca"
-  }
+    "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV": "fa2ec7a56ef3d580d76bc145d38cf860ac898b94874d46900034b83be4d9cfec",
+    "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY": "f0e752bcf046aa200de43da6ac9db72cbd4db57b2f28ba140dd82a426aaa3b17"
+  },
+  "review_decisions": [
+    {
+      "audit_log_sha256": "fa2ec7a56ef3d580d76bc145d38cf860ac898b94874d46900034b83be4d9cfec",
+      "code_checks_passed": true,
+      "cross_doc_conflict_free": true,
+      "decided_at": "2026-10-01T09:00:00Z",
+      "environment": "test",
+      "families_count": 2,
+      "id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "outcome": "accepted",
+      "prompt_version": "ai-review-1",
+      "provider_family_labels": [
+        "mock-a",
+        "mock-b"
+      ],
+      "redteam_counterexamples": 0
+    },
+    {
+      "audit_log_sha256": "f0e752bcf046aa200de43da6ac9db72cbd4db57b2f28ba140dd82a426aaa3b17",
+      "code_checks_passed": true,
+      "cross_doc_conflict_free": true,
+      "decided_at": "2026-10-01T09:00:00Z",
+      "environment": "test",
+      "families_count": 2,
+      "id": "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY",
+      "outcome": "accepted",
+      "prompt_version": "ai-review-1",
+      "provider_family_labels": [
+        "mock-a",
+        "mock-b"
+      ],
+      "redteam_counterexamples": 0
+    }
+  ],
+  "review_records": [
+    {
+      "approval_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
+      "assertion_sha256": "2c3f5684b7247490b63532e31543515d67a0816b7e64fd76eab8614eebf6d8c8",
+      "calls": [
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "extract",
+            "provider_family_label": "mock-a"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "approve",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "red-team",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        }
+      ],
+      "clause_sha256": "0b475293fcc1320d1bf16e0462445eb9324f666917c863f3317e19c5dc82ea32",
+      "code_checks_passed": true,
+      "counterexamples": 0,
+      "cross_doc_conflict": false,
+      "degraded": true,
+      "proposal_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
+      "source_sha256": "15b9015b784268af784f227d914286d07dbaf79d117b0a09e170acc73e7831b5"
+    },
+    {
+      "approval_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
+      "assertion_sha256": "e89feb3ad133b4d3b349aee91737bea71e079f64d53c6c28ea93a64502d6f991",
+      "calls": [
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "extract",
+            "provider_family_label": "mock-a"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "approve",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "red-team",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        }
+      ],
+      "clause_sha256": "0b475293fcc1320d1bf16e0462445eb9324f666917c863f3317e19c5dc82ea32",
+      "code_checks_passed": true,
+      "counterexamples": 0,
+      "cross_doc_conflict": false,
+      "degraded": true,
+      "proposal_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
+      "source_sha256": "a532dfd291671c31ee7589d46311b6d9efa9d6b3dcd62b807b62b1e50a259662"
+    }
+  ]
 }

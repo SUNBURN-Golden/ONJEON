@@ -72,38 +72,27 @@ impl ObservationAllowlist {
     }
 }
 fn collect_sha256(value: &Value, hashes: &mut BTreeSet<String>) {
-    match value {
-        Value::Object(map) => {
-            if map.contains_key("sha256_downloaded") || map.contains_key("sha256_source") {
-                if map.get("status").and_then(Value::as_str) == Some("byte_identical")
-                    && map.get("sha256_source") == map.get("sha256_downloaded")
-                {
-                    if let Some(h) = map
-                        .get("sha256_downloaded")
-                        .and_then(Value::as_str)
-                        .filter(|h| is_sha256(h))
-                    {
-                        hashes.insert(h.to_owned());
-                    }
-                }
-                return;
-            }
-            for (key, v) in map {
-                if matches!(
-                    key.as_str(),
-                    "sha256" | "content_sha256" | "checksum_sha256"
-                ) || key.starts_with("objects/sha256/")
-                    || key.starts_with("observations/")
-                {
-                    if let Some(h) = v.as_str().filter(|h| is_sha256(h)) {
-                        hashes.insert(h.to_owned());
-                    }
-                }
-                collect_sha256(v, hashes);
+    let mut add = |key: &str, digest: &Value| {
+        if let Some(h) = digest.as_str().filter(|h| is_sha256(h)) {
+            if key == format!("objects/sha256/{}/{}/{h}", &h[..2], &h[2..4]) {
+                hashes.insert(h.to_owned());
             }
         }
-        Value::Array(values) => values.iter().for_each(|v| collect_sha256(v, hashes)),
-        _ => {}
+    };
+    if let Some(objects) = value["objects"].as_object() {
+        for (key, digest) in objects {
+            add(key, digest);
+        }
+    }
+    if let Some(results) = value["results"].as_array() {
+        for row in results {
+            if row["status"] == "byte_identical" && row["sha256_source"] == row["sha256_downloaded"]
+            {
+                if let Some(key) = row["key"].as_str() {
+                    add(key, &row["sha256_source"]);
+                }
+            }
+        }
     }
 }
 fn is_sha256(v: &str) -> bool {
@@ -186,7 +175,7 @@ impl KnowledgeRepository {
     /// read a fresh repeatable-read DB snapshot even without calling this method.
     pub fn refresh(&mut self) -> Result<(), KnowledgeError> {
         if let Some(store) = &self.store {
-            let s = store.snapshot()?;
+            let s = store.snapshot(false)?;
             self.abox = s.abox;
             self.decisions = s.decisions;
             self.tasks = s.tasks;
@@ -362,7 +351,7 @@ impl KnowledgeRepository {
         universe: Option<CodeUniverse>,
     ) -> Result<Vec<Violation>, KnowledgeError> {
         if let Some(store) = &self.store {
-            let snapshot = store.snapshot()?;
+            let snapshot = store.snapshot(true)?;
             return check_service_candidate(
                 &snapshot.abox,
                 &snapshot.decisions,
@@ -377,15 +366,22 @@ impl KnowledgeRepository {
         id: &str,
         universe: Option<CodeUniverse>,
     ) -> Result<(), KnowledgeError> {
-        self.refresh()?;
-        // Freeze precisely the snapshot checked, even if another writer appends later.
-        let violations =
-            check_service_candidate(&self.abox, &self.decisions, &self.allowlist, universe)?;
+        // Freeze precisely the candidate snapshot checked. Full reads retain legacy rows.
+        let snapshot = self
+            .store
+            .as_ref()
+            .map(|store| store.snapshot(true))
+            .transpose()?;
+        let (abox, decisions) = snapshot
+            .as_ref()
+            .map(|s| (&s.abox, &s.decisions))
+            .unwrap_or((&self.abox, &self.decisions));
+        let violations = check_service_candidate(abox, decisions, &self.allowlist, universe)?;
         if !violations.is_empty() {
             return Err(KnowledgeError::ConstraintViolation(violations));
         }
         if let Some(store) = &self.store {
-            store.promote(id, &self.abox)?;
+            store.promote(id, abox)?;
         }
         self.promoted_candidates.insert(id.into());
         Ok(())
@@ -580,6 +576,19 @@ fn check_evidence(
         .get("evidence")
         .and_then(Value::as_array)
         .ok_or_else(|| KnowledgeError::InvalidShape("evidence array".into()))?;
+    if let Some(revision) = record["source_revision"].as_str() {
+        resolve_raw(abox, revision, allowlist, visiting)?;
+    }
+    if let Some(inputs) = record["derivation"]["inputs"].as_array() {
+        for input in inputs {
+            resolve_raw(
+                abox,
+                field_ref(input, "evidence_ref", "evidence_ref")?,
+                allowlist,
+                visiting,
+            )?;
+        }
+    }
     for e in evidence {
         resolve_raw(abox, field_ref(e, "ref", "ref")?, allowlist, visiting)?;
     }
@@ -663,9 +672,10 @@ fn ontology_abox(abox: &Abox) -> Abox {
                 .cloned()
                 .unwrap_or(Value::Null);
         }
-        if row.get("time").is_none() {
-            row["time"] =
-                json!({"valid_from":row.get("effective_from"),"valid_to":row.get("effective_to")});
+        for key in ["effective_from", "effective_to"] {
+            if row[key].is_string() && (row["time"].is_object() || row["time"].is_null()) {
+                row["time"][key] = row[key].clone();
+            }
         }
         if row.get("decision").is_none()
             && row.get("review_decision_id").is_some_and(|v| !v.is_null())

@@ -650,6 +650,8 @@ bundle_variant() {
     to_jsonb(p) || jsonb_build_object('id','premium:%s') || %s)).*
     FROM premium_observation p WHERE id='premium:%s';" "$(uid 314)" "$fields" "$(uid 310)"
 }
+must_fail "unknown payment cycle cannot qualify" "$PUB" knowledge_writer "chk_premium_valid_cycle" "$(bundle_variant payment_cycle "'UNKNOWN'")"
+
 for field in comparison_basis_id payment_cycle product_ref sales_config_ref source_revision effective_from effective_to; do
   must_fail "I7 comparison requires $field" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" "$(bundle_variant "$field" NULL)"
 done
@@ -745,6 +747,20 @@ must_fail "an unknown price needs a non-blank reason" "$PUB" data_writer "chk_pr
   "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 49)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of,payment_cycle,comparison_basis_id}',false,'not_found','  ','pending','pipeline');"
 must_fail "an observed price cannot carry an unknown reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
   "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 50)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of,payment_cycle,comparison_basis_id}',false,'observed','이유 없음','pending','pipeline');"
+must_fail "derived result alone is insufficient" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 501 "'monthly'" period_total_over_count "'{\"result_krw\":12000}'::jsonb")"
+must_fail "derived count required" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 502 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
+must_fail "derived input evidence required" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 503 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"\"}]}'::jsonb")"
+must_fail "derived clause bounding box with a non-numeric coordinate is rejected" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 507 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"clause:$SEG/art1#p1:docproc-text@1.0@.,.,1,1\"}]}'::jsonb")"
+must_fail "derived clause page outside its segment is rejected" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 506 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"clause:$SEG/art1#p15:docproc-text@1.0\"}]}'::jsonb")"
+must_fail "derived division must reproduce the price" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 504 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
+must_fail "rate derivation rejects malformed optional count" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(DT 505 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"count\":\"bad\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":\"$CL\",\"reproduction_record_ref\":\"$CL\"}'::jsonb")"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
@@ -1020,6 +1036,16 @@ must_fail "plan item with an unknown action is rejected" "$PRV" personal "vocab_
 must_ok "plan with vocabulary actions" "$PRV" personal "INSERT INTO personal.plan (id,person_id,release_id,items) VALUES ('plan:$(uid 1)','$PID','rel:20260101-6','[{\"action\":\"keep\"},{\"action\":\"add\"}]');"
 must_fail "deletion step with an unknown target is rejected" "$PRV" personal "steps" \
   "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),'[{\"target\":\"backup\",\"state\":\"pending\"}]');"
+OTHER="person:$(uid 51)"
+must_ok "second profile" "$PRV" personal "INSERT INTO personal.profile (person_id) VALUES ('$OTHER');"
+must_fail "cross-person snapshot" "$PRV" personal "snapshot_upload_owner" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match) VALUES ('contract:$(uid 51)','$OTHER','upload:$(uid 1)','unmatched');"
+must_fail "cross-person evaluation" "$PRV" personal "evaluation_snapshot_owner" \
+  "INSERT INTO personal.evaluation VALUES ('eval:$(uid 51)','$OTHER','contract:$(uid 1)','rel:20260101-6',NULL,'$SHA_A','{}','fresh','fresh','none',true,now());"
+must_fail "cross-person plan" "$PRV" personal "plan_snapshot_owner" \
+  "INSERT INTO personal.plan VALUES ('plan:$(uid 51)','$OTHER','contract:$(uid 1)','rel:20260101-6','[]');"
+must_fail "cross-person assumption" "$PRV" personal "fk_assumption_supersedes" \
+  "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',3,'$OTHER','income','{}','{}',now(),2);"
 must_ok "deletion job starts" "$PRV" personal "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),'[{\"target\":\"raw\",\"state\":\"pending\"}]');"
 must_fail "write after deletion started is rejected (ONJ-PS-S-031)" "$PRV" personal "ONJ-PS-S-031" \
   "INSERT INTO personal.upload (id,person_id,received_at,byte_length,sha256,storage_ref) VALUES ('upload:$(uid 2)','$PID',now(),10,'$SHA_A','priv/obj2');"
@@ -1046,6 +1072,10 @@ must_ok "the deletion procedure itself can still update its job (counter)" "$PRV
 must_ok "another person's profile and consent are unaffected" "$PRV" personal \
   "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 8)');
 INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 8)','person:$(uid 8)','service_required',now(),'v1');"
+must_fail "immutable deletion owner" "$PRV" personal "permission denied" \
+  "UPDATE personal.deletion_job SET person_id='$OTHER' WHERE person_id='$PID';"
+must_ok "deletion progress allowed" "$PRV" personal \
+  "UPDATE personal.deletion_job SET steps='[]' WHERE person_id='$PID';"
 must_fail "the deletion record itself cannot be deleted" "$PRV" personal "permission denied" "DELETE FROM personal.deletion_job;"
 for r in data_writer knowledge_writer criteria_writer; do
   must_fail "I12 $r cannot read personal data" "$PRV" "$r" "permission denied" "SELECT * FROM personal.profile;"

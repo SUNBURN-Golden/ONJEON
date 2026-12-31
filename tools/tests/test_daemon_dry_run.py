@@ -3236,6 +3236,23 @@ class ReviewerFamilyIsRegistered(unittest.TestCase):
         self.assertEqual(self.family(pr, {"reviewer": "r-a", "reviewer_family": "fam-a"}), (None, "reviewer_not_assigned"))
         self.assertEqual(self.family(pr, {"reviewer_family": "fam-b"}), (None, "reviewer_not_assigned"))
 
+    def test_held_review_must_match_later_assignment(self):
+        for verdict in ("approved", "changes_requested"):
+            env = MockEnv(str(RULES), str(TASKS))
+            fl.open_pr(env, fl.BASIC)
+            env.ports.reviewers.builders = [*env.ports.reviewers.builders, dict(name="R2", family="family-c")]
+            env.observe(fl.BASIC, "review_result", verdict=verdict, sha=fl.H1, reviewer="R2", reviewer_family="family-c")
+            self.assertTrue(env.snap()["held"][fl.BASIC])
+            env.observe(fl.BASIC, "ci", conclusion="success", sha=fl.H1)
+            pr = fl.pr_of(env, fl.BASIC)
+            self.assertEqual(pr["reviewer"], "mock-builder-2")
+            self.assertEqual(env.state(fl.BASIC), "review_in_progress")
+            self.assertFalse(env.snap()["held"][fl.BASIC])
+            self.assertFalse(pr["review_results"])
+            self.assertFalse(pr.get("approved_head_sha"))
+            fl.review(env, fl.BASIC)
+            self.assertEqual(fl.pr_of(env, fl.BASIC)["approved_head_sha"], fl.H1)
+
     def test_self_review_of_an_assigned_author_family_is_rejected_end_to_end(self):
         """The reviewer assigned earlier shares a family with an author who joined later (handoff): rejected."""
         env = sc.MockEnv(str(RULES), str(TASKS))

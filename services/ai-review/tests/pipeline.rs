@@ -12,6 +12,182 @@ fn extract(i: Input, p: Value) -> Result<Pending, Error> {
     scripted(p, Value::Null, Value::Null).extract(i, "mock-a")
 }
 
+#[path = "../../knowledge/tests/support/local_postgres.rs"]
+mod local_postgres;
+
+#[test]
+fn extracted_assertion_round_trips_through_postgres() {
+    let cluster = local_postgres::Cluster::start();
+    let config = cluster.connection();
+    let i = input();
+    let pending = extract(i.clone(), proposal(&i)).unwrap();
+    let hash = i.clause.raw_asset_id.strip_prefix("raw:sha256:").unwrap();
+    let allow = ObservationAllowlist::new([hash.into()]);
+    let mut data = KnowledgeRepository::connect(
+        &format!("{config} options='-c role=data_writer'"),
+        allow.clone(),
+    )
+    .unwrap();
+    data.insert_record("raw_assets",json!({"id":i.clause.raw_asset_id,"sha256":hash,"byte_length":1,"media_type":"application/pdf","storage_key":"fixture_only"})).unwrap();
+    data.insert_record("segments", json!(i.segment)).unwrap();
+    data.insert_record("clauses",json!({"id":i.clause.id,"segment_id":i.segment.id,"page":i.clause.page,"quote_sha256":"e".repeat(64)})).unwrap();
+    let config = format!("{config} options='-c role=knowledge_writer -c timezone=UTC'");
+    let mut writer = KnowledgeRepository::connect(&config, allow.clone()).unwrap();
+    pending
+        .store(&mut writer, Path::new("var/mock-extraction"), &allow)
+        .unwrap();
+    let reader = KnowledgeRepository::connect(&config, allow).unwrap();
+    let row = reader.get("assertions", &i.id).unwrap();
+    assert_eq!(row["extractor_tool"], "ai-review");
+    assert_eq!(row["extractor_version"], row["extractor"]["version"]);
+    assert_eq!(row["prompt_version"], "extract");
+    for key in ["recorded_at", "observed_at"] {
+        assert!(row[key]
+            .as_str()
+            .unwrap()
+            .starts_with("2026-10-01T09:00:00"));
+        assert_eq!(row["time"][key], i.observed_at);
+    }
+}
+
+#[test]
+fn archived_months_share_processing_budget() {
+    let mut i = input();
+    let response = || ScriptedProvider::reply(&proposal(&i).to_string(), 1);
+    let mut worker = Worker::new(Gateway::new(
+        vec![Box::new(ScriptedProvider::new(
+            "mock-a",
+            vec![response(), response()],
+        ))],
+        Limits {
+            monthly_cap_micro_units: 1,
+            user_daily_cap_micro_units: 1,
+            max_retries: 0,
+        },
+    ));
+    worker.extract(i.clone(), "mock-a").unwrap();
+    i.observed_at = "2025-01-01T00:00:00Z".into();
+    assert!(
+        matches!(worker.extract(i,"mock-a"), Err(Error::Gateway(e)) if matches!(*e,onjeon_ai_gateway::GatewayError::CapExceeded(_)))
+    );
+}
+
+#[test]
+fn compound_korean_amount_cannot_be_truncated() {
+    for prefix in ["1만", "2억 ", "3천", "1萬", "1만 1, ", "1만 1 "] {
+        let mut i = input();
+        i.clause.quote = format!("보험금 {prefix}500원 지급");
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":"500원","normalized":500,"unit":"KRW"});
+        assert!(matches!(extract(i, p), Err(Error::QuoteMismatch)));
+    }
+}
+
+#[test]
+fn korean_particles_are_not_numeric_scales() {
+    let run = |quote: &str, raw: &str, normalized: i64| {
+        let mut i = input();
+        i.clause.quote = quote.into();
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":raw,"normalized":normalized,"unit":"KRW"});
+        extract(i, p)
+    };
+    for quote in [
+        "사고 발생 시에만 500원 지급",
+        "사고 발생 시에만, 500원 지급",
+        "배경 500원 지급",
+    ] {
+        let pending = run(quote, "500원", 500).unwrap();
+        let value = pending.assertion().value.clone().unwrap();
+        assert_eq!(value.raw, "500원");
+        assert_eq!(value.normalized, Some(json!(500)));
+    }
+    for quote in [
+        "1만 500원",
+        "보험금 3천 500원 지급",
+        "보험금 오만 500원 지급",
+        "보험금 1억2천만 500원 지급",
+        "보험금 오만, 500원 지급",
+        "보험금 만 500원 지급",
+        "천 500원 지급",
+        "보험금 (백 500원) 지급",
+    ] {
+        assert!(
+            matches!(run(quote, "500원", 500), Err(Error::QuoteMismatch)),
+            "{quote}"
+        );
+    }
+    // The extractor accepts only digit-form amounts, as before.
+    assert!(matches!(
+        run("보험금 오만원 지급", "오만원", 50000),
+        Err(Error::InvalidField)
+    ));
+    assert!(matches!(
+        run("보험금 오만원 지급", "50000원", 50000),
+        Err(Error::QuoteMismatch)
+    ));
+}
+
+#[test]
+fn all_numeral_and_scale_combinations_block_truncated_amounts() {
+    let run = |quote: &str| {
+        let mut i = input();
+        i.clause.quote = quote.into();
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":"500원","normalized":500,"unit":"KRW"});
+        extract(i, p)
+    };
+    let numerals: [(&str, &str); 5] = [
+        ("ascii", "0123456789"),
+        ("full-width", "０１２３４５６７８９"),
+        ("hangul", "영공일이삼사오육칠팔구"),
+        ("han", "〇零一二三四五六七八九"),
+        ("financial han", "壹貳參叁肆伍陸柒捌玖"),
+    ];
+    let scales: [(&str, &str); 3] = [
+        ("hangul", "십백천만억조경"),
+        ("han", "十百千萬万億亿兆京"),
+        ("financial han", "拾佰仟"),
+    ];
+    let mut blocked = Vec::new();
+    for (numeral_kind, digits) in numerals {
+        for (_, scale_chars) in scales {
+            for digit in digits.chars() {
+                for scale in scale_chars.chars() {
+                    blocked.push((numeral_kind, format!("보험금 {digit}{scale} 500원 지급")));
+                }
+            }
+        }
+    }
+    for (_, scale_chars) in scales {
+        for scale in scale_chars.chars() {
+            blocked.push(("standalone", format!("보험금 {scale} 500원 지급")));
+            blocked.push(("standalone start", format!("{scale} 500원 지급")));
+            blocked.push((
+                "standalone punctuation",
+                format!("보험금 ({scale}, 500원) 지급"),
+            ));
+        }
+    }
+    let mut failures = Vec::new();
+    for (kind, quote) in &blocked {
+        let result = run(quote);
+        if !matches!(result, Err(Error::QuoteMismatch)) {
+            failures.push(format!("{kind}: {quote}: {:?}", result.map(|_| "accepted")));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    for quote in [
+        "사고 발생 시에만 500원 지급",
+        "입원 에만 500원 지급",
+        "해당 조건에만 500원 지급",
+        "계약 조건만 500원 지급",
+    ] {
+        let pending = run(quote).unwrap_or_else(|e| panic!("{quote}: {e:?}"));
+        let value = pending.assertion().value.clone().unwrap();
+        assert_eq!(value.raw, "500원", "{quote}");
+        assert_eq!(value.normalized, Some(json!(500)), "{quote}");
+    }
+}
+
 #[test]
 fn extraction_persists_only_pending_with_observed_source() {
     let source = input();

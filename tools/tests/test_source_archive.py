@@ -165,6 +165,17 @@ class Derived(Base):
         (src / "terms.layout.txt").write_text(text, encoding="utf-8")
         return src
 
+    def test_external_derived_symlink_is_never_archived(self):
+        outside = self.root / "sentinel"
+        outside.write_text("private")
+        src = self.root / "src"
+        src.mkdir()
+        (src / "case.layout.txt").symlink_to(outside)
+        with self.assertRaises(sa.UnsafeCachePath):
+            sa.put_derived_for(self.derived, src, "a" * 64,
+                               {"sample_id": "s", "cache_path": "case.pdf"})
+        self.assertFalse(list(self.derived.list("derived/")))
+
     def test_changed_derived_input_is_a_conflict_not_a_duplicate(self):
         row = {"sample_id": "s", "cache_path": "x/terms.pdf", "format": "text_pdf"}
         digest = "b" * 64

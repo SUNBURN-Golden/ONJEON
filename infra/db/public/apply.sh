@@ -18,4 +18,6 @@ psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --single-transaction "${target[@]}" 
   -f "$here/06_premium_eligibility_state.sql" \
   -f "$here/07_premium_raw_conditions.sql" \
   -f "$here/08_premium_components.sql" \
-  -f "$here/09_premium_comparison_basis.sql"
+  -f "$here/09_premium_comparison_basis.sql" \
+  -f "$here/10_premium_integrity.sql" \
+  -f "$here/11_serialize_corrections.sql"

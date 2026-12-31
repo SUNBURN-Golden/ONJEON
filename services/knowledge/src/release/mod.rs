@@ -5,7 +5,6 @@ use onjeon_contracts::{
         check_assertion, check_clause_occurrence, check_raw_asset, check_release_manifest,
         check_source_observation,
     },
-    evidence_ref::assertion_ref_from_id,
     frozen::{Candidate, EvidenceSet, Frozen, RULE_PATH},
     *,
 };
@@ -42,50 +41,12 @@ pub fn eligible_decisions(
     Ok(())
 }
 
-fn explain_matches(e: &EvidenceSet, c: &Candidate) -> bool {
-    let t = &c.template;
-    let Some(a) = e.assertions.iter().find(|a| {
-        a.id == t.amount_assertion
-            && a.subject == e.coverage
-            && a.predicate == "benefit_amount"
-            && a.criticality == Criticality::C0
-    }) else {
-        return false;
-    };
-    let Some(value) = &a.value else { return false };
-    let Ok(reference) = assertion_ref_from_id(&a.id) else {
-        return false;
-    };
-    let rule = &c.rule;
-    value.normalized.as_ref().and_then(|v| v.as_i64()) == Some(t.amount_krw)
-        && value.amount_form == Some(AmountForm::FixedKrw)
-        && value.unit.as_deref() == Some("KRW")
-        && (1..=MAX_KRW).contains(&t.amount_krw)
-        && t.trigger == "accident"
-        && t.exclusion == "excluded"
-        && t.source == e.clause.id
-        && e.nodes.get(&e.coverage)
-            == Some(&json!({"trigger":t.trigger,"exclusion":t.exclusion,"edition":e.edition.id}))
-        && a.evidence
-            .iter()
-            .any(|l| l.role == EvidenceRole::Basis && l.ref_ == t.source)
-        && rule.evidence_refs == [reference.clone(), t.source.clone()]
-        && rule.trace_evidence_refs
-            == Some(BTreeMap::from([
-                ("amount".into(), t.source.clone()),
-                ("eligibility".into(), reference),
-            ]))
-        && rule.amount == json!({"krw":t.amount_krw})
-        && rule.eligibility == json!({"all":[t.trigger,{"eq":[t.exclusion,false]}]})
-        && rule.contract_effect.is_none()
-        && c.inputs_from_outside_dsl.is_empty()
-}
-
 pub fn build_release(
     target: Target,
     e: EvidenceSet,
     mut c: Candidate,
     decisions: &[ReviewDecision],
+    records: &[serde_json::Value],
     unexplained_count: usize,
 ) -> Result<Frozen, &'static str> {
     eligible_decisions(target, decisions)?;
@@ -114,7 +75,8 @@ pub fn build_release(
         .filter_map(|a| a.review_decision_id.clone())
         .collect();
     if unexplained_count != 0
-        || !explain_matches(&e, &c)
+        || !e.explain_matches(&c.template, &c.rule)
+        || !c.inputs_from_outside_dsl.is_empty()
         || c.rule.publication_state != PublicationState::Candidate
         || c.engine_version.is_empty()
         || ids.len() != e.assertions.len()
@@ -182,10 +144,12 @@ pub fn build_release(
         template: c.template,
         capabilities,
         decision_hashes: hashes,
+        review_decisions: decisions.iter().map(|d| json!(d)).collect(),
+        review_records: records.to_vec(),
     };
     result.manifest.content_sha256 = digest(&result.canonical_bytes());
     view(&result)?;
-    result.chain().verify_basis(&c.rule).map_err(|_| INVALID)?;
+    verify_contents(&result, Target::Test)?;
     Ok(result)
 }
 
@@ -198,10 +162,142 @@ pub fn view(release: &Frozen) -> Result<&EvidenceSet, &'static str> {
     }
     Ok(&release.evidence)
 }
+fn record_hash(value: &serde_json::Value) -> String {
+    digest(&serde_json::to_vec(value).expect("JSON record"))
+}
+
+fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
+    let e = &f.evidence;
+    let m = &f.manifest;
+    let rule: Rule = serde_json::from_str(&f.rule_file).map_err(|_| INVALID)?;
+    let ids: BTreeSet<_> = e.assertions.iter().map(|a| a.id.as_str()).collect();
+    let expected_members = json!({"raw_assets":[e.raw.id],"segments":[e.segment.id],
+        "terms_editions":[e.edition.id],"terms_lineages":[],"clauses":[e.clause.id],
+        "nodes":e.nodes.keys().collect::<Vec<_>>(),"assertions":ids,"conflicts":[],"gaps":[],"premium_observations":[]});
+    if ids.len() != e.assertions.len()
+        || json!(m.members) != expected_members
+        || rule.publication_state != PublicationState::Released
+        || rule.example_kind.is_some()
+        || rule.release_id.as_deref() != Some(&m.release_id)
+        || m.rule_files.len() != 1
+        || m.rule_schema_versions != [rule.schema_version.clone()]
+        || m.capability_table_hash != digest(&serde_json::to_vec(&f.capabilities).unwrap())
+        || m.explain_template_hash != digest(&serde_json::to_vec(&f.template).unwrap())
+        || !e.explain_matches(&f.template, &rule)
+        || e.segment.origin != AssertionOrigin::Pipeline
+        || e.clause.origin != AssertionOrigin::Pipeline
+        || !check_raw_asset(&e.raw).is_empty()
+        || !check_clause_occurrence(&e.clause).is_empty()
+        || !check_source_observation(&e.observation).is_empty()
+        || e.observation.raw_asset_id != e.raw.id
+        || !e.raw.observation_refs.contains(&e.observation.id)
+    {
+        return Err(INVALID);
+    }
+    f.chain().verify_basis(&rule).map_err(|_| INVALID)?;
+    let decisions: Vec<ReviewDecision> = f
+        .review_decisions
+        .iter()
+        .cloned()
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()
+        .map_err(|_| INVALID)?;
+    eligible_decisions(target, &decisions)?;
+    let records: BTreeMap<_, _> = f
+        .review_records
+        .iter()
+        .map(|r| (record_hash(r), r))
+        .collect();
+    if [
+        records.len(),
+        f.review_records.len(),
+        decisions.len(),
+        f.decision_hashes.len(),
+    ]
+    .iter()
+    .any(|n| *n != ids.len())
+    {
+        return Err(INVALID);
+    }
+    let mut used = BTreeSet::new();
+    for a in &e.assertions {
+        let id = a.review_decision_id.as_ref().ok_or(INVALID)?;
+        let d = decisions.iter().find(|d| d.id == *id).ok_or(INVALID)?;
+        let r = records.get(&d.audit_log_sha256).ok_or(INVALID)?;
+        let calls = r["calls"].as_array().ok_or(INVALID)?;
+        let labels: BTreeSet<_> = calls
+            .iter()
+            .map(|c| {
+                c["model"]["provider_family_label"]
+                    .as_str()
+                    .filter(|label| {
+                        !label.is_empty()
+                            && label.bytes().all(|b| {
+                                b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b)
+                            })
+                    })
+            })
+            .collect::<Option<_>>()
+            .ok_or(INVALID)?;
+        if !used.insert(id)
+            || f.decision_hashes.get(id) != Some(&d.audit_log_sha256)
+            || a.review_status != ReviewStatus::Accepted
+            || a.origin != AssertionOrigin::Pipeline
+            || !check_assertion(a).is_empty()
+            || a.supersedes.as_deref().is_some_and(|x| ids.contains(x))
+            || r["assertion_sha256"] != record_hash(&json!(a))
+            || r["clause_sha256"] != record_hash(&json!(e.clause))
+            || a.hold_reason.is_some()
+            || !r["source_sha256"].as_str().is_some_and(super::is_sha256)
+            || r["code_checks_passed"] != true
+            || r["counterexamples"] != 0
+            || r["cross_doc_conflict"] != false
+            || !r["proposal_sha256"].as_str().is_some_and(super::is_sha256)
+            || r["proposal_sha256"] != r["approval_sha256"]
+            || labels
+                != d.provider_family_labels
+                    .iter()
+                    .map(String::as_str)
+                    .collect()
+            || r["degraded"] != (labels.len() < 3)
+            || calls.len() != 3
+            || calls[1..].iter().any(|c| {
+                c["model"]["provider_family_label"] == calls[0]["model"]["provider_family_label"]
+            })
+            || calls
+                .iter()
+                .zip(["extract", "approve", "red-team"])
+                .any(|(c, role)| {
+                    c["run_id"] != a.created_by_run
+                        || !c["model"]["model_ref_hash"]
+                            .as_str()
+                            .is_some_and(super::is_sha256)
+                        || c["status"] != "ok"
+                        || c["model"]["prompt_version"] != role
+                        || c["schema_version"] != d.prompt_version
+                })
+            || (target == Target::Service && labels.iter().any(|l| l.starts_with("mock-")))
+            || (target == Target::Service
+                && calls.iter().any(|c| {
+                    !m.model_versions.iter().any(|model| {
+                        c["model"]["provider_family_label"].as_str()
+                            == Some(model.provider_family_label.as_str())
+                            && c["model"]["model_ref_hash"].as_str()
+                                == Some(model.model_ref_hash.as_str())
+                    })
+                }))
+        {
+            return Err(INVALID);
+        }
+    }
+    Ok(())
+}
+
 pub fn service_conformance(release: &Frozen) -> Result<(), &'static str> {
     if release.environment != "production"
         || release.manifest.withdrawn_at.is_some()
         || release.manifest.label_dictionary_version == "test-only"
+        || release.evidence.clause.quote_basis.as_deref() == Some("synthetic")
         || release
             .manifest
             .model_versions
@@ -211,7 +307,7 @@ pub fn service_conformance(release: &Frozen) -> Result<(), &'static str> {
         return Err(FORBIDDEN);
     }
     view(release)?;
-    Ok(())
+    verify_contents(release, Target::Service)
 }
 
 #[derive(Default)]
@@ -290,6 +386,7 @@ mod tests {
             upstream.clone(),
             candidate.clone(),
             &decisions,
+            &f.review_records,
             0,
         )
         .unwrap();
@@ -303,14 +400,154 @@ mod tests {
         let mut changed = f.evidence.clone();
         changed.assertions[0].origin = AssertionOrigin::Fixture;
         assert_eq!(
-            build_release(Target::Test, changed, candidate.clone(), &decisions, 0),
+            build_release(
+                Target::Test,
+                changed,
+                candidate.clone(),
+                &decisions,
+                &f.review_records,
+                0
+            ),
             Err(FORBIDDEN)
         );
         assert_eq!(
-            build_release(Target::Service, f.evidence, candidate, &decisions, 0),
+            build_release(
+                Target::Service,
+                f.evidence,
+                candidate,
+                &decisions,
+                &f.review_records,
+                0
+            ),
             Err(FORBIDDEN)
         );
     }
+    #[test]
+    fn release_rejects_exchanged_decisions_and_edited_audits() {
+        let (f, c, d) = sample();
+        let mut changed = f.evidence.clone();
+        let (left, right) = changed.assertions.split_at_mut(1);
+        std::mem::swap(
+            &mut left[0].review_decision_id,
+            &mut right[0].review_decision_id,
+        );
+        assert_eq!(
+            build_release(Target::Test, changed, c.clone(), &d, &f.review_records, 0),
+            Err(INVALID)
+        );
+        let mut malformed = f.clone();
+        malformed.review_records[0]["calls"][1]["model"]["provider_family_label"] =
+            serde_json::Value::Null;
+        let hash = record_hash(&malformed.review_records[0]);
+        malformed.review_decisions[0]["audit_log_sha256"] = json!(hash);
+        malformed.decision_hashes.insert(d[0].id.clone(), hash);
+        assert_eq!(verify_contents(&malformed, Target::Test), Err(INVALID));
+        let mut records = f.review_records.clone();
+        records[0]["counterexamples"] = json!(1);
+        assert_eq!(
+            build_release(Target::Test, f.evidence, c, &d, &records, 0),
+            Err(INVALID)
+        );
+    }
+
+    #[test]
+    fn conformance_rechecks_rehashed_release_contents() {
+        let (mut f, _, _) = sample();
+        f.environment = "production".into();
+        f.manifest.label_dictionary_version = "synthetic-check".into();
+        for (n, m) in f.manifest.model_versions.iter_mut().enumerate() {
+            m.provider_family_label = format!("family-{n}");
+        }
+        for case in 0..4 {
+            let mut changed = f.clone();
+            match case {
+                0 => changed.evidence.assertions[0].review_status = ReviewStatus::Hold,
+                1 => changed.evidence.assertions[0].origin = AssertionOrigin::Fixture,
+                2 => changed.evidence.segment.raw_asset_id.clear(),
+                _ => changed.review_records.clear(),
+            }
+            changed.manifest.content_sha256 = digest(&changed.canonical_bytes());
+            assert!(view(&changed).is_ok());
+            assert_eq!(verify_contents(&changed, Target::Test), Err(INVALID));
+            assert!(service_conformance(&changed).is_err());
+        }
+    }
+
+    #[test]
+    fn service_conformance_requires_matching_model_hashes() {
+        let (mut f, _, _) = sample();
+        f.environment = "production".into();
+        f.manifest.label_dictionary_version = "synthetic-check".into();
+        f.evidence.clause.quote_basis = None;
+        let template = f.manifest.model_versions[0].clone();
+        f.manifest.model_versions = ["a", "b"]
+            .iter()
+            .map(|family| {
+                let mut model = template.clone();
+                model.provider_family_label = format!("family-{family}");
+                model.model_ref_hash = digest(format!("model-{family}").as_bytes());
+                model
+            })
+            .collect();
+        for record in &mut f.review_records {
+            record["clause_sha256"] = json!(record_hash(&json!(f.evidence.clause)));
+            for call in record["calls"].as_array_mut().unwrap() {
+                let family = if call["model"]["provider_family_label"] == "mock-a" {
+                    "a"
+                } else {
+                    "b"
+                };
+                call["model"]["provider_family_label"] = json!(format!("family-{family}"));
+                call["model"]["model_ref_hash"] =
+                    json!(digest(format!("model-{family}").as_bytes()));
+            }
+        }
+        for decision in &mut f.review_decisions {
+            decision["environment"] = json!("production");
+            decision["provider_family_labels"] = json!(["family-a", "family-b"]);
+        }
+        fn rebind(f: &mut Frozen) {
+            for decision in &mut f.review_decisions {
+                let decision_id = decision["id"].as_str().unwrap().to_owned();
+                let assertion = f
+                    .evidence
+                    .assertions
+                    .iter()
+                    .find(|a| a.review_decision_id.as_deref() == Some(decision_id.as_str()))
+                    .unwrap();
+                let assertion_hash = record_hash(&json!(assertion));
+                let record = f
+                    .review_records
+                    .iter()
+                    .find(|r| r["assertion_sha256"] == assertion_hash)
+                    .unwrap();
+                let hash = record_hash(record);
+                decision["audit_log_sha256"] = json!(hash);
+                f.decision_hashes.insert(decision_id, hash);
+            }
+            f.manifest.content_sha256 = digest(&f.canonical_bytes());
+        }
+        rebind(&mut f);
+        assert_eq!(service_conformance(&f), Ok(()));
+
+        for call_index in 0..3 {
+            let mut changed = f.clone();
+            changed.review_records[0]["calls"][call_index]["model"]["model_ref_hash"] =
+                json!(digest(b"unrelated model"));
+            rebind(&mut changed);
+            assert!(view(&changed).is_ok());
+            assert_eq!(verify_contents(&changed, Target::Service), Err(INVALID));
+            assert_eq!(service_conformance(&changed), Err(INVALID));
+        }
+
+        // A hash listed for a different provider family does not match.
+        let mut crossed = f.clone();
+        crossed.review_records[0]["calls"][0]["model"]["model_ref_hash"] =
+            json!(digest(b"model-b"));
+        rebind(&mut crossed);
+        assert_eq!(service_conformance(&crossed), Err(INVALID));
+    }
+
     #[test]
     fn release_referenced_nodes_frozen() {
         let (mut f, _, _) = sample();
@@ -355,13 +592,27 @@ mod tests {
         let (f, mut c, decisions) = sample();
         c.template.amount_krw += 1;
         assert_eq!(
-            build_release(Target::Test, f.evidence.clone(), c.clone(), &decisions, 0),
+            build_release(
+                Target::Test,
+                f.evidence.clone(),
+                c.clone(),
+                &decisions,
+                &f.review_records,
+                0
+            ),
             Err(INVALID)
         );
         c.template = f.template;
         c.template.exclusion = "unrelated".into();
         assert_eq!(
-            build_release(Target::Test, f.evidence, c, &decisions, 0),
+            build_release(
+                Target::Test,
+                f.evidence,
+                c,
+                &decisions,
+                &f.review_records,
+                0
+            ),
             Err(INVALID)
         );
     }

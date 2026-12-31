@@ -486,9 +486,14 @@ def cmd_archive_samples(a):
         okey, ostate = put_observation(raw, r["sample_id"], r["url"], r["retrieved_at"], digest, len(body), ctype, extra)
         results.append({"sample_id": r["sample_id"], "sha256": digest, "object": state, "observation": ostate})
         if derived and a.derived_src:
-            results[-1]["derived"] = put_derived_for(derived, Path(a.derived_src) / Path(r["cache_path"]).parent, digest, r)
+            try:
+                parent = Path(r["cache_path"]).parent
+                src = confined_path(a.derived_src, parent) if parent.parts else Path(a.derived_src)
+                results[-1]["derived"] = put_derived_for(derived, src, digest, r)
+            except UnsafeCachePath:
+                results[-1]["status"] = "unsafe_derived_path"
     print(json.dumps(results, ensure_ascii=False, indent=2))
-    return 0 if all(x.get("object") in ("stored", "already_present") for x in results) else 1
+    return 0 if all("status" not in x and x.get("object") in ("stored", "already_present") for x in results) else 1
 
 
 # Extraction outputs produced in the V1 session, with the tool that produced them.
@@ -523,7 +528,7 @@ def put_derived_for(derived, src_dir, digest, row):
         for pat, kind, tool in DERIVED_FILES:
             if re.search(pat, rel):
                 key = f"derived/{digest}/{kind}/{tool}/{rel.replace('/', '__')}"
-                body = f.read_bytes()
+                body = confined_path(src_dir, rel).read_bytes()
                 state = put_once(derived, key, body, "text/plain; charset=utf-8")
                 done.append({"key": key, "sha256": sha256_bytes(body), "state": state})
                 break

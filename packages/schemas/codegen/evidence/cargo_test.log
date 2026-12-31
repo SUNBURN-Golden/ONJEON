@@ -1,5 +1,5 @@
 $ env ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline -- --skip python_codegen_suite_passes
-    Finished `test` profile [unoptimized] target(s) in 0.03s
+    Finished `test` profile [unoptimized] target(s) in 0.05s
      Running unittests src/lib.rs (target/debug/deps/onjeon_contracts-194657c41bc8bd92)
 
 running 130 tests
@@ -139,11 +139,11 @@ test tests::view_model_tests::view_and_snapshot_fixtures_pass_the_contract_check
 test tests::vocabulary_mappings_match_the_registry ... ok
 test tests::vocabulary_metadata_preserves_labels_and_rejects_aliases_on_the_wire ... ok
 
-test result: ok. 130 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 8.86s
+test result: ok. 130 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 11.30s
 
      Running tests/evidence_chain.rs (target/debug/deps/evidence_chain-1a700e203d3ece2a)
 
-running 10 tests
+running 11 tests
 test assertion_namespaces_join_by_exact_ulid ... ok
 test direct_clauses_require_in_scope_basis_and_legacy_ids_are_ineligible ... ok
 test evaluation_joins_both_reference_forms_to_a_pinned_source ... ok
@@ -154,8 +154,9 @@ test observations_join_flat_collector_keys_to_the_checked_in_registry ... ok
 test only_realizations_current_in_the_frozen_release_support_a_segment ... ok
 test release_pins_original_bytes_at_the_selected_rule_path ... ok
 test superseded_coverage_claims_cannot_supply_rule_basis ... ok
+test unrelated_confirmed_edition_cannot_support_coverage ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
    Doc-tests onjeon_contracts
 

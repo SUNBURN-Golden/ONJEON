@@ -298,6 +298,24 @@ fn consent_family_history_own_profile_only_no_numeric_output() {
 }
 
 #[test]
+fn foreign_backup_cannot_resurrect_a_deleted_account() {
+    let (mut app, s, p) = setup(vec![candidate()]);
+    let upload = submit(&mut app, &s, &p, "first");
+    app.confirm(&s, &upload, confirmations(&app, &s, &upload), NOW)
+        .unwrap();
+    let backup = app.backup();
+    app.start_deletion(&s).unwrap();
+    for _ in 0..6 {
+        app.delete_next(&s).unwrap();
+    }
+    let (mut fresh, other, _) = setup(vec![candidate()]);
+    fresh.restore(backup);
+    assert_eq!(fresh.me(&s), Err(Error::Forbidden));
+    assert_eq!(fresh.export(&s, NOW), Err(Error::Forbidden));
+    assert!(fresh.me(&other).is_ok());
+}
+
+#[test]
 fn deletion_drops_every_late_write_even_after_restore() {
     let (mut app, s, p) = setup(vec![candidate()]);
     let upload = submit(&mut app, &s, &p, "first");

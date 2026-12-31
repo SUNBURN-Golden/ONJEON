@@ -208,7 +208,7 @@ fn accepted_requires_a_complete_review_decision() {
 }
 
 #[test]
-fn allowlist_extracts_sha256_from_archive_listing() {
+fn generic_checksums_do_not_prove_raw_bytes() {
     let listing = json!({
         "archive": {
             "items": [
@@ -221,9 +221,7 @@ fn allowlist_extracts_sha256_from_archive_listing() {
         }
     });
     let allowlist = ObservationAllowlist::from_archive_listing(&listing);
-    assert!(allowlist.contains(&"a".repeat(64)));
-    assert!(allowlist.contains(&"b".repeat(64)));
-    assert!(allowlist.contains(&"c".repeat(64)));
+    assert!(allowlist.is_empty());
     assert!(!allowlist.contains("not-a-hash"));
     assert!(!allowlist.contains(&"D".repeat(64)));
 }
@@ -481,6 +479,31 @@ fn eligible_premium(id: &str, reference: &str) -> Value {
 }
 
 #[test]
+fn premium_revision_and_derivation_inputs_must_resolve() {
+    let mut repo = KnowledgeRepository::new();
+    let (raw, _, _) = source(&mut repo);
+    repo.set_allowlist(ObservationAllowlist::new(["b".repeat(64)]));
+    let mut p = eligible_premium("premium:eligible", &raw);
+    let d = valid_decision();
+    p["review_decision_id"] = json!(d.id);
+    repo.insert_review_decision(d).unwrap();
+    let missing = format!("raw:sha256:{}", "c".repeat(64));
+    p["source_revision"] = json!(missing);
+    assert_eq!(
+        repo.insert_premium(p.clone()),
+        Err(KnowledgeError::MissingTarget(missing.clone()))
+    );
+    p["source_revision"] = json!(raw);
+    p["value_state"] = json!("derived");
+    p["derivation_kind"] = json!("period_total_over_count");
+    p["derivation"] = json!({"kind":"period_total_over_count","result_krw":12000,"count":2,"inputs":[{"amount_krw":24000,"evidence_ref":missing}]});
+    assert_eq!(
+        repo.insert_premium(p),
+        Err(KnowledgeError::MissingTarget(missing))
+    );
+}
+
+#[test]
 fn accepted_prices_require_origin_and_real_review_decision() {
     let mut repo = KnowledgeRepository::new();
     let (raw, _, _) = source(&mut repo);
@@ -520,14 +543,15 @@ fn accepted_prices_require_origin_and_real_review_decision() {
 }
 
 #[test]
-fn real_r2_listings_extract_all_58_verified_hashes() {
+fn real_r2_listings_exclude_observation_receipts() {
     let root =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/blueprint/validation/source_checks");
     for name in ["archive_listing_raw.json", "2026-10-09_r2_listing_raw.json"] {
         let listing: Value =
             serde_json::from_slice(&std::fs::read(root.join(name)).unwrap()).unwrap();
         let allow = ObservationAllowlist::from_archive_listing(&listing);
-        assert_eq!(allow.len(), 58, "{name}");
+        assert_eq!(allow.len(), 16, "{name}");
+        assert!(!allow.contains("2b4c9ac6b80aa24d60263e6069e33f5f48fed87b1e2eee8c09ddbf0c50314fe5"));
         assert!(allow.contains("052dd4693601b0f5d4bf9ffb5b1f3bc47b39be0c9ad6706b36eaeb6929be4032"));
     }
     let failed = json!({"results":[{"status":"mismatch","sha256_source":"b".repeat(64),"sha256_downloaded":"c".repeat(64)}]});
@@ -730,7 +754,7 @@ fn canonical_node_kind_overrides_conflicting_classes() {
         let violations = repo.check_candidate(None).unwrap();
         assert_eq!(
             violations.iter().filter(|v| v.code == "K3").count(),
-            4,
+            5,
             "{violations:?}"
         );
         assert!(matches!(

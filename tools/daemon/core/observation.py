@@ -210,6 +210,17 @@ def _route(core, d, task_id, event, payload, sha=None):
     return _apply(core, d, task_id, event, payload)
 
 
+def _review_allowed(core, d, task_id, pr, p):
+    family, why = reviewer_family(core, pr, p)
+    if family is None:
+        core.rec.diagnostic(d, task_id, "review_result_rejected", reviewer=p.get("reviewer"), reason=why)
+        return False
+    if family in authors_families(core, d, task_id):
+        core.rec.diagnostic(d, task_id, "self_review_rejected", reviewer=p.get("reviewer"))
+        return False
+    return True
+
+
 def _release_held(core, d, task_id):
     held = d.setdefault("held", {}).get(task_id) or []
     pr = _pr(d, task_id)
@@ -221,6 +232,9 @@ def _release_held(core, d, task_id):
             core.rec.diagnostic(d, task_id, "held_event_invalid_sha", event=item["event"], sha=item["sha"])
             core.rec.returned(d, task_id, STALE_RESULT)
             continue
+        if item["event"] in ("review_approved", "review_changes_requested"):
+            if not pr or not pr.get("reviewer") or not _review_allowed(core, d, task_id, pr, item["payload"]):
+                continue
         _on_result_applied(core, d, task_id, item["event"], item["payload"])
         _apply(core, d, task_id, item["event"], item["payload"])
         return True
@@ -439,12 +453,7 @@ def _observe(core, d, task_id, kind, p):
         out = _route(core, d, task_id, event, {}, sha=p["sha"])
     elif kind == "review_result":
         event = "review_approved" if p["verdict"] == "approved" else "review_changes_requested"
-        family, why = reviewer_family(core, pr, p)
-        if family is None:
-            core.rec.diagnostic(d, task_id, "review_result_rejected", reviewer=p.get("reviewer"), reason=why)
-            return {"applied": False, "transition": None}
-        if family in authors_families(core, d, task_id):
-            core.rec.diagnostic(d, task_id, "self_review_rejected", reviewer=p.get("reviewer"))
+        if not _review_allowed(core, d, task_id, pr, p):
             return {"applied": False, "transition": None}
         if _seen(core, d, f"{task_id}|review|{p['sha']}|{p.get('reviewer')}|{p['verdict']}"):
             return _duplicate(core, d, task_id, event)

@@ -10,7 +10,7 @@ pub struct Cluster {
 impl Cluster {
     pub fn start() -> Self {
         let mut cmd = Command::new("bash");
-        cmd.current_dir(env!("CARGO_MANIFEST_DIR"))
+        cmd.current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../knowledge"))
             .args(["test.sh", "--fixture"])
             .env_clear()
             .env("PATH", std::env::var_os("PATH").expect("PATH is required"))

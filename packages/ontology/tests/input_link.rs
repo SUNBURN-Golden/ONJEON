@@ -422,3 +422,99 @@ fn simulate_is_blocked_by_open_conflict_and_missing_rule() {
     let b = blocked(&candidate_view(&a).unwrap(), &q1());
     assert!(b.held.iter().any(|h| h == "implemented_by 없음"));
 }
+
+#[test]
+fn canonical_effective_bounds_limit_edition_links() {
+    for time in [
+        json!({"effective_from":"2027-01-01"}),
+        json!({"effective_to":"2025-12-31"}),
+    ] {
+        let mut a = abox();
+        set(&mut a, "assertions", "a:hana_doc_link", "time", time);
+        assert_eq!(
+            blocked(&candidate_view(&a).unwrap(), &q1()).reason,
+            BlockReason::NoUsesEdition
+        );
+    }
+}
+
+#[test]
+fn ambiguous_or_unapproved_dependencies_block_both_orders() {
+    for id in ["a:hana_rule", "a:hana_cov_def"] {
+        let mut a = abox();
+        let mut second = get(&a, "assertions", id);
+        second["id"] = json!("a:alternative");
+        second["object"] = json!("other");
+        second["rule_path"] = json!("other.json");
+        push(&mut a, "assertions", second);
+        let mut view = candidate_view(&a).unwrap();
+        assert!(!simulate_allowed(&view, "cov:hana_2_1").0);
+        blocked(&view, &q1());
+        view.assertions.reverse();
+        blocked(&view, &q1());
+    }
+    let mut a = abox();
+    set(
+        &mut a,
+        "assertions",
+        "a:hana_cov_def",
+        "review_status",
+        json!("hold"),
+    );
+    set(
+        &mut a,
+        "assertions",
+        "a:hana_cov_def",
+        "criticality",
+        json!("C1"),
+    );
+    blocked(&candidate_view(&a).unwrap(), &q1());
+}
+
+#[test]
+fn covered_applying_edition_still_needs_identity() {
+    let mut v = with_other_main(Some("accepted"), Some("accepted"));
+    v.assertions
+        .iter_mut()
+        .find(|a| a.id == "a:hana_rule")
+        .unwrap()
+        .covers_editions = Some(vec![HANA_ED.into(), "ted:synthetic_main@2607".into()]);
+    assert_eq!(
+        blocked(&v, &q1()).reason,
+        BlockReason::EditionIdentityUnconfirmed
+    );
+    let mut claim = v
+        .assertions
+        .iter()
+        .find(|a| a.predicate == "realizes" && a.object.as_deref() == Some(HANA_ED) && a.accepted())
+        .unwrap()
+        .clone();
+    claim.id = "a:synthetic_main_realization".into();
+    claim.object = Some("ted:synthetic_main@2607".into());
+    claim.decision = Some(model::Decision {
+        by: Some("review_decision".into()),
+        covers: Some(Fingerprint {
+            rule: "text".into(),
+            sha256: "a".repeat(64),
+        }),
+    });
+    v.assertions.push(claim);
+    assert_eq!(
+        blocked(&v, &q1()).reason,
+        BlockReason::EditionIdentityUnconfirmed
+    );
+}
+
+#[test]
+fn open_category_conflict_holds_coverage() {
+    let mut a = abox();
+    push(
+        &mut a,
+        "conflicts",
+        json!({"id":"conflict:open","assertions":["a:hana_cat_inc","a:hana_cat_exc_c44"],"state":"open"}),
+    );
+    assert_eq!(
+        blocked(&candidate_view(&a).unwrap(), &q1()).reason,
+        BlockReason::SimulateBlocked
+    );
+}

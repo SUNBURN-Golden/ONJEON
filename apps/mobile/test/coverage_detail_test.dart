@@ -58,8 +58,15 @@ class _Reader implements PublicReader {
       },
     ];
     detail['layers'][1]['lines'] = [
-      for (final label in _conditions)
+      for (final (index, label) in _conditions.indexed)
         {
+          'kind': const [
+            'waiting',
+            'exclusion',
+            'reduction',
+            'limit',
+            'missing_inputs',
+          ][index],
           'line': label,
           'display_status': 'confirmed',
           'refs': [ref],

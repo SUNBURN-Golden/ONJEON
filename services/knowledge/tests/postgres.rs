@@ -192,7 +192,7 @@ fn canonical_node_class_blocks_extension_bypass_after_reconnect() {
     let violations = repo.check_candidate(None).unwrap();
     assert_eq!(
         violations.iter().filter(|v| v.code == "K3").count(),
-        4,
+        5,
         "{violations:?}"
     );
     assert!(matches!(
@@ -587,4 +587,93 @@ fn persistence_restart_db_constraints_and_candidate_integration() {
         .get(0);
     assert_eq!(count, 0);
     println!("PostgreSQL restart persistence; B2/B3/price DB rechecks; c0; append_only; deferred K10; external-row candidate rejection; scope_relation round trip; K7 node shape; unlisted raw asset: PASS");
+}
+
+#[test]
+fn historical_bundle_is_replayable_but_not_a_candidate_member() {
+    let cluster = Cluster::start();
+    let config = cluster.connection();
+    let mut db = Client::connect(&config, NoTls).unwrap();
+    let allow = ObservationAllowlist::new(["b".repeat(64)]);
+    let raw = format!("raw:sha256:{}", "b".repeat(64));
+    let mut repo = KnowledgeRepository::connect(&config, allow).unwrap();
+    repo.insert_record("raw_assets",json!({"id":raw,"sha256":"b".repeat(64),"byte_length":1,"media_type":"application/pdf","storage_key":"fixture_only"})).unwrap();
+    repo.insert_review_decision(decision()).unwrap();
+    // Recreate a grandfathered pre-08 row in this disposable database.
+    db.batch_execute("ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_missing_components, DROP CONSTRAINT chk_premium_raw_vs_eligible;
+        INSERT INTO premium_comparison_basis VALUES ('basis:test',ARRAY['age']);").unwrap();
+    db.execute("INSERT INTO premium_observation(id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin)
+        VALUES ($1,$2,100,'illustrative',now(),'2026-01-01','monthly',$3,'source_bundle','{}','basis:test',true,'observed','accepted',$4,'pipeline')",
+        &[&id("premium",1), &json!([{"ref":raw,"role":"observation"}]), &json!({"age":"40"}), &id("rd",1)]).unwrap();
+    db.execute("INSERT INTO premium_observation(id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,origin)
+        VALUES ($1,$2,100,'illustrative',now(),'2026-01-01','monthly',$3,'source_bundle','{}','basis:test',false,'observed','pending','pipeline')",
+        &[&id("premium",2), &json!([{"ref":raw,"role":"observation"}]), &json!({"age":"40"})]).unwrap();
+    repo.refresh().unwrap();
+    assert_eq!(repo.list("premium_observations").len(), 2);
+    assert!(repo.check_candidate(None).unwrap().is_empty());
+    repo.promote_candidate("candidate:next", None).unwrap();
+    let members: Value = db
+        .query_one("SELECT members FROM knowledge.candidate", &[])
+        .unwrap()
+        .get(0);
+    assert!(members["premium_observations"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    assert_eq!(
+        db.query_one(
+            "SELECT content->>'comparison_eligible' FROM premium_observation_content WHERE id=$1",
+            &[&id("premium", 1)]
+        )
+        .unwrap()
+        .get::<_, String>(0),
+        "true"
+    );
+}
+
+#[test]
+fn concurrent_corrections_serialize_before_deferred_checks() {
+    let cluster = Cluster::start();
+    let config = cluster.connection();
+    let mut one = Client::connect(&config, NoTls).unwrap();
+    let mut two = Client::connect(&config, NoTls).unwrap();
+    let raw = format!("raw:sha256:{}", "b".repeat(64));
+    let parent = assertion(1, &raw);
+    let mut child = assertion(2, &raw);
+    child["supersedes"] = parent["id"].clone();
+    child["correction_reason"] = json!("source_changed");
+    let mut sibling = child.clone();
+    sibling["id"] = json!(id("a", 3));
+    let cols = child
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql=format!("INSERT INTO public.assertion ({cols}) SELECT {cols} FROM jsonb_populate_record(NULL::public.assertion,$1)");
+    one.execute(&sql, &[&parent]).unwrap();
+    let mut first = one.transaction().unwrap();
+    first.execute(&sql, &[&child]).unwrap();
+    first
+        .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+        .unwrap();
+    let mut second = two.transaction().unwrap();
+    second
+        .batch_execute("SET LOCAL lock_timeout='300ms'")
+        .unwrap();
+    assert_eq!(
+        second
+            .execute(&sql, &[&sibling])
+            .unwrap_err()
+            .code()
+            .unwrap()
+            .code(),
+        "55P03"
+    );
+    second.rollback().unwrap();
+    first.commit().unwrap();
+    constraint(
+        two.execute(&sql, &[&sibling]).unwrap_err(),
+        "chk_supersedes_linear",
+    );
 }

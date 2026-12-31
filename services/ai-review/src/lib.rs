@@ -414,7 +414,7 @@ const NUMERAL_CHARACTERS: &str = concat!(
 );
 
 fn is_numeral_character(c: char) -> bool {
-    c.is_numeric() || NUMERAL_CHARACTERS.contains(c)
+    NUMERAL_CHARACTERS.contains(c)
 }
 
 /// Whether the text before an amount ends in a digit or a numeric scale.

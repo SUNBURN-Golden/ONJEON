@@ -274,11 +274,25 @@ fn price_raw_kept_comparison_gated() {
         "evidence": [{"ref": "raw:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "role": "observation"}],
         "raw_amount": 12000,
         "observed_at": "2026-10-19T00:00:00Z",
-        "missing_dimensions": ["conditions", "package_binding", "as_of"],
+        "missing_dimensions": ["conditions", "package_binding", "as_of", "payment_cycle", "comparison_basis_id"],
+        "origin":"pipeline","value_state":"observed","price_basis":"illustrative",
         "comparison_eligible": false,
         "review_status": "pending"
     });
-    repository.insert_premium(raw).unwrap();
+    repository.insert_premium(raw.clone()).unwrap();
+    let mut zero = raw;
+    zero["id"] = json!("premium:zero");
+    zero["raw_amount"] = json!(0);
+    repository.insert_premium(zero.clone()).unwrap();
+    zero["id"] = json!("premium:unknown");
+    zero["value_state"] = json!("unreadable");
+    zero["unknown_reason"] = json!("가격 판독 불가");
+    assert!(matches!(
+        repository.insert_premium(zero.clone()),
+        Err(KnowledgeError::InvalidPremium(_))
+    ));
+    zero["raw_amount"] = Value::Null;
+    repository.insert_premium(zero).unwrap();
     assert!(repository
         .get("premium_observations", "premium:01ARZ3NDEKTSV4RRFFQ69G5FAV")
         .is_some());
@@ -407,7 +421,8 @@ fn indirect_evidence_and_candidate_recheck_the_current_allowlist() {
         let allow = ObservationAllowlist::new(["b".repeat(64)]);
         repo.set_allowlist(allow.clone());
         repo.insert_premium(json!({"id":"premium:source", "raw_amount":1,"observed_at":"2026-10-23T00:00:00Z",
-            "evidence":[{"ref":raw,"role":"observation"}],"missing_dimensions":["conditions","package_binding","as_of"],
+            "evidence":[{"ref":raw,"role":"observation"}],"missing_dimensions":["conditions","package_binding","as_of","payment_cycle","comparison_basis_id"],
+            "value_state":"observed","price_basis":"illustrative",
             "comparison_eligible":false,"review_status":"pending","origin":"pipeline"})).unwrap();
         let reference = match kind {
             "clause" => clause,
@@ -456,7 +471,11 @@ fn indirect_evidence_and_candidate_recheck_the_current_allowlist() {
 
 fn eligible_premium(id: &str, reference: &str) -> Value {
     json!({"id":id,"raw_amount":12000,"evidence":[{"ref":reference,"role":"observation"}],
-        "observed_at":"2026-10-23T00:00:00Z","conditions":{"age":40},"package_binding":"base",
+        "observed_at":"2026-10-23T00:00:00Z","conditions":{"age":"40"},"package_binding":"none",
+        "value_state":"observed","price_basis":"illustrative","payment_cycle":"monthly",
+        "source_revision":reference,"product_ref":"product:fixture/example","sales_config_ref":"sc:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "components":[{"cov_ref":"cov:ted:01ARZ3NDEKTSV4RRFFQ69G5FAV/main","insured_amount_krw":10000}],
+        "effective_from":"2026-10-23","effective_open_ended":true,
         "source_as_of":"2026-10-23","comparison_basis_id":"basis:test","comparison_eligible":true,
         "missing_dimensions":[],"review_status":"accepted","origin":"pipeline"})
 }

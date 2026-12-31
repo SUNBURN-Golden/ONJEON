@@ -306,6 +306,82 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
     }
 }
 
+/// The selected basis's required dimensions come from the applicable label dictionary.
+/// The caller supplies the registered definition independently of the observations.
+pub struct PremiumComparisonBasis<'a> {
+    pub id: &'a str,
+    pub required_condition_dimensions: &'a [&'a str],
+}
+
+/// Validate the observation against a selected basis as well as the standalone contract.
+pub fn check_premium_observation_for_basis(
+    p: &PremiumObservation,
+    basis: &PremiumComparisonBasis<'_>,
+) -> Vec<Violation> {
+    let mut out = check_premium_observation(p);
+    let dimensions = basis.required_condition_dimensions;
+    let mut unique = HashSet::new();
+    let matches_basis = p.comparison_basis_id.as_deref() == Some(basis.id);
+    let absent = |name: &&str| p.conditions.as_ref().is_none_or(|c| !c.contains_key(*name));
+    if p.comparison_eligible
+        && (!matches_basis
+            || dimensions.is_empty()
+            || !dimensions
+                .iter()
+                .all(|name| !name.trim().is_empty() && unique.insert(*name))
+            || dimensions.iter().any(absent))
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "comparison_eligible needs the selected basis and all its required condition dimensions",
+        ));
+    }
+    if !p.comparison_eligible
+        && matches_basis
+        && dimensions.iter().filter(|name| absent(name)).any(|name| {
+            !p.missing_dimensions
+                .iter()
+                .any(|marker| marker == "conditions" || condition_key(marker) == Some(*name))
+        })
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "missing required basis conditions need a declared gap",
+        ));
+    }
+    out
+}
+
+// An unqualified fixed field (including the legacy as_of spelling) refers to
+// the observation. Prefix once to address a condition with a colliding key.
+fn condition_key(marker: &str) -> Option<&str> {
+    match marker {
+        "conditions"
+        | "package_binding"
+        | "source_as_of"
+        | "as_of"
+        | "payment_cycle"
+        | "comparison_basis_id"
+        | "components" => None,
+        _ => Some(marker.strip_prefix("conditions.").unwrap_or(marker)),
+    }
+}
+
+fn known_condition_value(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && ![
+            "unknown",
+            "not_found",
+            "unreadable",
+            "conflicting",
+            "not_disclosed",
+        ]
+        .iter()
+        .any(|unknown| value.eq_ignore_ascii_case(unknown))
+}
+
+/// Validate the stored fields. Comparison also requires the selected basis definition.
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     let mut out = Vec::new();
     let amount_known = match p.value_state {
@@ -345,6 +421,81 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "origin=fixture can never be accepted (ONJ-KN-S-050)",
         ));
     }
+    let has_value = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
+    let fixed_dimensions = [
+        (
+            "conditions",
+            p.conditions.as_ref().is_some_and(|c| !c.is_empty()),
+        ),
+        ("package_binding", has_value(p.package_binding.as_deref())),
+        ("source_as_of", has_value(p.source_as_of.as_deref())),
+        ("payment_cycle", has_value(p.payment_cycle.as_deref())),
+        (
+            "comparison_basis_id",
+            has_value(p.comparison_basis_id.as_deref()),
+        ),
+    ];
+    let mut missing_fields = HashSet::new();
+    let mut missing_conditions = HashSet::new();
+    for name in &p.missing_dimensions {
+        match condition_key(name) {
+            Some(key) if key.trim().is_empty() => out.push(v(
+                "chk_premium_missing_dimensions",
+                "missing_dimensions entries must name a non-blank field or condition key",
+            )),
+            Some(key) => {
+                missing_conditions.insert(key);
+            }
+            None => {
+                missing_fields.insert(if name == "as_of" {
+                    "source_as_of"
+                } else {
+                    name.as_str()
+                });
+            }
+        }
+    }
+
+    let mut dimensions_complete = true;
+    let mut check_dimension = |dimension: &str, present, marked_missing| {
+        dimensions_complete &= present;
+        if marked_missing == present {
+            let message = if present {
+                format!("{dimension} has a value and must be removed from missing_dimensions")
+            } else {
+                format!("{dimension} is absent and must be listed in missing_dimensions")
+            };
+            out.push(v("chk_premium_missing_dimensions", &message));
+        }
+    };
+    let conditions_gap = missing_fields.contains("conditions");
+    for (field, present) in fixed_dimensions {
+        // A nonempty map may be partial. A group-level marker must be backed
+        // by at least one unknown value or a declared omitted condition.
+        if field == "conditions"
+            && present
+            && conditions_gap
+            && (!missing_conditions.is_empty()
+                || p.conditions
+                    .iter()
+                    .flatten()
+                    .any(|(_, value)| !known_condition_value(value)))
+        {
+            continue;
+        }
+        check_dimension(field, present, missing_fields.contains(field));
+    }
+    // The label dictionary defines the open set of condition keys. The record
+    // can report additional missing keys that are not in its conditions map.
+    for (key, value) in p.conditions.iter().flatten() {
+        check_dimension(
+            &format!("conditions.{key}"),
+            !key.trim().is_empty() && known_condition_value(value),
+            missing_conditions.contains(key.as_str())
+                || (conditions_gap && (!known_condition_value(value) || key.trim().is_empty())),
+        );
+    }
+
     let components = p.components.as_deref().unwrap_or_default();
     let mut component_refs = HashSet::new();
     if p.product_ref.as_deref().is_some_and(|id| !no_ws(id))
@@ -401,7 +552,6 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs value_state=observed|derived and an amount",
             ));
         }
-        let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
         let composition_complete = !components.is_empty()
             && components.iter().all(|c| c.insured_amount_krw.is_some())
             && p.coverage_ref
@@ -414,7 +564,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                     && start.is_some_and(|from| from <= as_of)
                     && (open_ended || end.is_some_and(|to| as_of <= to))
             });
-        if conditions_missing
+        if !dimensions_complete
             || p.evidence.is_empty()
             || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
             || p.comparison_basis_id.as_deref().is_none_or(|id| !no_ws(id))

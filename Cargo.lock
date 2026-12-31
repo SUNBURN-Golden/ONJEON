@@ -396,6 +396,7 @@ dependencies = [
 name = "onjeon-knowledge"
 version = "0.1.0"
 dependencies = [
+ "onjeon-contracts",
  "onjeon-ontology",
  "postgres",
  "serde",

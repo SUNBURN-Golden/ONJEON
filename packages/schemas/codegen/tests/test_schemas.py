@@ -6,6 +6,7 @@ import copy
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,14 @@ import schema_model as sm  # noqa: E402
 import validate  # noqa: E402
 
 FIXTURES = HERE / "fixtures"
+PREMIUM_DIMENSION_NAMES = (
+    "payment_cycle", "conditions.payment_cycle", "conditions.conditions.payment_cycle",
+    "source_as_of", "as_of", "conditions.as_of", "channel",
+    "\u001c", "\ufeff", "conditions.\ufeff", "conditions.\u0085channel",
+)
+PREMIUM_BLANK_DIMENSION_NAMES = (
+    "", " ", "\t\n\u2003", "\u0085", "conditions.", "conditions. \t", "conditions.\u0085",
+)
 REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
@@ -592,6 +601,26 @@ class Fixtures(unittest.TestCase):
         # a deprecated field name from before the vocabulary rename is an unknown field
         self.assertTrue(any("unknown field" in e for e in self.broken(n, lambda d: d["time"].update(valid_from="2026-01-01"))))
 
+    def test_raw_price_preserves_declared_gaps_and_requires_evidence_and_time(self):
+        name = "PremiumObservation.raw.fixture.json"
+        raw = self.docs[name]
+        self.assertFalse(raw["comparison_eligible"])
+        self.assertEqual(raw["value_state"], "observed")
+        self.assertEqual(raw["raw_amount"], 51290)
+        self.assertEqual(raw["conditions"], {"age": "not_disclosed", "sex": "male"})
+        self.assertTrue({"age", "conditions", "package_binding", "as_of"} <= set(raw["missing_dimensions"]))
+        self.assertEqual(self.v.validate(raw, "PremiumObservation"), [])
+        self.assertEqual(
+            self.broken(name, lambda doc: doc["conditions"].update(age=None)),
+            ["$.conditions.age: null not allowed"],
+        )
+        for field in ("evidence", "observed_at"):
+            with self.subTest(field=field):
+                self.assertEqual(self.broken(name, lambda doc: doc.pop(field)),
+                                 [f"$: missing required '{field}'"])
+        self.assertEqual(self.broken(name, lambda doc: doc.update(evidence=[])),
+                         ["$.evidence: fewer than minItems"])
+
     def test_retired_and_estimated_prices_are_rejected(self):
         n = "PremiumObservation.raw.fixture.json"
         for bad in ("estimated", "estimated_range"):
@@ -678,6 +707,37 @@ class Fixtures(unittest.TestCase):
             with self.subTest(amount=bad):
                 errors = self.broken(n, lambda d: component(d).update(insured_amount_krw=bad))
                 self.assertTrue(any("insured_amount_krw" in e for e in errors), errors)
+
+    def test_premium_missing_dimensions_accept_scoped_names_and_reject_blank_names(self):
+        n = "PremiumObservation.full.fixture.json"
+        self.assertEqual(self.broken(
+            n, lambda d: d.update(missing_dimensions=list(PREMIUM_DIMENSION_NAMES)),
+        ), [])
+        for name in PREMIUM_BLANK_DIMENSION_NAMES:
+            with self.subTest(name=name):
+                errors = self.broken(n, lambda d: d.update(missing_dimensions=[name]))
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("$.missing_dimensions[0]", errors[0])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the ECMAScript regex check")
+    def test_premium_missing_dimensions_pattern_in_ecmascript(self):
+        schema = json.loads((sm.JSON_DIR / "premium_observation.schema.json").read_text(encoding="utf-8"))
+        pattern = schema["properties"]["missing_dimensions"]["items"]["pattern"]
+        names = PREMIUM_DIMENSION_NAMES + PREMIUM_BLANK_DIMENSION_NAMES
+        result = subprocess.run(
+            ["node", "-e", """
+                const {pattern, names} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+                const regex = new RegExp(pattern, 'u');
+                process.stdout.write(JSON.stringify(names.map(name => regex.test(name))));
+            """],
+            input=json.dumps({"pattern": pattern, "names": names}),
+            capture_output=True, text=True, check=True,
+        )
+        matches = json.loads(result.stdout)
+        self.assertEqual(len(matches), len(names))
+        for name, matched in zip(names, matches):
+            with self.subTest(name=name):
+                self.assertEqual(matched, name in PREMIUM_DIMENSION_NAMES)
 
     def test_premium_subject_and_period_field_shapes(self):
         n = "PremiumObservation.full.fixture.json"

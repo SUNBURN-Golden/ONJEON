@@ -254,13 +254,6 @@ fn insert_record(
     let table = match section {
         "review_decisions" => "public.review_decision",
         "acquisition_tasks" => "public.acquisition_task",
-        "premium_observations"
-            if value
-                .get("conditions")
-                .is_none_or(|v| v.is_null() || v == &json!({})) =>
-        {
-            "knowledge.raw_premium_observation"
-        }
         _ => TABLES
             .iter()
             .find(|(s, _)| *s == section)

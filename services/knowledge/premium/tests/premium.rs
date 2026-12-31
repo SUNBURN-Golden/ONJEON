@@ -32,6 +32,46 @@ fn standalone(id: usize, amount: i64) -> PremiumObservation {
 }
 
 #[test]
+fn unknown_cycles_cannot_form_a_comparison_group() {
+    for cycle in [
+        "unknown",
+        "NOT_DISCLOSED",
+        "conflicting",
+        "Unreadable",
+        "not_found",
+    ] {
+        let mut rows = [standalone(1, 100), standalone(2, 200)];
+        for row in &mut rows {
+            row.payment_cycle = Some(cycle.into());
+        }
+        let prices = compare_price(&rows[0].id, &BASIS, &rows, &[]);
+        assert!(prices.by_price().is_empty());
+        assert_eq!(prices.selected_subtotal(&[&rows[0].id]).known_krw, None);
+    }
+}
+
+#[test]
+fn invalid_nested_amount_or_evidence_disqualifies_derived_prices() {
+    let base = standalone(1, 100);
+    for (amount, reference, ok) in [
+        (100, "", false),
+        (-100, base.evidence[0].ref_.as_str(), false),
+        (100, base.evidence[0].ref_.as_str(), true),
+    ] {
+        let mut row = base.clone();
+        row.value_state = onjeon_contracts::ValueState::Derived;
+        row.derivation_kind = Some(onjeon_contracts::DerivationKind::PeriodTotalOverCount);
+        row.derivation=Some(serde_json::from_value(serde_json::json!({"kind":"period_total_over_count","count":2,"result_krw":100,"inputs":[{"amount_krw":amount,"evidence_ref":reference},{"amount_krw":200-amount,"evidence_ref":base.evidence[0].ref_}]})).unwrap());
+        assert_eq!(
+            compare_price(&row.id, &BASIS, std::slice::from_ref(&row), &[])
+                .by_price()
+                .len(),
+            usize::from(ok)
+        );
+    }
+}
+
+#[test]
 fn premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget() {
     let low = standalone(1, 100_000);
     let high = standalone(2, 200_000);
@@ -525,6 +565,16 @@ fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
             known_krw: None,
             unpriced_count: 1
         }
+    );
+
+    let mut invalid = mappings.clone();
+    let basis = &mut invalid[3].evidence[0].ref_;
+    *basis = basis.replace("#p12", "#p15");
+    assert_eq!(
+        compare_price(&first.id, &BASIS, &rows, &invalid)
+            .by_price()
+            .len(),
+        1
     );
 
     // Distinct clauses sharing only their names, or an unreviewed/scoped-out mapping,

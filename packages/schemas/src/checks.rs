@@ -184,11 +184,13 @@ fn round_div(total: i64, count: i64, rounding: Option<&PremiumDerivationRounding
     let units = match rounding.mode {
         Rounding::Floor => quotient,
         Rounding::Ceil => quotient + i64::from(remainder != 0),
-        Rounding::HalfUp => quotient + i64::from(remainder * 2 >= denominator),
+        Rounding::HalfUp => quotient + i64::from(remainder >= denominator - remainder),
         Rounding::HalfEven => {
-            let doubled = remainder * 2;
+            let complement = denominator - remainder;
             quotient
-                + i64::from(doubled > denominator || (doubled == denominator && quotient % 2 != 0))
+                + i64::from(
+                    remainder > complement || (remainder == complement && quotient % 2 != 0),
+                )
         }
         Rounding::Unspecified => return None,
     };
@@ -234,10 +236,14 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
     if derivation.kind != kind
         || p.raw_amount != Some(derivation.result_krw)
         || derivation.inputs.is_empty()
+        || derivation
+            .inputs
+            .iter()
+            .any(|i| !valid_krw(i.amount_krw) || validate(&i.evidence_ref).is_err())
     {
         out.push(v(
             "chk_premium_derivation_matches_value_state",
-            "derivation.kind, derivation.result_krw=raw_amount and at least one input are required",
+            "derivation.kind, derivation.result_krw=raw_amount and evidenced whole-won inputs are required",
         ));
         return;
     }
@@ -572,7 +578,9 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             });
         if !dimensions_complete
             || p.evidence.is_empty()
-            || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
+            || p.payment_cycle
+                .as_deref()
+                .is_none_or(|id| !no_ws(id) || !known_condition_value(id))
             || p.comparison_basis_id.is_none()
             || p.package_binding.is_none()
             || p.product_ref.is_none()

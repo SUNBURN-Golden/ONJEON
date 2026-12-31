@@ -650,6 +650,8 @@ bundle_variant() {
     to_jsonb(p) || jsonb_build_object('id','premium:%s') || %s)).*
     FROM premium_observation p WHERE id='premium:%s';" "$(uid 314)" "$fields" "$(uid 310)"
 }
+must_fail "unknown payment cycle cannot qualify" "$PUB" knowledge_writer "chk_premium_valid_cycle" "$(bundle_variant payment_cycle "'UNKNOWN'")"
+
 for field in comparison_basis_id payment_cycle product_ref sales_config_ref source_revision effective_from effective_to; do
   must_fail "I7 comparison requires $field" "$PUB" knowledge_writer "chk_premium_raw_vs_eligible" "$(bundle_variant "$field" NULL)"
 done
@@ -745,6 +747,14 @@ must_fail "an unknown price needs a non-blank reason" "$PUB" data_writer "chk_pr
   "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 49)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of,payment_cycle,comparison_basis_id}',false,'not_found','  ','pending','pipeline');"
 must_fail "an observed price cannot carry an unknown reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
   "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 50)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of,payment_cycle,comparison_basis_id}',false,'observed','이유 없음','pending','pipeline');"
+must_fail "derived result alone is insufficient" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 501 "'monthly'" period_total_over_count "'{\"result_krw\":12000}'::jsonb")"
+must_fail "derived count required" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 502 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
+must_fail "derived input evidence required" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 503 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"\"}]}'::jsonb")"
+must_fail "derived division must reproduce the price" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 504 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \

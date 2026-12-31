@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use onjeon_contracts::{
     checks::{check_assertion, check_premium_observation_for_basis, PremiumComparisonBasis},
-    evidence_ref::{is_rfc3339, kind_of, validate, RefKind},
+    evidence_ref::{is_rfc3339, validate, ParsedRef},
     Assertion, EvidenceRole, PremiumObservation, PublicPriceBasis, ReviewStatus, ValueState,
 };
 
@@ -50,10 +50,10 @@ fn reviewed_coverage_kinds<'a>(assertions: &'a [Assertion], as_of: &str) -> Cove
             || a.review_status != ReviewStatus::Accepted
             || !matches!(a.value_state, ValueState::Observed | ValueState::Derived)
             || !check_assertion(a).is_empty()
-            || !a
-                .evidence
-                .iter()
-                .any(|e| e.role == EvidenceRole::Basis && kind_of(&e.ref_) == Some(RefKind::Clause))
+            || !a.evidence.iter().any(|e| {
+                e.role == EvidenceRole::Basis
+                    && matches!(validate(&e.ref_), Ok(ParsedRef::Clause(_)))
+            })
             || a.scope.document.is_some()
             || a.scope.contract_kind.is_some()
             || a.scope.component_conditions.is_some()

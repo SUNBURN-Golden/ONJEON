@@ -100,7 +100,7 @@ impl PostgresStore {
         )))
     }
 
-    pub fn snapshot(&self) -> Result<Snapshot, KnowledgeError> {
+    pub fn snapshot(&self, candidate: bool) -> Result<Snapshot, KnowledgeError> {
         let mut client = self.0.lock().map_err(|_| KnowledgeError::Immutable)?;
         let mut tx = client
             .build_transaction()
@@ -122,9 +122,16 @@ impl PostgresStore {
             "premium_observations",
             "knowledge.raw_premium_observation",
         ))) {
+            // Old comparison flags remain immutable for historical replay. Only a
+            // currently qualified price can enter a new candidate as eligible.
+            let filter = if candidate && table == "public.premium_observation" {
+                "WHERE NOT t.comparison_eligible OR EXISTS (SELECT FROM public.premium_comparison_candidates c WHERE c.id=t.id)"
+            } else {
+                ""
+            };
             for row in tx
                 .query(
-                    &format!("SELECT to_jsonb(t) FROM {table} t ORDER BY id"),
+                    &format!("SELECT to_jsonb(t) FROM {table} t {filter} ORDER BY id"),
                     &[],
                 )
                 .map_err(db_error)?

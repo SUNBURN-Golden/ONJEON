@@ -1,5 +1,5 @@
-# capture HEAD: d4a14db4f87531b92c4c20e62f460439cc14078a
-# tools unittest source sha256: 3af797c9be0cfa14de8e9d857da519e978007a2c4affd9cd3ec94e15184c1a0d
+# capture HEAD: 2e057c5760044bd4925c4d882b87f71fee32f2e4
+# tools unittest source sha256: 33dc80c3dca65f2e02c2f766dfdd8a2db2e735899ce9f24a61ba5beed3c6fb6e
 $ target/test-venv/bin/python -m unittest discover -s tools/tests -v
 test_guard_rejects_adding_02_to_rank_four (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_adding_02_to_rank_four) ... ok
 test_guard_rejects_removing_an_adopted_contract (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_removing_an_adopted_contract) ... ok
@@ -2621,7 +2621,7 @@ test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSo
 test_partial_detect_marks_publication_ready_without_masking_exit_status (test_workflow_sources.WorkflowSources.test_partial_detect_marks_publication_ready_without_masking_exit_status) ... ok
 
 ----------------------------------------------------------------------
-Ran 2563 tests in 505.115s
+Ran 2563 tests in 503.807s
 
 OK (skipped=8)
 check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass

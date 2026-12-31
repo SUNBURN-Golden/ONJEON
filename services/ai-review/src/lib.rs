@@ -410,11 +410,24 @@ impl ProposedField {
                 let counted = self.anchor_day_counted.ok_or(Error::InvalidAnchor)?;
                 let boundary = if counted { "포함" } else { "제외" };
                 // A single quote can give different periods for signing and reinstatement.
-                if !matches!(anchor, "계약일" | "부활일")
-                    || !self
-                        .quote
-                        .contains(&format!("{anchor} {boundary} {}", self.raw))
-                {
+                let phrase = format!("{anchor} {boundary} {}", self.raw);
+                let word = |c: char| {
+                    c.is_alphanumeric()
+                        || ('가'..='힣').contains(&c)
+                        || ('\u{1100}'..='\u{11ff}').contains(&c)
+                        || ('\u{3130}'..='\u{318f}').contains(&c)
+                        || ('\u{a960}'..='\u{a97f}').contains(&c)
+                        || ('\u{d7b0}'..='\u{d7ff}').contains(&c)
+                };
+                let bounded = self.quote.char_indices().any(|(at, _)| {
+                    if !self.quote[at..].starts_with(&phrase) {
+                        return false;
+                    }
+                    let before = self.quote[..at].chars().next_back();
+                    let after = self.quote[at + phrase.len()..].chars().next();
+                    !before.is_some_and(word) && !after.is_some_and(word)
+                });
+                if !matches!(anchor, "계약일" | "부활일") || !bounded {
                     return Err(Error::InvalidAnchor);
                 }
                 (

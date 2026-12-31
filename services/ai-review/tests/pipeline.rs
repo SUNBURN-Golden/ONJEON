@@ -115,6 +115,33 @@ fn waiting_period_binds_each_duration_to_its_own_anchor_and_boundary() {
 }
 
 #[test]
+fn waiting_period_requires_boundaries_around_the_anchored_duration() {
+    for (quote, accepted) in [
+        ("계약일 포함 90일, 재계약일 포함 30일", false),
+        ("계약일 포함 30일", true),
+        ("부활일 제외 30일", false),
+    ] {
+        let mut i = input();
+        i.target = Target::WaitingPeriod;
+        i.clause.quote = quote.into();
+        let p = json!({
+            "clause_id":i.clause.id, "quote":i.clause.quote, "raw":"30일", "normalized":30,
+            "unit":"day", "anchor":"계약일", "anchor_day_counted":true
+        });
+        let result = extract(i, p);
+        if accepted {
+            assert!(result.is_ok(), "{quote}: {:?}", result.err());
+        } else {
+            assert!(
+                matches!(result, Err(Error::InvalidAnchor)),
+                "{quote}: {:?}",
+                result.err()
+            );
+        }
+    }
+}
+
+#[test]
 fn extraction_rejects_summary_unresolved_and_uncertain_sources() {
     let i = input();
     let mut summary = i.clone();

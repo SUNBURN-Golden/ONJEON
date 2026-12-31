@@ -83,6 +83,47 @@ fn compound_korean_amount_cannot_be_truncated() {
 }
 
 #[test]
+fn korean_particles_are_not_numeric_scales() {
+    let run = |quote: &str, raw: &str, normalized: i64| {
+        let mut i = input();
+        i.clause.quote = quote.into();
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":raw,"normalized":normalized,"unit":"KRW"});
+        extract(i, p)
+    };
+    for quote in [
+        "사고 발생 시에만 500원 지급",
+        "사고 발생 시에만, 500원 지급",
+        "배경 500원 지급",
+    ] {
+        let pending = run(quote, "500원", 500).unwrap();
+        let value = pending.assertion().value.clone().unwrap();
+        assert_eq!(value.raw, "500원");
+        assert_eq!(value.normalized, Some(json!(500)));
+    }
+    for quote in [
+        "1만 500원",
+        "보험금 3천 500원 지급",
+        "보험금 오만 500원 지급",
+        "보험금 1억2천만 500원 지급",
+        "보험금 오만, 500원 지급",
+    ] {
+        assert!(
+            matches!(run(quote, "500원", 500), Err(Error::QuoteMismatch)),
+            "{quote}"
+        );
+    }
+    // The extractor accepts only digit-form amounts, as before.
+    assert!(matches!(
+        run("보험금 오만원 지급", "오만원", 50000),
+        Err(Error::InvalidField)
+    ));
+    assert!(matches!(
+        run("보험금 오만원 지급", "50000원", 50000),
+        Err(Error::QuoteMismatch)
+    ));
+}
+
+#[test]
 fn extraction_persists_only_pending_with_observed_source() {
     let source = input();
     let pending = extract(source.clone(), proposal(&source)).unwrap();

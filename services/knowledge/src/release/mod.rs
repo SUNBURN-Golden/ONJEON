@@ -276,13 +276,15 @@ fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
                         || c["model"]["prompt_version"] != role
                         || c["schema_version"] != d.prompt_version
                 })
+            || (target == Target::Service && labels.iter().any(|l| l.starts_with("mock-")))
             || (target == Target::Service
-                && labels.iter().any(|l| {
-                    l.starts_with("mock-")
-                        || !m
-                            .model_versions
-                            .iter()
-                            .any(|model| model.provider_family_label == *l)
+                && calls.iter().any(|c| {
+                    !m.model_versions.iter().any(|model| {
+                        c["model"]["provider_family_label"].as_str()
+                            == Some(model.provider_family_label.as_str())
+                            && c["model"]["model_ref_hash"].as_str()
+                                == Some(model.model_ref_hash.as_str())
+                    })
                 }))
         {
             return Err(INVALID);
@@ -469,6 +471,81 @@ mod tests {
             assert_eq!(verify_contents(&changed, Target::Test), Err(INVALID));
             assert!(service_conformance(&changed).is_err());
         }
+    }
+
+    #[test]
+    fn service_conformance_requires_matching_model_hashes() {
+        let (mut f, _, _) = sample();
+        f.environment = "production".into();
+        f.manifest.label_dictionary_version = "synthetic-check".into();
+        f.evidence.clause.quote_basis = None;
+        let template = f.manifest.model_versions[0].clone();
+        f.manifest.model_versions = ["a", "b"]
+            .iter()
+            .map(|family| {
+                let mut model = template.clone();
+                model.provider_family_label = format!("family-{family}");
+                model.model_ref_hash = digest(format!("model-{family}").as_bytes());
+                model
+            })
+            .collect();
+        for record in &mut f.review_records {
+            record["clause_sha256"] = json!(record_hash(&json!(f.evidence.clause)));
+            for call in record["calls"].as_array_mut().unwrap() {
+                let family = if call["model"]["provider_family_label"] == "mock-a" {
+                    "a"
+                } else {
+                    "b"
+                };
+                call["model"]["provider_family_label"] = json!(format!("family-{family}"));
+                call["model"]["model_ref_hash"] =
+                    json!(digest(format!("model-{family}").as_bytes()));
+            }
+        }
+        for decision in &mut f.review_decisions {
+            decision["environment"] = json!("production");
+            decision["provider_family_labels"] = json!(["family-a", "family-b"]);
+        }
+        fn rebind(f: &mut Frozen) {
+            for decision in &mut f.review_decisions {
+                let decision_id = decision["id"].as_str().unwrap().to_owned();
+                let assertion = f
+                    .evidence
+                    .assertions
+                    .iter()
+                    .find(|a| a.review_decision_id.as_deref() == Some(decision_id.as_str()))
+                    .unwrap();
+                let assertion_hash = record_hash(&json!(assertion));
+                let record = f
+                    .review_records
+                    .iter()
+                    .find(|r| r["assertion_sha256"] == assertion_hash)
+                    .unwrap();
+                let hash = record_hash(record);
+                decision["audit_log_sha256"] = json!(hash);
+                f.decision_hashes.insert(decision_id, hash);
+            }
+            f.manifest.content_sha256 = digest(&f.canonical_bytes());
+        }
+        rebind(&mut f);
+        assert_eq!(service_conformance(&f), Ok(()));
+
+        for call_index in 0..3 {
+            let mut changed = f.clone();
+            changed.review_records[0]["calls"][call_index]["model"]["model_ref_hash"] =
+                json!(digest(b"unrelated model"));
+            rebind(&mut changed);
+            assert!(view(&changed).is_ok());
+            assert_eq!(verify_contents(&changed, Target::Test), Ok(()));
+            assert_eq!(service_conformance(&changed), Err(INVALID));
+        }
+
+        // A hash listed for a different provider family does not match.
+        let mut crossed = f.clone();
+        crossed.review_records[0]["calls"][0]["model"]["model_ref_hash"] =
+            json!(digest(b"model-b"));
+        rebind(&mut crossed);
+        assert_eq!(service_conformance(&crossed), Err(INVALID));
     }
 
     #[test]

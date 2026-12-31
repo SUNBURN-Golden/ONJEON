@@ -492,14 +492,28 @@ impl ProposedField {
         };
         let prefix = &self.quote[..at];
         let amount_prefix = prefix.trim_end();
-        let scale_or_digit = |c: char| c.is_numeric() || "십백천만억조경十百千萬億兆京".contains(c);
+        // A scale character continues a number only after a digit, a Korean
+        // numeral or another scale (1만, 오만, 1억2천만), not in a word like 시에만.
+        let scale_or_digit = |p: &str| {
+            const SCALES: &str = "십백천만억조경十百千萬億兆京";
+            let mut chars = p.chars().rev();
+            match chars.next() {
+                Some(c) if c.is_numeric() => true,
+                Some(c) if SCALES.contains(c) => chars.next().is_some_and(|before| {
+                    before.is_numeric()
+                        || "일이삼사오육칠팔구一二三四五六七八九".contains(before)
+                        || SCALES.contains(before)
+                }),
+                _ => false,
+            }
+        };
         if occurrences.next().is_some()
             || prefix.ends_with(|c: char| c.is_numeric() || ",.-+".contains(c))
             || (suffix == "원"
-                && (amount_prefix.ends_with(scale_or_digit)
+                && (scale_or_digit(amount_prefix)
                     || amount_prefix
                         .strip_suffix([',', '.'])
-                        .is_some_and(|p| p.trim_end().ends_with(scale_or_digit))))
+                        .is_some_and(|p| scale_or_digit(p.trim_end()))))
         {
             return Err(Error::QuoteMismatch);
         }

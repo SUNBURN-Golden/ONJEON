@@ -227,8 +227,18 @@ fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
         let calls = r["calls"].as_array().ok_or(INVALID)?;
         let labels: BTreeSet<_> = calls
             .iter()
-            .filter_map(|c| c["model"]["provider_family_label"].as_str())
-            .collect();
+            .map(|c| {
+                c["model"]["provider_family_label"]
+                    .as_str()
+                    .filter(|label| {
+                        !label.is_empty()
+                            && label.bytes().all(|b| {
+                                b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b)
+                            })
+                    })
+            })
+            .collect::<Option<_>>()
+            .ok_or(INVALID)?;
         if !used.insert(id)
             || f.decision_hashes.get(id) != Some(&d.audit_log_sha256)
             || a.review_status != ReviewStatus::Accepted
@@ -237,6 +247,8 @@ fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
             || a.supersedes.as_deref().is_some_and(|x| ids.contains(x))
             || r["assertion_sha256"] != record_hash(&json!(a))
             || r["clause_sha256"] != record_hash(&json!(e.clause))
+            || a.hold_reason.is_some()
+            || !r["source_sha256"].as_str().is_some_and(super::is_sha256)
             || r["code_checks_passed"] != true
             || r["counterexamples"] != 0
             || r["cross_doc_conflict"] != false
@@ -257,6 +269,9 @@ fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
                 .zip(["extract", "approve", "red-team"])
                 .any(|(c, role)| {
                     c["run_id"] != a.created_by_run
+                        || !c["model"]["model_ref_hash"]
+                            .as_str()
+                            .is_some_and(super::is_sha256)
                         || c["status"] != "ok"
                         || c["model"]["prompt_version"] != role
                         || c["schema_version"] != d.prompt_version
@@ -280,6 +295,7 @@ pub fn service_conformance(release: &Frozen) -> Result<(), &'static str> {
     if release.environment != "production"
         || release.manifest.withdrawn_at.is_some()
         || release.manifest.label_dictionary_version == "test-only"
+        || release.evidence.clause.quote_basis.as_deref() == Some("synthetic")
         || release
             .manifest
             .model_versions
@@ -417,6 +433,13 @@ mod tests {
             build_release(Target::Test, changed, c.clone(), &d, &f.review_records, 0),
             Err(INVALID)
         );
+        let mut malformed = f.clone();
+        malformed.review_records[0]["calls"][1]["model"]["provider_family_label"] =
+            serde_json::Value::Null;
+        let hash = record_hash(&malformed.review_records[0]);
+        malformed.review_decisions[0]["audit_log_sha256"] = json!(hash);
+        malformed.decision_hashes.insert(d[0].id.clone(), hash);
+        assert_eq!(verify_contents(&malformed, Target::Test), Err(INVALID));
         let mut records = f.review_records.clone();
         records[0]["counterexamples"] = json!(1);
         assert_eq!(
@@ -443,6 +466,7 @@ mod tests {
             }
             changed.manifest.content_sha256 = digest(&changed.canonical_bytes());
             assert!(view(&changed).is_ok());
+            assert_eq!(verify_contents(&changed, Target::Test), Err(INVALID));
             assert!(service_conformance(&changed).is_err());
         }
     }

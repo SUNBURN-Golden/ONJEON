@@ -7,6 +7,8 @@ DECLARE
     seg_to numeric;
     page numeric;
     bbox text;
+    coord text;
+    i int;
 BEGIN
     IF ref IS NULL THEN RETURN false; END IF;
     IF ref LIKE 'clause:%' THEN
@@ -18,11 +20,17 @@ BEGIN
             RETURN false;
         END IF;
         bbox := substring(ref from '@([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)$');
-        IF bbox IS NOT NULL AND (
-            split_part(bbox, ',', 3)::numeric <= 0
-            OR split_part(bbox, ',', 4)::numeric <= 0
-        ) THEN
-            RETURN false;
+        IF bbox IS NOT NULL THEN
+            FOR i IN 1..4 LOOP
+                coord := split_part(bbox, ',', i);
+                IF coord !~ '^([0-9]+(\.[0-9]*)?|\.[0-9]+)$' THEN
+                    RETURN false;
+                END IF;
+            END LOOP;
+            IF split_part(bbox, ',', 3)::numeric <= 0
+               OR split_part(bbox, ',', 4)::numeric <= 0 THEN
+                RETURN false;
+            END IF;
         END IF;
     END IF;
     RETURN true;

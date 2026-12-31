@@ -21,9 +21,9 @@
 | `packages/schemas/json/contract_snapshot.schema.json` | `SnapshotComponent.insured_amount_krw`를 nullable·선택으로. 구성마다 `value_state`(필수)·`unknown_reason` 추가. `x-onjeon-invariants`에 금액·사유 ↔ `value_state` 규칙 기록 |
 | `packages/schemas/src/checks.rs` | `check_contract_snapshot`에 `chk_contract_component_amount_matches_value_state`·`chk_contract_component_unknown_reason_matches_value_state` 추가. `observed`·`derived`는 금액 필수·사유 금지, 그 밖의 상태는 금액 금지·공백 아닌 사유 필수. 기존 `chk_premium_amount_matches_value_state`가 프리미엄 관측을 같은 방식으로 검사 |
 | Rust·TypeScript·Dart 생성물 | `bash packages/schemas/codegen/gen.sh`로 재생성(생성물 33개 최신) |
-| `infra/db/public/05_premium_unknown_amount.sql` | 01~04를 적용한 DB에 `raw_amount` NULL 허용·`unknown_reason` 열·`chk_premium_amount_matches_value_state`·`chk_premium_unknown_reason_matches_value_state`를 추가한다. 금액을 모르는 상태의 기존 행이 있으면 수와 고칠 방법을 알리고 거부한다. 이미 적용된 `01_schema.sql`은 적용된 판 그대로 둔다(새 번호 마이그레이션, `apply.sh`가 05까지 실행) |
+| `infra/db/public/05_premium_unknown_amount.sql` | 01~04를 적용한 DB에 `raw_amount` NULL 허용·`unknown_reason` 열·`chk_premium_amount_matches_value_state`·`chk_premium_unknown_reason_matches_value_state`를 추가한다. 금액을 모르는 상태의 기존 행이 있으면, 이 마이그레이션 안에서만 append_only를 잠시 끄고 그 행의 숫자를 NULL로 바꾸며, 이유가 없으면 이전 사유를 남긴다. 행 id는 유지하고 끝나면 append_only를 다시 켠다. 이미 적용된 `01_schema.sql`은 적용된 판 그대로 둔다(새 번호 마이그레이션, `apply.sh`가 05까지 실행) |
 | `infra/db/personal/03_components_value_state.sql` | 01~02를 적용한 DB에 `vocab_value_state` 도메인과 확장한 `personal.components_valid`를 추가한다. `observed`·`derived`는 숫자 가입금액 필수·사유 금지, 그 밖의 상태는 없음/`null`·공백 아닌 사유 필수. JSON null `value_state`는 SQL NULL로 캐스팅되기 전에 명시적으로 거부한다. 새 계약을 만족하지 못하는 기존 `contract_snapshot` 행이 있으면 수를 알리고 거부한다(`apply.sh`가 03까지 실행) |
-| `infra/db/public/test.sh` | 공개 DB의 02 → 03 → 04 → 05와 개인 DB의 01 → 03 업그레이드를, 05/03 적용 전 스키마에서 시작하는 시험으로 확인한다. 기존 행이 있으면 업그레이드가 명확한 이유로 거부되는지도 본다 |
+| `infra/db/public/test.sh` | 공개 DB의 02 → 03 → 04 → 05와 개인 DB의 01 → 03 업그레이드를, 05/03 적용 전 스키마에서 시작하는 시험으로 확인한다. 기존 금액을 모르는 행이 있으면 05가 그 숫자를 NULL로 바꾸고 id를 유지하는지도 본다 |
 | `packages/schemas/README.md`, `infra/db/README.md`, `docs/BLUEPRINT.md` | 계약·DB 불변식과 Audit 10 증거 링크 |
 
 `checks.rs`의 판정과 DB 제약은 같은 이름과 같은 의미를 쓴다. DB의 `components_valid`는
@@ -38,11 +38,11 @@ DB 변경은 이미 적용된 `01_schema.sql`을 고치지 않고 새 번호의 
 업그레이드 시험은 05/03이 없는 스키마(공개 04 상태, 개인 02 상태)를 만든 뒤 적용한다.
 
 업그레이드 전에 새 계약을 위반하는 기존 행이 있을 수 있다. 05는 `value_state`가
-`observed`·`derived`가 아닌 `premium_observation` 행이 하나라도 있으면 그 수와 함께
-명확한 이유로 거부한다. 이 표는 append_only라 기존 행을 UPDATE할 수 없으므로, 업그레이드
-전에 정정 행을 새로 넣거나 별도 절차로 데이터를 옮겨야 한다. 개인 DB의
-`contract_snapshot`은 UPDATE할 수 있으므로 03이 위반 행 수를 알리고 거부하면 행을 고친 뒤
-다시 적용한다. 두 경우 모두 조용히 숫자를 지우거나 사유를 지어내지 않는다(I1).
+`observed`·`derived`가 아닌 `premium_observation` 행이 있으면, 이 마이그레이션 안에서만
+append_only를 잠시 끄고 그 행의 숫자를 NULL로 바꾼다. 이유가 비어 있으면
+`migrated: amount unknown before 05`를 남긴다. 행 id는 유지하고, 끝나면 append_only를
+다시 켠다. 개인 DB의 `contract_snapshot`은 UPDATE할 수 있으므로 03이 위반 행 수를
+알리고 거부하면 행을 고친 뒤 다시 적용한다.
 
 ## 한계
 

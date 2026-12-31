@@ -755,6 +755,8 @@ must_fail "derived input evidence required" "$PUB" data_writer "chk_premium_stru
   "$(D 503 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"\"}]}'::jsonb")"
 must_fail "derived division must reproduce the price" "$PUB" data_writer "chk_premium_structured_derivation" \
   "$(D 504 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
+must_fail "rate derivation rejects malformed optional count" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(DT 505 "'table_derived'" "'monthly'" rate_table_reproduction "'{\"kind\":\"rate_table_reproduction\",\"count\":\"bad\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":12000,\"evidence_ref\":\"$CL\"}],\"rate_artifact_ref\":\"$CL\",\"reproduction_record_ref\":\"$CL\"}'::jsonb")"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \

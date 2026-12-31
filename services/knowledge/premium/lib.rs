@@ -50,9 +50,10 @@ fn reviewed_coverage_kinds<'a>(assertions: &'a [Assertion], as_of: &str) -> Cove
             || a.review_status != ReviewStatus::Accepted
             || !matches!(a.value_state, ValueState::Observed | ValueState::Derived)
             || !check_assertion(a).is_empty()
-            || !a.evidence.iter().any(|e| {
+            || !a.evidence.iter().any(|e| e.role == EvidenceRole::Basis)
+            || a.evidence.iter().any(|e| {
                 e.role == EvidenceRole::Basis
-                    && matches!(validate(&e.ref_), Ok(ParsedRef::Clause(_)))
+                    && !matches!(validate(&e.ref_), Ok(ParsedRef::Clause(_)))
             })
             || a.scope.document.is_some()
             || a.scope.contract_kind.is_some()

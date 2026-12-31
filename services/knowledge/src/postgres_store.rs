@@ -124,14 +124,14 @@ impl PostgresStore {
         ))) {
             // Old comparison flags remain immutable for historical replay. Only a
             // currently qualified price can enter a new candidate as eligible.
-            let filter = if candidate && table == "public.premium_observation" {
-                "WHERE NOT t.comparison_eligible OR EXISTS (SELECT FROM public.premium_comparison_candidates c WHERE c.id=t.id)"
+            let table = if candidate && table == "public.premium_observation" {
+                "public.premium_candidate_members"
             } else {
-                ""
+                table
             };
             for row in tx
                 .query(
-                    &format!("SELECT to_jsonb(t) FROM {table} t {filter} ORDER BY id"),
+                    &format!("SELECT to_jsonb(t) FROM {table} t ORDER BY id"),
                     &[],
                 )
                 .map_err(db_error)?

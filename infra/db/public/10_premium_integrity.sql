@@ -27,14 +27,17 @@ BEGIN
         IF (item->>'amount_krw')::numeric > 9007199254740991 THEN RETURN false; END IF;
         total := total + (item->>'amount_krw')::numeric;
     END LOOP;
-    IF basis = 'table_derived' AND ((d->>'rate_artifact_ref') ~ ref_pattern
-       AND (d->>'reproduction_record_ref') ~ ref_pattern) IS NOT TRUE THEN RETURN false; END IF;
-    IF k = 'rate_table_reproduction' THEN RETURN basis = 'table_derived'; END IF;
-    IF (jsonb_typeof(d->'count') = 'number' AND d->>'count' ~ '^[0-9]+$') IS NOT TRUE
-    THEN RETURN false; END IF;
-    divisor := (d->>'count')::numeric;
-    IF divisor < 2 OR (k = 'annual_over_12' AND divisor <> 12)
-        OR total > 9223372036854775807 THEN RETURN false; END IF;
+    IF (basis = 'table_derived' OR d ? 'rate_artifact_ref')
+       AND ((d->>'rate_artifact_ref') ~ ref_pattern) IS NOT TRUE THEN RETURN false; END IF;
+    IF (basis = 'table_derived' OR d ? 'reproduction_record_ref')
+       AND ((d->>'reproduction_record_ref') ~ ref_pattern) IS NOT TRUE THEN RETURN false; END IF;
+    IF k <> 'rate_table_reproduction' OR d ? 'count' THEN
+        IF (jsonb_typeof(d->'count') = 'number' AND d->>'count' ~ '^[0-9]+$') IS NOT TRUE
+        THEN RETURN false; END IF;
+        divisor := (d->>'count')::numeric;
+        IF divisor NOT BETWEEN 2 AND 9223372036854775807
+            OR (k = 'annual_over_12' AND divisor <> 12) THEN RETURN false; END IF;
+    END IF;
     IF d ? 'rounding' THEN
         IF (jsonb_typeof(d#>'{rounding,unit_krw}') = 'number'
             AND d#>>'{rounding,unit_krw}' ~ '^[1-9][0-9]*$'
@@ -43,6 +46,9 @@ BEGIN
         mode := d#>>'{rounding,mode}';
         unit := (d#>>'{rounding,unit_krw}')::numeric;
     END IF;
+    IF unit > 9223372036854775807 THEN RETURN false; END IF;
+    IF k = 'rate_table_reproduction' THEN RETURN basis = 'table_derived'; END IF;
+    IF total > 9223372036854775807 THEN RETURN false; END IF;
     divisor := divisor * unit;
     IF divisor > 9223372036854775807 THEN RETURN false; END IF;
     units := div(total, divisor);
@@ -73,3 +79,18 @@ WHERE p.comparison_eligible AND p.source_revision IS NOT NULL
   AND public.premium_condition_values_known(p.conditions)
   AND public.premium_condition_values_known(jsonb_build_object('cycle',p.payment_cycle))
   AND public.premium_derivation_valid(p.derivation_kind, p.derivation, p.raw_amount, p.price_basis);
+
+-- Pre-08 raw rows may also lack the gap markers required on new inserts.
+-- Keep these in the content view for replay. Do not silently promote them.
+CREATE VIEW public.premium_candidate_members WITH (security_invoker = true) AS
+SELECT * FROM public.premium_comparison_candidates
+UNION ALL
+SELECT p.* FROM public.premium_observation p
+WHERE NOT p.comparison_eligible
+  AND public.premium_condition_gaps_valid(p.conditions, p.missing_dimensions)
+  AND (p.payment_cycle IS NULL) = ('payment_cycle' = ANY (p.missing_dimensions))
+  AND (p.comparison_basis_id IS NULL) = ('comparison_basis_id' = ANY (p.missing_dimensions))
+  AND (p.package_binding IS NULL OR 'components' = ANY (p.missing_dimensions)
+       OR public.premium_components_complete(p.components,p.package_binding,p.coverage_ref))
+  AND public.premium_derivation_valid(p.derivation_kind, p.derivation, p.raw_amount, p.price_basis);
+GRANT SELECT ON public.premium_candidate_members TO data_writer, knowledge_writer;

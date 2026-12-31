@@ -577,6 +577,14 @@ fn premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity() {
         1
     );
 
+    invalid[3].evidence.push(mappings[3].evidence[0].clone());
+    assert_eq!(
+        compare_price(&first.id, &BASIS, &rows, &invalid)
+            .by_price()
+            .len(),
+        1
+    );
+
     // Distinct clauses sharing only their names, or an unreviewed/scoped-out mapping,
     // do not establish a common kind.
     assert_eq!(

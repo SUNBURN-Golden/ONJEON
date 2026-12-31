@@ -605,8 +605,11 @@ fn historical_bundle_is_replayable_but_not_a_candidate_member() {
     db.execute("INSERT INTO premium_observation(id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,review_decision_id,origin)
         VALUES ($1,$2,100,'illustrative',now(),'2026-01-01','monthly',$3,'source_bundle','{}','basis:test',true,'observed','accepted',$4,'pipeline')",
         &[&id("premium",1), &json!([{"ref":raw,"role":"observation"}]), &json!({"age":"40"}), &id("rd",1)]).unwrap();
+    db.execute("INSERT INTO premium_observation(id,evidence,raw_amount,price_basis,observed_at,source_as_of,payment_cycle,conditions,package_binding,missing_dimensions,comparison_basis_id,comparison_eligible,value_state,review_status,origin)
+        VALUES ($1,$2,100,'illustrative',now(),'2026-01-01','monthly',$3,'source_bundle','{}','basis:test',false,'observed','pending','pipeline')",
+        &[&id("premium",2), &json!([{"ref":raw,"role":"observation"}]), &json!({"age":"40"})]).unwrap();
     repo.refresh().unwrap();
-    assert_eq!(repo.list("premium_observations").len(), 1);
+    assert_eq!(repo.list("premium_observations").len(), 2);
     assert!(repo.check_candidate(None).unwrap().is_empty());
     repo.promote_candidate("candidate:next", None).unwrap();
     let members: Value = db
@@ -618,8 +621,8 @@ fn historical_bundle_is_replayable_but_not_a_candidate_member() {
         .is_none_or(Vec::is_empty));
     assert_eq!(
         db.query_one(
-            "SELECT content->>'comparison_eligible' FROM premium_observation_content",
-            &[]
+            "SELECT content->>'comparison_eligible' FROM premium_observation_content WHERE id=$1",
+            &[&id("premium", 1)]
         )
         .unwrap()
         .get::<_, String>(0),

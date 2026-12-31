@@ -109,6 +109,12 @@ class G4cIntegrationRows(unittest.TestCase):
 
 
 class FinalAuditCoverage(unittest.TestCase):
+    def test_offline_pilot_cannot_become_a_product_prerequisite(self):
+        data = tasks()
+        enumeration = next(t for t in data["tasks"] if t["id"] == "T-DT-04")
+        enumeration["prereq_tasks"].append("T-DT-08")
+        self.assertFalse(results(T=data)["G4b"]["ok"])
+
     def test_daemon_reintroduced_through_rehearsal_fails_g4b(self):
         data = tasks()
         rehearsal = next(t for t in data["tasks"] if t["id"] == "T-OP-07")

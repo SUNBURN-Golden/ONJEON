@@ -309,6 +309,7 @@ fn unknown_eligibility_also_absorbs_amount_date_and_runtime_type_errors() {
         (
             json!({"lt": [reversed_days, 1]}),
             EvalError::Type {
+                input_names: Box::new(["date".into()]),
                 path: "amount.if.lt[0]".into(),
                 message: "days_between needs the first date on or before the second, \
                           found the second 1 day(s) earlier; compare the dates with \

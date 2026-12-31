@@ -184,10 +184,10 @@ class PurposeRowsFollow09(unittest.TestCase):
         self.assertIn("condition-labels-factual", mb["required_test_ids"])
         self.assertTrue(any(t.startswith("시험 condition-labels-factual(09 P18)") for t in mb["tests"]))
         self.assertTrue(any("사실 라벨" in c and "09 P18" in c for c in mb["done_criteria"]))
-        row = table_row((BUNDLE / "03_작업명세.md").read_text(encoding="utf-8"), "T-MB-02")
-        self.assertIsNotNone(row)
         spec = (BUNDLE / "03_작업명세.md").read_text(encoding="utf-8")
-        self.assertIn("| decisive-conditions-not-hidden, condition-labels-factual |", spec)
+        row = next(line for line in spec.splitlines() if line.startswith("| T-MB-02 | path:"))
+        ids = row.strip().strip("|").rsplit("|", 1)[1].strip().split(", ")
+        self.assertCountEqual(mb["required_test_ids"], ids)
         self.assertIn("**`condition-labels-factual`**", decision_paragraph(self.text, "P18"))
 
     def test_no_row_claims_evidence_that_does_not_exist(self):

@@ -27,7 +27,13 @@
 //! S3 REST API over plain HTTP (the local Compose object store and test emulators).
 //! Remote calls are disabled in this crate. Its budget session has no public constructor and
 //! its archive store supports only loopback HTTP. Budgeted R2 runs use the Python tool.
+//!
+//! [`adapters`] (T-DT-04, DATA_PIPELINE_CONTRACT §1·§2, ADR-0018) adds the denominator
+//! layer on top of the archive: institution loading from `data/registry`, per-institution
+//! discovery adapters, `DiscoveryManifest` records, and the institution progress table
+//! whose acquired counts never include reason-only items.
 
+pub mod adapters;
 pub mod archive;
 pub mod budget;
 pub mod digest;

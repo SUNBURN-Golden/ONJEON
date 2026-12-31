@@ -155,8 +155,9 @@ def h_terminate_process(core, d, task_id, args, ctx, env):
     core.rec.side_effect(d, task_id, "terminate_process", lease_id=lease_id, queued=True)
 
 
-def _revoke_one(core, d, task_id, sid):
-    lease_id = (d["tasks"][task_id].get("lease_record") or {}).get("lease_id")
+def _revoke_one(core, d, task_id, sid, lease_id=None):
+    if lease_id is None:
+        lease_id = (d["tasks"][task_id].get("lease_record") or {}).get("lease_id")
     name = credential_name(core, sid)
     _queue_cleanup(d, task_id, "revoke", lease_id, credential=name)
     record_revocation(core, d, task_id, sid, name, lease_id)
@@ -165,6 +166,8 @@ def _revoke_one(core, d, task_id, sid):
 def record_revocation(core, d, task_id, sid, name, lease_id):
     t = d["tasks"][task_id]
     hr = t.get("handoff_record")
+    if hr is not None and hr["lease_id"] != lease_id:
+        hr = None  # Late cleanup must not mark a different handoff's credentials as revoked.
     first = hr is None or name not in hr["credentials_revoked"]
     if hr is not None and name not in hr["credentials_revoked"]:
         hr["credentials_revoked"].append(name)
@@ -177,7 +180,7 @@ def h_revoke_write_credential(core, d, task_id, args, ctx, env):
 
 
 def h_revoke_preserve_credential(core, d, task_id, args, ctx, env):
-    _revoke_one(core, d, task_id, "revoke_preserve_credential")
+    _revoke_one(core, d, task_id, "revoke_preserve_credential", args.get("lease_id"))
 
 
 def h_revoke_token(core, d, task_id, args, ctx, env):
@@ -253,6 +256,7 @@ def h_increment_attempt(core, d, task_id, args, ctx, env):
     ts = d["tasks"][task_id]["task_state"]
     ts["attempt"] += 1
     ts["return_code"] = None
+    ts["stop_requested_at"] = None
     core.rec.side_effect(d, task_id, "increment_attempt", attempt=ts["attempt"])
 
 
@@ -266,8 +270,8 @@ def h_create_handoff_record(core, d, task_id, args, ctx, env):
 
 def h_request_stop(core, d, task_id, args, ctx, env):
     ts = d["tasks"][task_id]["task_state"]
-    if ts["stop_requested_at"] is None:
-        ts["stop_requested_at"] = core.clock.now()
+    if args.get("record_owner_stop"):
+        ts["stop_requested_at"] = ctx.value("clock.now")
     core.rec.side_effect(d, task_id, "request_stop", deadline=ctx.value(args.get("deadline")))
 
 

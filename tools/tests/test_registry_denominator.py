@@ -43,21 +43,30 @@ class RegistryCounts(unittest.TestCase):
         self.assertEqual(sum(not r["disclosure_url"].strip() for r in self.insurers), 45)
         self.assertTrue(all(r["disclosure_status"] == "unqueried" for r in reachable))
 
+    def test_initial_discovery_updates_only_the_eight_verified_entries(self):
+        self.assertEqual(Counter(r["product_list_status"] for r in self.insurers),
+                         Counter(unqueried=45, failed=7, blocked=1))
+        self.assertEqual({r["insurer_id"] for r in self.insurers if r["product_list_status"] != "unqueried"},
+                         {r["insurer_id"] for r in self.insurers if rn.disclosure_entry_reachable(r)})
+
     def test_no_product_list_is_enumerated_yet(self):
         included = [row for row in self.insurers + rows("cooperatives_and_others")
                     if row["in_denominator"] == "true"]
-        self.assertEqual(Counter(r["product_list_status"] for r in included), Counter(unqueried=54))
+        self.assertEqual(Counter(r["product_list_status"] for r in included), Counter(unqueried=46, failed=7, blocked=1))
         epost = next(row for row in included if row["insurer_id"] == "public-epost")
+        self.assertEqual(epost["product_list_status"], "unqueried")
         self.assertIn("disclosure_entry_missing", codes(epost))
 
     def test_reason_code_counts(self):
         per_code = Counter(c for r in self.insurers for c in codes(r))
-        self.assertEqual(per_code, Counter({"awaiting_T-DT-04": 53, "awaiting_domestic_env": 53,
-                                            "disclosure_entry_missing": 45, "foreign_sandbox_geo_blocked": 3}))
+        self.assertEqual(per_code, Counter({"awaiting_T-DT-04": 45, "awaiting_domestic_env": 45,
+                                           "disclosure_entry_missing": 45, "foreign_sandbox_geo_blocked": 3,
+                                           "initial_discovery_partial": 4, "initial_discovery_failed": 3,
+                                           "initial_discovery_blocked": 1}))
 
 
 class RegistryConsistency(unittest.TestCase):
-    TABLES = ("insurers", "cooperatives_and_others")
+    TABLES = ("insurers", "cooperatives_and_others", "excluded_or_historical")
 
     def each(self):
         for name in self.TABLES:
@@ -78,6 +87,12 @@ class RegistryConsistency(unittest.TestCase):
                 self.assertTrue(r["product_list_reason"].strip())
                 got = codes(r)
                 self.assertTrue(set(got) <= set(rn.PRODUCT_LIST_REASON_CODES), got)
+                if r.get("historical_product_scope") == "review_required":
+                    self.assertEqual(got, ["historical_scope_unverified"])
+                    continue
+                if r.get("historical_product_scope") == "out_of_scope":
+                    self.assertEqual(got, ["historical_out_of_scope"])
+                    continue
                 self.assertEqual(got[:2], ["awaiting_T-DT-04", "awaiting_domestic_env"])
                 reachable = bool(r["disclosure_url"].strip()) and r["disclosure_access"] == "reachable"
                 self.assertEqual("disclosure_entry_missing" in got, not reachable)
@@ -179,6 +194,18 @@ class DomesticEnvironmentGate(unittest.TestCase):
         self.task = next(t for t in tasks if t["id"] == "T-DT-04")
         self.tasks = tasks
 
+    def test_t_dt_04_tracks_historical_products_and_keeps_epost_in_the_institution_denominator(self):
+        registry_inputs = {path for path in self.task["consumes"] if path.startswith("path:data/registry/")}
+        self.assertEqual(registry_inputs, {"path:data/registry/insurers.csv",
+                                           "path:data/registry/cooperatives_and_others.csv",
+                                           f"path:data/registry/{rn.HISTORICAL_TABLE}"})
+        criteria = next(c for c in self.task["done_criteria"] if "in_scope" in c)
+        for phrase in ("원판매사 ID", "승계 기관", "review_required", "out_of_scope", "P01"):
+            self.assertIn(phrase, criteria)
+        institution_criteria = next(c for c in self.task["done_criteria"] if "in_denominator=true" in c)
+        self.assertIn("우체국보험을 포함", institution_criteria)
+        self.assertIn("공제는 분모에서 제외", institution_criteria)
+
     def test_t_dt_04_real_data_still_waits_for_o19_after_d04_resolution(self):
         self.assertEqual(self.task["decision_gates"]["real_data"], ["O19"])
         self.assertEqual(self.task["decision_gates"]["start"], [])
@@ -188,8 +215,11 @@ class DomesticEnvironmentGate(unittest.TestCase):
 
     def test_t_dt_04_consumes_both_registry_inputs_and_keeps_epost(self):
         registry_inputs = {path for path in self.task["consumes"] if path.startswith("path:data/registry/")}
-        self.assertEqual(registry_inputs, {"path:data/registry/insurers.csv",
-                                           "path:data/registry/cooperatives_and_others.csv"})
+        historical_input = "path:data/registry/excluded_or_historical.csv"
+        self.assertIn(historical_input, registry_inputs)
+        institution_inputs = registry_inputs - {historical_input}
+        self.assertEqual(institution_inputs, {"path:data/registry/insurers.csv",
+                                              "path:data/registry/cooperatives_and_others.csv"})
         criteria = "\n".join(self.task["done_criteria"])
         self.assertIn("in_denominator=true", criteria)
         self.assertIn("우체국보험을 포함", criteria)

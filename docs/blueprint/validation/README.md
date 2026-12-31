@@ -15,7 +15,9 @@
 | `REVERIFY_AUDIT1_STORAGE_DOCS.md` | BLUEPRINT의 R2 보존 완료·남은 조건·코드 목록 수정과 회귀 시험, 기존 R2 기록 대조 |
 | `REVERIFY_AUDIT1_DEC_RECORDS.md` | BLUEPRINT §0.1의 DEC 결정 게이트 기록 정의와 결정 원장 §3의 세 기록·상태 등록, 회귀 시험과 프로젝트 검사 결과 |
 
-실제 조항에서 만든 규칙은 `publication_state=fixture_only`로 고정된다. `encoded/*.json`의 `rules[].file`이 현행 규칙 위치를 가리킨다. 교보 암 주계약·종신 재해사망·질병사망의 개정 규칙은 `packages/rules-engine/tests/fixtures/real/`에 있고, 해당 규칙의 이전 판과 나머지 규칙은 `packages/fixtures/rules/real/`에 있다.
+실제 조항에서 만든 규칙은 `publication_state=fixture_only`로 고정된다. 공유 원본은 `packages/fixtures/rules/real/`에, 교보 암 주계약과 종신 재해사망·질병사망의 개정판은 `packages/rules-engine/tests/fixtures/real/`에 있다.
+
+`encoded/*.json`의 `rules[].file`은 규칙의 출처를 가리킨다. 종신 사망 두 규칙은 `file`에 보장개시일 하한을 추가한 교체 파일을, `revision`에 계약자와 수익자의 고의를 구분하는 개정판을 기록한다. `tools/rule_fixture_catalog.py`는 `packages/rules-engine/fixtures/rules/replacements.json`에 고정된 원본·교체 경로와 해시를 대조한다. 문서 검증과 엔진 시험은 교체 파일에서 바뀐 조건이 `death_date >= coverage_start_date` 하나인지 확인한 뒤 이 조건을 개정판에 적용한다.
 
 V1 종료의 담당·순서·필수 증거와 미재생성 6건 목록은 [Audit 2 V1 종료 결정](../../decisions/audit2-v1-gate-closure.md)을 따른다. 현재 관문은 미통과이며, 로컬 시험 통과와 DEC-D-02 기록만으로 재현·교차 검수 완료로 바꾸지 않는다.
 
@@ -49,6 +51,8 @@ python3 -I tools/verify_sources.py detect --out NEW_DIR --raw file:///…/raw --
 Audit 4에서는 `samples.csv`의 `sha256`이 정확히 64자리 ASCII 16진수인지, `url`이 호스트가 있고 자격증명·공백·제어문자·역슬래시가 없는 HTTPS URL인지 검사한다. `object_key`도 잘못된 해시를 저장소 조회 전에 거부한다. 최초 HTTP·FTP·file URL을 받지 않으며 HTTPS→HTTP 이동은 다음 요청 전에 차단한다. 로컬 보관소를 지정하는 `--raw file://…`는 출처 URL과 별개로 계속 지원한다. [수정·회귀 증거](../audits/2026-11-03_samples_csv_validation.md).
 
 Audit 3에서는 표준 urllib가 다음 URL을 열기 전에 중간 30x 본문을 무제한 `read()`하는 경로도 제거했다. 301·302·303·307·308 본문은 읽지 않고 연결을 닫으며, URL 정규화·출처 제한·루프 제한은 유지한다. 최종 문서만 위의 256 MiB 검사를 거쳐 해시·다운로드·보관 대상이 된다. [기준 코드 실패 재현과 회귀 검증](../audits/2026-10-28_verify_sources_redirect_cap.md).
+
+Audit 9에서는 MIME과 시그니처가 HTML 표본과 일치하는 응답도 앞 64 KiB에서 알려진 해외 접속 제한 문구를 검사한다. 검사 경계에서 멀티바이트 문자가 잘려도 그 앞의 완전한 문자는 디코딩한다. 서비스 중단 문구는 페이지 제목(`title`)과 최상위 제목(`h1`)에서 검사하며 링크, 탐색 메뉴, 바닥글의 공지는 제외한다. 차단·중단 응답은 `fetch_failed`와 `block_page` 상세 사유를 남기며 현재 해시 비교와 보관에서 제외한다. [회귀 증거](../audits/2026-12-01_detect_soft_block_saved_as_changed.md).
 
 ### HTML 본문 해시
 

@@ -364,7 +364,28 @@ class UnknownOverlap {
       };
 }
 
-/// 결론별 부분 보류 표시 (02 §1.6·§2.4)
+/// 결론의 보류 상태와 미확인 항목
+class DependencyStatus {
+  final String dependencyState;
+  final List<UnknownOverlap> unknownOverlap;
+
+  const DependencyStatus({
+    required this.dependencyState,
+    required this.unknownOverlap,
+  });
+
+  factory DependencyStatus.fromJson(Map<String, dynamic> json) => DependencyStatus(
+        dependencyState: json['dependency_state'] as String,
+        unknownOverlap: (json['unknown_overlap'] as List<dynamic>).map((e) => UnknownOverlap.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'dependency_state': dependencyState,
+        'unknown_overlap': unknownOverlap.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 개인 계약 합산 결론의 부분 보류 표시 (02 §1.6·§2.4)
 class DependencyInfo {
   /// kept, held, partial. 어휘 축 승격 대기
   final String dependencyState;
@@ -453,7 +474,7 @@ class ViewLine {
   final List<Amount>? amounts;
   final List<ViewValue>? values;
   final List<String>? gaps;
-  final DependencyInfo? dependency;
+  final DependencyStatus? dependency;
 
   const ViewLine({
     required this.line,
@@ -474,7 +495,7 @@ class ViewLine {
         amounts: json['amounts'] == null ? null : (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
         values: json['values'] == null ? null : (json['values'] as List<dynamic>).map((e) => ViewValue.fromJson(e as Map<String, dynamic>)).toList(),
         gaps: json['gaps'] == null ? null : (json['gaps'] as List<dynamic>).map((e) => e as String).toList(),
-        dependency: json['dependency'] == null ? null : DependencyInfo.fromJson(json['dependency'] as Map<String, dynamic>),
+        dependency: json['dependency'] == null ? null : DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>),
       );
 
   Map<String, dynamic> toJson() => {
@@ -843,10 +864,15 @@ class AppliedEdition {
       };
 }
 
-/// 계약의 담보 구성 한 건
+/// 계약의 담보 구성 한 건. 가입금액을 읽지 못한 상태도 숫자로 바꾸지 않고 value_state·unknown_reason으로 보존한다(I1)
 class SnapshotComponent {
   final String covRef;
-  final int insuredAmountKrw;
+  /// 원문에서 확인한 담보 가입금액. value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
+  final int? insuredAmountKrw;
+  /// 가입금액을 무엇으로 아는가. not_found·unreadable·conflicting을 0원으로 기록하지 않는다
+  final ValueState valueState;
+  /// 가입금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
+  final String? unknownReason;
   /// pdf_extracted, user_stated, user_confirmed_extract, assumed, release_derived (02 §1.4)
   final FactSource factSource;
   /// user, insurer, document, none (02 §1.4)
@@ -855,7 +881,9 @@ class SnapshotComponent {
 
   const SnapshotComponent({
     required this.covRef,
-    required this.insuredAmountKrw,
+    this.insuredAmountKrw,
+    required this.valueState,
+    this.unknownReason,
     required this.factSource,
     required this.confirmParty,
     required this.asOf,
@@ -863,7 +891,9 @@ class SnapshotComponent {
 
   factory SnapshotComponent.fromJson(Map<String, dynamic> json) => SnapshotComponent(
         covRef: json['cov_ref'] as String,
-        insuredAmountKrw: json['insured_amount_krw'] as int,
+        insuredAmountKrw: json['insured_amount_krw'] == null ? null : json['insured_amount_krw'] as int,
+        valueState: ValueState.fromJson(json['value_state'] as String),
+        unknownReason: json['unknown_reason'] == null ? null : json['unknown_reason'] as String,
         factSource: FactSource.fromJson(json['fact_source'] as String),
         confirmParty: ConfirmParty.fromJson(json['confirm_party'] as String),
         asOf: json['as_of'] as String,
@@ -871,7 +901,9 @@ class SnapshotComponent {
 
   Map<String, dynamic> toJson() => {
         'cov_ref': covRef,
-        'insured_amount_krw': insuredAmountKrw,
+        if (insuredAmountKrw != null) 'insured_amount_krw': insuredAmountKrw!,
+        'value_state': valueState.toJson(),
+        if (unknownReason != null) 'unknown_reason': unknownReason!,
         'fact_source': factSource.toJson(),
         'confirm_party': confirmParty.toJson(),
         'as_of': asOf,
@@ -890,7 +922,8 @@ class ContractSnapshot {
   final List<Object?> specialConditions;
   /// 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
   final List<Object?> usageCounters;
-  final Sensitivity sensitivity;
+  /// 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
+  final ContractSnapshotSensitivity sensitivity;
   final String? userConfirmedAt;
 
   const ContractSnapshot({
@@ -915,7 +948,7 @@ class ContractSnapshot {
         components: (json['components'] as List<dynamic>).map((e) => SnapshotComponent.fromJson(e as Map<String, dynamic>)).toList(),
         specialConditions: (json['special_conditions'] as List<dynamic>).map((e) => e).toList(),
         usageCounters: (json['usage_counters'] as List<dynamic>).map((e) => e).toList(),
-        sensitivity: Sensitivity.fromJson(json['sensitivity'] as String),
+        sensitivity: ContractSnapshotSensitivity.fromJson(json['sensitivity'] as String),
         userConfirmedAt: json['user_confirmed_at'] == null ? null : json['user_confirmed_at'] as String,
       );
 
@@ -1020,6 +1053,207 @@ class CoverageDetail {
         'capabilities': capabilities.map((e) => e.toJson()).toList(),
         'layers': layers.map((e) => e.toJson()).toList(),
         'result_state': resultState.toJson(),
+      };
+}
+
+/// DiscoveryListing
+class DiscoveryListing {
+  /// 공시실의 탭 분류
+  final SaleStatus saleStatus;
+  final DisclosureRequest request;
+  final String? observedAt;
+  /// 실행 중 관측한 HTTP 상태
+  final int? httpStatus;
+  /// 파서에 전달된 목록 바이트의 해시
+  final String? responseSha256;
+  final ListingTermination? termination;
+  final DiscoveryGap? gap;
+  final List<DisclosedSaleRow> rows;
+
+  const DiscoveryListing({
+    required this.saleStatus,
+    required this.request,
+    this.observedAt,
+    this.httpStatus,
+    this.responseSha256,
+    this.termination,
+    this.gap,
+    required this.rows,
+  });
+
+  factory DiscoveryListing.fromJson(Map<String, dynamic> json) => DiscoveryListing(
+        saleStatus: SaleStatus.fromJson(json['sale_status'] as String),
+        request: DisclosureRequest.fromJson(json['request'] as Map<String, dynamic>),
+        observedAt: json['observed_at'] == null ? null : json['observed_at'] as String,
+        httpStatus: json['http_status'] == null ? null : json['http_status'] as int,
+        responseSha256: json['response_sha256'] == null ? null : json['response_sha256'] as String,
+        termination: json['termination'] == null ? null : ListingTermination.fromJson(json['termination'] as Map<String, dynamic>),
+        gap: json['gap'] == null ? null : DiscoveryGap.fromJson(json['gap'] as Map<String, dynamic>),
+        rows: (json['rows'] as List<dynamic>).map((e) => DisclosedSaleRow.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'sale_status': saleStatus.toJson(),
+        'request': request.toJson(),
+        if (observedAt != null) 'observed_at': observedAt!,
+        if (httpStatus != null) 'http_status': httpStatus!,
+        if (responseSha256 != null) 'response_sha256': responseSha256!,
+        if (termination != null) 'termination': termination!.toJson(),
+        if (gap != null) 'gap': gap!.toJson(),
+        'rows': rows.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// ListingTermination
+class ListingTermination {
+  /// 응답에서 확인한 목록 종료 방식
+  final String basis;
+  final int pageCount;
+  /// 명시적으로 빈 목록은 종료 근거와 함께 0으로 기록
+  final int rowCount;
+
+  const ListingTermination({
+    required this.basis,
+    required this.pageCount,
+    required this.rowCount,
+  });
+
+  factory ListingTermination.fromJson(Map<String, dynamic> json) => ListingTermination(
+        basis: json['basis'] as String,
+        pageCount: json['page_count'] as int,
+        rowCount: json['row_count'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'basis': basis,
+        'page_count': pageCount,
+        'row_count': rowCount,
+      };
+}
+
+/// DiscoveryGap
+class DiscoveryGap {
+  final AcquisitionStatus acquisitionStatus;
+  final String reason;
+
+  const DiscoveryGap({
+    required this.acquisitionStatus,
+    required this.reason,
+  });
+
+  factory DiscoveryGap.fromJson(Map<String, dynamic> json) => DiscoveryGap(
+        acquisitionStatus: AcquisitionStatus.fromJson(json['acquisition_status'] as String),
+        reason: json['reason'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'acquisition_status': acquisitionStatus.toJson(),
+        'reason': reason,
+      };
+}
+
+/// DisclosedSaleRow
+class DisclosedSaleRow {
+  /// 출처 목록 안에서의 행 식별자
+  final String listingRowId;
+  /// 응답 배열의 1부터 시작하는 위치
+  final int sourceRowNumber;
+  /// 보험사가 게시한 코드
+  final String productCode;
+  final String? referenceProductCode;
+  final String? productGroupCode;
+  final String productName;
+  final String saleStart;
+  /// 출처가 무기한을 표시하면 null
+  final String? saleEnd;
+  final List<ExpectedDocument> expectedDocuments;
+
+  const DisclosedSaleRow({
+    required this.listingRowId,
+    required this.sourceRowNumber,
+    required this.productCode,
+    this.referenceProductCode,
+    this.productGroupCode,
+    required this.productName,
+    required this.saleStart,
+    required this.saleEnd,
+    required this.expectedDocuments,
+  });
+
+  factory DisclosedSaleRow.fromJson(Map<String, dynamic> json) => DisclosedSaleRow(
+        listingRowId: json['listing_row_id'] as String,
+        sourceRowNumber: json['source_row_number'] as int,
+        productCode: json['product_code'] as String,
+        referenceProductCode: json['reference_product_code'] == null ? null : json['reference_product_code'] as String,
+        productGroupCode: json['product_group_code'] == null ? null : json['product_group_code'] as String,
+        productName: json['product_name'] as String,
+        saleStart: json['sale_start'] as String,
+        saleEnd: json['sale_end'] == null ? null : json['sale_end'] as String,
+        expectedDocuments: (json['expected_documents'] as List<dynamic>).map((e) => ExpectedDocument.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'listing_row_id': listingRowId,
+        'source_row_number': sourceRowNumber,
+        'product_code': productCode,
+        if (referenceProductCode != null) 'reference_product_code': referenceProductCode!,
+        if (productGroupCode != null) 'product_group_code': productGroupCode!,
+        'product_name': productName,
+        'sale_start': saleStart,
+        'sale_end': saleEnd == null ? null : saleEnd,
+        'expected_documents': expectedDocuments.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 보험사 공시 목록 한 회차의 조회 범위, 종료 근거, 판매본·기대 문서 및 미탐색 구간.
+class DiscoveryManifest {
+  final String schemaVersion;
+  final String adapterVersion;
+  final String sourceId;
+  final String insurerId;
+  /// 공시 조회 채널
+  final String channel;
+  /// 로컬 재생 또는 시험 전용. 제품 완료 증거에서 제외한다.
+  final bool fixtureOnly;
+  final List<DocRole> queriedDocRoles;
+  /// 요청 범위의 모든 목록이 종료 근거를 가짐. 다른 채널·자료나 문서 원본 확보까지 보증하지 않는다.
+  final bool complete;
+  final List<DiscoveryListing> listings;
+
+  const DiscoveryManifest({
+    required this.schemaVersion,
+    required this.adapterVersion,
+    required this.sourceId,
+    required this.insurerId,
+    required this.channel,
+    required this.fixtureOnly,
+    required this.queriedDocRoles,
+    required this.complete,
+    required this.listings,
+  });
+
+  factory DiscoveryManifest.fromJson(Map<String, dynamic> json) => DiscoveryManifest(
+        schemaVersion: json['schema_version'] as String,
+        adapterVersion: json['adapter_version'] as String,
+        sourceId: json['source_id'] as String,
+        insurerId: json['insurer_id'] as String,
+        channel: json['channel'] as String,
+        fixtureOnly: json['fixture_only'] as bool,
+        queriedDocRoles: (json['queried_doc_roles'] as List<dynamic>).map((e) => DocRole.fromJson(e as String)).toList(),
+        complete: json['complete'] as bool,
+        listings: (json['listings'] as List<dynamic>).map((e) => DiscoveryListing.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'schema_version': schemaVersion,
+        'adapter_version': adapterVersion,
+        'source_id': sourceId,
+        'insurer_id': insurerId,
+        'channel': channel,
+        'fixture_only': fixtureOnly,
+        'queried_doc_roles': queriedDocRoles.map((e) => e.toJson()).toList(),
+        'complete': complete,
+        'listings': listings.map((e) => e.toJson()).toList(),
       };
 }
 
@@ -1195,10 +1429,10 @@ class EvaluationResult {
   final String ruleVersion;
   /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
   final PublicationState? publicationState;
-  /// 규칙이 속한 릴리스. fixture 규칙만 null
+  /// 규칙이 속한 릴리스. publication_state가 있는 결과에서는 fixture_only만 null이다. publication_state를 생략한 이전 엔진 빌드 결과는 호환을 위해 이 조합을 검사하지 않는다
   final String? releaseId;
   final String ruleContentHash;
-  /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+  /// 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
   final List<String> evidenceRefs;
   /// 규칙 DSL 판
   final String schemaVersion;
@@ -1337,6 +1571,75 @@ class EvidenceView {
       };
 }
 
+/// DisclosureRequest
+class DisclosureRequest {
+  final String method;
+  final String url;
+  /// POST 폼 필드
+  final Map<String, String>? form;
+
+  const DisclosureRequest({
+    required this.method,
+    required this.url,
+    this.form,
+  });
+
+  factory DisclosureRequest.fromJson(Map<String, dynamic> json) => DisclosureRequest(
+        method: json['method'] as String,
+        url: json['url'] as String,
+        form: json['form'] == null ? null : (json['form'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'method': method,
+        'url': url,
+        if (form != null) 'form': form!.map((k, v) => MapEntry(k, v)),
+      };
+}
+
+/// 한 공시 판매본에서 기대하는 문서. 발견 근거와 원문 확보 상태를 별도로 기록한다.
+class ExpectedDocument {
+  final String expectedDocumentId;
+  final String listingRowId;
+  final DocRole docRole;
+  /// 종류별 기대 근거가 되는 출처 목록의 필드
+  final String sourceField;
+  final AcquisitionStatus acquisitionStatus;
+  /// 목록에서 확인한 호출 형태. 비어 있으면 이 관측에서 참조를 찾지 못했다.
+  final DisclosureRequest? documentRequest;
+  final String? gapReason;
+
+  const ExpectedDocument({
+    required this.expectedDocumentId,
+    required this.listingRowId,
+    required this.docRole,
+    required this.sourceField,
+    required this.acquisitionStatus,
+    this.documentRequest,
+    this.gapReason,
+  });
+
+  factory ExpectedDocument.fromJson(Map<String, dynamic> json) => ExpectedDocument(
+        expectedDocumentId: json['expected_document_id'] as String,
+        listingRowId: json['listing_row_id'] as String,
+        docRole: DocRole.fromJson(json['doc_role'] as String),
+        sourceField: json['source_field'] as String,
+        acquisitionStatus: AcquisitionStatus.fromJson(json['acquisition_status'] as String),
+        documentRequest: json['document_request'] == null ? null : DisclosureRequest.fromJson(json['document_request'] as Map<String, dynamic>),
+        gapReason: json['gap_reason'] == null ? null : json['gap_reason'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'expected_document_id': expectedDocumentId,
+        'listing_row_id': listingRowId,
+        'doc_role': docRole.toJson(),
+        'source_field': sourceField,
+        'acquisition_status': acquisitionStatus.toJson(),
+        if (documentRequest != null) 'document_request': documentRequest!.toJson(),
+        if (gapReason != null) 'gap_reason': gapReason!,
+      };
+}
+
 /// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
 class NeedReason {
   /// fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
@@ -1422,7 +1725,7 @@ class NeedResult {
   final List<NeedReason> reasons;
   final List<DecisiveInput> decisiveInputs;
   final ConclusionDependency? deps;
-  final DependencyInfo? dependency;
+  final DependencyStatus? dependency;
   final ResultState resultState;
 
   const NeedResult({
@@ -1447,7 +1750,7 @@ class NeedResult {
         reasons: (json['reasons'] as List<dynamic>).map((e) => NeedReason.fromJson(e as Map<String, dynamic>)).toList(),
         decisiveInputs: (json['decisive_inputs'] as List<dynamic>).map((e) => DecisiveInput.fromJson(e as Map<String, dynamic>)).toList(),
         deps: json['deps'] == null ? null : ConclusionDependency.fromJson(json['deps'] as Map<String, dynamic>),
-        dependency: json['dependency'] == null ? null : DependencyInfo.fromJson(json['dependency'] as Map<String, dynamic>),
+        dependency: json['dependency'] == null ? null : DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>),
         resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
       );
 
@@ -1858,7 +2161,7 @@ class PlanView {
 /// 가격에 포함된 담보 한 건. 묶음 금액을 담보 단가로 배분하지 않는다
 class PremiumComponent {
   final String covRef;
-  /// 원문에서 확인한 담보 가입금액. 미확인 시 생략하며 비교 자격은 보류한다
+  /// 원문에서 확인한 담보 가입금액. 미확인 시 생략하거나 null이며 비교 자격은 보류한다
   final int? insuredAmountKrw;
 
   const PremiumComponent({
@@ -1978,7 +2281,7 @@ class PremiumObservation {
   final List<EvidenceLink> evidence;
   /// 가격 원문 바이트의 불변 개정 식별자(raw:sha256). 같은 URL의 가격표 변경도 구분한다
   final String? sourceRevision;
-  /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 금지
+  /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
   final int? rawAmount;
   final PriceBasis priceBasis;
   /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
@@ -2388,19 +2691,22 @@ class ScenarioResult {
   final String covId;
   /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
   final EvaluationResult? evaluation;
+  /// 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+  final String? resultCode;
   final List<InputJudgement> judgements;
   final List<BlockedBy> blockedBy;
   final List<String> remainingGaps;
   final Explain? explain;
-  /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+  /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
   final DisplayStatus displayStatus;
   final ResultState resultState;
-  final DependencyInfo? dependency;
+  final DependencyStatus? dependency;
 
   const ScenarioResult({
     required this.releaseId,
     required this.covId,
     this.evaluation,
+    this.resultCode,
     required this.judgements,
     required this.blockedBy,
     required this.remainingGaps,
@@ -2414,19 +2720,21 @@ class ScenarioResult {
         releaseId: json['release_id'] as String,
         covId: json['cov_id'] as String,
         evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
+        resultCode: json['result_code'] == null ? null : json['result_code'] as String,
         judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
         blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
         remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
         explain: json['explain'] == null ? null : Explain.fromJson(json['explain'] as Map<String, dynamic>),
         displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
         resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
-        dependency: json['dependency'] == null ? null : DependencyInfo.fromJson(json['dependency'] as Map<String, dynamic>),
+        dependency: json['dependency'] == null ? null : DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>),
       );
 
   Map<String, dynamic> toJson() => {
         'release_id': releaseId,
         'cov_id': covId,
         if (evaluation != null) 'evaluation': evaluation!.toJson(),
+        if (resultCode != null) 'result_code': resultCode!,
         'judgements': judgements.map((e) => e.toJson()).toList(),
         'blocked_by': blockedBy.map((e) => e.toJson()).toList(),
         'remaining_gaps': remainingGaps.map((e) => e).toList(),

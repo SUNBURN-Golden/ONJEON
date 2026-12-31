@@ -46,7 +46,7 @@ def queue(msg):
 
 def result_envelope(status, fields):
     env = dict(envelope_base(), attempt=LEASE["attempt"], builder=LEASE["builder"], runner=LEASE["runner"],
-               status=status, branch=LEASE["branch"], head_sha="h" * 40, touched_paths=[], tests_run=[],
+               status=status, branch=LEASE["branch"], head_sha="a" * 40, touched_paths=[], tests_run=[],
                test_log_ref="standin://log", signals_seen=[], cost_units=0, calls=0, wall_s=0)
     env.update(fields or {})
     if env.get("head_sha") == "@HEAD@":

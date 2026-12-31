@@ -1,0 +1,7 @@
+{
+  "error_class": "internal",
+  "code": "ONJ-TW-X-012",
+  "message_key": "err.engine_evaluation_failed",
+  "retryable": false,
+  "trace_id": "trace-scenario-test"
+}

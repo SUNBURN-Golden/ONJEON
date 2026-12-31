@@ -61,9 +61,10 @@ class FinalGatePrerequisites(unittest.TestCase):
         # keep_set includes the root; spec_check.py G4b computes the final
         # gate's ancestors without it and then subtracts the gate again.
         ancestors = keep_set(self.tasks, FINAL_AUDIT) - {FINAL_AUDIT}
-        self.assertEqual(set(self.tasks) - DAEMON - {FINAL_AUDIT}, ancestors)
+        non_product = DAEMON | {"T-DT-08"}
+        self.assertEqual(set(self.tasks) - non_product - {FINAL_AUDIT}, ancestors)
         self.assertFalse(DAEMON & ancestors)
-        self.assertEqual(DAEMON, set(self.tasks) - ancestors - {FINAL_AUDIT})
+        self.assertEqual(non_product, set(self.tasks) - ancestors - {FINAL_AUDIT})
 
     def test_daemon_reports_are_axis_five_sources_not_prerequisites(self):
         self.assertEqual(AXIS5, set(self.gate["axis5_record_sources"]))

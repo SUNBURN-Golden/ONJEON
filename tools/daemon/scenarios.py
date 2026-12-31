@@ -615,7 +615,7 @@ def m33(rep, R, T):
     rep.eq("격리 뒤 작업 트리는 변하지 않았다(지금 계산한 OID도 같다)", hr["quiescent_tree_oid"], again)
     rep.eq("격리 뒤의 쓰기 시도는 거부되었고 보존본에 없다", (True, False), (len(env.ports.worktree.denied_writes) > 0, "ghost.txt" in c["paths"]))
     rep.eq("정지 확인 시점: 프로세스 0·쓰기 핸들 0", (0, 0), (env.ports.process.alive_count(HANDOFF), env.ports.worktree.open_write_handles(path)))
-    rep.eq("정지 확인의 OID 계산 2회 + 보존 커밋 1회가 같은 함수 git_write_tree_oid", 3, oid_calls)
+    rep.eq("정지 확인에서만 OID 계산 2회, 보존 커밋은 검사한 두 번째 OID 사용", 2, oid_calls)
     rep.eq("끝난 상태: 새 임대(2), 보존 상태 remote_pushed", ("leased", 2, "remote_pushed"),
            (env.state(HANDOFF), t["lease_generation"], hr["preservation_state"]))
     rep.eq("원격 ref == wip_commit_sha", commit_sha, env.ports.git.remote["task/T-MOCK-HANDOFF-a1"])
@@ -748,7 +748,7 @@ def m36(rep, R, T):
         e = env.ports.worktree.trees[path]["files"][rel]
         clone.trees["/c"]["files"][rel] = dict(e)
     rep.eq("커밋에 든 파일만으로 다시 계산한 OID도 같다", c["tree"], _recompute(git, clone))
-    rep.eq("OID 계산은 하나의 함수(정지 확인 2회 + 커밋 1회 + 위 재계산)", True, git.oid_calls >= 3)
+    rep.eq("OID 계산은 하나의 함수(정지 확인 2회와 위 재계산), 커밋은 검사한 OID 사용", 3, git.oid_calls)
     for name, bad in (("다른 해시 정의 없음, 트리 해시는 git_write_tree_oid에서만", static_checks.single_tree_identity_function()),):
         rep.eq("정적: " + name, [], bad)
 
@@ -1047,7 +1047,7 @@ def m38(rep, R, T):
 # =============================================================== M30
 GUARD_FOR = {"conflict": "no_conflict_lease", "writer": "single_writer", "lock": "lock_acquired",
              "parallel": "max_parallel_leases", "slot": "usage_slot_ready", "envelope": "instruction_envelope_valid",
-             "builder": "builder_available"}
+             "builder": "builder_available", "owner_stop": "no_pending_owner_stop"}
 # no runner available also makes the candidate instruction unbuildable, so two guards fail together
 FAILS_WITH = {"builder": ["builder_available", "instruction_envelope_valid"]}
 ALL_TASKS = (BASIC, HANDOFF, OTHER)
@@ -1089,6 +1089,10 @@ def inject(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = None
     elif kind == "builder":
         env.ports.builders.unavailable.update({"mock-builder-1", "mock-builder-2"})
+    elif kind == "owner_stop":
+        # Isolate the common guard from the earlier switch and failed-test noops.
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "!="
 
 
 def release(env, kind, task):
@@ -1104,6 +1108,9 @@ def release(env, kind, task):
         env.ports.catalog.tasks[task]["inputs"] = env._saved_inputs
     elif kind == "builder":
         env.ports.builders.unavailable.clear()
+    elif kind == "owner_stop":
+        guard = next(g for g in env.rules.view["lease_guards"] if g["id"] == GUARD_FOR[kind])
+        guard["check"]["op"] = "=="
 
 
 def _to_pr_open(env, t):
@@ -1394,7 +1401,7 @@ CORE_SCENARIOS = [
     ("M33", "handoff-quiescent-before-preserve", "응답 없는 빌더의 보존: isolate 먼저, 정지 확인 뒤에만 preserve", m33),
     ("M34", "duplicate-delivery-noop", "같은 멱등 키 봉투의 중복 전달은 noop", m34),
     ("M35", "retry-new-idempotency-key", "재개·재임대·인계·복귀마다 새 세대·새 키", m35),
-    ("M36", "preserve-manifest-same-function", "정지 확인 OID와 보존 커밋 tree OID가 같은 함수", m36),
+    ("M36", "preserve-manifest-same-function", "정지 확인에서 검사한 tree OID로 보존 커밋", m36),
     ("M37", "preserve-failure-recoverable-stop", "보존 실패 주입: max_attempts 안 재시도, 넘으면 handoff_blocked", m37),
     ("M38", "daemon-restart-during-handoff", "인계 도중 재시작: phase부터 재개 또는 handoff_blocked", m38),
     ("M39", "envelope-id-distinct-events", "envelope_id가 다르면 별개 사건, 같으면 noop, 없으면 거부", m39),

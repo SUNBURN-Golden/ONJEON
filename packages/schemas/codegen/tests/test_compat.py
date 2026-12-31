@@ -170,9 +170,9 @@ class Diff(unittest.TestCase):
     def test_the_previous_model_includes_openapi_only_axes(self):
         """API types are generated into the same clients, so their axes count as decoded."""
         referenced = compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR))
-        # Neither axis appears in packages/schemas/json; both are required fields of ProductListItem.
-        self.assertIn("sale_status", referenced)
-        self.assertIn("acquisition_status", referenced)
+        # Neither axis appears in packages/schemas/json; both are fields of SourceSummary.
+        self.assertIn("host_access", referenced)
+        self.assertIn("source_change", referenced)
 
     def test_a_directory_without_openapi_falls_back_to_the_json_types(self):
         """Older tags predate openapi/; the check must still read them, without the API axes."""
@@ -181,32 +181,32 @@ class Diff(unittest.TestCase):
             shutil.copytree(sm.JSON_DIR, d / "json")
             shutil.copy(sm.VOCAB_PATH, d / "vocabulary.json")
             shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", d / "Cargo.toml")
-            self.assertNotIn("sale_status", compat.referenced_axes(compat.model_of(d)))
+            self.assertNotIn("host_access", compat.referenced_axes(compat.model_of(d)))
 
     def test_enum_value_addition_to_an_openapi_only_axis_is_breaking(self):
-        """`sale_status` is read by ProductListItem in public.v1.yaml, not by a JSON contract type.
+        """`host_access` is read by SourceSummary in console.v1.yaml, not by a JSON contract type.
 
         The tagged ts-api/dart-api clients parse that required field, so a new value breaks them
         even though no `json/*.schema.json` field decodes the axis."""
-        self.assertIn("sale_status", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+        self.assertIn("host_access", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
 
         def add(v):
-            axis = next(a for a in v["axes"] if a["id"] == "sale_status")
+            axis = next(a for a in v["axes"] if a["id"] == "host_access")
             axis["values"].append({"code": "zz_openapi", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
         breaking, compatible = compat.diff(*models(mutate_vocab=add))
-        self.assertEqual(breaking, ["enum value added to a referenced axis: sale_status.zz_openapi"])
+        self.assertEqual(breaking, ["enum value added to a referenced axis: host_access.zz_openapi"])
         self.assertEqual(compatible, [])
 
     def test_enum_value_addition_to_an_unreferenced_axis_is_compatible(self):
         """No JSON or OpenAPI field of the previous model decodes this axis."""
-        self.assertNotIn("doc_role", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
+        self.assertNotIn("archive_reproduction", compat.referenced_axes(compat.model_of(sm.SCHEMAS_DIR)))
 
         def add(v):
-            axis = next(a for a in v["axes"] if a["id"] == "doc_role")
+            axis = next(a for a in v["axes"] if a["id"] == "archive_reproduction")
             axis["values"].append({"code": "zz_new", "concept_ko": "x", "screen_ko": "x", "deprecated_aliases": []})
         breaking, compatible = compat.diff(*models(mutate_vocab=add))
         self.assertEqual(breaking, [])
-        self.assertEqual(compatible, ["enum value added: doc_role.zz_new"])
+        self.assertEqual(compatible, ["enum value added: archive_reproduction.zz_new"])
 
     def test_values_on_a_new_axis_are_compatible(self):
         """A new axis has no field in the previous client, so its values cannot be decoded there."""
@@ -221,9 +221,9 @@ class Diff(unittest.TestCase):
         # An axis no schema references: removing a referenced one would also leave dangling
         # $refs, which the OpenAPI/JSON lint reports as an invalid schema rather than a diff.
         def drop(v):
-            v["axes"] = [a for a in v["axes"] if a["id"] != "doc_role"]
+            v["axes"] = [a for a in v["axes"] if a["id"] != "archive_reproduction"]
         breaking, _ = compat.diff(*models(mutate_vocab=drop))
-        self.assertEqual(breaking, ["vocabulary axis removed: doc_role"])
+        self.assertEqual(breaking, ["vocabulary axis removed: archive_reproduction"])
 
 
 class Versions(unittest.TestCase):
@@ -381,7 +381,7 @@ class CheckCompatScript(unittest.TestCase):
             text=True,
         ).strip()
 
-    def repo(self, tagged=True, lockfile=True, generated=True, client_change=None):
+    def repo(self, tagged=True, lockfile=True, generated=True, client_change=None, version="0.1.0"):
         root = Path(tempfile.mkdtemp(dir=self.target))
         dst = root / "packages" / "schemas"
         (dst).mkdir(parents=True)
@@ -390,6 +390,7 @@ class CheckCompatScript(unittest.TestCase):
         shutil.copytree(sm.SCHEMAS_DIR / "codegen", dst / "codegen", ignore=shutil.ignore_patterns("tests", "generated", "evidence", "__pycache__"))
         shutil.copy(sm.VOCAB_PATH, dst / "vocabulary.json")
         shutil.copy(sm.SCHEMAS_DIR / "Cargo.toml", dst / "Cargo.toml")
+        self.bump(dst, version)
         if generated:
             shutil.copytree(sm.SCHEMAS_DIR / "src" / "generated", dst / "src" / "generated")
             for lang in ("ts", "dart"):
@@ -403,11 +404,17 @@ class CheckCompatScript(unittest.TestCase):
             client.write_text(source.replace(before, after, 1), encoding="utf-8")
         if lockfile:
             shutil.copy(REPO_LOCK, root / "Cargo.lock")  # the script pins the probe with the repository lockfile
+            lock = root / "Cargo.lock"
+            lines = lock.read_text(encoding="utf-8").splitlines(True)
+            for i, line in enumerate(lines):
+                if line.strip() == 'name = "onjeon-contracts"' and lines[i + 1].strip() == 'version = "0.2.0"':
+                    lines[i + 1] = lines[i + 1].replace("0.2.0", "0.1.0")
+            lock.write_text("".join(lines), encoding="utf-8")
         self.git(root, "init", "-q")
         self.git(root, "add", "-A")
         self.git(root, "commit", "-q", "-m", "baseline")
         if tagged:
-            self.git(root, "tag", "contracts-0.1.0")
+            self.git(root, "tag", f"contracts-{version}")
         if client_change:
             shutil.copyfile(sm.SCHEMAS_DIR / path, client)
         return root, dst
@@ -420,7 +427,9 @@ class CheckCompatScript(unittest.TestCase):
     @staticmethod
     def bump(dst, version):
         p = dst / "Cargo.toml"
-        p.write_text(p.read_text(encoding="utf-8").replace('version = "0.1.0"', f'version = "{version}"', 1), encoding="utf-8")
+        previous = sm.contracts_version(p)
+        manifest = p.read_text(encoding="utf-8")
+        p.write_text(manifest.replace(f'version = "{previous}"', f'version = "{version}"', 1), encoding="utf-8")
 
     def test_unchanged_schemas_pass_against_the_tag_including_the_compile_probe(self):
         root, dst = self.repo()
@@ -478,6 +487,19 @@ class CheckCompatScript(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertIn("the full tagged probe requires tsc and dart", out)
         self.assertNotIn("compatible with", out)
+
+    @unittest.skipUnless(os.environ.get("ONJ_COMPAT_ALL_CLIENTS") == "1", "needs tsc and dart")
+    def test_all_clients_read_the_current_release_with_a_required_baseline(self):
+        version = sm.contracts_version(sm.SCHEMAS_DIR / "Cargo.toml")
+        root, dst = self.repo(version=version)
+        self.git(root, "commit", "-q", "--allow-empty", "-m", "successor")
+        rc, out = self.run_check(root, dst, "--latest", ONJ_REQUIRE_BASELINE="1", ONJ_COMPAT_ALL_CLIENTS="1")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("0 breaking, 0 compatible change(s)", out)
+        self.assertIn("ok   Assertion", out)
+        self.assertIn("== TypeScript: type-check documents against the tagged client", out)
+        self.assertIn("== Dart: read documents with the tagged client", out)
+        self.assertIn(f"compatible with contracts-{version}", out)
 
     @unittest.skipUnless(os.environ.get("ONJ_COMPAT_ALL_CLIENTS") == "1", "needs tsc and dart")
     def test_all_clients_read_compatible_documents_from_a_tagged_baseline(self):
@@ -597,35 +619,35 @@ class CheckCompatScript(unittest.TestCase):
         self.assertNotIn("== compile probe", out)
 
     def test_a_new_value_on_an_openapi_only_axis_fails_without_a_major_bump(self):
-        """Regression: `sale_status` appears in no json schema, but ProductListItem reads it.
+        """Regression: `host_access` appears in no json schema, but SourceSummary reads it.
 
         The tag contains openapi/, so the structural diff must see the API type and report the
         addition as breaking instead of classifying it as a compatible save."""
         root, dst = self.repo()
-        self.mutate_vocab(dst, append_value("sale_status", "zz_new"))
+        self.mutate_vocab(dst, append_value("host_access", "zz_new"))
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 1, out)
-        self.assertIn("BREAKING   enum value added to a referenced axis: sale_status.zz_new", out)
+        self.assertIn("BREAKING   enum value added to a referenced axis: host_access.zz_new", out)
         self.assertIn("breaking change needs a new minor (0.x", out)
         self.assertNotIn("compile probe", out)
 
     def test_a_new_value_on_an_openapi_only_axis_with_a_major_bump_skips_the_probe(self):
         root, dst = self.repo()
-        self.mutate_vocab(dst, append_value("sale_status", "zz_new"))
+        self.mutate_vocab(dst, append_value("host_access", "zz_new"))
         self.bump(dst, "0.2.0")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
-        self.assertIn("BREAKING   enum value added to a referenced axis: sale_status.zz_new", out)
+        self.assertIn("BREAKING   enum value added to a referenced axis: host_access.zz_new", out)
         self.assertIn("compatible with contracts-0.1.0 (breaking, major bumped)", out)
         self.assertNotIn("== compile probe", out)
 
     def test_a_new_value_on_an_unreferenced_axis_is_compatible_and_runs_the_probe(self):
         root, dst = self.repo()
-        self.mutate_vocab(dst, append_value("doc_role", "zz_new"))
+        self.mutate_vocab(dst, append_value("archive_reproduction", "zz_new"))
         self.bump(dst, "0.1.1")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
-        self.assertIn("compatible enum value added: doc_role.zz_new", out)
+        self.assertIn("compatible enum value added: archive_reproduction.zz_new", out)
         self.assertIn("== compile probe", out)
         self.assertNotIn("INCOMPATIBLE", out)
 
@@ -641,13 +663,15 @@ class CheckCompatScript(unittest.TestCase):
         self.assertIn("compatible vocabulary axis added: zz_axis", out)
         self.assertIn("== compile probe", out)
 
-    def test_a_removed_enum_value_fails_without_a_major_bump(self):
+    def test_required_baseline_rejects_removing_a_released_error_class(self):
         root, dst = self.repo()
-        self.mutate_vocab(dst, remove_value("criticality", "c2"))
+        self.git(root, "commit", "-q", "--allow-empty", "-m", "candidate")
+        self.mutate_vocab(dst, remove_value("error_class", "validation"))
         self.bump(dst, "0.1.1")
-        rc, out = self.run_check(root, dst, "contracts-0.1.0")
+        rc, out = self.run_check(root, dst, "--latest", ONJ_REQUIRE_BASELINE="1")
         self.assertEqual(rc, 1, out)
-        self.assertIn("BREAKING   enum value removed: criticality.c2", out)
+        self.assertIn("structural diff against contracts-0.1.0", out)
+        self.assertIn("BREAKING   enum value removed: error_class.validation", out)
         self.assertIn("breaking change needs a new minor (0.x", out)
 
     def test_a_probe_that_cannot_be_prepared_is_a_setup_error_not_a_verdict(self):
@@ -675,15 +699,19 @@ class CheckCompatScript(unittest.TestCase):
         self.assertIn("self-test ok", out)
 
     def test_latest_without_a_predecessor_reports_first_release_and_honors_strict_mode(self):
-        root, dst = self.repo()
+        root, dst = self.repo(tagged=False)
         rc, out = self.run_check(root, dst, "--latest")
         self.assertEqual(rc, 0, out)
         self.assertIn("BASELINE: no previous contracts-* tag in HEAD history", out)
         self.assertIn("self-test ok", out)
-        rc, out = self.run_check(root, dst, "--latest", ONJ_REQUIRE_BASELINE="1")
-        self.assertEqual(rc, 2, out)
-        self.assertIn("ONJ_REQUIRE_BASELINE=1 requires a previous release", out)
-        self.assertNotIn("self-test", out)
+        for tag_at_head in (False, True):
+            with self.subTest(tag_at_head=tag_at_head):
+                if tag_at_head:
+                    self.git(root, "tag", "contracts-0.1.0")
+                rc, out = self.run_check(root, dst, "--latest", ONJ_REQUIRE_BASELINE="1")
+                self.assertEqual(rc, 2, out)
+                self.assertIn("ONJ_REQUIRE_BASELINE=1 requires a previous release", out)
+                self.assertNotIn("self-test", out)
 
     def test_missing_argument_is_a_usage_error(self):
         root, dst = self.repo()

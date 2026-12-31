@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -161,7 +162,52 @@ data = {"eval": "description", "system": "label"}
                 self.assertTrue(self.check_source(source, static_checks.no_scheduler_or_runner))
 
 
+class StaticSourceCache(unittest.TestCase):
+    """audit6 round 3: one all_static() run parses each source once (the CLI timed out under load when
+    every check re-parsed the whole tree). The cache must not change results, must end with the run,
+    and must never serve a direct check call stale content."""
+
+    def test_each_source_is_parsed_once_per_run(self):
+        with mock.patch.object(static_checks.ast, "parse", wraps=static_checks.ast.parse) as parse:
+            static_checks.all_static(RULES)
+        filenames = [call.kwargs["filename"] for call in parse.call_args_list]
+        self.assertTrue(filenames)
+        self.assertEqual(len(filenames), len(set(filenames)), filenames)
+        self.assertEqual(set(filenames), {str(p) for p in static_checks._py_files(static_checks.HERE)})
+
+    def test_results_are_identical_across_runs_and_cache_is_released(self):
+        first = static_checks.all_static(RULES)
+        self.assertIsNone(static_checks._SOURCES.get())
+        second = static_checks.all_static(RULES)
+        self.assertIsNone(static_checks._SOURCES.get())
+        self.assertEqual(first, second)
+        self.assertEqual(sum(bool(v) for _name, v in first), 0, first)
+
+    def test_direct_checks_read_fresh_content_after_a_cached_run(self):
+        static_checks.all_static(RULES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "probe.py"
+            path.write_text("x = 1\n", encoding="utf-8")
+            self.assertEqual(static_checks.no_network_or_cli(Path(directory)), [])
+            path.write_text('__builtins__["eval"]("1")\n', encoding="utf-8")
+            self.assertTrue(static_checks.no_network_or_cli(Path(directory)))
+            # _parse outside a run must also see the rewrite, not a cached tree.
+            path.write_text("import ctypes\n", encoding="utf-8")
+            tree = static_checks._parse(path)
+            self.assertEqual(tree.body[0].names[0].name, "ctypes")
+
+
 class StaticCli(unittest.TestCase):
+    def copy_cli(self, directory):
+        daemon = Path(directory) / "daemon"
+        core = daemon / "core"
+        core.mkdir(parents=True)
+        # The checker reads this file directly, even in a minimal source tree.
+        (core / "rules.py").write_text("", encoding="utf-8")
+        script = daemon / "static_checks.py"
+        shutil.copyfile(static_checks.__file__, script)
+        return script
+
     def run_cli(self, script, *arguments):
         # A different cwd and isolated Python exercise path defaults and the standalone entry point.
         with tempfile.TemporaryDirectory() as directory:
@@ -176,17 +222,15 @@ class StaticCli(unittest.TestCase):
 
     def test_cli_rejects_planted_violations_without_executing_them(self):
         with tempfile.TemporaryDirectory() as directory:
-            daemon = Path(directory) / "daemon"
-            shutil.copytree(static_checks.HERE, daemon,
-                            ignore=shutil.ignore_patterns("runner_verify", "reports", "__pycache__"))
-            script = daemon / "static_checks.py"
+            script = self.copy_cli(directory)
+            probe = script.parent / "core/static_checks.py"
             for source in ('__builtins__["eval"]("1")', 'getattr(os, "system")("unused")',
                            'from os import system as s', 'os.execvpe("unused", [], {})',
                            'os.posix_spawn("unused", [], {})', 'import ctypes', 'while 1:\n    pass',
                            'import pickle as loader', 'import os as op; op.unreviewed_api()',
                            'getattr(__builtins__, "eval")("1")'):
                 with self.subTest(source=source):
-                    (daemon / "core/static_checks.py").write_text(source, encoding="utf-8")
+                    probe.write_text(source, encoding="utf-8")
                     result = self.run_cli(script, "--rules", str(RULES), "--tasks", str(TASKS))
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn("[FAIL]", result.stdout)
@@ -206,11 +250,9 @@ class StaticCli(unittest.TestCase):
 
     def test_cli_invalid_source_is_an_error(self):
         with tempfile.TemporaryDirectory() as directory:
-            daemon = Path(directory) / "daemon"
-            shutil.copytree(static_checks.HERE, daemon,
-                            ignore=shutil.ignore_patterns("runner_verify", "reports", "__pycache__"))
-            (daemon / "core/broken.py").write_text('if\n', encoding="utf-8")
-            result = self.run_cli(daemon / "static_checks.py", "--rules", str(RULES), "--tasks", str(TASKS))
+            script = self.copy_cli(directory)
+            (script.parent / "core/broken.py").write_text('if\n', encoding="utf-8")
+            result = self.run_cli(script, "--rules", str(RULES), "--tasks", str(TASKS))
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertIn("[ERROR]", result.stderr)
             self.assertIn("broken.py", result.stderr)

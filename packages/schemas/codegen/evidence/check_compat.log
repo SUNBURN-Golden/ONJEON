@@ -1,4 +1,5 @@
 $ git tag --list contracts-\*
+contracts-0.1.0
 exit code: 0
 $ bash packages/schemas/codegen/check_compat.sh --selftest
 == self-test: a deleted field must fail the check
@@ -7,12 +8,30 @@ $ bash packages/schemas/codegen/check_compat.sh --selftest
 self-test ok
 exit code: 0
 $ env ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
-BASELINE: no previous contracts-* tag in HEAD history; nothing to compare with.
-== self-test: a deleted field must fail the check
-   structural diff: deleted field detected
-   compile probe: previous client cannot read documents without the deleted field
-self-test ok
+== structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
+BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+compatible optional field added: SnapshotComponent.unknown_reason
+compatible optional field added: ScenarioResult.result_code
+version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
+compatible
+breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
+compatible with contracts-0.1.0 (breaking, major bumped)
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
-error: no previous contracts-* tag in HEAD history; ONJ_REQUIRE_BASELINE=1 requires a previous release
-exit code: 2
+== structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
+BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+compatible optional field added: SnapshotComponent.unknown_reason
+compatible optional field added: ScenarioResult.result_code
+version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
+compatible
+breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
+compatible with contracts-0.1.0 (breaking, major bumped)
+exit code: 0

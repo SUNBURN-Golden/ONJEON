@@ -8,11 +8,16 @@ Static checkers and their rule file. Rules: `infra/ci/deps.json`. Skeleton flags
 python3 -I tools/ci/check_deps.py              # zone dependencies, provider-SDK rule (manifests and imports)
 python3 -I tools/ci/check_leak.py              # I10, I11, 52.3
 python3 -I tools/ci/check_leak.py --selftest   # one planted violation per rule, each must fail for its own rule id
+python3 -I tools/ci/check_release_copy.py    # I15 across web, mobile and display API sources and resources
+python3 -I tools/ci/check_release_copy.py --selftest
+bash tools/drills/rollback.sh               # offline I16 regression with synthetic releases
 python3 -I tools/ci/check_skeleton.py          # flags off, no exposure in app code or config (static)
 python3 -I tools/ci/check_skeleton.py --base-url http://HOST:PORT   # also probe inactive routes on a running server
 python3 -I tools/ci/check_bootstrap.py --strict-paths  # bootstrap-clean-main (static task and repo checks)
 python3 -I tools/ci/check_build_evidence.py    # real next/flutter builds and rehearsal-environment deploy are required
 python3 -I tools/ci/check_build_evidence.py --selftest
+python3 -I tools/ci/check_ci_contract.py       # PR trigger, additive-only vocabulary, Node/Dart contract builds, Compose and runner_verify suites
+python3 -I tools/ci/check_ci_contract.py --selftest
 python3 -I tools/ci/check_product_purpose.py   # 09 P01..P20 evidence owners and product-purpose test IDs
 python3 -I tools/ci/check_history_denominator.py # past editions, two-path AI denominator survey, independent I17 basis, daily check rate
 python3 -I tools/ci/check_history_denominator.py --selftest
@@ -39,9 +44,11 @@ Exit codes: 0 clean, 1 findings, 2 usage or unreadable input. Every finding has 
 |---|---|---|
 | `check_deps` | Cargo, package.json, pubspec, pyproject and requirements manifests, and Rust/TS/Dart imports, stay inside the zone table; provider SDKs appear only under `services/ai-gateway`. Default deny: a `Cargo.toml`, `package.json` or `pubspec.yaml` in no zone fails (pyproject and requirements files are checked for provider SDKs only). The provider-SDK list is an explicit list, not exhaustive; extend `infra/ci/deps.json` when a new SDK appears | DB role grants, credential separation (personal has no R2 token), the `krw` arithmetic lint, "knowledge reads data stores only, not code". Python imports are checked for provider SDKs only. A dev-dependency exception (`dependency_exceptions`) lets that package import the target anywhere in the package, not only in test code |
 | `check_leak` | Textual hits: ad/commission fields in sort/rank/recommend context; sensitivity labels in public serializers, analytics/crash code, agent modules, the AI gateway; log/print calls naming a label or private field; analytics event calls with literal fields outside the allowed list | Data flow. camelCase and PascalCase identifiers are matched through a snake_case form, but other renamings (aliases, abbreviations) are not. A sensitive value passed through an untyped variable is invisible. Multi-line log calls are matched on the first line only. The runtime leak tests of T-PS-04 are the other half |
+| `check_release_copy` | I15 textual hits for review-claim phrases (`전문가 검수`, `검수 완료`) across `apps/web`, `apps/mobile`, `services/api/src` and `services/scenario-api/src` source and display resources, normalizing HTML entities, Unicode/whitespace escapes, NFKC and format characters; the selftest plants one violation per surface and escape form | Assembled or rendered copy, dynamic responses, release distribution text and translations produced at build time. It matches two phrase pairs only, not paraphrases or images. T-OP-07 owns the rendered/distributed surfaces |
 | `check_skeleton` | Every skeleton flag defaults to false and names a gate; no config switches one on; app code does not reference a skeleton flag or route; with `--base-url`, inactive routes answer 404/501 | Without `--base-url` it says nothing about any server. No server or screen exists yet, so today this guards the file and the tree only |
 | `check_bootstrap` | Checks task prerequisites, input availability and references in completion criteria (spec_check G1, G2, G31). A path found in a test command can come from the repo or a prerequisite, or the task can create it within its path permissions. The `시험 …` descriptions are skipped for command path checks. CI uses `--strict-paths` to fail on unavailable paths | Test execution and runtime writes. The real sample build is T-CT-07 |
 | `check_build_evidence` | The task contract requires real `next build` and `flutter build` acceptance on the web/mobile features, and a rehearsal-environment task (T-OP-11) deploys those artifacts to a rehearsal environment before T-OP-07 runs. It also requires T-OP-07 to consume the deploy scripts and completion criteria to name the deployed environment | That any build or deploy ran. The execution logs belong to T-WB-01, T-MB-03 and T-OP-11; production deployment is still blocked by D-03/D-20 |
+| `check_ci_contract` | `ci.yml` and `runner-verify.yml` trigger on pull requests; `ci.yml` runs the Compose tests and `vocab_check.py --additive-since` against the pull-request base (with an `origin/main` merge-base fallback for a new branch); the contract step sets `ONJ_REQUIRE_TOOLCHAINS=1`, installs TypeScript and the Dart SDK, verifies Node and Dart, and runs `build_check.sh`; `runner-verify.yml` runs the full runner_verify suite; no gate has `if:`, `continue-on-error:` or `needs:`; and `ci.yml` runs this checker. `--selftest` plants one violation per rule | That GitHub ran the workflows, that either language compiled on this machine, or that any suite passed. Build, compatibility and test logs are separate evidence. It does not inspect `sources.yml` or the release-readiness evidence |
 | `check_history_denominator` | T-DT-04 enumerates on-sale, discontinued and revised editions; T-DT-07 requires two different-path investigation agents plus a comparison agent, per-path DiscoveryManifest, and rejects completeness/전수 from agreement or capture estimates; T-AP-04 requires an independent denominator basis (not a self-referential one) and the I17 lint; T-DT-05 and the `daily-ops` feature measure `일일 확인 달성률` with failures/not-attempted separated; 09 P01 links the tasks and evidence. Every finding is planner-only | That any survey ran, any data was collected, any rate was measured, or that P01/M3 is complete |
 | `check_row_task_links` | Every task and registered test named in a 09 row's evidence is implemented in that row; P01's Q10 evidence carries T-TW-01; T-AP-09's need-flow test covers the canonical `need_verdict` codes and does not treat `unknown` as a verdict; "가입내역 상태 N 가지", `home_states_N`, the P10 evidence and the readiness judge all match the canonical `policy_holdings_status` states. Mutations cover each rule | That any cited test runs, screen exists or P row closes. It reads the plan, registry and vocabulary only |
 | `check_product_purpose` | All nineteen product-purpose test IDs from 09 §6 and P06's profile rejection ID are in `required_test_ids` on every assigned task (§6 and P06/P16/P17), with `PURPOSE-OWNER` reporting the task and missing ID; P02/P03/P06/P08/P16–P20 include their required evidence owners (`PURPOSE-ROW-OWNER`); every P01..P20 implementation task exists in tasks.json. Missing, duplicate or malformed rows fail closed | That registered tests execute or any product-purpose row has completion evidence |
@@ -74,6 +81,12 @@ requirements fails the job.
 [Audit 9 history/denominator evidence](../evidence/audit9-plan-history-and-denominator-gaps/README.md) ·
 [Audit 9 row/task evidence](../evidence/audit9-09-row-task-mismatch/README.md) ·
 [Audit 9 UX closure evidence](../evidence/audit9-t-ux-01-closure-without-pass/README.md).
+
+`ci.yml` runs `tools/ci/check_ci_contract.py` in `rules-engine` right after the
+workflow security gate, so a deleted, conditioned or softened contract/toolchain
+step fails before the suites it wires. The checker reads the workflows only; the
+gates themselves are executed by the steps it requires. [Audit 9 CI contract
+evidence](../evidence/audit9-ci-contract-and-tool-gates/README.md).
 
 `ci.yml` runs `python3 -I tools/registry_check.py` before dependency installation
 and Rust builds. It reuses `vocab_check.lint_registry` and checks entity/source
@@ -135,13 +148,26 @@ The product-purpose guard runs through `tools/tests/test_product_purpose.py`, di
 
 Audit 6 adds P06's `profile-historical-vs-service` on T-KN-04 and P17's `no-composite-score` on T-AP-09 to the ownership guard. Removing either task from its purpose row also fails even if its ID remains registered. The existing first-view and non-hidden-condition registrations remain covered. [Audit 6 evidence](../../docs/blueprint/audits/2026-11-17_purpose_table_test_id_mapping.md).
 
-`ci.yml` also runs `python3 -I tools/check_tracked_secrets.py` immediately after
-checkout. The gate checks the entire index for `.env*`, `*.pem`, `*.key`,
+`ci.yml` runs `python3 -I tools/check_tracked_secrets.py` before dependency
+installation. The gate checks the entire index for paths under root `var/`,
+`raw/`, and `derived/`, plus `*.sqlite3`, `.env*`, `*.pem`, `*.key`,
 `credentials*`, paths inside `.aws/`, `*.tfstate`, and `.venv` components.
-`infra/compose/.env.example` is the tracked template exception. The subtree
-`.gitignore` files keep matching local paths out of ordinary staging within
-their trees. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
+The index gate includes files staged with `git add -f`.
+`infra/compose/.env.example` is the tracked template exception. The root
+`.gitignore` excludes `/var/`, `/raw/`, and `/derived/` at the repository root
+and `*.sqlite3`, `.env*`, and `.venv/` at any depth. This covers SQLite files in
+`packages/schemas/` without changing its checksummed ignore file. The subtree
+rules also cover credentials, Terraform state, and virtual environments.
+`tools/tests/test_gitignore.py` tests ordinary staging with the root and
+subtree rules independently. [Audit 7 evidence](../evidence/audit7-gitignore-secrets/README.md).
 
 Local verification and environment limits: [Audit 1 product-purpose evidence](evidence/audit1-product-purpose.md).
 
-The other checker commands and `tools/ci/tests` are not wired here. `.github/workflows/**` is the implementer's; add those commands to `ci.yml`.
+`ci.yml` runs the I10 paid-input and I15 release-copy source checks and their
+planted violations, the offline I16 rollback drill, and `tools/ci/tests`. The
+phrase lint scans web routes and resources, mobile application resources and
+display API source. T-OP-07 captures assembled text, rendered surfaces and
+release distribution copy. T-OP-08 checks the
+[invariant test table](../../docs/blueprint/INVARIANT_TESTS.md) against task
+registrations and the evidence manifest. The remaining standalone checkers
+retain their separate local commands above.

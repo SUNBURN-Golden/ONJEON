@@ -15,7 +15,7 @@ pub const REAL_RULE_IDS: [&str; 7] = [
     "kyobo-wholelife-disease-death",
 ];
 // Deliberate inventory of the shared design-validation and engine boundary cases.
-pub const REAL_CASE_COUNT: usize = 47 + 76;
+pub const REAL_CASE_COUNT: usize = 47 + 86;
 
 pub fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/rules")
@@ -234,10 +234,48 @@ pub fn load_json(path: &PathBuf) -> J {
     serde_json::from_str(&std::fs::read_to_string(path).expect("readable")).expect("valid json")
 }
 
-/// Current fixture rules, keyed by `rule_id`. Engine-owned revisions supersede shared snapshots.
+pub fn rule_replacements() -> J {
+    serde_json::from_str(include_str!("../../fixtures/rules/replacements.json")).unwrap()
+}
+
+/// Apply the pinned v1 correction to the current revision without reverting its harm inputs.
 pub fn real_rules() -> BTreeMap<String, Rule> {
     let mut rules = real_rules_in(&real_dir());
-    for (id, revision) in real_rules_in(&engine_fixtures_dir().join("real")) {
+    let mut revisions = real_rules_in(&engine_fixtures_dir().join("real"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (id, entry) in rule_replacements()["replacements"].as_object().unwrap() {
+        let shared = &rules[id];
+        let superseded = load_json(&root.join(entry["supersedes"].as_str().unwrap()));
+        assert_eq!(&superseded, shared.source_json(), "{id}: wrong original");
+        assert_eq!(shared.content_hash(), entry["previous_content_hash"]);
+
+        let mut replacement = load_json(&root.join(entry["source"].as_str().unwrap()));
+        let rule = Rule::from_json(&replacement).unwrap();
+        assert_eq!(rule.rule_id(), id);
+        assert_eq!(rule.publication_state(), "fixture_only");
+        assert_eq!(rule.content_hash(), entry["content_hash"]);
+        let guard = replacement["eligibility"]["all"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert_eq!(guard, json!({"gte": ["death_date", "coverage_start_date"]}));
+        assert_eq!(
+            replacement, superseded,
+            "{id}: unexpected replacement changes"
+        );
+
+        let revision = revisions
+            .get_mut(id)
+            .expect("replacement needs a current revision");
+        let mut current = revision.source_json().clone();
+        // Keep existing child indices stable for the logical mutation inventory.
+        current["eligibility"]["all"]
+            .as_array_mut()
+            .unwrap()
+            .push(guard);
+        *revision = Rule::from_json(&current).unwrap();
+    }
+    for (id, revision) in revisions {
         let original = rules
             .get_mut(&id)
             .expect("revision must have a shared original");

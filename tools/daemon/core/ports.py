@@ -121,16 +121,33 @@ class Worktree(ABC):
 
 
 class Git(ABC):
-    """git_write_tree_oid(worktree, includes, excludes) is the one tree-identity function. Its name is read
-    from the rules. `excludes` carries the extra paths (files that matched a secret pattern) that are left out
-    of the tree on top of the manifest's own excludes."""
+    """git_write_tree_oid(worktree, includes, excludes) stages a snapshot and returns its tree OID.
+    Its name is read from the rules. The scanner and commit consume that snapshot by OID."""
 
     @abstractmethod
-    def preserve_commit(self, worktree, branch, message, excludes=()): ...
+    def preserve_commit(self, worktree, branch, message, *, tree_oid, parent_sha):
+        """Create the preservation commit directly from the supplied tree object."""
 
-    @abstractmethod
     def included_files(self, worktree, excludes=()):
         """{relative path: content} of the files the tree identity function would put into the tree."""
+        tree_oid = self.git_write_tree_oid(worktree, excludes=excludes)
+        return dict(self.iter_tree_files(worktree, tree_oid))
+
+    @abstractmethod
+    def iter_tree_files(self, worktree, tree_oid):
+        """Yield (relative path, complete content) from the supplied tree object."""
+
+    @abstractmethod
+    def head_sha(self, worktree):
+        """Resolve the prospective WIP parent once for both scan and commit."""
+
+    @abstractmethod
+    def commit_tree_oid(self, worktree, commit_sha):
+        """Read the tree of the exact commit about to be pushed."""
+
+    @abstractmethod
+    def history_texts(self, worktree, base_sha, tip):
+        """Yield (label, content) for commit metadata, patches and blobs in base_sha..tip."""
 
     @abstractmethod
     def push(self, branch, sha): ...

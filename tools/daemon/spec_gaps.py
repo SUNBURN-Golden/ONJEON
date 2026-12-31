@@ -12,7 +12,8 @@ core read those fields: `core_reads` says whether the core reads the field now (
 how, and `core_change` keeps what t_op_00_followups asked for. G47 stays partly: the read list itself lives in
 daemon_rules.json, outside this task's paths.
 G51-G57 were found while implementing M1-M25, M27, M31 and M32. G54 is partly closed by structured scope / PR body
-checks (Audit 3); the others remain open. Remaining interpretations are described in `core_took`.
+checks (Audit 3), and G56 is partly closed by the WIP self-report rows (Audit 9). Remaining interpretations are
+described in `core_took`.
 """
 
 D = "daemon_rules.json"
@@ -62,7 +63,7 @@ SPEC_GAPS = [
     {"id": "G20", "status": RESOLVED, "resolved_by": "core_contract.reads(정본 읽기 목록)",
      "field": "읽기 목록", "where": D, "need": "목록에 넣기", "core_took": "reads를 파싱해 뷰를 만든다(core/rules.py). EXTENSIONS는 없다(G32). 관측 계층의 reads 밖 값은 OUTSIDE_READS(G51)로만"},
     {"id": "G21", "status": RESOLVED, "resolved_by": "preserve_manifest.secret_patterns{patterns,scan,on_match}",
-     "field": "비밀값 패턴", "where": D, "need": "패턴 구조화", "core_took": "scan 세 지점(preserve_files·result_envelope·journal_text) 모두 검출 시 secret_detected(R-10). 일치한 문자열은 기록하지 않는다(G38)"},
+     "field": "비밀값 패턴", "where": D, "need": "패턴 구조화", "core_took": "scan 네 지점(preserve_files·preserve_history·result_envelope·journal_text) 모두 검출 시 secret_detected(R-10). 일치한 문자열은 기록하지 않는다(G38)"},
     {"id": "G22", "status": RESOLVED, "resolved_by": "coalesce(last_heartbeat_at, issued_at)+heartbeat_s*2를 detect·전이 cond에 같이 적용",
      "field": "만료 식", "where": D, "need": "같은 식", "core_took": "데이터대로"},
     {"id": "G23", "status": RESOLVED, "resolved_by": "lease_issue.atomic_record, issue_lease.effects_atomic(task_state·transition_record 포함)",
@@ -127,7 +128,7 @@ SPEC_GAPS = [
      "core_reads": "yes", "core_change": "confirm_quiescent 직후 패턴 검사에 걸리면 secret_detected를 내고 멈춘다(지금 코어는 걸린 파일만 보존에서 제외하고 계속). M36 코어 경로 시험을 이에 맞춘다",
      "field": "preserve_manifest.secret_patterns.on_match.event=secret_detected", "where": D,
      "need": "secret_detected 전이는 building에서만 있어 인계 중(보존 전 검출)에는 받을 전이가 없다. scan 대상 '봉투·로그'의 검출 지점도 정해져 있지 않다",
-     "core_took": "confirm_quiescent 직후 preserve_files, accept_envelope의 inbox_seen 전 result_envelope, 기록 추가 때 journal_text를 검사해 각 scan의 states에서 secret_detected(payload scan_id·match_count)를 낸다. 저널·failure_log의 일치 문자열은 가린다"},
+     "core_took": "정지 확인과 커밋·푸시 직전에 preserve_files와 preserve_history(새 커밋의 헤더·메시지·패치·blob), accept_envelope의 inbox_seen 전 result_envelope, 기록 추가 때 journal_text를 검사해 각 scan의 states에서 secret_detected(payload scan_id·match_count)를 낸다. 저널·failure_log의 일치 문자열은 가린다"},
     {"id": "G39", "status": RESOLVED, "resolved_by": "transitions[from=handoff,event=index_lock,to=handoff], handoff_failure_policy.retry_detail.index_lock.owner_alive_ref",
      "core_reads": "yes", "core_change": "M37의 rep.gap을 rep.eq로",
      "field": "handoff_failure_policy.retry_detail.index_lock.owner_alive_then", "where": D,
@@ -203,9 +204,11 @@ SPEC_GAPS = [
     {"id": "G55", "status": NEW, "field": "core_contract.store", "where": D,
      "need": "PR 기록(번호·head·base·변경 경로·리뷰/감리 결과·승인 SHA·merge_wait.reason), completion_facts, merged_impl_counter와 묶음, 보류 큐, 관측 멱등 키, 결정 기록 목록을 담을 store 항목이 없다",
      "core_took": "store에 pr, completion_facts(추가만), audit{merged_impl_counter, batches}, held, obs_seen, decisions를 둔다. 결정은 task_state.decisions_recorded에도 복사한다"},
-    {"id": "G56", "status": NEW, "field": "envelopes.result.status_values ↔ transitions", "where": D,
-     "need": "status wip_preserved·completed_no_change·switch_signal·lease_invalid 결과 봉투를 받을 행이 없다. hard_stop.procedure는 grace_s 안의 wip_preserved를 '자기 보고로만 기록(전이 없음)'이라 하고 receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하라 하지만, 현재 임대의 그런 봉투는 수락된 뒤 unmapped_condition(R-03)이 된다",
-     "core_took": "데이터대로(행이 없으면 unmapped_condition). 시나리오는 그 봉투를 현재 임대로 보내지 않는다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
+    {"id": "G56", "status": PARTLY, "field": "envelopes.result.status_values ↔ transitions", "where": D,
+     "resolved_by": "transitions[event=result_wip_preserved].cond·noop_event, transitions[event=result_out_of_scope]",
+     "need": "중단 유예 시간 안의 wip_preserved는 검증을 통과하면 자기 보고로 기록하고 범위 위반이면 R-01로 반송한다. completed_no_change·switch_signal·lease_invalid 결과 봉투의 행은 여전히 없다",
+     "remaining": "현재 임대의 completed_no_change·switch_signal·lease_invalid 처리 규칙. receiver_validation.on_fail은 lease_invalid를 late 또는 noop으로 기록하도록 명시한다",
+     "core_took": "현재 임대의 wip_preserved는 building의 담당자 중단 기한 또는 인계 stop 단계의 request_stop 기한 전에만 수신한다. 범위 안이면 wip_preserved_reported로 기록하고 범위 밖이면 result_out_of_scope로 반송한다. 수신 조건을 만족하지 않으면 진단만 남긴다. 미등록 결과 상태는 unmapped_condition으로 처리한다(만료·이전 세대 lease_invalid는 late로 시험, M43)"},
     {"id": "G57", "status": NEW, "field": "switch_policy.forbidden_switch_reasons, return_codes[R-03]", "where": D,
      "need": "R-03은 '허용·금지 어느 목록에도 없는 전환 신호'를 반송하라 하지만 금지 목록은 reads 밖이고 신호 봉투에 사유 필드가 없어 허용 밖 신호를 금지와 미지로 가를 수 없다",
      "core_took": "허용 출처 밖의 신호는 switch_signal 행의 cond가 거짓이라 전이하지 않고 진단 기록만 남긴다(반송하지 않음)"},

@@ -107,6 +107,7 @@ PURPOSE_TEST_IDS = {
     "ux-u7-explanation-vs-source": "trace",
     "mobile-screen-accessibility": "trace",
     "public-web-accessibility": "trace",
+    "invariant-tests-all-verified": "trace",
 }
 
 # G20: 완료 증거 서술은 관찰 가능한 산출물·실행을 가리켜야 하며, 픽스처 통과나
@@ -510,8 +511,16 @@ def run(repo, T=None, D=None):
     final_ancestors = ancestors(tasks, final, {}) if final else set()
     if final:
         outside = set(tasks) - final_ancestors - {final}
-        check("final", "G4b 최종 관문의 선행 밖에는 축 5의 두 데몬 과제만 있음", outside == DAEMON_RECORD_TASKS,
-              {"선행에서 빠진 제품 과제": sorted(outside - DAEMON_RECORD_TASKS), "실제 선행 밖": sorted(outside)})
+        # T-DT-08 produces fixture evidence only. It must stay disconnected
+        # from product work and from the two daemon tasks used for axis 5.
+        pilot = tasks.get("T-DT-08", {})
+        isolated = (pilot.get("prereq_tasks") == [] and pilot.get("features") == []
+                    and all("T-DT-08" not in t.get("prereq_tasks", []) for t in tasks.values()))
+        expected = DAEMON_RECORD_TASKS | {"T-DT-08"}
+        check("final", "G4b 최종 관문 선행 밖에는 축 5의 두 데몬 과제와 독립 오프라인 파일럿만 있음",
+              outside == expected and isolated,
+              {"선행에서 빠진 제품 과제": sorted(outside - expected), "실제 선행 밖": sorted(outside),
+               "T-DT-08 독립": isolated})
     rows = integration_rows(repo)
     reg = T.get("feature_registry", [])
     covered = {r for f in reg for r in f.get("covers", [])}

@@ -12,9 +12,11 @@ CI = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CI))
 import check_bootstrap  # noqa: E402
 import check_build_evidence  # noqa: E402
+import check_ci_contract  # noqa: E402
 import check_deps  # noqa: E402
 import check_history_denominator  # noqa: E402
 import check_leak  # noqa: E402
+import check_release_copy  # noqa: E402
 import check_row_task_links  # noqa: E402
 import check_skeleton  # noqa: E402
 import ci_common as C  # noqa: E402
@@ -29,8 +31,9 @@ def write(root, files):
 
 class SelfTests(unittest.TestCase):
     def test_each_selftest_passes(self):
-        for mod in (check_deps, check_leak, check_skeleton, check_bootstrap, check_build_evidence,
-                    check_history_denominator, check_row_task_links):
+        for mod in (check_deps, check_leak, check_release_copy, check_skeleton, check_bootstrap,
+                    check_build_evidence, check_history_denominator,
+                    check_ci_contract, check_row_task_links):
             with self.subTest(mod.__name__):
                 self.assertEqual(0, mod.selftest())
 
@@ -40,6 +43,7 @@ class RepoIsClean(unittest.TestCase):
         rules, flags = C.load_rules(), C.load_json(C.FLAGS_PATH)
         self.assertEqual([], check_deps.check(C.ROOT, rules))
         self.assertEqual([], check_leak.check(C.ROOT, rules))
+        self.assertEqual([], check_release_copy.check(C.ROOT))
         self.assertEqual([], check_skeleton.check(C.ROOT, rules, flags))
 
     def test_bootstrap_clean_main(self):
@@ -63,12 +67,58 @@ class RepoIsClean(unittest.TestCase):
         self.assertEqual([], check_row_task_links.check(C.ROOT))
 
     def test_cli_exit_codes_under_isolated_mode(self):
-        for script in ("check_deps.py", "check_leak.py", "check_skeleton.py", "check_bootstrap.py",
-                       "check_build_evidence.py", "check_history_denominator.py",
-                       "check_row_task_links.py"):
+        for script in ("check_deps.py", "check_leak.py", "check_release_copy.py", "check_skeleton.py",
+                       "check_bootstrap.py", "check_build_evidence.py", "check_history_denominator.py",
+                       "check_ci_contract.py", "check_row_task_links.py"):
             with self.subTest(script):
                 r = subprocess.run([sys.executable, "-I", str(CI / script)], cwd=C.ROOT, capture_output=True, text=True)
                 self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+
+class ReleaseCopy(unittest.TestCase):
+    def test_cli_rejects_copy_in_mobile_and_web_resources(self):
+        paths = {"apps/mobile/l10n/ko.arb": '{"tag":"전문가검수"}',
+                 "apps/web/app/help/labels.ts": 'const label = "검수 완료";'}
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, paths)
+            result = subprocess.run([sys.executable, "-I", str(CI / "check_release_copy.py"), "--root", tmp],
+                                    capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for path in paths:
+            self.assertIn(f"[COPY-I15] {path}", result.stdout)
+
+    def test_nested_evidence_directories_are_release_copy(self):
+        paths = {
+            "apps/mobile/lib/features/evidence/screen.dart": 'Text("전문가 검수");',
+            "services/api/src/public/evidence/copy.rs": 'const COPY: &str = "검수 완료";',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, paths)
+            write(tmp, {"apps/mobile/evidence/PR_NOTES.md": "전문가 검수"})
+            result = subprocess.run([sys.executable, "-I", str(CI / "check_release_copy.py"), "--root", tmp],
+                                    capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        for path in paths:
+            self.assertIn(f"[COPY-I15] {path}", result.stdout)
+        self.assertNotIn("apps/mobile/evidence/PR_NOTES.md", result.stdout)
+
+
+class RollbackDrill(unittest.TestCase):
+    script = C.ROOT / "tools/drills/rollback.sh"
+
+    def test_drill_rejects_direct_write_and_requires_local_fixture_mode(self):
+        valid = subprocess.run(["bash", str(self.script)], capture_output=True, text=True)
+        self.assertEqual(0, valid.returncode, valid.stdout + valid.stderr)
+        self.assertIn("fixture_only", valid.stdout)
+        invalid = subprocess.run(["bash", str(self.script), "--apply"], capture_output=True, text=True)
+        self.assertEqual(2, invalid.returncode)
+        original = self.script.read_text()
+        mutated = original.replace('staged.replace(root / "active")',
+                                   '(root / "active").write_bytes(staged.read_bytes())\n    staged.unlink()')
+        self.assertNotEqual(original, mutated)
+        result = subprocess.run(["bash"], input=mutated, capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("active manifest was updated in place", result.stderr)
 
 
 class BootstrapTaskPaths(unittest.TestCase):
@@ -89,6 +139,15 @@ class BootstrapTaskPaths(unittest.TestCase):
                 self.assertIn("path:" + path, task["consumes"])
                 self.assertIn(f"bash {path} {mode}", task["tests"])
                 self.assertFalse(C.match(path, task["allowed_paths"]))
+
+    def test_release_copy_consumers_depend_on_its_owner(self):
+        path = "tools/ci/check_release_copy.py"
+        self.assertIn("path:tools/ci/**", self.tasks["T-CT-06"]["produces"])
+        for tid in ("T-WB-01", "T-MB-03"):
+            task = self.tasks[tid]
+            with self.subTest(tid=tid):
+                self.assertIn("path:" + path, task["consumes"])
+                self.assertIn("T-CT-06", task["prereq_tasks"])
 
     def test_operations_drills_have_individual_write_grants(self):
         task = self.tasks["T-OP-05"]
@@ -236,6 +295,100 @@ class LeakRules(unittest.TestCase):
             write(tmp, {"docs/x.rs": "p.sort_by(|a| a.ad_cost);\n", "services/api/src/x.rs": "p.sort_by(|a| a.ad_cost);\n"})
             found = check_leak.check(Path(tmp), C.load_rules())
         self.assertEqual({"services/api/src/x.rs"}, {f.path for f in found})
+
+
+class LeakCommentScan(unittest.TestCase):
+    """Audit 13: a /* inside a line comment or string must not hide following lines,
+    and code sharing a line with a block comment must still be scanned."""
+
+    def test_line_comment_containing_block_open(self):
+        lines = ['let x = 1; // /*', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_multiline_string_containing_block_open(self):
+        lines = ['let s = "text', 'more /* text', '";', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, False, False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_code_after_block_close_on_comment_leading_line(self):
+        self.assertEqual([False], check_leak.comment_lines(['/* c */ eprintln!("{}", family_history);'], ".rs"))
+
+    def test_second_unclosed_block_on_a_code_line(self):
+        lines = ['/* a */ let x = 1; /* b', 'eprintln!("{}", family_history);']
+        self.assertEqual([False, True], check_leak.comment_lines(lines, ".rs"))
+
+    def test_quote_before_real_block_keeps_body_skipped(self):
+        lines = ['let s = "ok"; /* comment', 'private_health', '*/', 'fn f() {}']
+        self.assertEqual([False, True, True, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_nested_rust_blocks(self):
+        lines = ['/* a /* b */ private_health */', 'fn f() {}']
+        self.assertEqual([True, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_python_has_no_block_comments(self):
+        self.assertEqual([False, False], check_leak.comment_lines(['x = 1  # /*', 'print(pdf_password)'], ".py"))
+        self.assertEqual([False, False], check_leak.comment_lines(['s = "/*"', 'print(pdf_password)'], ".py"))
+
+    def test_lifetime_is_not_a_string(self):
+        lines = ["fn f<'a>(x: &'a str) {", '    eprintln!("{}", family_history);', '}']
+        self.assertEqual([False, False, False], check_leak.comment_lines(lines, ".rs"))
+
+    def test_rust_lifetimes_and_hashes_preserve_leak_lines(self):
+        leak = 'let label = "private_health";'
+        cases = [
+            (["fn f<'a>(x: &str) { // don't /*", leak, "}"], [2]),
+            (['const MSG: &\'static str = "don\'t";', '// private_health', 'let pat = "/*";', leak], [4]),
+            (['let x = r#type; let s = "foo', '/*', '";', leak], [4]),
+            (['let s = cr#"', '/*', '"#;', leak], [4]),
+            (['let s = cr#"embedded " quote', '/*', '"#;', leak], [4]),
+            (['let x = r#type; /* comment', 'private_health', '*/'], []),
+            (['quote! { #ident /* comment', 'private_health', '*/ }'], []),
+        ]
+        for lines, expected in cases:
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as tmp:
+                write(tmp, {"services/api/src/public/a.rs": "\n".join(lines)})
+                found = check_leak.check(Path(tmp), C.load_rules())
+                self.assertEqual([("LEAK-I11-PUBLIC", n) for n in expected], [(f.rule, f.line) for f in found])
+
+    def test_rust_character_literals_preserve_comments(self):
+        for char in ['"', '한', r"\'", r'\"', r"\\", r"\n", r"\r", r"\t", r"\0", r"\x41", r"\u{1_F600}"]:
+            with self.subTest(char=char):
+                self.assertEqual(len(char) + 2, check_leak.rust_char_end(f"'{char}'", 0))
+                lines = [f"let c = '{char}'; /* comment", 'private_health', '*/']
+                self.assertEqual([False, True, True], check_leak.comment_lines(lines, ".rs"))
+
+    def test_rust_non_characters_consume_only_the_apostrophe(self):
+        for char in ["", "ab", r"\q", r"\x80", r"\u{D800}", r"\u{110000}", r"\u{1234567}"]:
+            with self.subTest(char=char):
+                self.assertEqual(1, check_leak.rust_char_end(f"'{char}'", 0))
+
+    def test_comment_only_and_blank_lines_skip(self):
+        self.assertEqual([True, True, True], check_leak.comment_lines(['// note', '', '   /* c */'], ".rs"))
+
+
+class LeakMissingRoot(unittest.TestCase):
+    """Audit 13: --root /nonexistent must fail (exit 2), not scan nothing and exit 0."""
+
+    def run_cli(self, root):
+        return subprocess.run([sys.executable, "-I", str(CI / "check_leak.py"), "--root", str(root)],
+                              capture_output=True, text=True)
+
+    def test_missing_root_fails_with_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_cli(Path(tmp) / "nonexistent")
+        self.assertEqual(2, r.returncode, r.stdout + r.stderr)
+        self.assertIn("root", r.stderr)
+
+    def test_file_root_fails_with_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "file.txt"
+            f.write_text("x", encoding="utf-8")
+            r = self.run_cli(f)
+        self.assertEqual(2, r.returncode, r.stdout + r.stderr)
+
+    def test_empty_root_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_cli(tmp)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):

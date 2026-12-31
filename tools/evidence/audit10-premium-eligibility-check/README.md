@@ -31,7 +31,7 @@
 |---|---|
 | `packages/schemas/src/checks.rs` | `comparison_eligible`일 때 `value_state ∈ {observed, derived}`를 명시적으로 요구하고 위반 메시지에 `value_state`를 적는다. 기존 `payment_cycle`·`comparison_basis_id` 존재 검사는 유지하고 메시지에 납입주기·비교 기준을 명시한다 |
 | `packages/schemas/src/tests.rs` | `conflicting` 관측, `payment_cycle=None/""/"  "`, `comparison_basis_id=None/""/"\t "`가 자격을 얻지 못함을 시험한다. `comparison_eligible=false`로 내리면 위반이 사라짐도 확인한다 |
-| `infra/db/public/05_premium_eligibility_state.sql` | `chk_premium_raw_vs_eligible`을 `value_state ∈ (observed, derived)`·`payment_cycle IS NOT NULL`·`comparison_basis_id IS NOT NULL`까지 좁힌다. 기존 자격 행이 있으면 업그레이드가 이유와 함께 거부한다 |
+| `infra/db/public/06_premium_eligibility_state.sql` | `chk_premium_raw_vs_eligible`을 `value_state ∈ (observed, derived)`·`payment_cycle IS NOT NULL`·`comparison_basis_id IS NOT NULL`까지 좁힌다. 기존 자격 행이 있으면 업그레이드가 이유와 함께 거부한다 |
 | `infra/db/public/{apply.sh,test.sh}` | 새 마이그레이션 적용과 02→03→04→05 업그레이드·거부·변이 시험 |
 | `packages/schemas/README.md`, `infra/db/README.md`, `docs/BLUEPRINT.md` | 비교 자격의 세 요구와 DB 마이그레이션·시험 수를 실제 동작에 맞춘다 |
 

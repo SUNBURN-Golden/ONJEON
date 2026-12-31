@@ -17,14 +17,21 @@ pub(crate) struct Job {
 
 impl Personal {
     pub fn backup(&self) -> Backup {
-        Backup(self.records.clone())
+        Backup {
+            records: self.records.clone(),
+            ledger: self.ledger.clone(),
+        }
     }
     pub fn restore(&mut self, mut backup: Backup) {
+        // A different in-memory ledger cannot attest to deletions since backup.
+        if !std::sync::Arc::ptr_eq(&self.ledger, &backup.ledger) {
+            return;
+        }
         backup
-            .0
+            .records
             .retain(|account, _| !self.deleted.contains_key(account));
         // Restoring stale data must not reactivate a withdrawn grant or its family data.
-        for (account, records) in &mut backup.0 {
+        for (account, records) in &mut backup.records {
             if let Some(current) = self.records.get(account) {
                 records
                     .consents
@@ -37,7 +44,7 @@ impl Personal {
                 records.family.clear();
             }
         }
-        self.records = backup.0;
+        self.records = backup.records;
     }
     pub fn start_deletion(&mut self, s: &Session) -> Result<DeletionJobResponse> {
         if let Some(job) = self.deleted.get(&s.0) {

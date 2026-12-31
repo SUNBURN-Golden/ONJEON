@@ -1020,6 +1020,16 @@ must_fail "plan item with an unknown action is rejected" "$PRV" personal "vocab_
 must_ok "plan with vocabulary actions" "$PRV" personal "INSERT INTO personal.plan (id,person_id,release_id,items) VALUES ('plan:$(uid 1)','$PID','rel:20260101-6','[{\"action\":\"keep\"},{\"action\":\"add\"}]');"
 must_fail "deletion step with an unknown target is rejected" "$PRV" personal "steps" \
   "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),'[{\"target\":\"backup\",\"state\":\"pending\"}]');"
+OTHER="person:$(uid 51)"
+must_ok "second profile" "$PRV" personal "INSERT INTO personal.profile (person_id) VALUES ('$OTHER');"
+must_fail "cross-person snapshot" "$PRV" personal "snapshot_upload_owner" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match) VALUES ('contract:$(uid 51)','$OTHER','upload:$(uid 1)','unmatched');"
+must_fail "cross-person evaluation" "$PRV" personal "evaluation_snapshot_owner" \
+  "INSERT INTO personal.evaluation VALUES ('eval:$(uid 51)','$OTHER','contract:$(uid 1)','rel:20260101-6',NULL,'$SHA_A','{}','fresh','fresh','none',true,now());"
+must_fail "cross-person plan" "$PRV" personal "plan_snapshot_owner" \
+  "INSERT INTO personal.plan VALUES ('plan:$(uid 51)','$OTHER','contract:$(uid 1)','rel:20260101-6','[]');"
+must_fail "cross-person assumption" "$PRV" personal "fk_assumption_supersedes" \
+  "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',3,'$OTHER','income','{}','{}',now(),2);"
 must_ok "deletion job starts" "$PRV" personal "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),'[{\"target\":\"raw\",\"state\":\"pending\"}]');"
 must_fail "write after deletion started is rejected (ONJ-PS-S-031)" "$PRV" personal "ONJ-PS-S-031" \
   "INSERT INTO personal.upload (id,person_id,received_at,byte_length,sha256,storage_ref) VALUES ('upload:$(uid 2)','$PID',now(),10,'$SHA_A','priv/obj2');"
@@ -1046,6 +1056,10 @@ must_ok "the deletion procedure itself can still update its job (counter)" "$PRV
 must_ok "another person's profile and consent are unaffected" "$PRV" personal \
   "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 8)');
 INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 8)','person:$(uid 8)','service_required',now(),'v1');"
+must_fail "immutable deletion owner" "$PRV" personal "permission denied" \
+  "UPDATE personal.deletion_job SET person_id='$OTHER' WHERE person_id='$PID';"
+must_ok "deletion progress allowed" "$PRV" personal \
+  "UPDATE personal.deletion_job SET steps='[]' WHERE person_id='$PID';"
 must_fail "the deletion record itself cannot be deleted" "$PRV" personal "permission denied" "DELETE FROM personal.deletion_job;"
 for r in data_writer knowledge_writer criteria_writer; do
   must_fail "I12 $r cannot read personal data" "$PRV" "$r" "permission denied" "SELECT * FROM personal.profile;"

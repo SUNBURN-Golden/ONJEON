@@ -66,12 +66,16 @@ struct Records {
     imports: BTreeMap<String, import::Import>,
     snapshots: BTreeMap<String, ContractSnapshot>,
 }
-pub struct Backup(BTreeMap<String, Records>);
+pub struct Backup {
+    records: BTreeMap<String, Records>,
+    ledger: std::sync::Arc<()>,
+}
 
 pub struct Personal {
     release: String,
     catalog: Vec<mapping::Candidate>,
     records: BTreeMap<String, Records>,
+    ledger: std::sync::Arc<()>,
     deleted: BTreeMap<String, deletion::Job>,
 }
 
@@ -88,6 +92,7 @@ impl Personal {
             release: release.into(),
             catalog,
             records: BTreeMap::new(),
+            ledger: Default::default(),
             deleted: BTreeMap::new(),
         })
     }

@@ -41,6 +41,8 @@ if [[ $(git cat-file -t "$head_tree") != tree ]]; then
 fi
 logs=(build_check.log cargo_test.log check_compat.log generic_checks.log rule02.log vocab_check.log)
 unset CARGO_TARGET_DIR
+# Keep profile descriptions and test binary suffixes reproducible across local and CI runs.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never RUST_TEST_THREADS=1
 
 bash "$codegen/capture_generic_checks.sh" >"$stage/generic_checks.log"

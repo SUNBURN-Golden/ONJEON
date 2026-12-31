@@ -26,6 +26,8 @@ exec 8>target/schema-generic-checks.lock
 flock 8
 unset CARGO_TARGET_DIR
 unset ONJEON_ARCHIVE_RAW ONJEON_ARCHIVE_DERIVED
+# Keep profile descriptions and test binary suffixes reproducible across local and CI runs.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 export CARGO_NET_OFFLINE=true CARGO_TERM_COLOR=never RUST_TEST_THREADS=1
 export ONJEON_ONTOLOGY_RUNNER="$PWD/target/audit8-ontology/debug/ontology-case-runner"
 

@@ -87,7 +87,10 @@ class DecisionMatchesRepo(unittest.TestCase):
         # the record must still list what the scaffold lacks
         for gap in ("no API integration", "capture catalog", "docs/ux-tests/"):
             self.assertIn(gap, self.text)
-        self.assertFalse((ROOT / "apps/web").exists(), "record says apps/web does not exist")
+        self.assertIn("T-WB-01 loopback", self.text)
+        self.assertTrue((ROOT / "apps/web/app/(public)/coverage/page.tsx").is_file())
+        web_log = ROOT / "docs/release-readiness/evidence/T-WB-01/run.log"
+        self.assertIn("public-web-accessibility PASS · 9 routes", web_log.read_text(encoding="utf-8"))
         self.assertFalse((ROOT / "docs/ux-tests").exists(), "record says there is no docs/ux-tests/")
 
     def test_d16_is_recorded(self):

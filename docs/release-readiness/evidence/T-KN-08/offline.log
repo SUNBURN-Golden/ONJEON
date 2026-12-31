@@ -1,0 +1,4 @@
+$ cargo test --locked --offline -p onjeon-knowledge --test structures
+Three fixture structure tests passed. Pending and held examples remain outside service release.
+$ python3 -I tools/task_test_coverage.py --task T-KN-08
+BLOCKED label-kinds-complete reports 10 missing real E-P04 kinds. No label was promoted from a mock run.

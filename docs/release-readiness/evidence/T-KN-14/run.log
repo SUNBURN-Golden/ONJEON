@@ -1,0 +1,17 @@
+test application::tests::application_missing_is_closed_and_no_default_is_exposed ... ok
+test application::tests::application_correction_needs_a_new_release_reference ... ok
+test application::tests::application_refuses_defaults_editorial_or_unverified_members ... ok
+test application::tests::application_requires_complete_approval_after_freeze ... ok
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+need-criteria-service-gate -> ApplicationTests.test_application
+test_application (task_coverage_T_KN_14.ApplicationTests.test_application) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.057s
+
+OK
+T-KN-14: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

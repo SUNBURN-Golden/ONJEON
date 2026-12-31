@@ -84,7 +84,10 @@ def screen(base, out):
     lines = [line for line in run.stdout.splitlines() if line.startswith("screen-evidence-chain PASS")]
     if run.returncode or len(lines) != 1:
         raise RuntimeError(run.stdout)
-    for name in ["conditions", "coverage", "comparison", "scenario", "evidence"]:
+    need = "need-verdict PASS · keep no_add hold review_add"
+    require(need in run.stdout, "missing four need verdicts")
+    (out / "need.log").write_text(need + "\n", encoding="utf-8")
+    for name in ["conditions", "coverage", "comparison", "scenario", "evidence", "need"]:
         require((out / (name + ".png")).read_bytes().startswith(b"\x89PNG"), "missing screen")
     (out / "screen.log").write_text(lines[0] + "\n", encoding="utf-8")
     return lines[0]

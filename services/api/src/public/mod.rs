@@ -3,6 +3,7 @@ pub mod coverage_status;
 mod coverages;
 pub(crate) mod error_reports;
 mod evidence;
+mod need;
 mod scenarios;
 
 use serde_json::{json, Value};

@@ -1,0 +1,24 @@
+Synthetic offline acceptance checks only. No service eligibility, owner decision or release evidence.
+cargo test --locked -p onjeon-twin-runtime --test dependency
+
+running 4 tests
+test dependency_intersects_all_axes_and_never_fills_missing_with_zero ... ok
+test dependency_no_completeness_from_equal_candidates ... ok
+test dependency_partial_hold_independent_contract_kept ... ok
+test dependency_uncertainty_partial_hold ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+python3 -I tools/task_test_coverage.py --task T-TW-06
+uncertainty-partial-hold -> Coverage.test_uncertainty_partial_hold
+partial-hold-independent-contract-kept -> Coverage.test_partial_hold_independent_contract_kept
+no-completeness-from-equal-candidates -> Coverage.test_no_completeness_from_equal_candidates
+test_uncertainty_partial_hold (task_coverage_T_TW_06.Coverage.test_uncertainty_partial_hold) ... ok
+test_partial_hold_independent_contract_kept (task_coverage_T_TW_06.Coverage.test_partial_hold_independent_contract_kept) ... ok
+test_no_completeness_from_equal_candidates (task_coverage_T_TW_06.Coverage.test_no_completeness_from_equal_candidates) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.129s
+
+OK
+T-TW-06: required=3, ran=3, skipped=0, expected_failures=0, coverage=PASS

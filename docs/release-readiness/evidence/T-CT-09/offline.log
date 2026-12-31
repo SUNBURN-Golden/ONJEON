@@ -1,0 +1,63 @@
+Offline inventory and pricing regressions only. T-CT-09 remains open for canon approval.
+
+python3 -I tools/task_tests/T-CT-09/audit.py
+T-CT-09 inventory matches. Pending vocabulary decisions remain open.
+python3 tools/vocab_check.py
+compatible with 1.9.0 (9220fa02e20c0209052840d58a707ae3a27a5d16): +5 axes, +17 values
+vocabulary ok: 55 axes, 288 values
+python3 -I packages/schemas/codegen/gen.py --check
+ok: 34 generated files are up to date
+python3 -I tools/task_test_coverage.py --task T-CT-09
+T-CT-09: required_test_ids=[] (no required-ID tests declared)
+python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py -k pending
+...
+----------------------------------------------------------------------
+Ran 3 tests
+
+OK
+
+cargo test --locked --offline -p onjeon-contracts premium
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out
+test tests::premium_amount_and_reason_follow_value_state ... ok
+test tests::premium_comparison_eligibility_needs_a_known_state_a_cycle_and_a_basis ... ok
+test tests::premium_comparison_eligibility_needs_the_full_condition_set ... ok
+test tests::premium_comparison_requires_a_complete_priced_subject_and_source_revision ... ok
+test tests::premium_derivation_is_structured_and_reproducible ... ok
+test tests::premium_effective_period_covers_the_basis_date ... ok
+test tests::premium_missing_dimensions_accept_legacy_as_of_as_a_top_level_marker ... ok
+test tests::premium_missing_dimensions_distinguish_top_level_fields_from_conditions ... ok
+test tests::premium_missing_dimensions_match_comparison_fields ... ok
+test tests::premium_missing_dimensions_match_open_condition_keys ... ok
+test tests::premium_missing_dimensions_reject_blank_names ... ok
+test tests::premium_missing_dimensions_strip_the_condition_prefix_once ... ok
+test tests::premium_partial_condition_fixture_preserves_unknown_as_a_declared_gap ... ok
+test tests::premium_rejects_invalid_references_and_duplicate_components ... ok
+test tests::premium_round_trip_keeps_subjects_and_revisions_distinct ... ok
+test tests::premium_validates_required_dimensions_against_the_selected_basis ... ok
+test tests::public_premium_rejects_private_product_comparison_and_condition_references ... ok
+test tests::view_model_tests::confirmed_zero_price_requires_candidates_and_premium_observations ... ok
+
+cargo test --locked --offline --manifest-path services/knowledge/premium/Cargo.toml --test premium
+test premium_basis_not_mixed ... ok
+test premium_claimed_eligibility_needs_evidence_time_review_and_all_dimensions ... ok
+test premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity ... ok
+test premium_distinguishes_an_evidenced_zero_from_an_unpriced_selection ... ok
+test premium_operations_reject_equal_unknown_or_incomplete_conditions ... ok
+test premium_operations_require_the_selected_basis_date_cycle_and_composition ... ok
+test premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test subtotal_counts_each_priced_subject_once_and_holds_competing_revisions ... ok
+test subtotal_holds_a_selected_configuration_with_a_different_insured_amount ... ok
+test subtotal_holds_conflicting_whole_product_coverage_targets ... ok
+
+cargo test --locked --offline --manifest-path services/scenario-api/Cargo.toml
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+CARGO_NET_OFFLINE=true bash packages/schemas/codegen/check_compat.sh --latest
+version 0.1.0 -> 0.2.0: 76 breaking, 36 compatible change(s)
+compatible
+breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
+compatible with contracts-0.1.0 (breaking, major bumped)

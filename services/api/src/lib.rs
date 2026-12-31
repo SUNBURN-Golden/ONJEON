@@ -1,5 +1,6 @@
 //! Local public API over an immutable test release. Private services are disabled by default.
 pub mod console;
+pub mod ops;
 pub mod personal;
 pub mod public;
 use onjeon_contracts::{
@@ -140,6 +141,7 @@ impl Api {
                 )
             }
             ("POST", "/v1/error-reports") => self.report(body),
+            ("POST", "/v1/need-assessments") => self.need(body),
             ("POST", "/v1/comparisons") => self.comparisons(body),
             ("POST", "/v1/scenarios") => self.scenarios(body),
             ("GET", "/health") => (

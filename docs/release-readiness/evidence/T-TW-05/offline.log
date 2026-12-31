@@ -1,0 +1,27 @@
+Synthetic offline acceptance checks only. No service eligibility, owner decision or release evidence.
+cargo test --locked -p onjeon-twin-runtime --test overlays
+
+running 7 tests
+test multi_contract_relation_trace ... ok
+test multi_dependency_keeps_only_independent_shares_when_an_edition_becomes_ambiguous ... ok
+test multi_rejects_unknown_support_missing_amount_duplicate_and_out_of_range ... ok
+test multi_w5_expenses_exclude_auto_and_unverified_loss ... ok
+test multi_w6_rate_only_from_unambiguous_parameter_table ... ok
+test plan_diff_includes_losses ... ok
+test plan_diff_switch_diff_evidence_trace ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+python3 -I tools/task_test_coverage.py --task T-TW-05
+switch-diff-evidence-trace -> Coverage.test_switch_diff_evidence_trace
+multi-contract-relation-trace -> Coverage.test_multi_contract_relation_trace
+plan-diff-includes-losses -> Coverage.test_plan_diff_includes_losses
+test_switch_diff_evidence_trace (task_coverage_T_TW_05.Coverage.test_switch_diff_evidence_trace) ... ok
+test_multi_contract_relation_trace (task_coverage_T_TW_05.Coverage.test_multi_contract_relation_trace) ... ok
+test_plan_diff_includes_losses (task_coverage_T_TW_05.Coverage.test_plan_diff_includes_losses) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.136s
+
+OK
+T-TW-05: required=3, ran=3, skipped=0, expected_failures=0, coverage=PASS

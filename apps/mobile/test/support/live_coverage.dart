@@ -7,7 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:onjeon_api/onjeon_api.dart'
-    show ScenarioRequest, ComparisonRequest;
+    show ScenarioRequest, ComparisonRequest, NeedAssessmentRequest;
 import 'package:onjeon_api/public_client.dart';
 import 'package:onjeon_contracts/onjeon_contracts.dart';
 import 'package:onjeon_mobile/app/app.dart';
@@ -23,7 +23,7 @@ final previewUrl =
 // adapter uses real sockets. All requests still use the generated client.
 class _LocalNetwork extends HttpOverrides {}
 
-class _NativeReader implements PublicReader, ComparisonReader {
+class _NativeReader implements NeedReader, ComparisonReader {
   _NativeReader(this.client);
   final PublicClient client;
   final List<String> references = [];
@@ -32,6 +32,9 @@ class _NativeReader implements PublicReader, ComparisonReader {
     () => HttpOverrides.runWithHttpOverrides(action, _LocalNetwork()),
   );
 
+  @override
+  Future<PublicNeedResult> assess(NeedAssessmentRequest request) =>
+      _network(() => client.assess(request));
   @override
   Future<CompareView> compare(ComparisonRequest request) =>
       _network(() => client.compare(request));
@@ -183,6 +186,31 @@ void liveCoverage({required bool device}) {
         'clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0',
       ),
     );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('내 설계').last);
+    await tester.pumpAndSettle();
+    for (final state in {
+      'covered': '유지',
+      'funded': '추가 가입 없음',
+      'uncertain': '판단 보류',
+      'shortfall': '추가 검토',
+    }.entries) {
+      await tester.tap(find.byKey(Key('need-${state.key}')));
+      await tester.pump();
+      await _waitFor(tester, 'need-verdict');
+      expect(find.text(state.value), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byKey(const Key('need-verdict'))).dy,
+        lessThan(844),
+      );
+      expect(
+        tester.getTopLeft(find.textContaining('제외 사유가 있으면')).dy,
+        greaterThan(0),
+      );
+      if (state.key == 'funded') await _capture(tester, 'need');
+    }
+    debugPrint('need-verdict PASS · keep no_add hold review_add');
     debugPrint(
       'screen-evidence-chain PASS · coverage and scenario · 5,000,000원 · 제7조 12쪽 · 12.5,24,405.5,35 · one tap',
     );

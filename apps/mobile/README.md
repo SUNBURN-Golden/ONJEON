@@ -60,3 +60,9 @@ python3 -I tools/ci/check_deps.py && python3 -I tools/ci/check_leak.py && python
 - **Screen-state names are an app-side axis,** not part of `vocabulary.json` (that file is outside this task). If the contract later defines them, generate them instead of keeping `ScreenState` and `ChangeCause`.
 - **Entry point 3 only navigates to 내 정보.** The PDF import is T-MB-04; the holdings status stays "not uploaded yet" and nothing claims otherwise.
 - This is a layout and wiring check by widget tests. It is not a usability result and says nothing about product accuracy.
+
+## Synthetic coverage, comparisons and needs
+
+The local gate now traverses the comparison and 내 설계 tabs as well. It exercises four explicit situations and checks the matching decision, including “추가 가입 없음”. The budget slider never substitutes for missing premium data. The isolated PlanChanges widget accepts the generated private PlanDiff type. It has no authenticated device backend in this build. The public test listener rejects private routes.
+
+Run `flutter test --no-pub compare` for the comparison viewport and `flutter test --no-pub test/my_design` for loss visibility and late-response handling. The headless binding and local asset bundle leave Android packaging, the full platform screen catalog and device accessibility verification open.

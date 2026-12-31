@@ -1,0 +1,10 @@
+acquisition-reason-not-counted -> Coverage.test_acquisition_reason_not_counted
+history-editions-enumerated -> Coverage.test_history_editions_enumerated
+test_acquisition_reason_not_counted (task_coverage_T_DT_04.Coverage.test_acquisition_reason_not_counted) ... ok
+test_history_editions_enumerated (task_coverage_T_DT_04.Coverage.test_history_editions_enumerated) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 4.005s
+
+OK
+T-DT-04: required=2, ran=2, skipped=0, expected_failures=0, coverage=PASS

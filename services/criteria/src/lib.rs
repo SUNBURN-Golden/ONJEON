@@ -21,6 +21,7 @@
 //! - 데이터베이스. `infra/db/criteria/`의 스키마·제약과 같은 규칙을 파일 계약에도 강제하지만,
 //!   실제 적재는 후속 적재기 과제의 몫이다. 이 크레이트의 검사가 DB보다 좁을 뿐 넓지는 않다.
 
+pub mod application;
 pub mod canon;
 pub mod changes;
 pub mod defaults;

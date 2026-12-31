@@ -28,7 +28,11 @@ abstract interface class ComparisonReader {
   Future<CompareView> compare(ComparisonRequest request);
 }
 
-final class PublicClient implements PublicReader, ComparisonReader {
+abstract interface class NeedReader implements PublicReader {
+  Future<PublicNeedResult> assess(NeedAssessmentRequest request);
+}
+
+final class PublicClient implements NeedReader, ComparisonReader {
   final Uri _origin;
   static const _timeout = Duration(seconds: 10);
 
@@ -62,6 +66,11 @@ final class PublicClient implements PublicReader, ComparisonReader {
   Future<CompareView> compare(ComparisonRequest request) async =>
       CompareView.fromJson(
           await _request('create_comparison', body: request.toJson()));
+
+  @override
+  Future<PublicNeedResult> assess(NeedAssessmentRequest request) async =>
+      PublicNeedResult.fromJson(
+          await _request('create_need_assessment', body: request.toJson()));
 
   Future<Map<String, dynamic>> _request(String id,
       {String? parameter, Map<String, dynamic>? body}) async {

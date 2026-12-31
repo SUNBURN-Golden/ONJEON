@@ -1,0 +1,1 @@
+fixture_only: rollback swaps the active manifest; frozen files and notices are preserved

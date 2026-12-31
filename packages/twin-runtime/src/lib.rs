@@ -42,4 +42,7 @@ pub use snapshot::Snapshot;
 
 pub mod benefits;
 pub mod compiler;
+pub mod dependency;
+pub mod multi_contract;
+pub mod plan_diff;
 pub mod shadow;

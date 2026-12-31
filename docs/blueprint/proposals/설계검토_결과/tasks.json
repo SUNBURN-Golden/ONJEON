@@ -5848,7 +5848,8 @@
         "services/criteria/src/application/**",
         "data/criteria/applications/**",
         "tools/task_tests/T-KN-14/**",
-        "docs/release-readiness/evidence/T-KN-14/**"
+        "docs/release-readiness/evidence/T-KN-14/**",
+        "services/criteria/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5903,7 +5904,8 @@
       "conflict_paths": [
         "services/criteria/src/application/**",
         "tools/task_tests/T-KN-14/**",
-        "docs/release-readiness/evidence/T-KN-14/**"
+        "docs/release-readiness/evidence/T-KN-14/**",
+        "services/criteria/src/lib.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "출시(서비스 적용): D-08(어떤 기준을 실제 사용자에게 적용할지, 기본 필요액 제공 여부와 산출 근거)이 criteria_application 기록 생성과 서비스 모드 활성화만 막는다. 관문 코드의 작성·병합, 구조·판·출처·정정 이력·의존 기록(T-KN-12), 사용자 가정 경로(T-AP-09)는 막지 않는다",
@@ -7150,7 +7152,8 @@
         "docs/release-readiness/evidence/T-TW-05/**",
         "packages/rules-engine/Cargo.toml",
         "packages/rules-engine/order-tests/Cargo.lock",
-        "packages/rules-engine/order-tests/Cargo.toml"
+        "packages/rules-engine/order-tests/Cargo.toml",
+        "packages/twin-runtime/src/lib.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -7192,7 +7195,8 @@
         "packages/twin-runtime/tests/**",
         "services/api/src/compose/**",
         "tools/task_tests/T-TW-06/**",
-        "docs/release-readiness/evidence/T-TW-06/**"
+        "docs/release-readiness/evidence/T-TW-06/**",
+        "packages/twin-runtime/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7256,7 +7260,8 @@
         "packages/twin-runtime/src/dependency/**",
         "services/api/src/compose/**",
         "tools/task_tests/T-TW-06/**",
-        "docs/release-readiness/evidence/T-TW-06/**"
+        "docs/release-readiness/evidence/T-TW-06/**",
+        "packages/twin-runtime/src/lib.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -7398,7 +7403,9 @@
         "services/api/src/personal/need/**",
         "services/personal/src/assumptions/**",
         "tools/task_tests/T-AP-09/**",
-        "docs/release-readiness/evidence/T-AP-09/**"
+        "docs/release-readiness/evidence/T-AP-09/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7469,7 +7476,9 @@
         "services/api/src/public/need/**",
         "services/api/src/personal/need/**",
         "tools/task_tests/T-AP-09/**",
-        "docs/release-readiness/evidence/T-AP-09/**"
+        "docs/release-readiness/evidence/T-AP-09/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. D-08은 서비스 적용 승인 관문(T-KN-14)만 막는다. 적용 기록 전에는 사용자 가정 기반 결과만",
@@ -8259,7 +8268,12 @@
         "apps/mobile/lib/features/me/**",
         "apps/mobile/lib/features/import/**",
         "tools/task_tests/T-MB-04/**",
-        "docs/release-readiness/evidence/T-MB-04/**"
+        "docs/release-readiness/evidence/T-MB-04/**",
+        "apps/mobile/lib/screens/my_design_screen.dart",
+        "apps/mobile/test/my_design/**",
+        "apps/mobile/test/support/live_coverage.dart",
+        "packages/schemas/codegen/emit_api.py",
+        "packages/schemas/codegen/generated/dart-api/lib/public_client.dart"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -8335,7 +8349,12 @@
         "apps/mobile/lib/features/me/**",
         "apps/mobile/lib/features/import/**",
         "tools/task_tests/T-MB-04/**",
-        "docs/release-readiness/evidence/T-MB-04/**"
+        "docs/release-readiness/evidence/T-MB-04/**",
+        "apps/mobile/lib/screens/my_design_screen.dart",
+        "apps/mobile/test/my_design/**",
+        "apps/mobile/test/support/live_coverage.dart",
+        "packages/schemas/codegen/emit_api.py",
+        "packages/schemas/codegen/generated/dart-api/lib/public_client.dart"
       ],
       "immediate_audit": false,
       "blocked_by": "없음. D-08(적용 승인 관문) 전에는 기준 평가 이유·기본값 없이 사용자 가정 기반 결과만 표시",
@@ -8602,7 +8621,8 @@
         "tools/drills/circuit_breaker.sh",
         "tools/drills/rollback.sh",
         "tools/task_tests/T-OP-05/**",
-        "docs/release-readiness/evidence/T-OP-05/**"
+        "docs/release-readiness/evidence/T-OP-05/**",
+        "services/api/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -8665,7 +8685,8 @@
         "tools/drills/circuit_breaker.sh",
         "tools/drills/rollback.sh",
         "tools/task_tests/T-OP-05/**",
-        "docs/release-readiness/evidence/T-OP-05/**"
+        "docs/release-readiness/evidence/T-OP-05/**",
+        "services/api/src/lib.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "D-19는 수치 확정만 막는다",

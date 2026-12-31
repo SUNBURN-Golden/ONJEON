@@ -64,10 +64,7 @@ fn parse_code(c: &str) -> Result<Code<'_>> {
     })
 }
 
-/// Is `code` inside `range` (`C16`, `C16.2`, `C00-C14`, `C00-D48`)? A major-only range covers every minor;
-/// a hyphenated range compares (letter, major) and its bounds must not carry minors.
-pub fn in_range(code: &str, range: &str) -> Result<bool> {
-    let c = parse_code(code)?;
+fn parse_range(range: &str) -> Result<(Code<'_>, Option<Code<'_>>)> {
     if let Some((a, b)) = range.split_once('-') {
         let (a, b) = (parse_code(a)?, parse_code(b)?);
         // A bound with a minor digit has no defined meaning here; refuse instead of guessing.
@@ -76,10 +73,31 @@ pub fn in_range(code: &str, range: &str) -> Result<bool> {
                 "range bound with minor: {range}"
             )));
         }
-        let key = (c.letter, c.major);
-        return Ok((a.letter, a.major) <= key && key <= (b.letter, b.major));
+        if (a.letter, a.major) > (b.letter, b.major) {
+            return Err(OntologyError::BadCode(format!("reversed range: {range}")));
+        }
+        return Ok((a, Some(b)));
     }
-    let r = parse_code(range)?;
+    Ok((parse_code(range)?, None))
+}
+
+pub(crate) fn valid_ranges(raw: &serde_json::Value) -> bool {
+    ranges(raw).is_some_and(|items| {
+        items
+            .iter()
+            .all(|r| r.as_str().is_some_and(|s| parse_range(s).is_ok()))
+    })
+}
+
+/// Is `code` inside `range` (`C16`, `C16.2`, `C00-C14`, `C00-D48`)? A major-only range covers every minor;
+/// a hyphenated range compares (letter, major) and its bounds must not carry minors.
+pub fn in_range(code: &str, range: &str) -> Result<bool> {
+    let c = parse_code(code)?;
+    let (r, upper) = parse_range(range)?;
+    if let Some(b) = upper {
+        let key = (c.letter, c.major);
+        return Ok((r.letter, r.major) <= key && key <= (b.letter, b.major));
+    }
     if c.letter != r.letter || c.major != r.major {
         return Ok(false);
     }
@@ -109,7 +127,7 @@ pub fn membership(view: &View, cat: &str, code: &str, as_of: Option<&str>) -> Re
     })
 }
 
-pub(crate) fn ranges(raw: &serde_json::Value) -> Option<&[serde_json::Value]> {
+fn ranges(raw: &serde_json::Value) -> Option<&[serde_json::Value]> {
     raw.get("ranges")?
         .as_array()
         .map(Vec::as_slice)

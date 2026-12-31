@@ -118,7 +118,8 @@ fn status_of(view: &View, edition: &str) -> EditionStatus {
             .decision
             .as_ref()
             .filter(|d| d.by.as_deref() == Some("review_decision"))
-            .and_then(|d| d.covers.clone());
+            .and_then(|d| d.covers.clone())
+            .filter(|c| ed.parts.iter().any(|p| &p.fingerprint == c));
         match &seg.fingerprint {
             Some(fp) if ed.parts.iter().any(|p| &p.fingerprint == fp) => {
                 covered.insert(fp.clone());
@@ -152,12 +153,16 @@ fn status_of(view: &View, edition: &str) -> EditionStatus {
             fingerprint: p.fingerprint.clone(),
         })
         .collect();
-    let state =
-        if !accepted.is_empty() && missing_parts.is_empty() && mismatch.is_empty() && !unreviewed {
-            EditionState::Confirmed
-        } else {
-            EditionState::IdentityUnconfirmed
-        };
+    let state = if !ed.parts.is_empty()
+        && !accepted.is_empty()
+        && missing_parts.is_empty()
+        && mismatch.is_empty()
+        && !unreviewed
+    {
+        EditionState::Confirmed
+    } else {
+        EditionState::IdentityUnconfirmed
+    };
     EditionStatus {
         edition: edition.to_string(),
         state,

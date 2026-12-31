@@ -148,7 +148,7 @@ fn duration(view: &View, node: &str) -> Option<(String, String)> {
 fn k3_k8_nodes(view: &View, cur: &[&Assertion], v: &mut Vec<Violation>) {
     for n in &view.nodes {
         if n.class == "CodeSet" {
-            if crate::membership::ranges(&n.raw).is_none() {
+            if !crate::membership::valid_ranges(&n.raw) {
                 v.push(Violation::new("K3", &n.id, "코드 집합 범위 미확인"));
             }
             for k in ["code_system", "edition", "effective", "judged_as_of"] {

@@ -483,6 +483,26 @@ fn covered_applying_edition_still_needs_identity() {
         blocked(&v, &q1()).reason,
         BlockReason::EditionIdentityUnconfirmed
     );
+    let mut claim = v
+        .assertions
+        .iter()
+        .find(|a| a.predicate == "realizes" && a.object.as_deref() == Some(HANA_ED) && a.accepted())
+        .unwrap()
+        .clone();
+    claim.id = "a:synthetic_main_realization".into();
+    claim.object = Some("ted:synthetic_main@2607".into());
+    claim.decision = Some(model::Decision {
+        by: Some("review_decision".into()),
+        covers: Some(Fingerprint {
+            rule: "text".into(),
+            sha256: "a".repeat(64),
+        }),
+    });
+    v.assertions.push(claim);
+    assert_eq!(
+        blocked(&v, &q1()).reason,
+        BlockReason::EditionIdentityUnconfirmed
+    );
 }
 
 #[test]

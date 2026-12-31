@@ -291,6 +291,20 @@ fn k8_uses_contract_token_boundaries() {
 }
 
 #[test]
+fn reversed_exclusion_range_is_invalid() {
+    let mut a = abox();
+    set(&mut a, "nodes", "codes:c44", "ranges", json!(["C97-C00"]));
+    assert!(codes(&check_candidate(&a)).contains(&"K3"));
+    assert!(membership(
+        &candidate_view(&a).unwrap(),
+        "cat:hana_cancer_x_breast_genital",
+        "C44",
+        None
+    )
+    .is_err());
+}
+
+#[test]
 fn unresolved_exclusion_ranges_never_grant_membership() {
     for value in [None, Some(json!("C44")), Some(json!([])), Some(json!([42]))] {
         let mut a = abox();

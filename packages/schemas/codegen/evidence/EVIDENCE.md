@@ -8,11 +8,11 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `79e3b9e328545db6174ad352044e45bf7151b03a` |
-| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `ffef4be9b52652ada9c17e0ef335a84a1ff48797` |
+| 수집 시작 시 HEAD | `5d2fba2689646896bcefebf00a235b6c02022dd4` |
+| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `0b74dcfd7fc5e626b419e8fe484b2a4fc052ea6e` |
 | 검사 대상 | 위 HEAD에서 준비한 작업 트리. 커밋 전 편집을 포함하는 실제 검사 대상은 아래 SHA-256으로 확인한다 |
 | `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `b279edc8f9ce30c6ca9d81ebeb2432b18dd5c7ab389a6cfe75dc9463decbbc04` |
-| 수집 출처와 로그 묶음 sha256 | `1e244aa4c722b45ea79d1818432fd921b8e9c3a496a1df6f1c30b1d4740e19d8` |
+| 수집 출처와 로그 묶음 sha256 | `ee95bec475196e1bb7c351e14bbdd16e3dfdbd8144df3e57cd799778bb11d33f` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-31 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |

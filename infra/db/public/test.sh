@@ -753,6 +753,8 @@ must_fail "derived count required" "$PUB" data_writer "chk_premium_structured_de
   "$(D 502 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
 must_fail "derived input evidence required" "$PUB" data_writer "chk_premium_structured_derivation" \
   "$(D 503 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"\"}]}'::jsonb")"
+must_fail "derived clause page outside its segment is rejected" "$PUB" data_writer "chk_premium_structured_derivation" \
+  "$(D 506 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":24000,\"evidence_ref\":\"clause:$SEG/art1#p15:docproc-text@1.0\"}]}'::jsonb")"
 must_fail "derived division must reproduce the price" "$PUB" data_writer "chk_premium_structured_derivation" \
   "$(D 504 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"count\":2,\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}]}'::jsonb")"
 must_fail "rate derivation rejects malformed optional count" "$PUB" data_writer "chk_premium_structured_derivation" \

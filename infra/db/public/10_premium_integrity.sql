@@ -1,4 +1,36 @@
 -- Preserve historical observations while excluding unverified derivations from new comparisons.
+
+CREATE FUNCTION public.premium_evidence_ref_semantic(ref text)
+RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $fn$
+DECLARE
+    seg_from numeric;
+    seg_to numeric;
+    page numeric;
+    bbox text;
+BEGIN
+    IF ref IS NULL THEN RETURN false; END IF;
+    IF ref LIKE 'clause:%' THEN
+        seg_from := substring(ref from ':p([0-9]+)-[0-9]+:')::numeric;
+        seg_to := substring(ref from ':p[0-9]+-([0-9]+):')::numeric;
+        page := substring(ref from '#p([0-9]+):')::numeric;
+        IF seg_from IS NULL OR seg_to IS NULL OR page IS NULL
+           OR page < seg_from OR page > seg_to THEN
+            RETURN false;
+        END IF;
+        bbox := substring(ref from '@([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)$');
+        IF bbox IS NOT NULL AND (
+            split_part(bbox, ',', 3)::numeric <= 0
+            OR split_part(bbox, ',', 4)::numeric <= 0
+        ) THEN
+            RETURN false;
+        END IF;
+    END IF;
+    RETURN true;
+END $fn$;
+REVOKE ALL ON FUNCTION public.premium_evidence_ref_semantic(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.premium_evidence_ref_semantic(text)
+    TO data_writer, knowledge_writer, personal;
+
 CREATE FUNCTION public.premium_derivation_valid(k text, d jsonb, amount bigint, basis text)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog AS $$
 DECLARE
@@ -22,15 +54,18 @@ BEGIN
         IF (jsonb_typeof(item->'amount_krw') = 'number'
             AND item->>'amount_krw' ~ '^[0-9]+$'
             AND jsonb_typeof(item->'evidence_ref') = 'string'
-            AND item->>'evidence_ref' ~ ref_pattern) IS NOT TRUE
+            AND item->>'evidence_ref' ~ ref_pattern
+            AND public.premium_evidence_ref_semantic(item->>'evidence_ref')) IS NOT TRUE
         THEN RETURN false; END IF;
         IF (item->>'amount_krw')::numeric > 9007199254740991 THEN RETURN false; END IF;
         total := total + (item->>'amount_krw')::numeric;
     END LOOP;
     IF (basis = 'table_derived' OR d ? 'rate_artifact_ref')
-       AND ((d->>'rate_artifact_ref') ~ ref_pattern) IS NOT TRUE THEN RETURN false; END IF;
+       AND ((d->>'rate_artifact_ref') ~ ref_pattern
+            AND public.premium_evidence_ref_semantic(d->>'rate_artifact_ref')) IS NOT TRUE THEN RETURN false; END IF;
     IF (basis = 'table_derived' OR d ? 'reproduction_record_ref')
-       AND ((d->>'reproduction_record_ref') ~ ref_pattern) IS NOT TRUE THEN RETURN false; END IF;
+       AND ((d->>'reproduction_record_ref') ~ ref_pattern
+            AND public.premium_evidence_ref_semantic(d->>'reproduction_record_ref')) IS NOT TRUE THEN RETURN false; END IF;
     IF k <> 'rate_table_reproduction' OR d ? 'count' THEN
         IF (jsonb_typeof(d->'count') = 'number' AND d->>'count' ~ '^[0-9]+$') IS NOT TRUE
         THEN RETURN false; END IF;

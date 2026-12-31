@@ -1,5 +1,5 @@
-# capture HEAD: 2e057c5760044bd4925c4d882b87f71fee32f2e4
-# tools unittest source sha256: 33dc80c3dca65f2e02c2f766dfdd8a2db2e735899ce9f24a61ba5beed3c6fb6e
+# capture HEAD: c2e08d0f2e3c6028ec26ff3362ecd26f53bcb938
+# tools unittest source sha256: 8fdaf3fc77fdd096a999575e62cf21025d1ba23844ba3d351f30ea160d16cfa5
 $ target/test-venv/bin/python -m unittest discover -s tools/tests -v
 test_guard_rejects_adding_02_to_rank_four (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_adding_02_to_rank_four) ... ok
 test_guard_rejects_removing_an_adopted_contract (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_removing_an_adopted_contract) ... ok
@@ -984,6 +984,7 @@ test_stale_or_expired_secret_result_cannot_revoke_current_lease (test_daemon_dry
 test_stale_result_cannot_trigger_scope_or_body_rejection (test_daemon_dry_run.ResultGates.test_stale_result_cannot_trigger_scope_or_body_rejection) ... ok
 test_claimed_family_must_match_the_registry (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_claimed_family_must_match_the_registry) ... ok
 test_family_comes_from_the_registry (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_family_comes_from_the_registry) ... ok
+test_held_review_must_match_later_assignment (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_held_review_must_match_later_assignment) ... ok
 test_missing_or_empty_family_is_rejected (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_missing_or_empty_family_is_rejected) ... ok
 test_only_the_assigned_reviewer_may_report (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_only_the_assigned_reviewer_may_report) ... ok
 test_self_review_of_an_assigned_author_family_is_rejected_end_to_end (test_daemon_dry_run.ReviewerFamilyIsRegistered.test_self_review_of_an_assigned_author_family_is_rejected_end_to_end)
@@ -2046,6 +2047,7 @@ test_swapped_named_log_cannot_be_reused_by_a_valid_trace (test_release_readiness
 test_synthetic_or_unknown_input_never_counts_as_row_provenance (test_release_readiness.ReleaseReadinessTests.test_synthetic_or_unknown_input_never_counts_as_row_provenance) ... ok
 test_task_evidence_requires_a_nonempty_regular_file_inside_evidence (test_release_readiness.ReleaseReadinessTests.test_task_evidence_requires_a_nonempty_regular_file_inside_evidence) ... ok
 test_text_output_reports_all_gate_counts (test_release_readiness.ReleaseReadinessTests.test_text_output_reports_all_gate_counts) ... ok
+test_unrelated_pinned_asset_cannot_substitute_for_disclosure (test_release_readiness.ReleaseReadinessTests.test_unrelated_pinned_asset_cannot_substitute_for_disclosure) ... ok
 test_unsupported_exclusions_including_partial_scope_and_pending_gates (test_release_readiness.ReleaseReadinessTests.test_unsupported_exclusions_including_partial_scope_and_pending_gates) ... ok
 test_audited_invariants_link_to_their_enforcement_tasks (test_release_readiness.RepositoryScaffoldTests.test_audited_invariants_link_to_their_enforcement_tasks) ... ok
 test_repository_scaffold_exists_and_starts_incomplete (test_release_readiness.RepositoryScaffoldTests.test_repository_scaffold_exists_and_starts_incomplete) ... ok
@@ -2133,6 +2135,7 @@ test_normal_relative_path_resolves_inside (test_source_archive.ConfinedPath.test
 test_symlink_out_of_base_is_refused (test_source_archive.ConfinedPath.test_symlink_out_of_base_is_refused) ... ok
 test_copy_stops_on_conflict (test_source_archive.CopyCommand.test_copy_stops_on_conflict) ... ok
 test_changed_derived_input_is_a_conflict_not_a_duplicate (test_source_archive.Derived.test_changed_derived_input_is_a_conflict_not_a_duplicate) ... ok
+test_external_derived_symlink_is_never_archived (test_source_archive.Derived.test_external_derived_symlink_is_never_archived) ... ok
 test_same_derived_input_rerun_is_fine (test_source_archive.Derived.test_same_derived_input_rerun_is_fine) ... ok
 test_scanned_ocr_pages_belong_to_the_scan (test_source_archive.DerivedAssociation.test_scanned_ocr_pages_belong_to_the_scan) ... ok
 test_shared_directory_files_go_to_their_own_original (test_source_archive.DerivedAssociation.test_shared_directory_files_go_to_their_own_original) ... ok
@@ -2621,7 +2624,7 @@ test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSo
 test_partial_detect_marks_publication_ready_without_masking_exit_status (test_workflow_sources.WorkflowSources.test_partial_detect_marks_publication_ready_without_masking_exit_status) ... ok
 
 ----------------------------------------------------------------------
-Ran 2563 tests in 503.807s
+Ran 2566 tests in 524.350s
 
 OK (skipped=8)
 check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass

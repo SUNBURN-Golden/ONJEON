@@ -51,6 +51,28 @@ fn dual_reference(value: &Value) -> bool {
 /// The row shape sent to the public table. Only the closed mapping above changes anything.
 fn sql_shape(section: &str, value: &Value) -> Value {
     let mut sql = value.clone();
+    if section == "assertions" {
+        for field in [
+            "effective_from",
+            "effective_to",
+            "recorded_at",
+            "observed_at",
+            "judged_as_of",
+        ] {
+            if let Some(v) = value["time"].get(field) {
+                sql[field] = v.clone();
+            }
+        }
+        for (key, column) in [
+            ("tool", "extractor_tool"),
+            ("version", "extractor_version"),
+            ("prompt_version", "prompt_version"),
+        ] {
+            if let Some(v) = value["extractor"].get(key) {
+                sql[column] = v.clone();
+            }
+        }
+    }
     if section == "assertions" && dual_reference(value) {
         sql.as_object_mut().unwrap().remove("value");
     }

@@ -12,6 +12,76 @@ fn extract(i: Input, p: Value) -> Result<Pending, Error> {
     scripted(p, Value::Null, Value::Null).extract(i, "mock-a")
 }
 
+#[path = "../../knowledge/tests/support/local_postgres.rs"]
+mod local_postgres;
+
+#[test]
+fn extracted_assertion_round_trips_through_postgres() {
+    let cluster = local_postgres::Cluster::start();
+    let config = cluster.connection();
+    let i = input();
+    let pending = extract(i.clone(), proposal(&i)).unwrap();
+    let hash = i.clause.raw_asset_id.strip_prefix("raw:sha256:").unwrap();
+    let allow = ObservationAllowlist::new([hash.into()]);
+    let mut data = KnowledgeRepository::connect(
+        &format!("{config} options='-c role=data_writer'"),
+        allow.clone(),
+    )
+    .unwrap();
+    data.insert_record("raw_assets",json!({"id":i.clause.raw_asset_id,"sha256":hash,"byte_length":1,"media_type":"application/pdf","storage_key":"fixture_only"})).unwrap();
+    data.insert_record("segments", json!(i.segment)).unwrap();
+    data.insert_record("clauses",json!({"id":i.clause.id,"segment_id":i.segment.id,"page":i.clause.page,"quote_sha256":"e".repeat(64)})).unwrap();
+    let config = format!("{config} options='-c role=knowledge_writer -c timezone=UTC'");
+    let mut writer = KnowledgeRepository::connect(&config, allow.clone()).unwrap();
+    pending
+        .store(&mut writer, Path::new("var/mock-extraction"), &allow)
+        .unwrap();
+    let reader = KnowledgeRepository::connect(&config, allow).unwrap();
+    let row = reader.get("assertions", &i.id).unwrap();
+    assert_eq!(row["extractor_tool"], "ai-review");
+    assert_eq!(row["extractor_version"], row["extractor"]["version"]);
+    assert_eq!(row["prompt_version"], "extract");
+    for key in ["recorded_at", "observed_at"] {
+        assert!(row[key]
+            .as_str()
+            .unwrap()
+            .starts_with("2026-10-01T09:00:00"));
+        assert_eq!(row["time"][key], i.observed_at);
+    }
+}
+
+#[test]
+fn archived_months_share_processing_budget() {
+    let mut i = input();
+    let response = || ScriptedProvider::reply(&proposal(&i).to_string(), 1);
+    let mut worker = Worker::new(Gateway::new(
+        vec![Box::new(ScriptedProvider::new(
+            "mock-a",
+            vec![response(), response()],
+        ))],
+        Limits {
+            monthly_cap_micro_units: 1,
+            user_daily_cap_micro_units: 1,
+            max_retries: 0,
+        },
+    ));
+    worker.extract(i.clone(), "mock-a").unwrap();
+    i.observed_at = "2025-01-01T00:00:00Z".into();
+    assert!(
+        matches!(worker.extract(i,"mock-a"), Err(Error::Gateway(e)) if matches!(*e,onjeon_ai_gateway::GatewayError::CapExceeded(_)))
+    );
+}
+
+#[test]
+fn compound_korean_amount_cannot_be_truncated() {
+    for prefix in ["1만", "2억 ", "3천"] {
+        let mut i = input();
+        i.clause.quote = format!("보험금 {prefix}500원 지급");
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":"500원","normalized":500,"unit":"KRW"});
+        assert!(matches!(extract(i, p), Err(Error::QuoteMismatch)));
+    }
+}
+
 #[test]
 fn extraction_persists_only_pending_with_observed_source() {
     let source = input();

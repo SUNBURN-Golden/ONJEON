@@ -96,6 +96,40 @@ impl Pending {
     }
 }
 
+/// UTC processing day. Source timestamps describe the evidence only.
+fn processing_day() -> Result<String, Error> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::InvalidAudit)?
+        .as_secs()
+        / 86400;
+    for year in 1970..=9999 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let lengths = [
+            31,
+            if leap { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        for (i, length) in lengths.into_iter().enumerate() {
+            if days < length {
+                return Ok(format!("{year:04}-{:02}-{:02}", i + 1, days + 1));
+            }
+            days -= length;
+        }
+    }
+    Err(Error::InvalidAudit)
+}
+
 pub struct Worker {
     gateway: Gateway,
 }
@@ -161,11 +195,12 @@ impl Worker {
             "target":input.target,
             "untrusted_data":{"clause":input.clause,"segment":input.segment,"challenge":challenge}
         }).to_string();
+        let day = processing_day()?;
         let request = Request {
             run_id: &input.run_id,
             user_id: None,
-            month: &input.observed_at[..7],
-            day: &input.observed_at[..10],
+            month: &day[..7],
+            day: &day,
             prompt_version: role,
             schema_version: VERSION,
             schema,
@@ -456,7 +491,11 @@ impl ProposedField {
             return Err(Error::QuoteMismatch);
         };
         if occurrences.next().is_some()
-            || self.quote[..at].ends_with(|c: char| c.is_ascii_digit() || ",.-+".contains(c))
+            || self.quote[..at].ends_with(|c: char| c.is_numeric() || ",.-+".contains(c))
+            || (suffix == "원"
+                && self.quote[..at]
+                    .trim_end()
+                    .ends_with(['십', '백', '천', '만', '억', '조', '경']))
         {
             return Err(Error::QuoteMismatch);
         }

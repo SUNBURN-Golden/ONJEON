@@ -9,28 +9,238 @@ self-test ok
 exit code: 0
 $ env ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 == structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   conditional constraints changed: Amount
+BREAKING   field type changed: Amount.krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field no longer required: Amount.krw
+BREAKING   field no longer required: Amount.source
+BREAKING   field type changed: Amount.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field became required: Amount.evidence_kind
+BREAKING   field type changed: Amount.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
+BREAKING   field became required: Amount.applicability
+BREAKING   required field added: Amount.display_status
+BREAKING   conditional constraints changed: ViewLine
+BREAKING   field type changed: ViewLine.dependency: ref DependencyStatus -> ref PublicNeedDependency
+BREAKING   conditional constraints changed: CompareCell
+BREAKING   field type changed: CompareCell.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field type changed: CompareCell.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
 BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
 BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
 BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: ContractSnapshot.special_conditions: array <any nullable> -> array <ref SnapshotSpecialCondition>
+BREAKING   field type changed: ContractSnapshot.usage_counters: array <any nullable> -> array <ref SnapshotUsageCounter>
+BREAKING   field type changed: AmountOut.krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: AmountOut.min_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: AmountOut.max_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: ContractEffectResult.kind: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect_kind
+BREAKING   field type changed: ContractEffectResult.effect: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect
+BREAKING   field type changed: ContractEffectResult.conditional_effect: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect
+BREAKING   field type changed: EvaluationResult.rule_id: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.rule_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.evidence_refs: array <string minLength=1> -> array <string pattern=^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$>
+BREAKING   field type changed: EvaluationResult.schema_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.engine_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: NeedResult.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   conditional constraints changed: CurrentPaid
+BREAKING   field removed: CurrentPaid.man
+BREAKING   required field added: CurrentPaid.krw
+BREAKING   conditional constraints changed: Budget
+BREAKING   field removed: Budget.value_man
+BREAKING   field removed: Budget.min_man
+BREAKING   field removed: Budget.max_man
+BREAKING   field removed: Budget.step_man
+BREAKING   required field added: Budget.value_krw
+BREAKING   required field added: Budget.min_krw
+BREAKING   required field added: Budget.max_krw
+BREAKING   required field added: Budget.step_krw
+BREAKING   conditional constraints changed: PriceLine
+BREAKING   field removed: PriceLine.man
+BREAKING   required field added: PriceLine.display_status
+BREAKING   field removed: PlanGroup.premium_observation_ids
+BREAKING   conditional constraints changed: DiffItem
+BREAKING   required field added: DiffItem.coverage_refs
+BREAKING   required field added: DiffItem.refs
+BREAKING   conditional constraints changed: PlanDiffGroup
 BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumDerivationInput.amount_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: PremiumDerivation.result_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: PremiumObservation.product_ref: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
 BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.price_basis: enum price_basis -> enum public_price_basis
+BREAKING   field type changed: PremiumObservation.condition_sources: map <string pattern=^\S+$> -> map <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: PremiumObservation.missing_dimensions: array <string> -> array <string pattern=^(?:conditions\.|(?!conditions\.))[\s\S]*[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]>
+BREAKING   field type changed: PremiumObservation.comparison_basis_id: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: ReleaseMembers.raw_assets: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.segments: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.terms_editions: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.terms_lineages: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.clauses: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.nodes: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.assertions: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.conflicts: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.gaps: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.premium_observations: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.criteria_release_ref: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string format=onjeon-criteria-release-identifier pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   conditional constraints changed: ScenarioResult
+BREAKING   field type changed: CriterionResponse.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   field type changed: CriteriaReleaseResponse.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   field type changed: PlanCreateRequest.budget_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: CostLine.amount_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+compatible vocabulary axis added: contract_effect
+compatible vocabulary axis added: contract_effect_kind
+compatible vocabulary axis added: evidence_kind
+compatible vocabulary axis added: applicability
+compatible vocabulary axis added: public_price_basis
 compatible optional field added: SnapshotComponent.unknown_reason
+compatible optional field added: TraceEntry.evidence_ref
+compatible optional field added: PriceLine.krw
+compatible optional field added: PriceLine.premium_observation_ids
 compatible optional field added: ScenarioResult.result_code
-version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
+compatible type added: ClauseWord
+compatible type added: ClauseExtractor
+compatible type added: ClauseOccurrence
+compatible type added: CodeSet
+compatible type added: SnapshotSpecialCondition
+compatible type added: SnapshotUsageCounter
+compatible type added: DocumentSegment
+compatible type added: ParameterRow
+compatible type added: ParameterTable
+compatible type added: PublicNeedReason
+compatible type added: PublicUnknownOverlap
+compatible type added: PublicNeedDependency
+compatible type added: PublicDecisiveInput
+compatible type added: PublicNeedResult
+compatible type added: PublicEvaluationResult
+compatible type added: PublicTraceEntry
+compatible type added: PublicCalculationIssue
+compatible type added: PublicInputJudgement
+compatible type added: PublicBlockedBy
+compatible type added: PublicExplain
+compatible type added: PublicScenarioResult
+compatible type added: RawAsset
+compatible type added: Rule
+compatible type added: SourceObservation
+compatible type added: TermsEditionPart
+compatible type added: TermsEdition
+version 0.1.0 -> 0.2.0: 76 breaking, 36 compatible change(s)
 compatible
 breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
 compatible with contracts-0.1.0 (breaking, major bumped)
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 == structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   conditional constraints changed: Amount
+BREAKING   field type changed: Amount.krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field no longer required: Amount.krw
+BREAKING   field no longer required: Amount.source
+BREAKING   field type changed: Amount.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field became required: Amount.evidence_kind
+BREAKING   field type changed: Amount.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
+BREAKING   field became required: Amount.applicability
+BREAKING   required field added: Amount.display_status
+BREAKING   conditional constraints changed: ViewLine
+BREAKING   field type changed: ViewLine.dependency: ref DependencyStatus -> ref PublicNeedDependency
+BREAKING   conditional constraints changed: CompareCell
+BREAKING   field type changed: CompareCell.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field type changed: CompareCell.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
 BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
 BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
 BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: ContractSnapshot.special_conditions: array <any nullable> -> array <ref SnapshotSpecialCondition>
+BREAKING   field type changed: ContractSnapshot.usage_counters: array <any nullable> -> array <ref SnapshotUsageCounter>
+BREAKING   field type changed: AmountOut.krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: AmountOut.min_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: AmountOut.max_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: ContractEffectResult.kind: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect_kind
+BREAKING   field type changed: ContractEffectResult.effect: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect
+BREAKING   field type changed: ContractEffectResult.conditional_effect: string pattern=^[a-z][a-z0-9_]*$ -> enum contract_effect
+BREAKING   field type changed: EvaluationResult.rule_id: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.rule_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.evidence_refs: array <string minLength=1> -> array <string pattern=^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$>
+BREAKING   field type changed: EvaluationResult.schema_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: EvaluationResult.engine_version: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: NeedResult.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   conditional constraints changed: CurrentPaid
+BREAKING   field removed: CurrentPaid.man
+BREAKING   required field added: CurrentPaid.krw
+BREAKING   conditional constraints changed: Budget
+BREAKING   field removed: Budget.value_man
+BREAKING   field removed: Budget.min_man
+BREAKING   field removed: Budget.max_man
+BREAKING   field removed: Budget.step_man
+BREAKING   required field added: Budget.value_krw
+BREAKING   required field added: Budget.min_krw
+BREAKING   required field added: Budget.max_krw
+BREAKING   required field added: Budget.step_krw
+BREAKING   conditional constraints changed: PriceLine
+BREAKING   field removed: PriceLine.man
+BREAKING   required field added: PriceLine.display_status
+BREAKING   field removed: PlanGroup.premium_observation_ids
+BREAKING   conditional constraints changed: DiffItem
+BREAKING   required field added: DiffItem.coverage_refs
+BREAKING   required field added: DiffItem.refs
+BREAKING   conditional constraints changed: PlanDiffGroup
 BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumDerivationInput.amount_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: PremiumDerivation.result_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: PremiumObservation.product_ref: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
 BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.price_basis: enum price_basis -> enum public_price_basis
+BREAKING   field type changed: PremiumObservation.condition_sources: map <string pattern=^\S+$> -> map <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: PremiumObservation.missing_dimensions: array <string> -> array <string pattern=^(?:conditions\.|(?!conditions\.))[\s\S]*[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]>
+BREAKING   field type changed: PremiumObservation.comparison_basis_id: string pattern=^\S+$ -> string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])
+BREAKING   field type changed: ReleaseMembers.raw_assets: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.segments: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.terms_editions: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.terms_lineages: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.clauses: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.nodes: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.assertions: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.conflicts: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.gaps: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.premium_observations: array <string pattern=^\S+$> -> array <string format=onjeon-public-identifier pattern=^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\s\u0085\u001c-\u001f\uFEFF]+(?![\s\S])>
+BREAKING   field type changed: ReleaseMembers.criteria_release_ref: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string format=onjeon-criteria-release-identifier pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   conditional constraints changed: ScenarioResult
+BREAKING   field type changed: CriterionResponse.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   field type changed: CriteriaReleaseResponse.criteria_release_id: string pattern=^crel:[0-9]{8}-[0-9]+$ -> string pattern=^crel:[0-9]{8}-[0-9]+(?![\s\S])
+BREAKING   field type changed: PlanCreateRequest.budget_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+BREAKING   field type changed: CostLine.amount_krw: integer minimum=0 -> integer maximum=9007199254740991 minimum=0
+compatible vocabulary axis added: contract_effect
+compatible vocabulary axis added: contract_effect_kind
+compatible vocabulary axis added: evidence_kind
+compatible vocabulary axis added: applicability
+compatible vocabulary axis added: public_price_basis
 compatible optional field added: SnapshotComponent.unknown_reason
+compatible optional field added: TraceEntry.evidence_ref
+compatible optional field added: PriceLine.krw
+compatible optional field added: PriceLine.premium_observation_ids
 compatible optional field added: ScenarioResult.result_code
-version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
+compatible type added: ClauseWord
+compatible type added: ClauseExtractor
+compatible type added: ClauseOccurrence
+compatible type added: CodeSet
+compatible type added: SnapshotSpecialCondition
+compatible type added: SnapshotUsageCounter
+compatible type added: DocumentSegment
+compatible type added: ParameterRow
+compatible type added: ParameterTable
+compatible type added: PublicNeedReason
+compatible type added: PublicUnknownOverlap
+compatible type added: PublicNeedDependency
+compatible type added: PublicDecisiveInput
+compatible type added: PublicNeedResult
+compatible type added: PublicEvaluationResult
+compatible type added: PublicTraceEntry
+compatible type added: PublicCalculationIssue
+compatible type added: PublicInputJudgement
+compatible type added: PublicBlockedBy
+compatible type added: PublicExplain
+compatible type added: PublicScenarioResult
+compatible type added: RawAsset
+compatible type added: Rule
+compatible type added: SourceObservation
+compatible type added: TermsEditionPart
+compatible type added: TermsEdition
+version 0.1.0 -> 0.2.0: 76 breaking, 36 compatible change(s)
 compatible
 breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
 compatible with contracts-0.1.0 (breaking, major bumped)

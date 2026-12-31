@@ -8,11 +8,11 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `bfa9758519591db43e775987d424dc872f961c61` |
-| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `ae2d86d4fe45eb0c13137e2c6b1fe1a38f005d11` |
+| 수집 시작 시 HEAD | `f7ba1fd8ef48bb1c5e93d289e51380988fd1fd8d` |
+| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `aa938e6e3f91d87a1c8e6724154f654b7aea5e15` |
 | 검사 대상 | 위 HEAD에서 준비한 작업 트리. 커밋 전 편집을 포함하는 실제 검사 대상은 아래 SHA-256으로 확인한다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `8d4cc87ac4d747c1a44adab07984821a41379daf29422e013a79784db61e0fc7` |
-| 수집 출처와 로그 묶음 sha256 | `9ff6cef0c6b32f05968b3c87f3348f7a52bb92e2c010ea9c1b1ef9745851c8e5` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `a3e90dc4609b1041c3fb1033d6ef3b68801a4682af274700406ebacaf6e6abc1` |
+| 수집 출처와 로그 묶음 sha256 | `06da7472cf8acb5720f97da8eefa7d2d44be00fb1a17013e45e83e0047e4cb22` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-07 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -27,7 +27,7 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 | [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 26건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 고정 어휘 1.9.0 기준판, 현행 정본, 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
-| 이전 계약 릴리스 호환 검사 | HEAD 이력에 이전 `contracts-*` 태그가 없어 필드 삭제 자체 시험을 실행했다. 이전 릴리스를 요구한 호출은 종료 코드 2를 반환했다. 이전 릴리스와의 호환성은 미검증이다. |
+| 이전 계약 릴리스 호환 검사 | 이전 `contracts-*` 태그와의 구조 비교에서 호환성을 깨는 변경을 확인했다. 계약 버전 증가가 이 변경을 허용해 검사는 종료 코드 0을 반환했고 이전 클라이언트 탐침은 건너뛰었다. |
 | [cargo_test.log](cargo_test.log) | 계약 시험. 현행 엔진은 rule-0.1 결과에도 `contract_effect.kind=none`을 반환하며, 효과 필드가 생략된 과거 응답도 공유 계약으로 왕복한다. 로그를 읽는 Python 시험의 Cargo 호출은 수집 중 제외하고, 완성된 임시 증거로 Python 모음 전체를 실행한다. 종료 0 |
 | [rule02.log](rule02.log) | 계약 시험 출력과 기본 `rule_02` 집중 시험 출력. rule-0.2 규칙이 자격 참·거짓·모름에서 `applies`·`none`·`undetermined`를 반환하고 각 효과 필드가 계약 타입으로 왕복한다. 두 호출 모두 종료 0 |
 | [generic_checks.log](generic_checks.log) | Rust 형식·Clippy·작업 공간 시험, 가상 환경의 도구 Python 시험, 어휘·검증 자료·설계 묶음·생성물 검사. 아홉 명령 모두 종료 0. 도구 시험의 상세 출력에 boto3를 사용하는 시험의 통과 여부와 각 건너뜀 사유가 남는다 |

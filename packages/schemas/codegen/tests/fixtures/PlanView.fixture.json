@@ -5,16 +5,16 @@
   "release_id": "rel:20261001-1",
   "data_as_of": "2026-10-01",
   "budget": {
-    "value_man": 15,
     "set_by_user": true,
-    "min_man": 5,
-    "max_man": 30,
-    "step_man": 1,
     "current_paid": {
-      "man": 12,
       "basis": "contract_observed",
-      "as_of": "2026-09-30"
-    }
+      "as_of": "2026-09-30",
+      "krw": 120000
+    },
+    "value_krw": 150000,
+    "min_krw": 50000,
+    "max_krw": 300000,
+    "step_krw": 10000
   },
   "tab": "current",
   "comparison_basis_id": "cb-fixture",
@@ -31,11 +31,7 @@
       "row_label": "from_plan_action",
       "price_line": {
         "basis": "illustrative",
-        "man": [
-          2.1,
-          3.0
-        ],
-        "candidates": 3,
+        "candidates": 2,
         "as_of": "2026-10-01",
         "unpriced": 0,
         "condition_match": {
@@ -47,13 +43,19 @@
           "not_in_source": [
             "channel"
           ]
-        }
+        },
+        "display_status": "confirmed",
+        "krw": [
+          21049,
+          30000
+        ],
+        "premium_observation_ids": [
+          "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDW",
+          "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDZ"
+        ]
       },
       "coverage_occurrence_ids": [
         "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
-      ],
-      "premium_observation_ids": [
-        "premium:01H8XGJWBWBAQ4Z4RN3XPQ3BDY"
       ],
       "unresolved_items": [],
       "need": {
@@ -78,10 +80,10 @@
       "plan_action": "keep",
       "row_label": "needs_condition",
       "price_line": {
-        "price_unavailable_reason": "unqueried"
+        "price_unavailable_reason": "unqueried",
+        "display_status": "data_missing"
       },
       "coverage_occurrence_ids": [],
-      "premium_observation_ids": [],
       "unresolved_items": [
         {
           "display_status": "hold",
@@ -106,9 +108,28 @@
             "diff_type": "lose_amount",
             "amounts": [
               {
+                "display_status": "confirmed",
                 "krw": 1000000,
                 "source": "scenario:01ARZ3NDEKTSV4RRFFQ69G5FAV"
               }
+            ],
+            "coverage_refs": [
+              "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
+            ],
+            "refs": [
+              "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          },
+          {
+            "diff_type": "new_exclusion",
+            "amounts": [],
+            "coverage_refs": [
+              "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+              "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRZ/art8"
+            ],
+            "refs": [
+              "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+              "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art8#p13:docproc-text@1.0"
             ]
           }
         ]

@@ -126,7 +126,29 @@
         "applicability",
         "display_status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "display_status": {
+            "pattern": "^data_missing$"
+          }
+        },
+        "required": [
+          "display_status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "properties": {
+                "krw": false,
+                "source": false
+              }
+            }
+          }
+        }
+      }
     },
     "CompareAxis": {
       "type": "object",

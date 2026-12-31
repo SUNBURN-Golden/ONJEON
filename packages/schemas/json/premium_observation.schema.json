@@ -3,13 +3,13 @@
   "$id": "premium_observation.schema.json",
   "title": "PremiumObservation",
   "type": "object",
-  "description": "가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)",
+  "description": "공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)",
   "properties": {
     "id": {
       "$ref": "common.schema.json#/$defs/PremiumId"
     },
     "product_ref": {
-      "$ref": "common.schema.json#/$defs/Identifier",
+      "$ref": "common.schema.json#/$defs/PublicIdentifier",
       "description": "공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다"
     },
     "sales_config_ref": {
@@ -49,7 +49,7 @@
       "description": "관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null"
     },
     "price_basis": {
-      "$ref": "vocabulary.schema.json#/$defs/price_basis"
+      "$ref": "#/$defs/PublicPriceBasis"
     },
     "derivation_kind": {
       "$ref": "vocabulary.schema.json#/$defs/derivation_kind",
@@ -97,7 +97,7 @@
     "condition_sources": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "common.schema.json#/$defs/Identifier"
+        "$ref": "common.schema.json#/$defs/PublicIdentifier"
       },
       "description": "조건마다 어디서 왔는지(차원 -> 출처)"
     },
@@ -116,7 +116,7 @@
       "description": "누락된 최상위 비교 필드는 이름 그대로 기록한다(conditions, package_binding, source_as_of, payment_cycle, comparison_basis_id). 공개 DB의 기존 as_of 표기는 source_as_of의 별칭이다. 개별 조건은 conditions.<키>로 지정한다. 필드나 별칭과 겹치지 않고 conditions.로 시작하지 않는 조건 키는 키만 적어도 된다. 이름에는 유니코드 White_Space 이외의 문자가 있어야 한다"
     },
     "comparison_basis_id": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "comparison_eligible": {
       "type": "boolean",
@@ -154,6 +154,10 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "PublicPriceBasis": {
+      "$ref": "vocabulary.schema.json#/$defs/price_basis",
+      "pattern": "^(?:illustrative|table_derived)$"
+    },
     "PremiumComponent": {
       "type": "object",
       "description": "가격에 포함된 담보 한 건. 묶음 금액을 담보 단가로 배분하지 않는다",

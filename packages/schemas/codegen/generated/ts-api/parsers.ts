@@ -202,7 +202,7 @@ export function parseComparisonRequest(value: unknown, path = "ComparisonRequest
   const result: ComparisonRequest = {
   };
   if (readers.hasField(fields, "cov_ids")) {
-    result.cov_ids = readers.arrayOf(readers.readString)(fields.cov_ids, `${path}.cov_ids`);
+    result.cov_ids = readers.arrayOf(readers.readString, 1)(fields.cov_ids, `${path}.cov_ids`);
   }
   if (readers.hasField(fields, "concept_id")) {
     result.concept_id = readers.readString(fields.concept_id, `${path}.concept_id`);
@@ -234,7 +234,7 @@ export function parseScenarioRequest(value: unknown, path = "ScenarioRequest"): 
 export function parseNeedAssessmentRequest(value: unknown, path = "NeedAssessmentRequest"): NeedAssessmentRequest {
   const fields = readers.readObject(value, path);
   return {
-    concerns: readers.readField(fields, "concerns", path, readers.arrayOf(readers.readString)),
+    concerns: readers.readField(fields, "concerns", path, readers.arrayOf(readers.readString, 1)),
     explicit_assumptions: readers.readField(fields, "explicit_assumptions", path, readers.mapOf(readers.readAny)),
     holdings_status: readers.readField(fields, "holdings_status", path, readers.vocabulary(parsePolicyHoldingsStatus)),
     idempotency_key: readers.readField(fields, "idempotency_key", path, readers.readString),
@@ -581,7 +581,7 @@ export function parseFieldConfirmation(value: unknown, path = "FieldConfirmation
 export function parsePolicyImportConfirmRequest(value: unknown, path = "PolicyImportConfirmRequest"): PolicyImportConfirmRequest {
   const fields = readers.readObject(value, path);
   return {
-    fields: readers.readField(fields, "fields", path, readers.arrayOf(parseFieldConfirmation)),
+    fields: readers.readField(fields, "fields", path, readers.arrayOf(parseFieldConfirmation, 1)),
   };
 }
 
@@ -629,10 +629,10 @@ export function parseEvaluationRequest(value: unknown, path = "EvaluationRequest
     idempotency_key: readers.readField(fields, "idempotency_key", path, readers.readString),
   };
   if (readers.hasField(fields, "contract_ids")) {
-    result.contract_ids = readers.arrayOf(readers.readString)(fields.contract_ids, `${path}.contract_ids`);
+    result.contract_ids = readers.arrayOf(readers.readString, 1)(fields.contract_ids, `${path}.contract_ids`);
   }
   if (readers.hasField(fields, "cov_ids")) {
-    result.cov_ids = readers.arrayOf(readers.readString)(fields.cov_ids, `${path}.cov_ids`);
+    result.cov_ids = readers.arrayOf(readers.readString, 1)(fields.cov_ids, `${path}.cov_ids`);
   }
   if (readers.hasField(fields, "confirmed_facts")) {
     result.confirmed_facts = readers.mapOf(readers.readAny)(fields.confirmed_facts, `${path}.confirmed_facts`);
@@ -740,7 +740,7 @@ export function parsePlanCreateRequest(value: unknown, path = "PlanCreateRequest
     idempotency_key: readers.readField(fields, "idempotency_key", path, readers.readString),
   };
   if (readers.hasField(fields, "budget_krw")) {
-    result.budget_krw = readers.readInteger(fields.budget_krw, `${path}.budget_krw`);
+    result.budget_krw = readers.boundedInteger(9007199254740991, 0)(fields.budget_krw, `${path}.budget_krw`);
   }
   if (readers.hasField(fields, "comparison_basis_id")) {
     result.comparison_basis_id = readers.readString(fields.comparison_basis_id, `${path}.comparison_basis_id`);
@@ -1127,7 +1127,7 @@ export function parseCostLine(value: unknown, path = "CostLine"): CostLine {
   return {
     category: readers.readField(fields, "category", path, readers.readString),
     calls: readers.readField(fields, "calls", path, readers.readInteger),
-    amount_krw: readers.readField(fields, "amount_krw", path, readers.readInteger),
+    amount_krw: readers.readField(fields, "amount_krw", path, readers.boundedInteger(9007199254740991, 0)),
   };
 }
 

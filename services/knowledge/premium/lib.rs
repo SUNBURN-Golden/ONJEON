@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use onjeon_contracts::{
     checks::{check_assertion, check_premium_observation_for_basis, PremiumComparisonBasis},
     evidence_ref::{is_rfc3339, kind_of, validate, RefKind},
-    Assertion, EvidenceRole, PremiumObservation, PriceBasis, ReviewStatus, ValueState,
+    Assertion, EvidenceRole, PremiumObservation, PublicPriceBasis, ReviewStatus, ValueState,
 };
 
 /// A public price and its source observation, in the original payment cycle.
@@ -25,7 +25,7 @@ fn eligible_amount(row: &PremiumObservation, basis: &PremiumComparisonBasis<'_>)
     if !row.comparison_eligible
         || !matches!(
             row.price_basis,
-            PriceBasis::Illustrative | PriceBasis::TableDerived
+            PublicPriceBasis::Illustrative | PublicPriceBasis::TableDerived
         )
         || !matches!(
             row.package_binding.as_deref(),

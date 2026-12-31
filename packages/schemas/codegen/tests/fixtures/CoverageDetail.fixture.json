@@ -39,10 +39,14 @@
           ],
           "amounts": [
             {
+              "display_status": "confirmed",
               "krw": 0,
               "source": "scenario:01ARZ3NDEKTSV4RRFFQ69G5FAV",
               "evidence_kind": "terms",
               "applicability": "applies"
+            },
+            {
+              "display_status": "data_missing"
             }
           ],
           "values": [

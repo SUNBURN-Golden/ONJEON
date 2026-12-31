@@ -72,6 +72,32 @@
     "result_code가 있으면 display_status=hold, evaluation은 없고 blocked_by는 비어 있다",
     "evaluation.amount_issues가 있으면 display_status=hold"
   ],
+  "if": {
+    "properties": {
+      "display_status": {
+        "pattern": "^data_missing$"
+      }
+    },
+    "required": [
+      "display_status"
+    ]
+  },
+  "then": {
+    "properties": {
+      "explain": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "properties": {
+                "krw": false,
+                "source": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "$defs": {
     "InputJudgement": {
       "type": "object",

@@ -26,7 +26,7 @@ fn schemas_dir() -> PathBuf {
     std::env::current_dir().expect("schema package directory")
 }
 
-/// JSON has one number type: `12` and `12.0` are the same value (display-only 만원 fields are f64).
+/// JSON has one number type: `12` and `12.0` are the same value.
 fn canon(v: Value) -> Value {
     match v {
         Value::Number(n) => json!(n.as_f64().unwrap()),
@@ -239,6 +239,205 @@ fn unknown_enum_values_are_errors_not_defaults() {
 }
 
 #[test]
+fn public_coverage_cannot_round_trip_a_personal_dependency() {
+    let response: Value = serde_json::from_str(include_str!(
+        "../codegen/tests/api_fixtures/EvaluationResponse.fixture.json"
+    ))
+    .unwrap();
+    let dependency: DependencyInfo =
+        serde_json::from_value(response["dependency"].clone()).unwrap();
+    assert!(!dependency.excluded_contracts.is_empty());
+    let fixture: Value = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let mut input = fixture.clone();
+    input["layers"][1]["lines"][0]["dependency"]["excluded_contracts"] =
+        json!(dependency.excluded_contracts);
+    let decoded: CoverageDetail = serde_json::from_value(input).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), fixture);
+}
+
+#[test]
+fn release_members_reject_private_namespaces_when_decoded_or_constructed() {
+    let manifest: Value = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
+    let members = manifest["members"].as_object().unwrap();
+    assert_eq!(members.values().filter(|v| v.is_array()).count(), 10);
+    for (field, _) in members.iter().filter(|(_, v)| v.is_array()) {
+        let mut input = manifest.clone();
+        for namespace in ["contract", "person", "upload", "del", "consent", "assume"] {
+            for id in [
+                format!("{namespace}:01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+                format!("ref/{}:malformed", namespace.to_ascii_uppercase()),
+            ] {
+                input["members"][field] = json!([id]);
+                assert!(
+                    serde_json::from_value::<ReleaseManifest>(input.clone()).is_err(),
+                    "{field}: {id}"
+                );
+                assert!(PublicIdentifier::try_from(id).is_err());
+            }
+        }
+    }
+    for id in [
+        "",
+        "node:two words",
+        "node:x\n",
+        "node:x\u{85}",
+        "node:x\u{feff}",
+    ] {
+        assert!(PublicIdentifier::try_from(id.to_owned()).is_err(), "{id:?}");
+    }
+    let public_id = PublicIdentifier::try_from("model:v1".to_owned()).unwrap();
+    assert_eq!(public_id.as_str(), "model:v1");
+}
+
+#[test]
+fn release_criteria_member_is_checked_on_decode_and_construction() {
+    let mut input: Value = serde_json::from_str(fixture!("ReleaseManifest")).unwrap();
+    let reference = CriteriaReleaseId::try_from("crel:20261001-1".to_owned()).unwrap();
+    assert_eq!(reference.as_str(), input["members"]["criteria_release_ref"]);
+    for bad in [
+        "person:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "crel:20261001-",
+        "crel:20261001-1\n",
+    ] {
+        input["members"]["criteria_release_ref"] = json!(bad);
+        assert!(serde_json::from_value::<ReleaseManifest>(input.clone()).is_err());
+        assert!(CriteriaReleaseId::try_from(bad.to_owned()).is_err());
+    }
+    input["members"]
+        .as_object_mut()
+        .unwrap()
+        .remove("criteria_release_ref");
+    let mut manifest: ReleaseManifest = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&manifest).unwrap(), input);
+    manifest.members.criteria_release_ref = Some(reference);
+    assert_eq!(
+        serde_json::to_value(&manifest).unwrap()["members"]["criteria_release_ref"],
+        "crel:20261001-1"
+    );
+}
+
+#[test]
+fn public_calculations_serialize_without_personal_dependencies() {
+    let scenario = round_trip::<PublicScenarioResult>(fixture!("PublicScenarioResult.blocked"));
+    assert!(check_public_scenario_result(&scenario).is_empty());
+    let personal: Value = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    let converted: PublicScenarioResult = serde_json::from_value(personal.clone()).unwrap();
+    assert_eq!(scenario, converted);
+    let scenario_with_evaluation =
+        round_trip::<PublicScenarioResult>(fixture!("PublicScenarioResult.evaluated"));
+    assert!(check_public_scenario_result(&scenario_with_evaluation).is_empty());
+
+    let mut need: Value = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    let public_need = round_trip::<PublicNeedResult>(fixture!("PublicNeedResult"));
+    need["dependency"]["excluded_contracts"] = json!(["contract:01H8XGJWBWBAQ4Z4RN3XPQ3BDY"]);
+    let decoded: PublicNeedResult = serde_json::from_value(need).unwrap();
+    assert_eq!(public_need, decoded);
+}
+
+#[test]
+fn nested_calculation_identifiers_reject_private_ids_in_public_results() {
+    let private_id = json!("raw:PERSON:01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    let mut blocked: Value = serde_json::from_str(fixture!("ScenarioResult.blocked")).unwrap();
+    blocked["blocked_by"][0]["held_conclusions"][0] = private_id.clone();
+    assert!(serde_json::from_value::<PublicScenarioResult>(blocked.clone()).is_err());
+    let personal: ScenarioResult = serde_json::from_value(blocked.clone()).unwrap();
+    assert_eq!(serde_json::to_value(personal).unwrap(), blocked);
+
+    let mut need: Value = serde_json::from_str(fixture!("PublicNeedResult")).unwrap();
+    need["decisive_inputs"][0]["input"] = private_id.clone();
+    assert!(serde_json::from_value::<PublicNeedResult>(need).is_err());
+
+    let mut evaluated: Value =
+        serde_json::from_str(fixture!("PublicScenarioResult.evaluated")).unwrap();
+    evaluated["evaluation"]["rule_id"] = private_id;
+    assert!(serde_json::from_value::<PublicScenarioResult>(evaluated).is_err());
+}
+
+#[test]
+fn public_evaluation_checks_evidence_inputs_and_trace_without_changing_personal_results() {
+    let mut evaluated: Value =
+        serde_json::from_str(fixture!("PublicScenarioResult.evaluated")).unwrap();
+    evaluated["evaluation"]["missing_inputs"] = json!(["payment_count"]);
+    evaluated["evaluation"]["amount_issues"] =
+        json!([{"code": "zero_denominator", "path": "amount.then"}]);
+    let valid: PublicScenarioResult = serde_json::from_value(evaluated.clone()).unwrap();
+    assert_eq!(serde_json::to_value(valid).unwrap(), evaluated);
+
+    let private_id = "context:CoNtRaCt:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let private_text = format!("amount check\nresult: {private_id}");
+    for (pointer, value) in [
+        ("/evaluation/evidence_refs/0", private_id),
+        ("/evaluation/missing_inputs/0", private_id),
+        ("/evaluation/amount_issues/0/path", private_id),
+        ("/evaluation/trace/0/path", private_id),
+        ("/evaluation/trace/1/evidence_ref", private_id),
+        ("/evaluation/trace/0/op", private_id),
+        ("/evaluation/trace/0/result", private_text.as_str()),
+    ] {
+        let mut input = evaluated.clone();
+        *input.pointer_mut(pointer).unwrap() = json!(value);
+        assert!(
+            serde_json::from_value::<PublicScenarioResult>(input.clone()).is_err(),
+            "{pointer}"
+        );
+        let personal: ScenarioResult = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(personal).unwrap(), input);
+    }
+}
+
+#[test]
+fn private_snapshot_sensitivity_and_public_price_basis_are_distinct_types() {
+    let mut snapshot: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    for sensitivity in ContractSnapshotSensitivity::ALL {
+        snapshot["sensitivity"] = json!(sensitivity);
+        let decoded: ContractSnapshot = serde_json::from_value(snapshot.clone()).unwrap();
+        assert_eq!(&decoded.sensitivity, sensitivity);
+    }
+    for sensitivity in [Sensitivity::PublicProduct, Sensitivity::GeneticPrivate] {
+        snapshot["sensitivity"] = json!(sensitivity);
+        assert!(serde_json::from_value::<ContractSnapshot>(snapshot.clone()).is_err());
+    }
+    let mut premium: Value = serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
+    for basis in PublicPriceBasis::ALL {
+        premium["price_basis"] = json!(basis);
+        let decoded: PremiumObservation = serde_json::from_value(premium.clone()).unwrap();
+        assert_eq!(&decoded.price_basis, basis);
+    }
+    for basis in [PriceBasis::ContractObserved, PriceBasis::Quoted] {
+        premium["price_basis"] = json!(basis);
+        assert!(serde_json::from_value::<PremiumObservation>(premium.clone()).is_err());
+    }
+}
+
+#[test]
+fn snapshot_lists_decode_only_structured_conditions_and_counters() {
+    let fixture: Value = serde_json::from_str(fixture!("ContractSnapshot")).unwrap();
+    for (field, invalid) in [
+        (
+            "special_conditions",
+            vec![json!("memo"), json!({"kind": ["exclusion"]}), json!({})],
+        ),
+        (
+            "usage_counters",
+            vec![
+                json!(null),
+                json!({"kind": "claims"}),
+                json!({"kind": "claims", "count": 1.5}),
+            ],
+        ),
+    ] {
+        for item in invalid {
+            let mut input = fixture.clone();
+            input[field] = json!([item]);
+            assert!(
+                serde_json::from_value::<ContractSnapshot>(input).is_err(),
+                "{field}: {item:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_required_field_is_an_error() {
     let mut a: Value = serde_json::from_str(fixture!("Assertion.relation")).unwrap();
     a.as_object_mut().unwrap().remove("evidence");
@@ -299,7 +498,7 @@ fn generated_enums_equal_the_vocabulary_exactly() {
 fn enum_serialization_uses_the_vocabulary_code() {
     assert_eq!(serde_json::to_string(&Tri::True).unwrap(), "\"true\"");
     assert_eq!(
-        serde_json::to_string(&PriceBasis::TableDerived).unwrap(),
+        serde_json::to_string(&PublicPriceBasis::TableDerived).unwrap(),
         "\"table_derived\""
     );
     assert_eq!(DiffType::NewWaiting.as_str(), "new_waiting");
@@ -445,7 +644,12 @@ fn compat_check_selftest_detects_a_deleted_field() {
 fn contracts_version_matches_the_generated_clients() {
     let ts =
         std::fs::read_to_string(schemas_dir().join("codegen/generated/ts/package.json")).unwrap();
-    assert!(ts.contains(&format!("\"version\": \"{CONTRACTS_VERSION}\"")));
+    let ts: serde_json::Value = serde_json::from_str(&ts).unwrap();
+    assert_eq!(ts["version"], CONTRACTS_VERSION);
+    let dart =
+        std::fs::read_to_string(schemas_dir().join("codegen/generated/dart/pubspec.yaml")).unwrap();
+    let dart_version = format!("version: {CONTRACTS_VERSION}");
+    assert!(dart.lines().any(|line| line == dart_version));
 }
 
 // ---- wire compatibility with the real rule engine -----------------------
@@ -513,7 +717,7 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
         let result = rule.evaluate(inputs).unwrap();
         let wire = serde_json::to_string(&result).unwrap();
         let typed = round_trip::<EvaluationResult>(&wire);
-        assert_eq!(typed.engine_version, manifest.engine_version);
+        assert_eq!(typed.engine_version.as_str(), manifest.engine_version);
         assert_eq!(typed.publication_state, Some(PublicationState::FixtureOnly));
         assert_eq!(typed.release_id, None);
         assert_eq!(
@@ -745,6 +949,12 @@ fn premium_missing_dimensions_match_comparison_fields() {
                     row.as_object_mut().unwrap().remove(field);
                 }
                 Some(value) => row[field] = value,
+            }
+            if field == "comparison_basis_id" && row[field].is_string() {
+                // Blank identifiers fail at the typed boundary. An absent basis can
+                // still be preserved as an explicit gap in a raw observation.
+                assert!(serde_json::from_value::<PremiumObservation>(row.clone()).is_err());
+                row.as_object_mut().unwrap().remove(field);
             }
             let mut p: PremiumObservation = serde_json::from_value(row).unwrap();
             let violations = check_premium_observation(&p);
@@ -1082,7 +1292,7 @@ fn premium_derivation_is_structured_and_reproducible() {
     // table_derived reproductions need the rate artifact and the reproduction record.
     let mut table = annual.clone();
     table.comparison_eligible = false;
-    table.price_basis = PriceBasis::TableDerived;
+    table.price_basis = PublicPriceBasis::TableDerived;
     table.derivation_kind = Some(DerivationKind::RateTableReproduction);
     table.derivation = Some(PremiumDerivation {
         kind: DerivationKind::RateTableReproduction,
@@ -1163,8 +1373,8 @@ fn premium_derivation_is_structured_and_reproducible() {
     // without a derivation (the DB constraint has the same name).
     let mut observed_table: PremiumObservation =
         serde_json::from_str(fixture!("PremiumObservation.raw")).unwrap();
-    assert_ne!(observed_table.price_basis, PriceBasis::TableDerived);
-    observed_table.price_basis = PriceBasis::TableDerived;
+    assert_ne!(observed_table.price_basis, PublicPriceBasis::TableDerived);
+    observed_table.price_basis = PublicPriceBasis::TableDerived;
     assert_eq!(
         check_premium_observation(&observed_table)[0].rule,
         "chk_premium_table_derived_requires_derivation"
@@ -1377,7 +1587,9 @@ fn premium_comparison_eligibility_needs_a_known_state_a_cycle_and_a_basis() {
     // Without a comparison basis, prices from different bases/versions/bundles could be summed (I8).
     for basis in [None, Some(""), Some("\t ")] {
         let mut observation = eligible.clone();
-        observation.comparison_basis_id = basis.map(str::to_string);
+        // Blank strings are invalid public identifiers. Preserve their raw absence.
+        observation.comparison_basis_id =
+            basis.and_then(|id| PublicIdentifier::try_from(id.to_owned()).ok());
         let found = check_premium_observation(&observation);
         assert!(
             found
@@ -1498,7 +1710,6 @@ fn premium_rejects_invalid_references_and_duplicate_components() {
     let observation = eligible_premium();
     let json = serde_json::to_value(observation).unwrap();
     for (field, value, expected) in [
-        ("product_ref", "display name", "chk_premium_priced_subject"),
         ("sales_config_ref", "sc:wrong", "chk_premium_priced_subject"),
         ("coverage_ref", "rider label", "chk_premium_priced_subject"),
         (
@@ -1529,6 +1740,31 @@ fn premium_rejects_invalid_references_and_duplicate_components() {
         check_premium_observation(&observation)[0].rule,
         "chk_premium_priced_subject"
     );
+}
+
+#[test]
+fn public_premium_rejects_private_product_comparison_and_condition_references() {
+    let input: Value = serde_json::from_str(fixture!("PremiumObservation.full")).unwrap();
+    for invalid in [
+        "display name",
+        "contract:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "source/PeRsOn:synthetic",
+    ] {
+        for (field, value) in [
+            ("product_ref", json!(invalid)),
+            ("comparison_basis_id", json!(invalid)),
+            ("condition_sources", json!({"age": invalid})),
+        ] {
+            let mut malformed = input.clone();
+            malformed[field] = value;
+            assert!(
+                serde_json::from_value::<PremiumObservation>(malformed).is_err(),
+                "{field}"
+            );
+        }
+    }
+    let premium: PremiumObservation = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json::to_value(premium).unwrap(), input);
 }
 
 #[test]
@@ -1680,8 +1916,14 @@ fn explain_needs_an_engine_result_and_amounts_need_sources() {
     assert_eq!(rules(&missing_engine), vec!["explain_requires_evaluation"]);
 
     let mut bad_source = evaluated.clone();
-    bad_source.explain.as_mut().unwrap().amounts[0].source = "unknown:1".into();
-    assert_eq!(rules(&bad_source), vec!["explain_amount_has_source"]);
+    bad_source.explain.as_mut().unwrap().amounts[0].source = Some("unknown:1".into());
+    assert_eq!(
+        rules(&bad_source),
+        vec![
+            "explain_amount_has_source",
+            "scenario_explain_amount_matches_state"
+        ]
+    );
 }
 
 #[test]
@@ -1988,7 +2230,7 @@ fn every_fixture_satisfies_the_cross_field_checks_and_is_test_only() {
         assert_eq!(e.release_id, None);
         assert!(!manifest
             .rule_files
-            .contains_key(&format!("rules/{}.json", e.rule_id)));
+            .contains_key(&format!("rules/{}.json", e.rule_id.as_str())));
         assert!(
             e.contract_effect.is_some(),
             "fixtures show the rule-0.2 shape"
@@ -2053,7 +2295,7 @@ fn promoted_axes_reject_unknown_values_instead_of_keeping_a_string() {
 
 #[test]
 fn no_wire_type_exposes_floating_point_money() {
-    // Only displayed 만원 values and PDF coordinates can use fractional numbers.
+    // Money is integer KRW. Only PDF coordinates can use fractional numbers.
     let types = std::fs::read_to_string(schemas_dir().join("src/generated/types.rs")).unwrap();
     let mut owner = String::new();
     let mut floats = Vec::new();
@@ -2072,19 +2314,7 @@ fn no_wire_type_exposes_floating_point_money() {
         }
     }
     floats.sort();
-    assert_eq!(
-        floats,
-        vec![
-            "Budget.max_man",
-            "Budget.min_man",
-            "Budget.step_man",
-            "Budget.value_man",
-            "ClauseOccurrence.bbox",
-            "ClauseWord.bbox",
-            "CurrentPaid.man",
-            "PriceLine.man",
-        ]
-    );
+    assert_eq!(floats, vec!["ClauseOccurrence.bbox", "ClauseWord.bbox"]);
 }
 
 #[test]

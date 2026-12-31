@@ -1172,3 +1172,22 @@ export function parseContractSnapshotSensitivity(value: unknown): ContractSnapsh
   }
   throw new Error(`unknown contract_snapshot_sensitivity: ${JSON.stringify(value)}`);
 }
+
+/**
+ * 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+ *
+ * Axis `public_price_basis`.
+ */
+export const PublicPriceBasis = ["illustrative", "table_derived"] as const;
+export type PublicPriceBasis = (typeof PublicPriceBasis)[number];
+export const PublicPriceBasisMetadata = {
+  "illustrative": { screenKo: "공시 예시", deprecatedAliases: ["public_disclosed"] },
+  "table_derived": { screenKo: "요율표 재현", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<PublicPriceBasis, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parsePublicPriceBasis(value: unknown): PublicPriceBasis {
+  if (typeof value === "string" && (PublicPriceBasis as readonly string[]).includes(value)) {
+    return value as PublicPriceBasis;
+  }
+  throw new Error(`unknown public_price_basis: ${JSON.stringify(value)}`);
+}

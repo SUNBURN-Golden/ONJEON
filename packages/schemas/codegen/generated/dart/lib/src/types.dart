@@ -3,6 +3,104 @@
 
 import 'vocabulary.dart';
 
+final _criteriaReleaseIdPattern = RegExp("^crel:[0-9]{8}-[0-9]+(?![\\s\\S])");
+
+String _criteriaReleaseId(String value) {
+  if (!_criteriaReleaseIdPattern.hasMatch(value)) {
+    throw const FormatException('invalid CriteriaReleaseId');
+  }
+  return value;
+}
+
+final _publicIdentifierPattern = RegExp("^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])");
+
+String _publicIdentifier(String value) {
+  if (!_publicIdentifierPattern.hasMatch(value)) {
+    throw const FormatException('invalid PublicIdentifier');
+  }
+  return value;
+}
+
+final _publicTextPattern = RegExp("^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*");
+
+String _publicText(String value) {
+  if (!_publicTextPattern.hasMatch(value)) {
+    throw const FormatException('invalid PublicText');
+  }
+  return value;
+}
+
+List<dynamic> _readBoundedList(Object? value, String path, int minItems, int? maxItems) {
+  final items = value as List<dynamic>;
+  if (items.length < minItems || (maxItems != null && items.length > maxItems)) {
+    throw FormatException('$path: invalid array length');
+  }
+  return items;
+}
+
+int _readBoundedInteger(Object? value, String path, int maximum, int? minimum) {
+  final integer = value as int;
+  if (integer > maximum || (minimum != null && integer < minimum)) {
+    throw FormatException('$path: integer outside the allowed range');
+  }
+  return integer;
+}
+
+String? _branchError(Object? value, String path, Object? branch) {
+  if (branch == false) return '$path: forbidden in this state';
+  final rules = branch as Map;
+  final minimum = rules['minimum'] as num?;
+  if (value is num && minimum != null && value < minimum) {
+    return '$path: below minimum';
+  }
+  final minItems = rules['minItems'] as int?;
+  final maxItems = rules['maxItems'] as int?;
+  if (value is List) {
+    if ((minItems != null && value.length < minItems) ||
+        (maxItems != null && value.length > maxItems)) {
+      return '$path: invalid array length';
+    }
+    if (rules['uniqueItems'] == true && value.toSet().length != value.length) {
+      return '$path: duplicate items';
+    }
+  }
+  final pattern = rules['pattern'] as String?;
+  if (value is String && pattern != null && !RegExp(pattern).hasMatch(value)) {
+    return '$path: invalid format';
+  }
+  if (value is List && rules.containsKey('items')) {
+    for (var index = 0; index < value.length; index++) {
+      final error = _branchError(value[index], '$path[$index]', rules['items']);
+      if (error != null) return error;
+    }
+  } else if (value is Map) {
+    final requiredKeys = rules['required'] as List? ?? const [];
+    for (final key in requiredKeys) {
+      if (!value.containsKey(key)) return '$path.$key: missing required field';
+    }
+    final properties = rules['properties'] as Map? ?? const {};
+    for (final property in properties.entries) {
+      final key = property.key;
+      if (value.containsKey(key)) {
+        final error = _branchError(value[key], '$path.$key', property.value);
+        if (error != null) return error;
+      }
+    }
+  }
+  if (rules.containsKey('if')) {
+    final matched = _branchError(value, path, rules['if']) == null ? 'then' : 'else';
+    if (rules.containsKey(matched)) return _branchError(value, path, rules[matched]);
+  }
+  return null;
+}
+
+void _checkConditional(Map<String, dynamic> json, String path, Object condition,
+    Object whenTrue, [Object whenFalse = const <String, Object?>{}]) {
+  final branch = _branchError(json, path, condition) == null ? whenTrue : whenFalse;
+  final error = _branchError(json, path, branch);
+  if (error != null) throw FormatException(error);
+}
+
 /// 속성 값 주장의 값 (02 §1.2)
 class AssertionValue {
   /// 원문 그대로의 값
@@ -190,7 +288,7 @@ class Assertion {
         value: json['value'] == null ? null : AssertionValue.fromJson(json['value'] as Map<String, dynamic>),
         scope: AssertionScope.fromJson(json['scope'] as Map<String, dynamic>),
         time: AssertionTime.fromJson(json['time'] as Map<String, dynamic>),
-        evidence: (json['evidence'] as List<dynamic>).map((e) => EvidenceLink.fromJson(e as Map<String, dynamic>)).toList(),
+        evidence: _readBoundedList(json['evidence'], 'Assertion.evidence', 1, null).map((e) => EvidenceLink.fromJson(e as Map<String, dynamic>)).toList(),
         criticality: Criticality.fromJson(json['criticality'] as String),
         valueState: ValueState.fromJson(json['value_state'] as String),
         reviewStatus: ReviewStatus.fromJson(json['review_status'] as String),
@@ -240,7 +338,7 @@ class ClauseWord {
 
   factory ClauseWord.fromJson(Map<String, dynamic> json) => ClauseWord(
         text: json['text'] as String,
-        bbox: (json['bbox'] as List<dynamic>).map((e) => (e as num).toDouble()).toList(),
+        bbox: _readBoundedList(json['bbox'], 'ClauseWord.bbox', 4, 4).map((e) => (e as num).toDouble()).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -328,7 +426,7 @@ class ClauseOccurrence {
         page: json['page'] as int,
         printedPage: json['printed_page'] == null ? null : json['printed_page'] as String,
         coordinateSystem: json['coordinate_system'] as String,
-        bbox: (json['bbox'] as List<dynamic>).map((e) => (e as num).toDouble()).toList(),
+        bbox: _readBoundedList(json['bbox'], 'ClauseOccurrence.bbox', 4, 4).map((e) => (e as num).toDouble()).toList(),
         quote: json['quote'] as String,
         quoteBasis: json['quote_basis'] == null ? null : json['quote_basis'] as String,
         words: json['words'] == null ? null : (json['words'] as List<dynamic>).map((e) => ClauseWord.fromJson(e as Map<String, dynamic>)).toList(),
@@ -420,32 +518,43 @@ class RuleIdentity {
       };
 }
 
-/// 금액과 출처. 화면의 금액은 금액마다 출처를 선언한다(화면 설계서 §11, 02 §2.4)
+/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
 class Amount {
-  final int krw;
-  final String source;
+  final DisplayStatus displayStatus;
+  final int? krw;
+  final String? source;
   /// 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
   final String? evidenceKind;
   /// 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
   final String? applicability;
 
   const Amount({
-    required this.krw,
-    required this.source,
+    required this.displayStatus,
+    this.krw,
+    this.source,
     this.evidenceKind,
     this.applicability,
   });
 
-  factory Amount.fromJson(Map<String, dynamic> json) => Amount(
-        krw: json['krw'] as int,
-        source: json['source'] as String,
-        evidenceKind: json['evidence_kind'] == null ? null : json['evidence_kind'] as String,
-        applicability: json['applicability'] == null ? null : json['applicability'] as String,
-      );
+  factory Amount.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'Amount',
+      const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
+      const {"required": ["krw", "source"]},
+      const {"properties": {"krw": false, "source": false}},
+    );
+    return Amount(
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      krw: json.containsKey('krw') ? _readBoundedInteger(json['krw'], 'Amount.krw', 9007199254740991, 0) : null,
+      source: json.containsKey('source') ? json['source'] as String : null,
+      evidenceKind: json.containsKey('evidence_kind') ? json['evidence_kind'] as String : null,
+      applicability: json.containsKey('applicability') ? json['applicability'] as String : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
-        'krw': krw,
-        'source': source,
+        'display_status': displayStatus.toJson(),
+        if (krw != null) 'krw': krw!,
+        if (source != null) 'source': source!,
         if (evidenceKind != null) 'evidence_kind': evidenceKind!,
         if (applicability != null) 'applicability': applicability!,
       };
@@ -603,7 +712,7 @@ class ViewValue {
       };
 }
 
-/// 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
+/// 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
 class ViewLine {
   /// 화면 문구
   final String line;
@@ -615,7 +724,7 @@ class ViewLine {
   final List<Amount>? amounts;
   final List<ViewValue>? values;
   final List<String>? gaps;
-  final DependencyStatus? dependency;
+  final PublicNeedDependency? dependency;
 
   const ViewLine({
     required this.line,
@@ -628,16 +737,22 @@ class ViewLine {
     this.dependency,
   });
 
-  factory ViewLine.fromJson(Map<String, dynamic> json) => ViewLine(
-        line: json['line'] as String,
-        displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
-        kind: json['kind'] == null ? null : json['kind'] as String,
-        refs: (json['refs'] as List<dynamic>).map((e) => e as String).toList(),
-        amounts: json['amounts'] == null ? null : (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
-        values: json['values'] == null ? null : (json['values'] as List<dynamic>).map((e) => ViewValue.fromJson(e as Map<String, dynamic>)).toList(),
-        gaps: json['gaps'] == null ? null : (json['gaps'] as List<dynamic>).map((e) => e as String).toList(),
-        dependency: json['dependency'] == null ? null : DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>),
-      );
+  factory ViewLine.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'ViewLine',
+      const {"properties": {"display_status": {"pattern": "^data_missing\$"}}, "required": ["display_status"]},
+      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+    );
+    return ViewLine(
+      line: json['line'] as String,
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      kind: json.containsKey('kind') ? json['kind'] as String : null,
+      refs: _readBoundedList(json['refs'], 'ViewLine.refs', 1, null).map((e) => e as String).toList(),
+      amounts: json.containsKey('amounts') ? (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList() : null,
+      values: json.containsKey('values') ? (json['values'] as List<dynamic>).map((e) => ViewValue.fromJson(e as Map<String, dynamic>)).toList() : null,
+      gaps: json.containsKey('gaps') ? (json['gaps'] as List<dynamic>).map((e) => e as String).toList() : null,
+      dependency: json.containsKey('dependency') ? PublicNeedDependency.fromJson(json['dependency'] as Map<String, dynamic>) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'line': line,
@@ -764,15 +879,21 @@ class CompareCell {
     this.amounts,
   });
 
-  factory CompareCell.fromJson(Map<String, dynamic> json) => CompareCell(
-        scId: json['sc_id'] as String,
-        value: json['value'] as String,
-        evidenceKind: json['evidence_kind'] as String,
-        applicability: json['applicability'] as String,
-        displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
-        refs: json['refs'] == null ? null : (json['refs'] as List<dynamic>).map((e) => e as String).toList(),
-        amounts: json['amounts'] == null ? null : (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
-      );
+  factory CompareCell.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'CompareCell',
+      const {"properties": {"display_status": {"pattern": "^data_missing\$"}}, "required": ["display_status"]},
+      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+    );
+    return CompareCell(
+      scId: json['sc_id'] as String,
+      value: json['value'] as String,
+      evidenceKind: json['evidence_kind'] as String,
+      applicability: json['applicability'] as String,
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      refs: json.containsKey('refs') ? _readBoundedList(json['refs'], 'CompareCell.refs', 1, null).map((e) => e as String).toList() : null,
+      amounts: json.containsKey('amounts') ? (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList() : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'sc_id': scId,
@@ -951,6 +1072,64 @@ class CompareView {
       };
 }
 
+/// 계약에 적용된 조건의 분류 코드와 확인 근거
+class SnapshotSpecialCondition {
+  final String kind;
+  final String? covRef;
+  final String? basisEvidence;
+
+  const SnapshotSpecialCondition({
+    required this.kind,
+    this.covRef,
+    this.basisEvidence,
+  });
+
+  factory SnapshotSpecialCondition.fromJson(Map<String, dynamic> json) => SnapshotSpecialCondition(
+        kind: json['kind'] as String,
+        covRef: json['cov_ref'] == null ? null : json['cov_ref'] as String,
+        basisEvidence: json['basis_evidence'] == null ? null : json['basis_evidence'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind,
+        if (covRef != null) 'cov_ref': covRef!,
+        if (basisEvidence != null) 'basis_evidence': basisEvidence!,
+      };
+}
+
+/// 계약 사용 횟수. 계산에 쓰려면 기준일·기간 산정 기준·근거를 함께 확인해야 한다(DEC-O12 S2)
+class SnapshotUsageCounter {
+  final String kind;
+  final int count;
+  final String? asOf;
+  final String? periodBasis;
+  final String? basisEvidence;
+
+  const SnapshotUsageCounter({
+    required this.kind,
+    required this.count,
+    this.asOf,
+    this.periodBasis,
+    this.basisEvidence,
+  });
+
+  factory SnapshotUsageCounter.fromJson(Map<String, dynamic> json) => SnapshotUsageCounter(
+        kind: json['kind'] as String,
+        count: json['count'] as int,
+        asOf: json['as_of'] == null ? null : json['as_of'] as String,
+        periodBasis: json['period_basis'] == null ? null : json['period_basis'] as String,
+        basisEvidence: json['basis_evidence'] == null ? null : json['basis_evidence'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind,
+        'count': count,
+        if (asOf != null) 'as_of': asOf!,
+        if (periodBasis != null) 'period_basis': periodBasis!,
+        if (basisEvidence != null) 'basis_evidence': basisEvidence!,
+      };
+}
+
 /// 판매 구성 연결과 버전 일치 상태
 class SalesConfigRef {
   final String releaseId;
@@ -1059,10 +1238,10 @@ class ContractSnapshot {
   final SalesConfigRef salesConfigRef;
   final List<AppliedEdition> appliedEditions;
   final List<SnapshotComponent> components;
-  /// 특약 조건. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-  final List<Object?> specialConditions;
-  /// 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-  final List<Object?> usageCounters;
+  /// 보험 계약에 적용되는 개별 조건
+  final List<SnapshotSpecialCondition> specialConditions;
+  /// 계약에서 확인한 사용 횟수. 빈 목록은 확인된 사용 이력이 없음을 뜻한다
+  final List<SnapshotUsageCounter> usageCounters;
   /// 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
   final ContractSnapshotSensitivity sensitivity;
   final String? userConfirmedAt;
@@ -1087,8 +1266,8 @@ class ContractSnapshot {
         salesConfigRef: SalesConfigRef.fromJson(json['sales_config_ref'] as Map<String, dynamic>),
         appliedEditions: (json['applied_editions'] as List<dynamic>).map((e) => AppliedEdition.fromJson(e as Map<String, dynamic>)).toList(),
         components: (json['components'] as List<dynamic>).map((e) => SnapshotComponent.fromJson(e as Map<String, dynamic>)).toList(),
-        specialConditions: (json['special_conditions'] as List<dynamic>).map((e) => e).toList(),
-        usageCounters: (json['usage_counters'] as List<dynamic>).map((e) => e).toList(),
+        specialConditions: (json['special_conditions'] as List<dynamic>).map((e) => SnapshotSpecialCondition.fromJson(e as Map<String, dynamic>)).toList(),
+        usageCounters: (json['usage_counters'] as List<dynamic>).map((e) => SnapshotUsageCounter.fromJson(e as Map<String, dynamic>)).toList(),
         sensitivity: ContractSnapshotSensitivity.fromJson(json['sensitivity'] as String),
         userConfirmedAt: json['user_confirmed_at'] == null ? null : json['user_confirmed_at'] as String,
       );
@@ -1100,8 +1279,8 @@ class ContractSnapshot {
         'sales_config_ref': salesConfigRef.toJson(),
         'applied_editions': appliedEditions.map((e) => e.toJson()).toList(),
         'components': components.map((e) => e.toJson()).toList(),
-        'special_conditions': specialConditions.map((e) => e).toList(),
-        'usage_counters': usageCounters.map((e) => e).toList(),
+        'special_conditions': specialConditions.map((e) => e.toJson()).toList(),
+        'usage_counters': usageCounters.map((e) => e.toJson()).toList(),
         'sensitivity': sensitivity.toJson(),
         if (userConfirmedAt != null) 'user_confirmed_at': userConfirmedAt!,
       };
@@ -1150,7 +1329,7 @@ class DetailLayer {
       };
 }
 
-/// 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
+/// 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
 class CoverageDetail {
   final String releaseId;
   final String covId;
@@ -1330,7 +1509,7 @@ class DisclosedSaleRow {
         productName: json['product_name'] as String,
         saleStart: json['sale_start'] as String,
         saleEnd: json['sale_end'] == null ? null : json['sale_end'] as String,
-        expectedDocuments: (json['expected_documents'] as List<dynamic>).map((e) => ExpectedDocument.fromJson(e as Map<String, dynamic>)).toList(),
+        expectedDocuments: _readBoundedList(json['expected_documents'], 'DisclosedSaleRow.expected_documents', 1, null).map((e) => ExpectedDocument.fromJson(e as Map<String, dynamic>)).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1380,9 +1559,9 @@ class DiscoveryManifest {
         insurerId: json['insurer_id'] as String,
         channel: json['channel'] as String,
         fixtureOnly: json['fixture_only'] as bool,
-        queriedDocRoles: (json['queried_doc_roles'] as List<dynamic>).map((e) => DocRole.fromJson(e as String)).toList(),
+        queriedDocRoles: _readBoundedList(json['queried_doc_roles'], 'DiscoveryManifest.queried_doc_roles', 1, null).map((e) => DocRole.fromJson(e as String)).toList(),
         complete: json['complete'] as bool,
-        listings: (json['listings'] as List<dynamic>).map((e) => DiscoveryListing.fromJson(e as Map<String, dynamic>)).toList(),
+        listings: _readBoundedList(json['listings'], 'DiscoveryManifest.listings', 1, null).map((e) => DiscoveryListing.fromJson(e as Map<String, dynamic>)).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1498,9 +1677,9 @@ class AmountOut {
 
   factory AmountOut.fromJson(Map<String, dynamic> json) => AmountOut(
         kind: AmountKind.fromJson(json['kind'] as String),
-        krw: json['krw'] == null ? null : json['krw'] as int,
-        minKrw: json['min_krw'] == null ? null : json['min_krw'] as int,
-        maxKrw: json['max_krw'] == null ? null : json['max_krw'] as int,
+        krw: json['krw'] == null ? null : _readBoundedInteger(json['krw'], 'AmountOut.krw', 9007199254740991, 0),
+        minKrw: json['min_krw'] == null ? null : _readBoundedInteger(json['min_krw'], 'AmountOut.min_krw', 9007199254740991, 0),
+        maxKrw: json['max_krw'] == null ? null : _readBoundedInteger(json['max_krw'], 'AmountOut.max_krw', 9007199254740991, 0),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1661,32 +1840,32 @@ class EvaluationResult {
   });
 
   factory EvaluationResult.fromJson(Map<String, dynamic> json) => EvaluationResult(
-        ruleId: json['rule_id'] as String,
-        ruleVersion: json['rule_version'] as String,
+        ruleId: _publicIdentifier(json['rule_id'] as String),
+        ruleVersion: _publicIdentifier(json['rule_version'] as String),
         publicationState: json['publication_state'] == null ? null : PublicationState.fromJson(json['publication_state'] as String),
         releaseId: json['release_id'] == null ? null : json['release_id'] as String,
         ruleContentHash: json['rule_content_hash'] as String,
         evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => e as String).toList(),
-        schemaVersion: json['schema_version'] as String,
-        engineVersion: json['engine_version'] as String,
+        schemaVersion: _publicIdentifier(json['schema_version'] as String),
+        engineVersion: _publicIdentifier(json['engine_version'] as String),
         eligibility: Tri.fromJson(json['eligibility'] as String),
         payout: PayoutResult.fromJson(json['payout'] as Map<String, dynamic>),
         contractEffect: json['contract_effect'] == null ? null : ContractEffectResult.fromJson(json['contract_effect'] as Map<String, dynamic>),
         missingInputs: (json['missing_inputs'] as List<dynamic>).map((e) => e as String).toList(),
-        amountIssues: json['amount_issues'] == null ? null : (json['amount_issues'] as List<dynamic>).map((e) => CalculationIssue.fromJson(e as Map<String, dynamic>)).toList(),
+        amountIssues: json['amount_issues'] == null ? null : _readBoundedList(json['amount_issues'], 'EvaluationResult.amount_issues', 1, null).map((e) => CalculationIssue.fromJson(e as Map<String, dynamic>)).toList(),
         trace: (json['trace'] as List<dynamic>).map((e) => TraceEntry.fromJson(e as Map<String, dynamic>)).toList(),
         inputSnapshotHash: json['input_snapshot_hash'] as String,
       );
 
   Map<String, dynamic> toJson() => {
-        'rule_id': ruleId,
-        'rule_version': ruleVersion,
+        'rule_id': _publicIdentifier(ruleId),
+        'rule_version': _publicIdentifier(ruleVersion),
         if (publicationState != null) 'publication_state': publicationState!.toJson(),
         'release_id': releaseId == null ? null : releaseId,
         'rule_content_hash': ruleContentHash,
         'evidence_refs': evidenceRefs.map((e) => e).toList(),
-        'schema_version': schemaVersion,
-        'engine_version': engineVersion,
+        'schema_version': _publicIdentifier(schemaVersion),
+        'engine_version': _publicIdentifier(engineVersion),
         'eligibility': eligibility.toJson(),
         'payout': payout.toJson(),
         if (contractEffect != null) 'contract_effect': contractEffect!.toJson(),
@@ -1752,7 +1931,7 @@ class EvidenceView {
   factory EvidenceView.fromJson(Map<String, dynamic> json) => EvidenceView(
         releaseId: json['release_id'] as String,
         ref: json['ref'] as String,
-        chain: (json['chain'] as List<dynamic>).map((e) => ChainStep.fromJson(e as Map<String, dynamic>)).toList(),
+        chain: _readBoundedList(json['chain'], 'EvidenceView.chain', 1, null).map((e) => ChainStep.fromJson(e as Map<String, dynamic>)).toList(),
         quoteShown: json['quote_shown'] as bool,
         resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
       );
@@ -1963,65 +2142,76 @@ class NeedResult {
       };
 }
 
-/// 내 계약 납입액(현재 유지 기준선)
+/// 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
 class CurrentPaid {
-  /// 만원, 보기용
-  final double man;
+  final int krw;
   final PriceBasis basis;
   final String asOf;
 
   const CurrentPaid({
-    required this.man,
+    required this.krw,
     required this.basis,
     required this.asOf,
   });
 
-  factory CurrentPaid.fromJson(Map<String, dynamic> json) => CurrentPaid(
-        man: (json['man'] as num).toDouble(),
-        basis: PriceBasis.fromJson(json['basis'] as String),
-        asOf: json['as_of'] as String,
-      );
+  factory CurrentPaid.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'CurrentPaid',
+      const {},
+      const {"properties": {"man": false}},
+    );
+    return CurrentPaid(
+      krw: _readBoundedInteger(json['krw'], 'CurrentPaid.krw', 9007199254740991, 0),
+      basis: PriceBasis.fromJson(json['basis'] as String),
+      asOf: json['as_of'] as String,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
-        'man': man,
+        'krw': krw,
         'basis': basis.toJson(),
         'as_of': asOf,
       };
 }
 
-/// 월 예산 슬라이더. 단위는 만원이며 판정과 정렬은 원 단위 정확값으로 한다
+/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
 class Budget {
-  final double valueMan;
+  final int valueKrw;
   final bool setByUser;
-  final double minMan;
-  final double maxMan;
-  final double stepMan;
+  final int minKrw;
+  final int maxKrw;
+  final int stepKrw;
   final CurrentPaid? currentPaid;
 
   const Budget({
-    required this.valueMan,
+    required this.valueKrw,
     required this.setByUser,
-    required this.minMan,
-    required this.maxMan,
-    required this.stepMan,
+    required this.minKrw,
+    required this.maxKrw,
+    required this.stepKrw,
     this.currentPaid,
   });
 
-  factory Budget.fromJson(Map<String, dynamic> json) => Budget(
-        valueMan: (json['value_man'] as num).toDouble(),
-        setByUser: json['set_by_user'] as bool,
-        minMan: (json['min_man'] as num).toDouble(),
-        maxMan: (json['max_man'] as num).toDouble(),
-        stepMan: (json['step_man'] as num).toDouble(),
-        currentPaid: json['current_paid'] == null ? null : CurrentPaid.fromJson(json['current_paid'] as Map<String, dynamic>),
-      );
+  factory Budget.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'Budget',
+      const {},
+      const {"properties": {"value_man": false, "min_man": false, "max_man": false, "step_man": false}},
+    );
+    return Budget(
+      valueKrw: _readBoundedInteger(json['value_krw'], 'Budget.value_krw', 9007199254740991, 0),
+      setByUser: json['set_by_user'] as bool,
+      minKrw: _readBoundedInteger(json['min_krw'], 'Budget.min_krw', 9007199254740991, 0),
+      maxKrw: _readBoundedInteger(json['max_krw'], 'Budget.max_krw', 9007199254740991, 0),
+      stepKrw: _readBoundedInteger(json['step_krw'], 'Budget.step_krw', 9007199254740991, 0),
+      currentPaid: json.containsKey('current_paid') ? CurrentPaid.fromJson(json['current_paid'] as Map<String, dynamic>) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
-        'value_man': valueMan,
+        'value_krw': valueKrw,
         'set_by_user': setByUser,
-        'min_man': minMan,
-        'max_man': maxMan,
-        'step_man': stepMan,
+        'min_krw': minKrw,
+        'max_krw': maxKrw,
+        'step_krw': stepKrw,
         if (currentPaid != null) 'current_paid': currentPaid!.toJson(),
       };
 }
@@ -2072,45 +2262,61 @@ class ConditionMatch {
       };
 }
 
-/// 가격 줄. 후보 범위의 두 값은 서로 다른 후보 상품의 확인된 가격이며 보간 값이 아니다
+/// 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
 class PriceLine {
+  final DisplayStatus displayStatus;
   final PriceBasis? basis;
-  /// 만원, 보기용. 후보 범위면 두 값(최저·최고)
-  final List<double>? man;
   final int? candidates;
   final String? asOf;
   final int? unpriced;
   final PriceUnavailableReason? priceUnavailableReason;
   final ConditionMatch? conditionMatch;
+  /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
+  final List<int>? krw;
+  /// 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+  final List<String>? premiumObservationIds;
 
   const PriceLine({
+    required this.displayStatus,
     this.basis,
-    this.man,
     this.candidates,
     this.asOf,
     this.unpriced,
     this.priceUnavailableReason,
     this.conditionMatch,
+    this.krw,
+    this.premiumObservationIds,
   });
 
-  factory PriceLine.fromJson(Map<String, dynamic> json) => PriceLine(
-        basis: json['basis'] == null ? null : PriceBasis.fromJson(json['basis'] as String),
-        man: json['man'] == null ? null : (json['man'] as List<dynamic>).map((e) => (e as num).toDouble()).toList(),
-        candidates: json['candidates'] == null ? null : json['candidates'] as int,
-        asOf: json['as_of'] == null ? null : json['as_of'] as String,
-        unpriced: json['unpriced'] == null ? null : json['unpriced'] as int,
-        priceUnavailableReason: json['price_unavailable_reason'] == null ? null : PriceUnavailableReason.fromJson(json['price_unavailable_reason'] as String),
-        conditionMatch: json['condition_match'] == null ? null : ConditionMatch.fromJson(json['condition_match'] as Map<String, dynamic>),
-      );
+  factory PriceLine.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PriceLine',
+      const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
+      const {"required": ["krw", "basis", "as_of", "candidates", "premium_observation_ids"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false, "premium_observation_ids": {"minItems": 1, "uniqueItems": true, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}\$"}}}, "if": {"properties": {"krw": {"minItems": 2}}, "required": ["krw"]}, "then": {"properties": {"candidates": {"minimum": 2}, "premium_observation_ids": {"minItems": 2, "maxItems": 2}}}, "else": {"properties": {"premium_observation_ids": {"maxItems": 1}}}},
+      const {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false, "premium_observation_ids": false}},
+    );
+    return PriceLine(
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      basis: json.containsKey('basis') ? PriceBasis.fromJson(json['basis'] as String) : null,
+      candidates: json.containsKey('candidates') ? json['candidates'] as int : null,
+      asOf: json.containsKey('as_of') ? json['as_of'] as String : null,
+      unpriced: json.containsKey('unpriced') ? json['unpriced'] as int : null,
+      priceUnavailableReason: json.containsKey('price_unavailable_reason') ? PriceUnavailableReason.fromJson(json['price_unavailable_reason'] as String) : null,
+      conditionMatch: json.containsKey('condition_match') ? ConditionMatch.fromJson(json['condition_match'] as Map<String, dynamic>) : null,
+      krw: json.containsKey('krw') ? _readBoundedList(json['krw'], 'PriceLine.krw', 1, 2).map((e) => _readBoundedInteger(e, 'PriceLine.krw', 9007199254740991, 0)).toList() : null,
+      premiumObservationIds: json.containsKey('premium_observation_ids') ? (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList() : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
+        'display_status': displayStatus.toJson(),
         if (basis != null) 'basis': basis!.toJson(),
-        if (man != null) 'man': man!.map((e) => e).toList(),
         if (candidates != null) 'candidates': candidates!,
         if (asOf != null) 'as_of': asOf!,
         if (unpriced != null) 'unpriced': unpriced!,
         if (priceUnavailableReason != null) 'price_unavailable_reason': priceUnavailableReason!.toJson(),
         if (conditionMatch != null) 'condition_match': conditionMatch!.toJson(),
+        if (krw != null) 'krw': krw!.map((e) => e).toList(),
+        if (premiumObservationIds != null) 'premium_observation_ids': premiumObservationIds!.map((e) => e).toList(),
       };
 }
 
@@ -2148,7 +2354,6 @@ class PlanGroup {
   final RowLabel rowLabel;
   final PriceLine priceLine;
   final List<String> coverageOccurrenceIds;
-  final List<String> premiumObservationIds;
   final List<UnresolvedItem> unresolvedItems;
   final NeedSummary? need;
 
@@ -2160,7 +2365,6 @@ class PlanGroup {
     required this.rowLabel,
     required this.priceLine,
     required this.coverageOccurrenceIds,
-    required this.premiumObservationIds,
     required this.unresolvedItems,
     this.need,
   });
@@ -2173,7 +2377,6 @@ class PlanGroup {
         rowLabel: RowLabel.fromJson(json['row_label'] as String),
         priceLine: PriceLine.fromJson(json['price_line'] as Map<String, dynamic>),
         coverageOccurrenceIds: (json['coverage_occurrence_ids'] as List<dynamic>).map((e) => e as String).toList(),
-        premiumObservationIds: (json['premium_observation_ids'] as List<dynamic>).map((e) => e as String).toList(),
         unresolvedItems: (json['unresolved_items'] as List<dynamic>).map((e) => UnresolvedItem.fromJson(e as Map<String, dynamic>)).toList(),
         need: json['need'] == null ? null : NeedSummary.fromJson(json['need'] as Map<String, dynamic>),
       );
@@ -2186,7 +2389,6 @@ class PlanGroup {
         'row_label': rowLabel.toJson(),
         'price_line': priceLine.toJson(),
         'coverage_occurrence_ids': coverageOccurrenceIds.map((e) => e).toList(),
-        'premium_observation_ids': premiumObservationIds.map((e) => e).toList(),
         'unresolved_items': unresolvedItems.map((e) => e.toJson()).toList(),
         if (need != null) 'need': need!.toJson(),
       };
@@ -2214,28 +2416,44 @@ class NeedSummary {
       };
 }
 
-/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
 class DiffItem {
   final DiffType diffType;
   final List<Amount> amounts;
+  /// 비교 항목이 영향을 주는 현재 안 또는 보완안의 담보 판 참조.
+  final List<String> coverageRefs;
+  /// 차이 판단의 증거 사슬 진입점. 수치가 없는 차이도 근거를 제공한다(I6).
+  final List<String> refs;
 
   const DiffItem({
     required this.diffType,
     required this.amounts,
+    required this.coverageRefs,
+    required this.refs,
   });
 
-  factory DiffItem.fromJson(Map<String, dynamic> json) => DiffItem(
-        diffType: DiffType.fromJson(json['diff_type'] as String),
-        amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
-      );
+  factory DiffItem.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'DiffItem',
+      const {},
+      const {"properties": {"coverage_refs": {"items": {"pattern": "^cov:ted:[0-9A-HJKMNP-TV-Z]{26}/\\S+\$"}}, "refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)\$"}}}, "if": {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)\$"}}, "required": ["diff_type"]}, "then": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}},
+    );
+    return DiffItem(
+      diffType: DiffType.fromJson(json['diff_type'] as String),
+      amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
+      coverageRefs: _readBoundedList(json['coverage_refs'], 'DiffItem.coverage_refs', 1, null).map((e) => e as String).toList(),
+      refs: _readBoundedList(json['refs'], 'DiffItem.refs', 1, null).map((e) => e as String).toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'diff_type': diffType.toJson(),
         'amounts': amounts.map((e) => e.toJson()).toList(),
+        'coverage_refs': coverageRefs.map((e) => e).toList(),
+        'refs': refs.map((e) => e).toList(),
       };
 }
 
-/// 차이 묶음
+/// 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
 class PlanDiffGroup {
   final DiffGroup group;
   final List<DiffItem> items;
@@ -2245,10 +2463,17 @@ class PlanDiffGroup {
     required this.items,
   });
 
-  factory PlanDiffGroup.fromJson(Map<String, dynamic> json) => PlanDiffGroup(
-        group: DiffGroup.fromJson(json['group'] as String),
-        items: (json['items'] as List<dynamic>).map((e) => DiffItem.fromJson(e as Map<String, dynamic>)).toList(),
-      );
+  factory PlanDiffGroup.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PlanDiffGroup',
+      const {"properties": {"group": {"pattern": "^added\$"}}, "required": ["group"]},
+      const {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(gain_coverage|gain_amount)\$"}}}}}},
+      const {"if": {"properties": {"group": {"pattern": "^reduced\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(lose_coverage|lose_amount|new_waiting|new_reduction|new_exclusion|term_change|limit_change|surrender_loss)\$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^unchanged\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(unchanged)\$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^cost_and_unknown\$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(renewal_change|price_basis_diff|underwriting_unknown|unknown)\$"}}}}}}}}},
+    );
+    return PlanDiffGroup(
+      group: DiffGroup.fromJson(json['group'] as String),
+      items: (json['items'] as List<dynamic>).map((e) => DiffItem.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'group': group.toJson(),
@@ -2386,7 +2611,7 @@ class PremiumDerivationInput {
   });
 
   factory PremiumDerivationInput.fromJson(Map<String, dynamic> json) => PremiumDerivationInput(
-        amountKrw: json['amount_krw'] as int,
+        amountKrw: _readBoundedInteger(json['amount_krw'], 'PremiumDerivationInput.amount_krw', 9007199254740991, 0),
         evidenceRef: json['evidence_ref'] as String,
       );
 
@@ -2442,8 +2667,8 @@ class PremiumDerivation {
 
   factory PremiumDerivation.fromJson(Map<String, dynamic> json) => PremiumDerivation(
         kind: DerivationKind.fromJson(json['kind'] as String),
-        resultKrw: json['result_krw'] as int,
-        inputs: (json['inputs'] as List<dynamic>).map((e) => PremiumDerivationInput.fromJson(e as Map<String, dynamic>)).toList(),
+        resultKrw: _readBoundedInteger(json['result_krw'], 'PremiumDerivation.result_krw', 9007199254740991, 0),
+        inputs: _readBoundedList(json['inputs'], 'PremiumDerivation.inputs', 1, null).map((e) => PremiumDerivationInput.fromJson(e as Map<String, dynamic>)).toList(),
         count: json['count'] == null ? null : json['count'] as int,
         rounding: json['rounding'] == null ? null : PremiumDerivationRounding.fromJson(json['rounding'] as Map<String, dynamic>),
         rateArtifactRef: json['rate_artifact_ref'] == null ? null : json['rate_artifact_ref'] as String,
@@ -2461,7 +2686,7 @@ class PremiumDerivation {
       };
 }
 
-/// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
+/// 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 class PremiumObservation {
   final String id;
   /// 공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다
@@ -2478,7 +2703,7 @@ class PremiumObservation {
   final String? sourceRevision;
   /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
   final int? rawAmount;
-  final PriceBasis priceBasis;
+  final PublicPriceBasis priceBasis;
   /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
   final DerivationKind? derivationKind;
   /// 파생 계산의 구조화된 입력·결과·반올림. value_state=derived이면 필수, 그 외에는 금지
@@ -2548,14 +2773,14 @@ class PremiumObservation {
 
   factory PremiumObservation.fromJson(Map<String, dynamic> json) => PremiumObservation(
         id: json['id'] as String,
-        productRef: json['product_ref'] == null ? null : json['product_ref'] as String,
+        productRef: json['product_ref'] == null ? null : _publicIdentifier(json['product_ref'] as String),
         salesConfigRef: json['sales_config_ref'] == null ? null : json['sales_config_ref'] as String,
         coverageRef: json['coverage_ref'] == null ? null : json['coverage_ref'] as String,
-        components: json['components'] == null ? null : (json['components'] as List<dynamic>).map((e) => PremiumComponent.fromJson(e as Map<String, dynamic>)).toList(),
-        evidence: (json['evidence'] as List<dynamic>).map((e) => EvidenceLink.fromJson(e as Map<String, dynamic>)).toList(),
+        components: json['components'] == null ? null : _readBoundedList(json['components'], 'PremiumObservation.components', 1, null).map((e) => PremiumComponent.fromJson(e as Map<String, dynamic>)).toList(),
+        evidence: _readBoundedList(json['evidence'], 'PremiumObservation.evidence', 1, null).map((e) => EvidenceLink.fromJson(e as Map<String, dynamic>)).toList(),
         sourceRevision: json['source_revision'] == null ? null : json['source_revision'] as String,
         rawAmount: json['raw_amount'] == null ? null : json['raw_amount'] as int,
-        priceBasis: PriceBasis.fromJson(json['price_basis'] as String),
+        priceBasis: PublicPriceBasis.fromJson(json['price_basis'] as String),
         derivationKind: json['derivation_kind'] == null ? null : DerivationKind.fromJson(json['derivation_kind'] as String),
         derivation: json['derivation'] == null ? null : PremiumDerivation.fromJson(json['derivation'] as Map<String, dynamic>),
         observedAt: json['observed_at'] as String,
@@ -2566,10 +2791,10 @@ class PremiumObservation {
         effectiveOpenEnded: json['effective_open_ended'] == null ? null : json['effective_open_ended'] as bool,
         paymentCycle: json['payment_cycle'] == null ? null : json['payment_cycle'] as String,
         conditions: json['conditions'] == null ? null : (json['conditions'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
-        conditionSources: json['condition_sources'] == null ? null : (json['condition_sources'] as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String)),
+        conditionSources: json['condition_sources'] == null ? null : (json['condition_sources'] as Map<String, dynamic>).map((k, v) => MapEntry(k, _publicIdentifier(v as String))),
         packageBinding: json['package_binding'] == null ? null : json['package_binding'] as String,
         missingDimensions: (json['missing_dimensions'] as List<dynamic>).map((e) => e as String).toList(),
-        comparisonBasisId: json['comparison_basis_id'] == null ? null : json['comparison_basis_id'] as String,
+        comparisonBasisId: json['comparison_basis_id'] == null ? null : _publicIdentifier(json['comparison_basis_id'] as String),
         comparisonEligible: json['comparison_eligible'] as bool,
         valueState: ValueState.fromJson(json['value_state'] as String),
         unknownReason: json['unknown_reason'] == null ? null : json['unknown_reason'] as String,
@@ -2580,7 +2805,7 @@ class PremiumObservation {
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        if (productRef != null) 'product_ref': productRef!,
+        if (productRef != null) 'product_ref': _publicIdentifier(productRef!),
         if (salesConfigRef != null) 'sales_config_ref': salesConfigRef!,
         if (coverageRef != null) 'coverage_ref': coverageRef!,
         if (components != null) 'components': components!.map((e) => e.toJson()).toList(),
@@ -2598,16 +2823,467 @@ class PremiumObservation {
         if (effectiveOpenEnded != null) 'effective_open_ended': effectiveOpenEnded!,
         if (paymentCycle != null) 'payment_cycle': paymentCycle!,
         if (conditions != null) 'conditions': conditions!.map((k, v) => MapEntry(k, v)),
-        if (conditionSources != null) 'condition_sources': conditionSources!.map((k, v) => MapEntry(k, v)),
+        if (conditionSources != null) 'condition_sources': conditionSources!.map((k, v) => MapEntry(k, _publicIdentifier(v))),
         if (packageBinding != null) 'package_binding': packageBinding!,
         'missing_dimensions': missingDimensions.map((e) => e).toList(),
-        if (comparisonBasisId != null) 'comparison_basis_id': comparisonBasisId!,
+        if (comparisonBasisId != null) 'comparison_basis_id': _publicIdentifier(comparisonBasisId!),
         'comparison_eligible': comparisonEligible,
         'value_state': valueState.toJson(),
         if (unknownReason != null) 'unknown_reason': unknownReason!,
         'review_status': reviewStatus.toJson(),
         if (reviewDecisionId != null) 'review_decision_id': reviewDecisionId!,
         'origin': origin.toJson(),
+      };
+}
+
+/// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+class PublicNeedReason {
+  /// fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+  final String statementKind;
+  final String textTemplateId;
+  /// criteria_eval 이유의 근거
+  final String? criterionVersionRef;
+  final List<String> evidence;
+  /// fact 이유의 근거(릴리스 안 accepted 주장)
+  final List<String> assertionRefs;
+  /// calc_result 이유의 근거
+  final String? evalRef;
+  /// unknown 이유의 근거
+  final List<PublicUnknownOverlap>? unknownOverlap;
+  /// user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+  final String? requestAssumptionKey;
+
+  const PublicNeedReason({
+    required this.statementKind,
+    required this.textTemplateId,
+    this.criterionVersionRef,
+    required this.evidence,
+    required this.assertionRefs,
+    this.evalRef,
+    this.unknownOverlap,
+    this.requestAssumptionKey,
+  });
+
+  factory PublicNeedReason.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PublicNeedReason',
+      const {"properties": {"statement_kind": {"pattern": "^user_assumption\$"}}},
+      const {"required": ["request_assumption_key"]},
+    );
+    return PublicNeedReason(
+      statementKind: json['statement_kind'] as String,
+      textTemplateId: _publicIdentifier(json['text_template_id'] as String),
+      criterionVersionRef: json.containsKey('criterion_version_ref') ? json['criterion_version_ref'] as String : null,
+      evidence: (json['evidence'] as List<dynamic>).map((e) => e as String).toList(),
+      assertionRefs: (json['assertion_refs'] as List<dynamic>).map((e) => e as String).toList(),
+      evalRef: json.containsKey('eval_ref') ? json['eval_ref'] as String : null,
+      unknownOverlap: json.containsKey('unknown_overlap') ? (json['unknown_overlap'] as List<dynamic>).map((e) => PublicUnknownOverlap.fromJson(e as Map<String, dynamic>)).toList() : null,
+      requestAssumptionKey: json.containsKey('request_assumption_key') ? _publicIdentifier(json['request_assumption_key'] as String) : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'statement_kind': statementKind,
+        'text_template_id': _publicIdentifier(textTemplateId),
+        if (criterionVersionRef != null) 'criterion_version_ref': criterionVersionRef!,
+        'evidence': evidence.map((e) => e).toList(),
+        'assertion_refs': assertionRefs.map((e) => e).toList(),
+        if (evalRef != null) 'eval_ref': evalRef!,
+        if (unknownOverlap != null) 'unknown_overlap': unknownOverlap!.map((e) => e.toJson()).toList(),
+        if (requestAssumptionKey != null) 'request_assumption_key': _publicIdentifier(requestAssumptionKey!),
+      };
+}
+
+/// 결론이 기대는 미확인 항목 (02 §1.6)
+class PublicUnknownOverlap {
+  final String ref;
+  /// not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+  final String state;
+
+  const PublicUnknownOverlap({
+    required this.ref,
+    required this.state,
+  });
+
+  factory PublicUnknownOverlap.fromJson(Map<String, dynamic> json) => PublicUnknownOverlap(
+        ref: _publicIdentifier(json['ref'] as String),
+        state: json['state'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'ref': _publicIdentifier(ref),
+        'state': state,
+      };
+}
+
+/// 공개 필요성 판단의 보류 상태와 미확인 근거
+class PublicNeedDependency {
+  /// kept, held, partial. 어휘 축 승격 대기
+  final String dependencyState;
+  final List<PublicUnknownOverlap> unknownOverlap;
+
+  const PublicNeedDependency({
+    required this.dependencyState,
+    required this.unknownOverlap,
+  });
+
+  factory PublicNeedDependency.fromJson(Map<String, dynamic> json) => PublicNeedDependency(
+        dependencyState: json['dependency_state'] as String,
+        unknownOverlap: (json['unknown_overlap'] as List<dynamic>).map((e) => PublicUnknownOverlap.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'dependency_state': dependencyState,
+        'unknown_overlap': unknownOverlap.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+class PublicDecisiveInput {
+  final String input;
+  final String whyItChangesVerdict;
+
+  const PublicDecisiveInput({
+    required this.input,
+    required this.whyItChangesVerdict,
+  });
+
+  factory PublicDecisiveInput.fromJson(Map<String, dynamic> json) => PublicDecisiveInput(
+        input: _publicIdentifier(json['input'] as String),
+        whyItChangesVerdict: json['why_it_changes_verdict'] as String,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'input': _publicIdentifier(input),
+        'why_it_changes_verdict': whyItChangesVerdict,
+      };
+}
+
+/// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+class PublicNeedResult {
+  /// need_result id. 형식이 02 §1.1에 아직 없다
+  final String id;
+  final String releaseId;
+  /// 적용 승인된 기준 릴리스가 있을 때만
+  final String? criteriaReleaseId;
+  final String inputHash;
+  /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
+  final NeedVerdict verdict;
+  final List<PublicNeedReason> reasons;
+  final List<PublicDecisiveInput> decisiveInputs;
+  final PublicNeedDependency? dependency;
+  final ResultState resultState;
+
+  const PublicNeedResult({
+    required this.id,
+    required this.releaseId,
+    this.criteriaReleaseId,
+    required this.inputHash,
+    required this.verdict,
+    required this.reasons,
+    required this.decisiveInputs,
+    this.dependency,
+    required this.resultState,
+  });
+
+  factory PublicNeedResult.fromJson(Map<String, dynamic> json) => PublicNeedResult(
+        id: _publicIdentifier(json['id'] as String),
+        releaseId: json['release_id'] as String,
+        criteriaReleaseId: json['criteria_release_id'] == null ? null : json['criteria_release_id'] as String,
+        inputHash: json['input_hash'] as String,
+        verdict: NeedVerdict.fromJson(json['verdict'] as String),
+        reasons: (json['reasons'] as List<dynamic>).map((e) => PublicNeedReason.fromJson(e as Map<String, dynamic>)).toList(),
+        decisiveInputs: (json['decisive_inputs'] as List<dynamic>).map((e) => PublicDecisiveInput.fromJson(e as Map<String, dynamic>)).toList(),
+        dependency: json['dependency'] == null ? null : PublicNeedDependency.fromJson(json['dependency'] as Map<String, dynamic>),
+        resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': _publicIdentifier(id),
+        'release_id': releaseId,
+        if (criteriaReleaseId != null) 'criteria_release_id': criteriaReleaseId!,
+        'input_hash': inputHash,
+        'verdict': verdict.toJson(),
+        'reasons': reasons.map((e) => e.toJson()).toList(),
+        'decisive_inputs': decisiveInputs.map((e) => e.toJson()).toList(),
+        if (dependency != null) 'dependency': dependency!.toJson(),
+        'result_state': resultState.toJson(),
+      };
+}
+
+/// 공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다
+class PublicEvaluationResult {
+  final String ruleId;
+  final String ruleVersion;
+  /// 규칙이 속한 릴리스. fixture 규칙만 null
+  final String? releaseId;
+  final String ruleContentHash;
+  /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+  final List<String> evidenceRefs;
+  /// 규칙 DSL 판
+  final String schemaVersion;
+  final String engineVersion;
+  final Tri eligibility;
+  final PayoutResult payout;
+  /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
+  final ContractEffectResult? contractEffect;
+  final List<String> missingInputs;
+  /// 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+  final List<PublicCalculationIssue>? amountIssues;
+  final List<PublicTraceEntry> trace;
+  final String inputSnapshotHash;
+  /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+  final PublicationState? publicationState;
+
+  const PublicEvaluationResult({
+    required this.ruleId,
+    required this.ruleVersion,
+    required this.releaseId,
+    required this.ruleContentHash,
+    required this.evidenceRefs,
+    required this.schemaVersion,
+    required this.engineVersion,
+    required this.eligibility,
+    required this.payout,
+    this.contractEffect,
+    required this.missingInputs,
+    this.amountIssues,
+    required this.trace,
+    required this.inputSnapshotHash,
+    this.publicationState,
+  });
+
+  factory PublicEvaluationResult.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PublicEvaluationResult',
+      const {"required": ["evidence_refs"]},
+      const {"properties": {"evidence_refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)\$"}}, "trace": {"items": {"properties": {"evidence_ref": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)\$"}}}}}},
+    );
+    return PublicEvaluationResult(
+      ruleId: _publicIdentifier(json['rule_id'] as String),
+      ruleVersion: _publicIdentifier(json['rule_version'] as String),
+      releaseId: json['release_id'] == null ? null : json['release_id'] as String,
+      ruleContentHash: json['rule_content_hash'] as String,
+      evidenceRefs: (json['evidence_refs'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+      schemaVersion: _publicIdentifier(json['schema_version'] as String),
+      engineVersion: _publicIdentifier(json['engine_version'] as String),
+      eligibility: Tri.fromJson(json['eligibility'] as String),
+      payout: PayoutResult.fromJson(json['payout'] as Map<String, dynamic>),
+      contractEffect: json.containsKey('contract_effect') ? ContractEffectResult.fromJson(json['contract_effect'] as Map<String, dynamic>) : null,
+      missingInputs: (json['missing_inputs'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+      amountIssues: json.containsKey('amount_issues') ? _readBoundedList(json['amount_issues'], 'PublicEvaluationResult.amount_issues', 1, null).map((e) => PublicCalculationIssue.fromJson(e as Map<String, dynamic>)).toList() : null,
+      trace: (json['trace'] as List<dynamic>).map((e) => PublicTraceEntry.fromJson(e as Map<String, dynamic>)).toList(),
+      inputSnapshotHash: json['input_snapshot_hash'] as String,
+      publicationState: json.containsKey('publication_state') ? PublicationState.fromJson(json['publication_state'] as String) : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'rule_id': _publicIdentifier(ruleId),
+        'rule_version': _publicIdentifier(ruleVersion),
+        'release_id': releaseId == null ? null : releaseId,
+        'rule_content_hash': ruleContentHash,
+        'evidence_refs': evidenceRefs.map((e) => _publicIdentifier(e)).toList(),
+        'schema_version': _publicIdentifier(schemaVersion),
+        'engine_version': _publicIdentifier(engineVersion),
+        'eligibility': eligibility.toJson(),
+        'payout': payout.toJson(),
+        if (contractEffect != null) 'contract_effect': contractEffect!.toJson(),
+        'missing_inputs': missingInputs.map((e) => _publicIdentifier(e)).toList(),
+        if (amountIssues != null) 'amount_issues': amountIssues!.map((e) => e.toJson()).toList(),
+        'trace': trace.map((e) => e.toJson()).toList(),
+        'input_snapshot_hash': inputSnapshotHash,
+        if (publicationState != null) 'publication_state': publicationState!.toJson(),
+      };
+}
+
+/// 평가 trace 한 노드
+class PublicTraceEntry {
+  final String path;
+  final String op;
+  final String result;
+  /// 규칙이 명시한 공개 근거. evaluation.evidence_refs에 있어야 한다.
+  final String? evidenceRef;
+
+  const PublicTraceEntry({
+    required this.path,
+    required this.op,
+    required this.result,
+    this.evidenceRef,
+  });
+
+  factory PublicTraceEntry.fromJson(Map<String, dynamic> json) => PublicTraceEntry(
+        path: _publicIdentifier(json['path'] as String),
+        op: _publicIdentifier(json['op'] as String),
+        result: _publicText(json['result'] as String),
+        evidenceRef: json['evidence_ref'] == null ? null : _publicIdentifier(json['evidence_ref'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'path': _publicIdentifier(path),
+        'op': _publicIdentifier(op),
+        'result': _publicText(result),
+        if (evidenceRef != null) 'evidence_ref': _publicIdentifier(evidenceRef!),
+      };
+}
+
+/// 금액을 결정할 수 없는 연산의 구조화된 사유
+class PublicCalculationIssue {
+  final CalculationIssueCode code;
+  /// 원인이 발생한 연산의 평가 trace 경로
+  final String path;
+
+  const PublicCalculationIssue({
+    required this.code,
+    required this.path,
+  });
+
+  factory PublicCalculationIssue.fromJson(Map<String, dynamic> json) => PublicCalculationIssue(
+        code: CalculationIssueCode.fromJson(json['code'] as String),
+        path: _publicIdentifier(json['path'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'code': code.toJson(),
+        'path': _publicIdentifier(path),
+      };
+}
+
+/// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+class PublicInputJudgement {
+  final String inputName;
+  final Tri value;
+  /// 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+  final String judgedBy;
+  final List<String> evidenceAssertionIds;
+
+  const PublicInputJudgement({
+    required this.inputName,
+    required this.value,
+    required this.judgedBy,
+    required this.evidenceAssertionIds,
+  });
+
+  factory PublicInputJudgement.fromJson(Map<String, dynamic> json) => PublicInputJudgement(
+        inputName: _publicIdentifier(json['input_name'] as String),
+        value: Tri.fromJson(json['value'] as String),
+        judgedBy: json['judged_by'] as String,
+        evidenceAssertionIds: (json['evidence_assertion_ids'] as List<dynamic>).map((e) => e as String).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'input_name': _publicIdentifier(inputName),
+        'value': value.toJson(),
+        'judged_by': judgedBy,
+        'evidence_assertion_ids': evidenceAssertionIds.map((e) => e).toList(),
+      };
+}
+
+/// 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+class PublicBlockedBy {
+  /// no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+  final String reason;
+  final List<String> heldConclusions;
+
+  const PublicBlockedBy({
+    required this.reason,
+    required this.heldConclusions,
+  });
+
+  factory PublicBlockedBy.fromJson(Map<String, dynamic> json) => PublicBlockedBy(
+        reason: json['reason'] as String,
+        heldConclusions: (json['held_conclusions'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'reason': reason,
+        'held_conclusions': heldConclusions.map((e) => _publicIdentifier(e)).toList(),
+      };
+}
+
+/// 설명 문장. 금액은 금액마다 출처를 선언한다
+class PublicExplain {
+  final String templateId;
+  final String text;
+  final List<Amount> amounts;
+
+  const PublicExplain({
+    required this.templateId,
+    required this.text,
+    required this.amounts,
+  });
+
+  factory PublicExplain.fromJson(Map<String, dynamic> json) => PublicExplain(
+        templateId: _publicIdentifier(json['template_id'] as String),
+        text: json['text'] as String,
+        amounts: (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'template_id': _publicIdentifier(templateId),
+        'text': text,
+        'amounts': amounts.map((e) => e.toJson()).toList(),
+      };
+}
+
+/// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+class PublicScenarioResult {
+  /// 모든 응답은 release_id를 echo한다
+  final String releaseId;
+  final String covId;
+  /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+  final PublicEvaluationResult? evaluation;
+  final List<PublicInputJudgement> judgements;
+  final List<PublicBlockedBy> blockedBy;
+  final List<String> remainingGaps;
+  final PublicExplain? explain;
+  /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+  final DisplayStatus displayStatus;
+  final ResultState resultState;
+  /// 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+  final String? resultCode;
+
+  const PublicScenarioResult({
+    required this.releaseId,
+    required this.covId,
+    this.evaluation,
+    required this.judgements,
+    required this.blockedBy,
+    required this.remainingGaps,
+    this.explain,
+    required this.displayStatus,
+    required this.resultState,
+    this.resultCode,
+  });
+
+  factory PublicScenarioResult.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'PublicScenarioResult',
+      const {"properties": {"display_status": {"pattern": "^data_missing\$"}}, "required": ["display_status"]},
+      const {"properties": {"explain": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}}},
+    );
+    return PublicScenarioResult(
+      releaseId: json['release_id'] as String,
+      covId: json['cov_id'] as String,
+      evaluation: json.containsKey('evaluation') ? PublicEvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>) : null,
+      judgements: (json['judgements'] as List<dynamic>).map((e) => PublicInputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
+      blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => PublicBlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
+      remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
+      explain: json.containsKey('explain') ? PublicExplain.fromJson(json['explain'] as Map<String, dynamic>) : null,
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
+      resultCode: json.containsKey('result_code') ? json['result_code'] as String : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'release_id': releaseId,
+        'cov_id': covId,
+        if (evaluation != null) 'evaluation': evaluation!.toJson(),
+        'judgements': judgements.map((e) => e.toJson()).toList(),
+        'blocked_by': blockedBy.map((e) => e.toJson()).toList(),
+        'remaining_gaps': remainingGaps.map((e) => e).toList(),
+        if (explain != null) 'explain': explain!.toJson(),
+        'display_status': displayStatus.toJson(),
+        'result_state': resultState.toJson(),
+        if (resultCode != null) 'result_code': resultCode!,
       };
 }
 
@@ -2632,7 +3308,7 @@ class RawAsset {
         sha256: json['sha256'] as String,
         bytes: json['bytes'] as int,
         objectKey: json['object_key'] as String,
-        observationRefs: (json['observation_refs'] as List<dynamic>).map((e) => e as String).toList(),
+        observationRefs: _readBoundedList(json['observation_refs'], 'RawAsset.observation_refs', 1, null).map((e) => e as String).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -2674,31 +3350,31 @@ class ReleaseMembers {
   });
 
   factory ReleaseMembers.fromJson(Map<String, dynamic> json) => ReleaseMembers(
-        rawAssets: (json['raw_assets'] as List<dynamic>).map((e) => e as String).toList(),
-        segments: (json['segments'] as List<dynamic>).map((e) => e as String).toList(),
-        termsEditions: (json['terms_editions'] as List<dynamic>).map((e) => e as String).toList(),
-        termsLineages: (json['terms_lineages'] as List<dynamic>).map((e) => e as String).toList(),
-        clauses: (json['clauses'] as List<dynamic>).map((e) => e as String).toList(),
-        nodes: (json['nodes'] as List<dynamic>).map((e) => e as String).toList(),
-        assertions: (json['assertions'] as List<dynamic>).map((e) => e as String).toList(),
-        conflicts: (json['conflicts'] as List<dynamic>).map((e) => e as String).toList(),
-        gaps: (json['gaps'] as List<dynamic>).map((e) => e as String).toList(),
-        premiumObservations: (json['premium_observations'] as List<dynamic>).map((e) => e as String).toList(),
-        criteriaReleaseRef: json['criteria_release_ref'] == null ? null : json['criteria_release_ref'] as String,
+        rawAssets: (json['raw_assets'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        segments: (json['segments'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        termsEditions: (json['terms_editions'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        termsLineages: (json['terms_lineages'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        clauses: (json['clauses'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        nodes: (json['nodes'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        assertions: (json['assertions'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        conflicts: (json['conflicts'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        gaps: (json['gaps'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        premiumObservations: (json['premium_observations'] as List<dynamic>).map((e) => _publicIdentifier(e as String)).toList(),
+        criteriaReleaseRef: json['criteria_release_ref'] == null ? null : _criteriaReleaseId(json['criteria_release_ref'] as String),
       );
 
   Map<String, dynamic> toJson() => {
-        'raw_assets': rawAssets.map((e) => e).toList(),
-        'segments': segments.map((e) => e).toList(),
-        'terms_editions': termsEditions.map((e) => e).toList(),
-        'terms_lineages': termsLineages.map((e) => e).toList(),
-        'clauses': clauses.map((e) => e).toList(),
-        'nodes': nodes.map((e) => e).toList(),
-        'assertions': assertions.map((e) => e).toList(),
-        'conflicts': conflicts.map((e) => e).toList(),
-        'gaps': gaps.map((e) => e).toList(),
-        'premium_observations': premiumObservations.map((e) => e).toList(),
-        if (criteriaReleaseRef != null) 'criteria_release_ref': criteriaReleaseRef!,
+        'raw_assets': rawAssets.map((e) => _publicIdentifier(e)).toList(),
+        'segments': segments.map((e) => _publicIdentifier(e)).toList(),
+        'terms_editions': termsEditions.map((e) => _publicIdentifier(e)).toList(),
+        'terms_lineages': termsLineages.map((e) => _publicIdentifier(e)).toList(),
+        'clauses': clauses.map((e) => _publicIdentifier(e)).toList(),
+        'nodes': nodes.map((e) => _publicIdentifier(e)).toList(),
+        'assertions': assertions.map((e) => _publicIdentifier(e)).toList(),
+        'conflicts': conflicts.map((e) => _publicIdentifier(e)).toList(),
+        'gaps': gaps.map((e) => _publicIdentifier(e)).toList(),
+        'premium_observations': premiumObservations.map((e) => _publicIdentifier(e)).toList(),
+        if (criteriaReleaseRef != null) 'criteria_release_ref': _criteriaReleaseId(criteriaReleaseRef!),
       };
 }
 
@@ -3014,19 +3690,25 @@ class ScenarioResult {
     this.dependency,
   });
 
-  factory ScenarioResult.fromJson(Map<String, dynamic> json) => ScenarioResult(
-        releaseId: json['release_id'] as String,
-        covId: json['cov_id'] as String,
-        evaluation: json['evaluation'] == null ? null : EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>),
-        resultCode: json['result_code'] == null ? null : json['result_code'] as String,
-        judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
-        blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
-        remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
-        explain: json['explain'] == null ? null : Explain.fromJson(json['explain'] as Map<String, dynamic>),
-        displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
-        resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
-        dependency: json['dependency'] == null ? null : DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>),
-      );
+  factory ScenarioResult.fromJson(Map<String, dynamic> json) {
+    _checkConditional(json, 'ScenarioResult',
+      const {"properties": {"display_status": {"pattern": "^data_missing\$"}}, "required": ["display_status"]},
+      const {"properties": {"explain": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}}},
+    );
+    return ScenarioResult(
+      releaseId: json['release_id'] as String,
+      covId: json['cov_id'] as String,
+      evaluation: json.containsKey('evaluation') ? EvaluationResult.fromJson(json['evaluation'] as Map<String, dynamic>) : null,
+      resultCode: json.containsKey('result_code') ? json['result_code'] as String : null,
+      judgements: (json['judgements'] as List<dynamic>).map((e) => InputJudgement.fromJson(e as Map<String, dynamic>)).toList(),
+      blockedBy: (json['blocked_by'] as List<dynamic>).map((e) => BlockedBy.fromJson(e as Map<String, dynamic>)).toList(),
+      remainingGaps: (json['remaining_gaps'] as List<dynamic>).map((e) => e as String).toList(),
+      explain: json.containsKey('explain') ? Explain.fromJson(json['explain'] as Map<String, dynamic>) : null,
+      displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
+      resultState: ResultState.fromJson(json['result_state'] as Map<String, dynamic>),
+      dependency: json.containsKey('dependency') ? DependencyStatus.fromJson(json['dependency'] as Map<String, dynamic>) : null,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'release_id': releaseId,
@@ -3133,7 +3815,7 @@ class TermsEdition {
   factory TermsEdition.fromJson(Map<String, dynamic> json) => TermsEdition(
         id: json['id'] as String,
         editionStatus: json['edition_status'] as String,
-        parts: (json['parts'] as List<dynamic>).map((e) => TermsEditionPart.fromJson(e as Map<String, dynamic>)).toList(),
+        parts: _readBoundedList(json['parts'], 'TermsEdition.parts', 1, null).map((e) => TermsEditionPart.fromJson(e as Map<String, dynamic>)).toList(),
       );
 
   Map<String, dynamic> toJson() => {

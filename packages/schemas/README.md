@@ -9,7 +9,7 @@ Audit 9에서 M1의 RawAsset·SourceObservation·ClauseOccurrence와 §5.2 조�
 | 경로 | 내용 |
 |---|---|
 | `vocabulary.json` | 상태 어휘 정본(1.10.1). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식, Audit 8 계약 스냅샷 민감도 등)만 한다 |
-| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `raw_asset`, `source_observation`, `document_segment`, `clause_occurrence`, `terms_edition`, `rule`, `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
+| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `raw_asset`, `source_observation`, `document_segment`, `clause_occurrence`, `terms_edition`, `rule`, `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `public_scenario_result`, `public_need_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
 | `codegen/generated/ts/`, `codegen/generated/dart/` | 생성된 TypeScript·Dart 패키지 |
@@ -46,12 +46,19 @@ bash packages/schemas/codegen/check_compat.sh --selftest # 필드 삭제를 넣�
 - **enum은 어휘 정본에서만 온다.** 스키마 파일에는 `enum`·`const`가 없고, 모든 어휘 값은 `vocabulary.schema.json`(생성물)을 `$ref`한다. 어휘 축의 `subsets`는 해당 축에서 재사용할 값만 지정한다. `ContractSnapshotSensitivity`는 민감도 축의 `private_policy`와 `private_health`를 쓴다. 어휘와 다르게 손으로 고친 생성물, 스키마 안의 `enum`은 lint 오류다(`codegen/tests/test_schemas.py`).
 - **어휘에 아직 없는 축은 `x-onjeon-pending-axis` 문자열이다.** 02_구현계약이 값을 정했지만 어휘(1.6.0)에 축이 없는 것(아래 표)은 닫힌 enum처럼 쓰지 않고 소문자 snake_case 패턴의 문자열로 둔다. 어휘 정본을 이 패키지의 과제가 바꿀 수 없기 때문이다. 어휘에 그 축이 들어오는 순간 lint가 실패해서 `$ref`로 바꾸게 한다. 어휘 1.6.0(T-CT-02)에서 아홉 축·열한 필드가 그렇게 `$ref`로 옮겨갔다(아래 '1.6.0에서 승격된 축').
 - 공유 계약과 OpenAPI 구조체는 Rust·Dart 역직렬화와 TypeScript 문서 파서에서 알 수 없는 enum 값을 거부한다. 이 진입점들은 구버전 클라이언트도 새 선택 필드가 추가된 문서를 읽을 수 있도록 알 수 없는 구조체 필드를 무시한다. JSON Schema 문서 검증은 `additionalProperties: false`를 적용한다. 그래서 **구버전 필드가 이미 읽는 축에 새 값이 추가되면 이전 클라이언트가 그 값을 거부하므로 응답 계약이 깨진다**(§5: major, `0.x`에서는 minor 상향). 이전 판에 없던 축·필드에만 쓰이는 값은 구버전이 그 필드를 무시하므로 minor다. 조용히 옛 값으로 대체하지 않는다. [TypeScript API 사용 안내](openapi/README.md)
-- 금액은 정수 원(`Krw`). 부동소수점은 화면 표시 전용 만원 값(`Budget.*_man`, `CurrentPaid.man`, `PriceLine.man`)와 PDF 좌표에만 있고, 예산 판정과 정렬은 원 단위로 한다(화면 설계서 §11). 시험이 부동소수점 필드 목록을 고정한다.
-- `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust 호출부는 직렬화 경계에서 [`checks::check_*`](src/checks.rs)를 호출해 교차 필드 규칙을 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
-- 담보 상세·시나리오·필요성 판단의 `dependency`는 보류 상태와 미확인 항목을 담는다. 제외된 계약 ID 목록은 인증된 `EvaluationResponse.dependency`의 합산 결론에 둔다. 공개 응답의 참조 그래프를 I12 시험에서 검사한다. [Audit 8 증거](../../docs/blueprint/audits/2026-11-25_snapshot_sensitivity_enum.md).
+- `Amount`는 `display_status=confirmed`일 때 정수 `krw`와 `source`를 함께 요구한다. 다른 상태에는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다.
+- 공유 `Krw`는 0원부터 9,007,199,254,740,991원까지 허용한다. JSON Schema와 TypeScript·Dart 디코더가 이 범위를 검사한다. Rust의 `checks::check_*`는 스키마에서 생성한 `MAX_KRW`를 사용한다.
+- 예산 판정과 정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`의 정수 원을 쓴다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. JSON Schema와 TypeScript·Dart 디코더는 예산, 현재 납입액과 가격 줄에서 별도 만원 필드를 거부한다. 가격 줄의 `confirmed`는 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`), 기준일과 `candidates`를 요구한다. 가격 줄의 `krw`와 `premium_observation_ids`는 같은 배열 위치에서 대응한다. 양쪽 길이는 같고 ID는 서로 달라야 하며 후보 수는 끝점 수 이상이어야 한다. 생성자는 각 관측을 조회해 해당 후보와 금액을 대조한다. 소비자는 가격 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 요구하며 가격 값과 끝점 관측 ID를 생략한다.
+- `ViewLine.refs`는 근거 참조를 한 개 이상 담는다. `CompareCell.refs`는 화면에서 확인된 값·적용 여부·금액을 표시할 때 필요하다. 판단을 유보한 자리표시자는 `refs`를 생략할 수 있다. Rust의 `Amount`, `ViewLine`, `PriceLine`은 Serde 입출력에서 공유 검사를 실행한다. 다른 뷰모델의 추가 교차 필드 제약은 호출부가 [`checks::check_*`](src/checks.rs)로 검사한다. [Audit 8 회귀 증거](../../docs/blueprint/audits/2026-11-25_view_model_checks.md).
+- 두 안 비교의 `DiffItem`은 영향받는 담보 판을 `coverage_refs`, 근거 사슬의 진입점을 `refs`에 각각 하나 이상 둔다. 면책·제외처럼 금액이 없는 차이에도 적용한다. JSON Schema와 생성 디코더는 참조 형식과 어휘 정본의 차이 유형별 묶음을 검사한다. `unknown`과 `price_basis_diff`는 확인된 금액 없이 전송하고 미확인 상태를 나타내는 자리표시자를 담을 수 있다. Rust `PlanDiff`는 `PlanView`와 독립 `PlanDiffResponse` 양쪽에서 직렬화·역직렬화 시 공유 차이 검사를 적용한다. [Audit 9 회귀 증거](../../docs/blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
+- 공유 TypeScript·Dart 디코더는 상태별 필드 제약과 배열 길이도 검사한다. Rust는 상태에 따라 생략하는 금액 필드의 명시적 `null`을 역직렬화에서 거부하고, `checks::check_*`에서 상태 제약과 참조 문법을 검사한다.
+- 담보 상세·개인 시나리오·필요성 판단의 `dependency`는 보류 상태와 미확인 항목을 담는다. 제외된 계약 ID 목록은 인증된 `EvaluationResponse.dependency`의 합산 결론에 둔다. 공개 응답의 참조 그래프를 I12 시험에서 검사한다. [Audit 8 증거](../../docs/blueprint/audits/2026-11-25_snapshot_sensitivity_enum.md).
+- PDF 좌표는 부동소수점으로 표현한다.
 - `PremiumObservation`의 `raw_amount`와 `unknown_reason`은 생성 타입에서 선택 필드이고 `raw_amount`는 명시적 null도 받는다. `check_premium_observation`은 `observed`·`derived`에 금액을, 그 밖의 상태에 공백이 아닌 사유를 요구한다. 두 필드는 함께 둘 수 없으며 금액이 없는 관측은 비교 자격을 얻을 수 없다.
 - `ContractSnapshot`의 담보 구성도 `insured_amount_krw`를 생략하거나 null로 둘 수 있고, 구성마다 `value_state`·`unknown_reason`을 기록한다. `check_contract_snapshot`은 `value_state`가 `observed`·`derived`이면 금액을 요구하고 사유를 금지하며, 그 밖의 상태에서는 금액을 금지하고 공백이 아닌 사유를 요구한다(`chk_contract_component_amount_matches_value_state`·`chk_contract_component_unknown_reason_matches_value_state`).
 - 원시 조건은 문자열 값으로 보존한다. `not_disclosed` 등 미확인 값이 있으면 `missing_dimensions`에 `conditions` 또는 해당 조건 이름을 기록하고 비교에서 제외한다. 명시된 `not_applicable`은 확인된 해당 없음이다. 비교 호출은 관측과 독립적으로 등록된 기준의 필수 차원 목록을 `check_premium_observation_for_basis`에 전달한다.
+- 공개 필요성 판단은 보류 상태와 공개 미확인 근거를 담는다. `user_assumption` 이유는 동일 요청의 `explicit_assumptions`에 있는 키를 `request_assumption_key`에 기록한다. 응답을 만들 때 `check_public_need_result`에 결과와 요청의 가정 맵을 넘겨 키의 존재와 이유별 근거를 검사한다.
+- 스냅샷의 `special_conditions` 항목은 조건 코드 `kind`와 선택 담보·근거 참조를 담는다. `usage_counters` 항목은 `kind`와 0 이상의 정수 `count`를 담으며 이전 횟수 기록에 기준일·기간 기준·근거가 빠질 수 있다. 계산에는 세 항목이 모두 확인된 이력만 쓴다. [DEC-O12 S2](../../docs/decisions/DEC-O12.md).
 - 가격 대상은 `product_ref`, `sales_config_ref`, `components`에 기록한다. 특정 담보 가격은 `coverage_ref`에 해당 담보를 지정하고, 상품·묶음 전체 가격은 구성으로 표현한다. `source_revision`은 원문 바이트의 `raw:sha256` 참조다. 원시 관측의 새 필드는 선택이며, 비교 자격에는 대상·가입금액·원문 판과 `source_as_of`를 포함하는 적용 기간이 필요하다. 적용 기간의 양 끝은 포함하며, 문서가 종료기한 없음을 명시하면 `effective_open_ended=true`를 쓴다.
 - 시각 필드는 어휘 정본의 이름만 쓴다: 02가 쓴 `valid_from`·`valid_to`는 폐기 별칭이라 `effective_from`·`effective_to`, 가격 기준일은 `source_as_of`. 모델 식별자 원문은 싣지 않고 `model_ref_hash`만 싣는다.
 - 교차 필드 불변식은 `src/checks.rs`에서 검사한다: accepted ⇒ 검수 결정, `origin=fixture` ⇒ accepted 불가, 주장은 `object` 또는 `value` 하나, 가격 비교 자격의 조건(K13), 막힌 시나리오는 엔진 결과 없음, `explain`과 `display_status=confirmed`는 엔진 결과를 요구하고 explain 금액마다 출처가 있음, `display_status=confirmed`는 결정된 payout(undetermined 아님, payable이면 unknown 금액 아님)을, `not_applicable`은 not_payable payout을 요구함, `evaluation.release_id`는 결과가 echo한 `release_id`와 같음, 엔진 결과 모양(`payout`·`contract_effect`가 `eligibility`를 따르고 `kind`마다 그 kind의 필드만 있음), 릴리스에 속한 규칙의 `evidence_refs` 한 개 이상, 오류 클래스와 코드의 일치. DB 제약(T-CT-05)과 릴리스 빌더(T-KN-07)의 대체가 아니다.
@@ -70,7 +77,9 @@ const document: unknown = JSON.parse(body);
 const assertion = parseAssertion(document);
 ```
 
-파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 오류는 필드 경로를 포함한 `TypeError`다. 정규식·최솟값·배열 길이 등 JSON Schema 제약과 교차 필드 불변식에는 각각 스키마 검증과 불변식 검사가 필요하다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
+JSON을 읽거나 새 릴리스 매니페스트를 만들 때 `parseReleaseManifest`를 호출한다. 파서는 구성원 ID와 선택 기준 릴리스 참조를 검증하고 매니페스트·구성원 객체·ID 배열을 복사해 동결한다. `ReleaseManifest`와 `ReleaseMembers`는 이 검증을 거친 값만 받는다. 공개 가격 관측도 `parsePremiumObservation`으로 만들며, 관측 객체와 조건 출처 맵은 파싱한 뒤 동결된다.
+
+파서는 필수 키, 명시적 `null`의 허용 여부, 필드 타입과 어휘 값을 중첩 객체·배열·맵까지 검사한다. 배열 길이, 공유 `Krw` 범위와 상태별 필드 제약도 적용한다. 오류는 필드 경로를 포함한 `TypeError`다. 두 안 비교 참조와 가격 관측 참조의 정규식도 검사한다. 전체 필드 제약은 JSON Schema 문서 검증에서 적용한다. Rust의 `checks::check_*`는 교차 필드 불변식과 근거 참조를 검사한다. `as Assertion` 같은 타입 단언의 효력은 컴파일 시점에 한정된다. OpenAPI 전용 `ts-api` 인터페이스는 정적 타입이며 해당 구조체의 런타임 검증은 호출부가 담당한다.
 
 ## 화면 문구와 어휘 메타데이터
 
@@ -102,34 +111,34 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 
 - 태그 호환 검사의 구조 비교·참조 축 판정은 T-CT-01의 JSON Schema와 OpenAPI 초안(`openapi/`, 태그에 있을 때)의 타입, 그리고 생성 클라이언트를 포함한다. 탐침 문서는 여전히 `json/` 루트에서만 만들므로 API 응답 봉투(예: `ProductListItem`)를 실제로 역직렬화하지는 않는다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
 - Audit 7 검증에 사용한 체크아웃에는 `contracts-*` 태그가 없었다. 태그가 필요한 경로는 임시 저장소의 합성 태그로 검증했다.
-- 02가 닫지 않은 것: `release_hash`와 `content_sha256`의 관계(스키마는 `content_sha256`만), `need_result.id`·`conclusion_id` 형식, `special_conditions`·`usage_counters` 항목 형식(임의 JSON), `judged_by` 등의 값 집합. 임의로 정하지 않고 자리만 두었다(`scope_relation`의 값 집합은 어휘 1.6.0이 온톨로지 설계안 §13에서 가져와 닫았다).
-- `PlanView`는 화면 설계서 §11을 따른다. 검증 표본(`docs/blueprint/validation/screen/*.json`)은 `won`·`man_display` 같은 §11에 없는 필드를 쓰는 설계 검증용 사본이라 이 스키마에 맞추지 않았다.
+- 02가 닫지 않은 것: `release_hash`와 `content_sha256`의 관계(스키마는 `content_sha256`만), `need_result.id`·`conclusion_id` 형식, `judged_by` 등의 값 집합. 임의로 정하지 않고 자리만 두었다(`scope_relation`의 값 집합은 어휘 1.6.0이 온톨로지 설계안 §13에서 가져와 닫았다).
+- `PlanView`의 실행 계약은 BLUEPRINT §5.1과 이 패키지의 스키마를 따른다. 화면 설계서 §11의 예제와 `docs/blueprint/validation/screen/*.json`은 설계 검증용 사본이다.
 - OpenAPI(T-CT-03), 오류 코드 표·분석 이벤트·도메인 이벤트(T-CT-04)는 이 과제에 없다. `ErrorResponse`는 형태만 정의한다.
 - 픽스처는 시험 전용이다. 제품 코드에서 쓰지 않으며, `origin`이 있는 픽스처는 모두 `origin=fixture`이고 어느 것도 accepted가 아니다(예외 없음, `test_fixtures_are_marked_test_only`). 비교 자격(`comparison_eligible=true`)은 accepted를 요구하고 `origin=fixture`는 accepted일 수 없으므로, 그 경우는 파일로 두지 않고 Rust 시험이 `PremiumObservation.full.fixture.json`에서 메모리 안에서만 만든다. 비교 자격은 또한 `value_state=observed|derived`와 비어 있지 않은 `payment_cycle`·`comparison_basis_id`를 요구한다. 모순된 금액이나 납입주기·비교 기준이 없는 관측은 원시 관측으로 보존하되 비교에는 쓰지 않는다([Audit 10 증거](../../tools/evidence/audit10-premium-eligibility-check/README.md)).
 
 ### 어휘 승격 대기 축 (`x-onjeon-pending-axis`)
 
-값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 18개, 필드 22개다.
+값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 18개, 필드 26개다.
 
 | 축 | 쓰는 필드 | 담당 과제 |
 |---|---|---|
 | `applicability` | `Amount.applicability`, `CompareCell.applicability` | T-CT-08 |
-| `blocked_reason` | `BlockedBy.reason` | T-CT-09 |
+| `blocked_reason` | `BlockedBy.reason`, `PublicBlockedBy.reason` | T-CT-09 |
 | `chain_level` | `ChainStep.level` | T-CT-09 |
 | `contract_effect` | `ContractEffectResult.conditional_effect`, `ContractEffectResult.effect` | T-CT-09 |
 | `contract_effect_kind` | `ContractEffectResult.kind` | T-CT-09 |
 | `dependency_producer` | `ConclusionDependency.produced_by` | T-CT-09 |
-| `dependency_state` | `DependencyInfo.dependency_state`, `DependencyStatus.dependency_state` | T-CT-09 |
+| `dependency_state` | `DependencyInfo.dependency_state`, `DependencyStatus.dependency_state`, `PublicNeedDependency.dependency_state` | T-CT-09 |
 | `detail_layer` | `DetailLayer.layer` | T-CT-09 |
 | `evidence_kind` | `Amount.evidence_kind`, `CompareCell.evidence_kind` | T-CT-08 |
-| `judged_by` | `InputJudgement.judged_by` | T-CT-09 |
+| `judged_by` | `InputJudgement.judged_by`, `PublicInputJudgement.judged_by` | T-CT-09 |
 | `line_kind` | `ViewLine.kind` | T-CT-09 |
 | `not_comparable_reason` | `NotComparableReason.reason` | T-CT-09 |
-| `overlap_state` | `UnknownOverlap.state` | T-CT-09 |
+| `overlap_state` | `PublicUnknownOverlap.state`, `UnknownOverlap.state` | T-CT-09 |
 | `package_binding` | `PremiumObservation.package_binding` | T-CT-09 |
 | `payment_cycle` | `PremiumObservation.payment_cycle` | T-CT-09 |
 | `plan_tab` | `PlanView.tab` | T-CT-09 |
-| `statement_kind` | `NeedReason.statement_kind` | T-CT-09 |
+| `statement_kind` | `NeedReason.statement_kind`, `PublicNeedReason.statement_kind` | T-CT-09 |
 | `value_kind` | `AssertionValue.value_kind` | T-CT-09 |
 
 ### 1.6.0에서 승격된 축 (T-CT-02)
@@ -150,4 +159,4 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 어휘 1.6.0의 나머지 새 축 `fact_kind`·`criterion_source_kind`는 이 패키지의 스키마에 해당 필드가 없다. T-DT-08에서 `DiscoveryManifest`와 `ExpectedDocument`가 기존 `doc_role` 축을 참조한다.
 
 - **정규식에 박힌 닫힌 집합.** `ErrorResponse.code`의 구역 2자(`CT|DT|KN|TW|PS|AP|OP`)와 클래스 글자(`VANSLUXT`)는 어휘 축이 아니라 패턴 안의 닫힌 목록이다. 클래스 글자와 `error_class` 낱말의 대응은 위 표대로 `checks.rs`에 있고, 구역 목록과 오류 코드 표는 T-CT-04가 흡수해야 한다.
-- **제약은 생성물이 강제하지 않는다.** `pattern`·`minimum`·`minItems`는 시험용 `validate.py`만 검사한다. 세 언어 클라이언트는 음수 `Krw`나 잘못된 ID도 역직렬화한다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.
+- `PublicIdentifier`·`PublicText`·`CriteriaReleaseId`의 제약은 생성 타입과 파서에서 검사한다. **생성 타입은 필드 구조를 검사한다.** 스키마 시험용 `validate.py`는 `pattern`·`minimum`·`maximum`·`minItems`와 조건 제약을 검사한다. 필수이면서 null을 허용하는 키(`release_id` 등)는 Rust(`deserialize_with = "Option::deserialize"`)와 TypeScript(필수 속성)가 키 부재를 거부하고, Dart `fromJson`은 부재와 null을 구분하지 않는다.

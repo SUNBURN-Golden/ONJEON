@@ -20,6 +20,7 @@ import compat  # noqa: E402
 import schema_model as sm  # noqa: E402
 import validate  # noqa: E402
 from test_schemas import copy_schemas, edit  # noqa: E402
+from validate import Validator  # noqa: E402
 
 
 def models(mutate_json=None, mutate_vocab=None):
@@ -92,6 +93,19 @@ class Diff(unittest.TestCase):
     def test_identical_schemas_have_no_changes(self):
         self.assertEqual(compat.diff(*models()), ([], []))
 
+    def test_conditional_constraint_changes_are_breaking(self):
+        mutate = prop("plan_view.schema.json", "PriceLine")(lambda t: t["then"]["required"].remove("as_of"))
+        self.assertEqual(compat.diff(*models(mutate)), (["conditional constraints changed: PriceLine"], []))
+
+    def test_krw_bound_changes_are_breaking_for_scalars_and_range_items(self):
+        def remove_bound(jd):
+            edit(jd / "common.schema.json", lambda doc: doc["$defs"]["Krw"].pop("maximum"))
+
+        breaking, compatible = compat.diff(*models(remove_bound))
+        for field in ("Amount.krw", "Budget.value_krw", "PriceLine.krw"):
+            self.assertTrue(any(change.startswith(f"field type changed: {field}:") for change in breaking))
+        self.assertEqual(compatible, [])
+
     def test_field_deletion_is_breaking(self):
         def drop(t):
             del t["properties"]["created_by_run"]
@@ -105,8 +119,8 @@ class Diff(unittest.TestCase):
         self.assertEqual(breaking, ["field removed: Assertion.supersedes"])
 
     def test_nested_definition_field_deletion_is_breaking(self):
-        breaking, _ = compat.diff(*models(prop("plan_view.schema.json", "Budget")(lambda t: (t["properties"].pop("step_man"), t["required"].remove("step_man")))))
-        self.assertEqual(breaking, ["field removed: Budget.step_man"])
+        breaking, _ = compat.diff(*models(prop("plan_view.schema.json", "Budget")(lambda t: (t["properties"].pop("step_krw"), t["required"].remove("step_krw")))))
+        self.assertEqual(breaking, ["field removed: Budget.step_krw"])
 
     def test_optional_field_addition_is_compatible(self):
         breaking, compatible = compat.diff(*models(prop("assertion.schema.json")(lambda t: t["properties"].update(note={"type": "string"}))))
@@ -228,6 +242,16 @@ class Diff(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
+    def test_invalid_wire_version_does_not_fall_back_to_the_crate_version(self):
+        with tempfile.TemporaryDirectory() as t:
+            manifest = Path(t) / "Cargo.toml"
+            manifest.write_text(
+                '[package]\nversion = "0.1.0"\n\n[package.metadata.onjeon]\ncontracts-version = "invalid"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(sm.SchemaError, "no valid contract version"):
+                sm.contracts_version(manifest)
+
     def test_version_rule(self):
         ok = compat.required_bump_ok
         self.assertIsNone(ok("0.1.0", "0.1.0", False, False))
@@ -289,6 +313,20 @@ class Probe(unittest.TestCase):
                 self.assertEqual(validator.validate(doc, name), [], name)
             for path in (sm.SCHEMAS_DIR / "src" / "generated").glob("*.rs"):
                 self.assertEqual((Path(t) / "src" / "generated" / path.name).read_bytes(), path.read_bytes())
+
+    def test_plan_probe_always_lifts_only_fields_allowed_in_the_sampled_state(self):
+        def choose_missing_first(vocab):
+            axis = next(axis for axis in vocab["axes"] if axis["id"] == "display_status")
+            axis["values"].sort(key=lambda value: value["code"] != "data_missing")
+
+        with tempfile.TemporaryDirectory() as t:
+            baseline = compat.model_of(sm.SCHEMAS_DIR)
+            reordered = compat.model_of(mutated_copy(Path(t) / "reordered", choose_missing_first))
+            for model, expected in ((baseline, "confirmed"), (reordered, "data_missing")):
+                plan = compat.minimal_value(model, sm.Type("ref", name="PlanView"), prev=baseline)
+                with self.subTest(state=expected):
+                    self.assertEqual(plan["groups"][0]["price_line"]["display_status"], expected)
+                    self.assertEqual(Validator().validate(plan, "PlanView"), [])
 
     def test_enum_sample_prefers_a_shared_code_but_does_not_prove_compatibility(self):
         """The shared code only keeps direct probe callers from feeding an old client a value it
@@ -398,6 +436,9 @@ class CheckCompatScript(unittest.TestCase):
         self.bump(dst, version)
         if generated:
             shutil.copytree(sm.SCHEMAS_DIR / "src" / "generated", dst / "src" / "generated")
+            shutil.copyfile(sm.SCHEMAS_DIR / "errors.json", dst / "errors.json")
+            for name in ("checks.rs", "evidence_ref.rs", "errors.rs"):
+                shutil.copyfile(sm.SCHEMAS_DIR / "src" / name, dst / "src" / name)
             for lang in ("ts", "dart"):
                 path = Path("codegen/generated") / lang
                 shutil.copytree(sm.SCHEMAS_DIR / path, dst / path)
@@ -573,8 +614,11 @@ class CheckCompatScript(unittest.TestCase):
         root, dst = self.repo()
         edit(dst / "json" / "assertion.schema.json", lambda d: (d["properties"].pop("created_by_run"), d["required"].remove("created_by_run")))
         self.bump(dst, "0.2.0")
+        package = tomllib.loads((dst / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+        self.assertEqual(package["version"], "0.2.0")
         rc, out = self.run_check(root, dst, "contracts-0.1.0")
         self.assertEqual(rc, 0, out)
+        self.assertIn("version 0.1.0 -> 0.2.0", out)
         self.assertIn("breaking, major bumped", out)
 
     def test_an_added_optional_field_needs_a_version_bump(self):

@@ -59,7 +59,10 @@ impl Records {
             ref_: segment.id.clone(),
             role: EvidenceRole::Observation,
         }];
-        manifest.members.assertions.push(realizes.id.clone());
+        manifest
+            .members
+            .assertions
+            .push(realizes.id.clone().try_into().unwrap());
         manifest.engine_version = onjeon_rules_engine::ENGINE_VERSION.into();
         clause.origin = AssertionOrigin::Pipeline;
         segment.origin = AssertionOrigin::Pipeline;
@@ -270,13 +273,13 @@ fn only_realizations_current_in_the_frozen_release_support_a_segment() {
         .manifest
         .members
         .segments
-        .push(other_segment.id.clone());
+        .push(other_segment.id.clone().try_into().unwrap());
     records.segments.push(other_segment);
     records
         .manifest
         .members
         .assertions
-        .push(other_realizes.id.clone());
+        .push(other_realizes.id.clone().try_into().unwrap());
     records.assertions.push(other_realizes);
 
     let mut correction = records.assertions[1].clone();
@@ -289,7 +292,11 @@ fn only_realizations_current_in_the_frozen_release_support_a_segment() {
 
     // Historical replay only sees the approvals and corrections frozen in that release.
     records.verify(&evaluation).unwrap();
-    records.manifest.members.assertions.push(correction.id);
+    records
+        .manifest
+        .members
+        .assertions
+        .push(correction.id.try_into().unwrap());
     assert_eq!(
         records.verify(&evaluation).unwrap_err().step,
         "segment → terms edition"
@@ -312,7 +319,7 @@ fn superseded_coverage_claims_cannot_supply_rule_basis() {
         .manifest
         .members
         .assertions
-        .push(replacement.id.clone());
+        .push(replacement.id.clone().try_into().unwrap());
     records.assertions.push(replacement);
     assert_eq!(
         records.verify(&records.evaluate()).unwrap_err().step,
@@ -385,7 +392,10 @@ fn every_missing_or_inconsistent_hop_fails_closed() {
             r.assertions[0].id = REALIZES.into()
         }),
         ("rule → assertion", |r| {
-            r.manifest.members.assertions.retain(|id| id != CLAIM)
+            r.manifest
+                .members
+                .assertions
+                .retain(|id| id.as_str() != CLAIM)
         }),
         ("rule → assertion", |r| {
             r.assertions[0].review_decision_id = None

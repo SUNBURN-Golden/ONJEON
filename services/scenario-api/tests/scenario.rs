@@ -1,7 +1,7 @@
 use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
-    checks::check_scenario_result, CalculationIssueCode, DisplayStatus, ResultState,
-    ScenarioResult, Tri,
+    checks::check_public_scenario_result, checks::check_scenario_result, CalculationIssueCode,
+    DisplayStatus, PublicScenarioResult, ResultState, ScenarioResult, Tri, MAX_KRW,
 };
 use onjeon_ontology::{freeze, Abox, Release};
 use onjeon_rules_engine::EvalError;
@@ -154,15 +154,51 @@ fn context<'a>(
     }
 }
 
-fn public(ctx: &ScenarioContext<'_>, facts: Value, assumptions: Value) -> ScenarioResult {
+fn public(ctx: &ScenarioContext<'_>, facts: Value, assumptions: Value) -> PublicScenarioResult {
     let request: ScenarioRequest = serde_json::from_value(json!({
         "cov_id": COVERAGE, "facts": facts, "assumptions": assumptions, "idempotency_key": "audit7"
     }))
     .unwrap();
     let result = create_scenario(ctx, &request).unwrap();
-    assert!(check_scenario_result(&result).is_empty());
+    assert!(check_public_scenario_result(&result).is_empty());
+    assert!(serde_json::to_value(&result)
+        .unwrap()
+        .get("dependency")
+        .is_none());
     assert_eq!(result.release_id, "rel:20261118-1");
     result
+}
+
+fn exact_payout_responses(krw: i64) -> [Result<ScenarioResult, ScenarioError>; 2] {
+    let snap = snapshot(json!({}), json!({"krw": krw}));
+    let verified = BTreeMap::new();
+    let ctx = context(&snap, &verified);
+    calculate_both(ctx, json!({})).map(|(response, _)| response)
+}
+
+#[test]
+fn exact_payout_at_the_wire_limit_is_returned_without_rounding() {
+    for response in exact_payout_responses(MAX_KRW) {
+        let result = response.unwrap();
+        assert!(check_scenario_result(&result).is_empty());
+        let wire = serde_json::to_value(result).unwrap();
+        assert_eq!(wire["display_status"], "confirmed");
+        assert_eq!(
+            wire["evaluation"]["payout"],
+            json!({"kind": "payable", "amount": {"kind": "exact", "krw": MAX_KRW}})
+        );
+    }
+}
+
+#[test]
+fn exact_payout_one_won_above_the_wire_limit_returns_a_contract_error() {
+    for response in exact_payout_responses(MAX_KRW + 1) {
+        let Err(ScenarioError::ContractValidation(violations)) = response else {
+            panic!("expected a contract error, got {response:?}");
+        };
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(violations[0].rule, "amount_out_krw_range");
+    }
 }
 
 #[test]
@@ -225,7 +261,7 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
             .iter()
             .find(|value| value["code"] == issue_code)
             .unwrap();
-        assert_eq!(explanation.template_id, issue_code);
+        assert_eq!(explanation.template_id.as_str(), issue_code);
         assert_eq!(
             explanation.text,
             vocabulary_value["screen_ko"].as_str().unwrap()
@@ -249,7 +285,8 @@ fn zero_and_missing_denominators_have_distinct_api_responses() {
             } else {
                 "use_share"
             };
-            assert_eq!(evaluation.missing_inputs, [wanted]);
+            assert_eq!(evaluation.missing_inputs.len(), 1);
+            assert_eq!(evaluation.missing_inputs[0].as_str(), wanted);
             assert!(evaluation.amount_issues.is_none());
         }
 
@@ -283,7 +320,8 @@ fn event_list_confirmation_is_scoped_and_preserves_unknown_amounts() {
         let unknown = public(&ctx, facts, Value::Null);
         assert_eq!(unknown.display_status, DisplayStatus::InputMissing);
         let evaluation = unknown.evaluation.unwrap();
-        assert_eq!(evaluation.missing_inputs, ["events"]);
+        assert_eq!(evaluation.missing_inputs.len(), 1);
+        assert_eq!(evaluation.missing_inputs[0].as_str(), "events");
         assert!(evaluation.payout.amount.unwrap().krw.is_none());
     }
     let assumed = public(&ctx, json!({}), json!({"events": []}));
@@ -329,6 +367,54 @@ fn event_list_confirmation_is_scoped_and_preserves_unknown_amounts() {
     );
     assert_eq!(runtime.engine_calls, 1);
     assert_eq!(runtime.eval.unwrap().unwrap().missing_inputs, ["events"]);
+}
+
+#[test]
+fn public_scenario_rejects_private_ids_in_engine_trace() {
+    let snap = snapshot(
+        json!({"event": "string"}),
+        json!({
+            "if": {"eq": ["event", {"str": "example event"}]},
+            "then": {"krw": 100},
+            "else": {"krw": 200},
+        }),
+    );
+    let verified = BTreeMap::new();
+    let ctx = context(&snap, &verified);
+    let accepted = public(&ctx, json!({"event": "example event"}), Value::Null);
+    assert!(accepted
+        .evaluation
+        .unwrap()
+        .trace
+        .iter()
+        .any(|entry| { entry.result.as_str().contains("example event") }));
+
+    let private_id = "contract:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let request: ScenarioRequest = serde_json::from_value(json!({
+        "cov_id": COVERAGE,
+        "facts": {"event": format!("event reference {private_id}")},
+        "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    assert!(matches!(
+        create_scenario(&ctx, &request),
+        Err(ScenarioError::PublicIdentifier(
+            "private identifier in public text"
+        ))
+    ));
+    let personal: EvaluationRequest = serde_json::from_value(json!({
+        "cov_ids": [COVERAGE],
+        "scenario": {"facts": request.facts},
+        "idempotency_key": "audit9"
+    }))
+    .unwrap();
+    let response = evaluate_coverage(&ctx, COVERAGE, &personal).unwrap();
+    assert!(response
+        .evaluation
+        .unwrap()
+        .trace
+        .iter()
+        .any(|entry| { entry.result.contains(private_id) }));
 }
 
 #[test]
@@ -384,7 +470,10 @@ fn calculate_both<'a>(
         "cov_ids": [COVERAGE], "scenario": {"facts": facts}, "idempotency_key": "audit9"
     }))
     .unwrap();
-    let public = create_scenario(&ctx, &request);
+    let public = create_scenario(&ctx, &request).map(|response| {
+        assert!(check_public_scenario_result(&response).is_empty());
+        serde_json::from_value(serde_json::to_value(response).unwrap()).unwrap()
+    });
     let public_trace = ctx.trace_id;
     ctx.trace_id = "trace-personal-test";
     let personal = evaluate_coverage(&ctx, COVERAGE, &personal);
@@ -682,7 +771,7 @@ fn input_stage_dates_are_attributed_to_the_source_that_supplied_them() {
             Value::Null,
         );
         assert_eq!(corrected.judgements.len(), 1);
-        assert_eq!(corrected.judgements[0].input_name, "qualifies");
+        assert_eq!(corrected.judgements[0].input_name.as_str(), "qualifies");
         assert!(corrected.evaluation.is_some());
     }
 }

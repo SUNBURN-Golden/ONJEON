@@ -30,10 +30,23 @@
       "pattern": "^\\S+$",
       "description": "공백 없는 비어 있지 않은 식별자. 형식이 02_구현계약 §1.1에 아직 고정되지 않은 ID에 쓴다"
     },
+    "PublicIdentifier": {
+      "type": "string",
+      "format": "onjeon-public-identifier",
+      "pattern": "^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])",
+      "description": "K8 공개 식별자. 개인 네임스페이스는 대소문자와 중첩 접두어를 포함해 금지"
+    },
+    "PublicText": {
+      "type": "string",
+      "format": "onjeon-public-text",
+      "pattern": "^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*",
+      "description": "공개 평가 trace 결과. 공백과 줄바꿈을 허용하며 K8 개인 네임스페이스를 금지"
+    },
     "Krw": {
       "type": "integer",
       "minimum": 0,
-      "description": "정수 원(부동소수점 없음). 0 이상"
+      "maximum": 9007199254740991,
+      "description": "0 이상인 정수 원. 모든 클라이언트에서 원 단위 정밀도를 보존하는 범위"
     },
     "ReleaseId": {
       "type": "string",
@@ -42,7 +55,7 @@
     },
     "CriteriaReleaseId": {
       "type": "string",
-      "pattern": "^crel:[0-9]{8}-[0-9]+$",
+      "pattern": "^crel:[0-9]{8}-[0-9]+(?![\\s\\S])",
       "description": "판단 기준 릴리스 ID crel:<yyyymmdd>-<n> (02 §1.1)"
     },
     "AssertionId": {
@@ -221,8 +234,11 @@
     },
     "Amount": {
       "type": "object",
-      "description": "금액과 출처. 화면의 금액은 금액마다 출처를 선언한다(화면 설계서 §11, 02 §2.4)",
+      "description": "화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.",
       "properties": {
+        "display_status": {
+          "$ref": "vocabulary.schema.json#/$defs/display_status"
+        },
         "krw": {
           "$ref": "common.schema.json#/$defs/Krw"
         },
@@ -243,10 +259,31 @@
         }
       },
       "required": [
-        "krw",
-        "source"
+        "display_status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "display_status": {
+            "pattern": "^confirmed$"
+          }
+        },
+        "required": [
+          "display_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "krw",
+          "source"
+        ]
+      },
+      "else": {
+        "properties": {
+          "krw": false,
+          "source": false
+        }
+      }
     },
     "ResultState": {
       "type": "object",
@@ -396,7 +433,7 @@
     },
     "ViewLine": {
       "type": "object",
-      "description": "뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)",
+      "description": "공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)",
       "properties": {
         "line": {
           "type": "string",
@@ -438,7 +475,7 @@
           }
         },
         "dependency": {
-          "$ref": "#/$defs/DependencyStatus"
+          "$ref": "public_need_result.schema.json#/$defs/PublicNeedDependency"
         }
       },
       "required": [
@@ -446,7 +483,29 @@
         "display_status",
         "refs"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "display_status": {
+            "pattern": "^data_missing$"
+          }
+        },
+        "required": [
+          "display_status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "properties": {
+                "krw": false,
+                "source": false
+              }
+            }
+          }
+        }
+      }
     },
     "ConclusionDeps": {
       "type": "object",

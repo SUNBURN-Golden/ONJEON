@@ -6,10 +6,10 @@
   "description": "규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)",
   "properties": {
     "rule_id": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "rule_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "publication_state": {
       "$ref": "vocabulary.schema.json#/$defs/publication_state",
@@ -34,11 +34,11 @@
       "description": "규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다"
     },
     "schema_version": {
-      "$ref": "common.schema.json#/$defs/Identifier",
+      "$ref": "common.schema.json#/$defs/PublicIdentifier",
       "description": "규칙 DSL 판"
     },
     "engine_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "eligibility": {
       "$ref": "vocabulary.schema.json#/$defs/tri"

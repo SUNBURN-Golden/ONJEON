@@ -29,6 +29,7 @@ import type {
   ContractEffectResult,
   ContractSnapshot,
   CoverageDetail,
+  CriteriaReleaseId,
   CurrentPaid,
   DecisiveInput,
   DependencyInfo,
@@ -68,6 +69,20 @@ import type {
   PremiumObservation,
   PriceCaption,
   PriceLine,
+  PublicBlockedBy,
+  PublicCalculationIssue,
+  PublicDecisiveInput,
+  PublicEvaluationResult,
+  PublicExplain,
+  PublicIdentifier,
+  PublicInputJudgement,
+  PublicNeedDependency,
+  PublicNeedReason,
+  PublicNeedResult,
+  PublicScenarioResult,
+  PublicText,
+  PublicTraceEntry,
+  PublicUnknownOverlap,
   RawAsset,
   ReleaseManifest,
   ReleaseMembers,
@@ -78,6 +93,8 @@ import type {
   ScenarioResult,
   ScopeRelationEntry,
   SnapshotComponent,
+  SnapshotSpecialCondition,
+  SnapshotUsageCounter,
   SourceObservation,
   TermsEdition,
   TermsEditionPart,
@@ -118,6 +135,7 @@ import {
   parsePlanAction,
   parsePriceBasis,
   parsePriceUnavailableReason,
+  parsePublicPriceBasis,
   parsePublicationState,
   parseReviewStatus,
   parseRounding,
@@ -128,6 +146,33 @@ import {
   parseUsageRestriction,
   parseValueState,
 } from "./vocabulary";
+
+const criteriaReleaseIdPattern = new RegExp("^crel:[0-9]{8}-[0-9]+(?![\\s\\S])");
+
+/** Validate and construct a CriteriaReleaseId. */
+export function parseCriteriaReleaseId(value: unknown, path = "CriteriaReleaseId"): CriteriaReleaseId {
+  const text = readers.readString(value, path);
+  if (!criteriaReleaseIdPattern.test(text)) throw new TypeError(`${path}: invalid identifier`);
+  return text as CriteriaReleaseId;
+}
+
+const publicIdentifierPattern = new RegExp("^(?!.*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[^\\s\\u0085\\u001c-\\u001f\\uFEFF]+(?![\\s\\S])");
+
+/** Validate and construct a PublicIdentifier. */
+export function parsePublicIdentifier(value: unknown, path = "PublicIdentifier"): PublicIdentifier {
+  const text = readers.readString(value, path);
+  if (!publicIdentifierPattern.test(text)) throw new TypeError(`${path}: invalid identifier`);
+  return text as PublicIdentifier;
+}
+
+const publicTextPattern = new RegExp("^(?![\\s\\S]*(?:^|[^A-Za-z0-9_])(?:[Cc][Oo][Nn][Tt][Rr][Aa][Cc][Tt]|[Pp][Ee][Rr][Ss][Oo][Nn]|[Uu][Pp][Ll][Oo][Aa][Dd]|[Dd][Ee][Ll]|[Cc][Oo][Nn][Ss][Ee][Nn][Tt]|[Aa][Ss][Ss][Uu][Mm][Ee]):)[\\s\\S]*");
+
+/** Validate and construct a PublicText. */
+export function parsePublicText(value: unknown, path = "PublicText"): PublicText {
+  const text = readers.readString(value, path);
+  if (!publicTextPattern.test(text)) throw new TypeError(`${path}: private identifier in public text`);
+  return text as PublicText;
+}
 
 /** Decode a JSON value as AssertionValue. Throws on invalid field types or enum values. */
 export function parseAssertionValue(value: unknown, path = "AssertionValue"): AssertionValue {
@@ -214,7 +259,7 @@ export function parseAssertion(value: unknown, path = "Assertion"): Assertion {
     predicate: readers.readField(fields, "predicate", path, readers.readString),
     scope: readers.readField(fields, "scope", path, parseAssertionScope),
     time: readers.readField(fields, "time", path, parseAssertionTime),
-    evidence: readers.readField(fields, "evidence", path, readers.arrayOf(parseEvidenceLink)),
+    evidence: readers.readField(fields, "evidence", path, readers.arrayOf(parseEvidenceLink, 1)),
     criticality: readers.readField(fields, "criticality", path, readers.vocabulary(parseCriticality)),
     value_state: readers.readField(fields, "value_state", path, readers.vocabulary(parseValueState)),
     review_status: readers.readField(fields, "review_status", path, readers.vocabulary(parseReviewStatus)),
@@ -249,7 +294,7 @@ export function parseClauseWord(value: unknown, path = "ClauseWord"): ClauseWord
   const fields = readers.readObject(value, path);
   return {
     text: readers.readField(fields, "text", path, readers.readString),
-    bbox: readers.readField(fields, "bbox", path, readers.arrayOf(readers.readNumber)),
+    bbox: readers.readField(fields, "bbox", path, readers.arrayOf(readers.readNumber, 4, 4)),
   };
 }
 
@@ -273,7 +318,7 @@ export function parseClauseOccurrence(value: unknown, path = "ClauseOccurrence")
     clause_path_basis: readers.readField(fields, "clause_path_basis", path, readers.readString),
     page: readers.readField(fields, "page", path, readers.readInteger),
     coordinate_system: readers.readField(fields, "coordinate_system", path, readers.readString),
-    bbox: readers.readField(fields, "bbox", path, readers.arrayOf(readers.readNumber)),
+    bbox: readers.readField(fields, "bbox", path, readers.arrayOf(readers.readNumber, 4, 4)),
     quote: readers.readField(fields, "quote", path, readers.readString),
     extraction_edition: readers.readField(fields, "extraction_edition", path, readers.readString),
     extractor: readers.readField(fields, "extractor", path, parseClauseExtractor),
@@ -331,9 +376,19 @@ export function parseRuleIdentity(value: unknown, path = "RuleIdentity"): RuleId
 export function parseAmount(value: unknown, path = "Amount"): Amount {
   const fields = readers.readObject(value, path);
   const result: Amount = {
-    krw: readers.readField(fields, "krw", path, readers.readInteger),
-    source: readers.readField(fields, "source", path, readers.readString),
+    display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
   };
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
+    {"required": ["krw", "source"]},
+    {"properties": {"krw": false, "source": false}},
+  );
+  if (readers.hasField(fields, "krw")) {
+    result.krw = readers.boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
+  }
+  if (readers.hasField(fields, "source")) {
+    result.source = readers.readString(fields.source, `${path}.source`);
+  }
   if (readers.hasField(fields, "evidence_kind")) {
     result.evidence_kind = readers.readString(fields.evidence_kind, `${path}.evidence_kind`);
   }
@@ -407,27 +462,23 @@ export function parseViewValue(value: unknown, path = "ViewValue"): ViewValue {
 /** Decode a JSON value as ViewLine. Throws on invalid field types or enum values. */
 export function parseViewLine(value: unknown, path = "ViewLine"): ViewLine {
   const fields = readers.readObject(value, path);
-  const result: ViewLine = {
+  const result = {
     line: readers.readField(fields, "line", path, readers.readString),
     display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
-    refs: readers.readField(fields, "refs", path, readers.arrayOf(readers.readString)),
+    refs: readers.readField(fields, "refs", path, readers.frozenArrayOf(readers.readString, 1)),
   };
-  if (readers.hasField(fields, "kind")) {
-    result.kind = readers.readString(fields.kind, `${path}.kind`);
-  }
-  if (readers.hasField(fields, "amounts")) {
-    result.amounts = readers.arrayOf(parseAmount)(fields.amounts, `${path}.amounts`);
-  }
-  if (readers.hasField(fields, "values")) {
-    result.values = readers.arrayOf(parseViewValue)(fields.values, `${path}.values`);
-  }
-  if (readers.hasField(fields, "gaps")) {
-    result.gaps = readers.arrayOf(readers.readString)(fields.gaps, `${path}.gaps`);
-  }
-  if (readers.hasField(fields, "dependency")) {
-    result.dependency = parseDependencyStatus(fields.dependency, `${path}.dependency`);
-  }
-  return result;
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+  );
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "kind") ? { kind: readers.readString(fields.kind, `${path}.kind`) } : {}),
+    ...(readers.hasField(fields, "amounts") ? { amounts: readers.frozenArrayOf(parseAmount)(fields.amounts, `${path}.amounts`) } : {}),
+    ...(readers.hasField(fields, "values") ? { values: readers.frozenArrayOf(parseViewValue)(fields.values, `${path}.values`) } : {}),
+    ...(readers.hasField(fields, "gaps") ? { gaps: readers.frozenArrayOf(readers.readString)(fields.gaps, `${path}.gaps`) } : {}),
+    ...(readers.hasField(fields, "dependency") ? { dependency: parsePublicNeedDependency(fields.dependency, `${path}.dependency`) } : {}),
+  }) as ViewLine;
 }
 
 /** Decode a JSON value as ConclusionDeps. Throws on invalid field types or enum values. */
@@ -473,8 +524,12 @@ export function parseCompareCell(value: unknown, path = "CompareCell"): CompareC
     applicability: readers.readField(fields, "applicability", path, readers.readString),
     display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
   };
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+  );
   if (readers.hasField(fields, "refs")) {
-    result.refs = readers.arrayOf(readers.readString)(fields.refs, `${path}.refs`);
+    result.refs = readers.arrayOf(readers.readString, 1)(fields.refs, `${path}.refs`);
   }
   if (readers.hasField(fields, "amounts")) {
     result.amounts = readers.arrayOf(parseAmount)(fields.amounts, `${path}.amounts`);
@@ -550,6 +605,40 @@ export function parseCompareView(value: unknown, path = "CompareView"): CompareV
   return result;
 }
 
+/** Decode a JSON value as SnapshotSpecialCondition. Throws on invalid field types or enum values. */
+export function parseSnapshotSpecialCondition(value: unknown, path = "SnapshotSpecialCondition"): SnapshotSpecialCondition {
+  const fields = readers.readObject(value, path);
+  const result: SnapshotSpecialCondition = {
+    kind: readers.readField(fields, "kind", path, readers.readString),
+  };
+  if (readers.hasField(fields, "cov_ref")) {
+    result.cov_ref = readers.readString(fields.cov_ref, `${path}.cov_ref`);
+  }
+  if (readers.hasField(fields, "basis_evidence")) {
+    result.basis_evidence = readers.readString(fields.basis_evidence, `${path}.basis_evidence`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as SnapshotUsageCounter. Throws on invalid field types or enum values. */
+export function parseSnapshotUsageCounter(value: unknown, path = "SnapshotUsageCounter"): SnapshotUsageCounter {
+  const fields = readers.readObject(value, path);
+  const result: SnapshotUsageCounter = {
+    kind: readers.readField(fields, "kind", path, readers.readString),
+    count: readers.readField(fields, "count", path, readers.readInteger),
+  };
+  if (readers.hasField(fields, "as_of")) {
+    result.as_of = readers.readString(fields.as_of, `${path}.as_of`);
+  }
+  if (readers.hasField(fields, "period_basis")) {
+    result.period_basis = readers.readString(fields.period_basis, `${path}.period_basis`);
+  }
+  if (readers.hasField(fields, "basis_evidence")) {
+    result.basis_evidence = readers.readString(fields.basis_evidence, `${path}.basis_evidence`);
+  }
+  return result;
+}
+
 /** Decode a JSON value as SalesConfigRef. Throws on invalid field types or enum values. */
 export function parseSalesConfigRef(value: unknown, path = "SalesConfigRef"): SalesConfigRef {
   const fields = readers.readObject(value, path);
@@ -602,8 +691,8 @@ export function parseContractSnapshot(value: unknown, path = "ContractSnapshot")
     sales_config_ref: readers.readField(fields, "sales_config_ref", path, parseSalesConfigRef),
     applied_editions: readers.readField(fields, "applied_editions", path, readers.arrayOf(parseAppliedEdition)),
     components: readers.readField(fields, "components", path, readers.arrayOf(parseSnapshotComponent)),
-    special_conditions: readers.readField(fields, "special_conditions", path, readers.arrayOf(readers.readAny)),
-    usage_counters: readers.readField(fields, "usage_counters", path, readers.arrayOf(readers.readAny)),
+    special_conditions: readers.readField(fields, "special_conditions", path, readers.arrayOf(parseSnapshotSpecialCondition)),
+    usage_counters: readers.readField(fields, "usage_counters", path, readers.arrayOf(parseSnapshotUsageCounter)),
     sensitivity: readers.readField(fields, "sensitivity", path, readers.vocabulary(parseContractSnapshotSensitivity)),
   };
   if (readers.hasField(fields, "upload_id")) {
@@ -627,28 +716,29 @@ export function parseCapabilityStatus(value: unknown, path = "CapabilityStatus")
 /** Decode a JSON value as DetailLayer. Throws on invalid field types or enum values. */
 export function parseDetailLayer(value: unknown, path = "DetailLayer"): DetailLayer {
   const fields = readers.readObject(value, path);
-  return {
+  const result = {
     layer: readers.readField(fields, "layer", path, readers.readString),
-    lines: readers.readField(fields, "lines", path, readers.arrayOf(parseViewLine)),
+    lines: readers.readField(fields, "lines", path, readers.frozenArrayOf(parseViewLine)),
   };
+  return Object.freeze(result) as DetailLayer;
 }
 
 /** Decode a JSON value as CoverageDetail. Throws on invalid field types or enum values. */
 export function parseCoverageDetail(value: unknown, path = "CoverageDetail"): CoverageDetail {
   const fields = readers.readObject(value, path);
-  const result: CoverageDetail = {
+  const result = {
     release_id: readers.readField(fields, "release_id", path, readers.readString),
     cov_id: readers.readField(fields, "cov_id", path, readers.readString),
     title: readers.readField(fields, "title", path, readers.readString),
     display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
-    capabilities: readers.readField(fields, "capabilities", path, readers.arrayOf(parseCapabilityStatus)),
-    layers: readers.readField(fields, "layers", path, readers.arrayOf(parseDetailLayer)),
+    capabilities: readers.readField(fields, "capabilities", path, readers.frozenArrayOf(parseCapabilityStatus)),
+    layers: readers.readField(fields, "layers", path, readers.frozenArrayOf(parseDetailLayer)),
     result_state: readers.readField(fields, "result_state", path, parseResultState),
   };
-  if (readers.hasField(fields, "data_as_of")) {
-    result.data_as_of = readers.readString(fields.data_as_of, `${path}.data_as_of`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "data_as_of") ? { data_as_of: readers.readString(fields.data_as_of, `${path}.data_as_of`) } : {}),
+  }) as CoverageDetail;
 }
 
 /** Decode a JSON value as DiscoveryListing. Throws on invalid field types or enum values. */
@@ -706,7 +796,7 @@ export function parseDisclosedSaleRow(value: unknown, path = "DisclosedSaleRow")
     product_name: readers.readField(fields, "product_name", path, readers.readString),
     sale_start: readers.readField(fields, "sale_start", path, readers.readString),
     sale_end: readers.readField(fields, "sale_end", path, readers.nullable(readers.readString)),
-    expected_documents: readers.readField(fields, "expected_documents", path, readers.arrayOf(parseExpectedDocument)),
+    expected_documents: readers.readField(fields, "expected_documents", path, readers.arrayOf(parseExpectedDocument, 1)),
   };
   if (readers.hasField(fields, "reference_product_code")) {
     result.reference_product_code = readers.readString(fields.reference_product_code, `${path}.reference_product_code`);
@@ -727,9 +817,9 @@ export function parseDiscoveryManifest(value: unknown, path = "DiscoveryManifest
     insurer_id: readers.readField(fields, "insurer_id", path, readers.readString),
     channel: readers.readField(fields, "channel", path, readers.readString),
     fixture_only: readers.readField(fields, "fixture_only", path, readers.readBoolean),
-    queried_doc_roles: readers.readField(fields, "queried_doc_roles", path, readers.arrayOf(readers.vocabulary(parseDocRole))),
+    queried_doc_roles: readers.readField(fields, "queried_doc_roles", path, readers.arrayOf(readers.vocabulary(parseDocRole), 1)),
     complete: readers.readField(fields, "complete", path, readers.readBoolean),
-    listings: readers.readField(fields, "listings", path, readers.arrayOf(parseDiscoveryListing)),
+    listings: readers.readField(fields, "listings", path, readers.arrayOf(parseDiscoveryListing, 1)),
   };
 }
 
@@ -771,13 +861,13 @@ export function parseAmountOut(value: unknown, path = "AmountOut"): AmountOut {
     kind: readers.readField(fields, "kind", path, readers.vocabulary(parseAmountKind)),
   };
   if (readers.hasField(fields, "krw")) {
-    result.krw = readers.readInteger(fields.krw, `${path}.krw`);
+    result.krw = readers.boundedInteger(9007199254740991, 0)(fields.krw, `${path}.krw`);
   }
   if (readers.hasField(fields, "min_krw")) {
-    result.min_krw = readers.readInteger(fields.min_krw, `${path}.min_krw`);
+    result.min_krw = readers.boundedInteger(9007199254740991, 0)(fields.min_krw, `${path}.min_krw`);
   }
   if (readers.hasField(fields, "max_krw")) {
-    result.max_krw = readers.readInteger(fields.max_krw, `${path}.max_krw`);
+    result.max_krw = readers.boundedInteger(9007199254740991, 0)(fields.max_krw, `${path}.max_krw`);
   }
   return result;
 }
@@ -839,13 +929,13 @@ export function parseContractEffectResult(value: unknown, path = "ContractEffect
 export function parseEvaluationResult(value: unknown, path = "EvaluationResult"): EvaluationResult {
   const fields = readers.readObject(value, path);
   const result: EvaluationResult = {
-    rule_id: readers.readField(fields, "rule_id", path, readers.readString),
-    rule_version: readers.readField(fields, "rule_version", path, readers.readString),
+    rule_id: readers.readField(fields, "rule_id", path, parsePublicIdentifier),
+    rule_version: readers.readField(fields, "rule_version", path, parsePublicIdentifier),
     release_id: readers.readField(fields, "release_id", path, readers.nullable(readers.readString)),
     rule_content_hash: readers.readField(fields, "rule_content_hash", path, readers.readString),
     evidence_refs: readers.readField(fields, "evidence_refs", path, readers.arrayOf(readers.readString)),
-    schema_version: readers.readField(fields, "schema_version", path, readers.readString),
-    engine_version: readers.readField(fields, "engine_version", path, readers.readString),
+    schema_version: readers.readField(fields, "schema_version", path, parsePublicIdentifier),
+    engine_version: readers.readField(fields, "engine_version", path, parsePublicIdentifier),
     eligibility: readers.readField(fields, "eligibility", path, readers.vocabulary(parseTri)),
     payout: readers.readField(fields, "payout", path, parsePayoutResult),
     missing_inputs: readers.readField(fields, "missing_inputs", path, readers.arrayOf(readers.readString)),
@@ -859,7 +949,7 @@ export function parseEvaluationResult(value: unknown, path = "EvaluationResult")
     result.contract_effect = parseContractEffectResult(fields.contract_effect, `${path}.contract_effect`);
   }
   if (readers.hasField(fields, "amount_issues")) {
-    result.amount_issues = readers.arrayOf(parseCalculationIssue)(fields.amount_issues, `${path}.amount_issues`);
+    result.amount_issues = readers.arrayOf(parseCalculationIssue, 1)(fields.amount_issues, `${path}.amount_issues`);
   }
   return result;
 }
@@ -887,7 +977,7 @@ export function parseEvidenceView(value: unknown, path = "EvidenceView"): Eviden
   return {
     release_id: readers.readField(fields, "release_id", path, readers.readString),
     ref: readers.readField(fields, "ref", path, readers.readString),
-    chain: readers.readField(fields, "chain", path, readers.arrayOf(parseChainStep)),
+    chain: readers.readField(fields, "chain", path, readers.arrayOf(parseChainStep, 1)),
     quote_shown: readers.readField(fields, "quote_shown", path, readers.readBoolean),
     result_state: readers.readField(fields, "result_state", path, parseResultState),
   };
@@ -985,23 +1075,32 @@ export function parseNeedResult(value: unknown, path = "NeedResult"): NeedResult
 /** Decode a JSON value as CurrentPaid. Throws on invalid field types or enum values. */
 export function parseCurrentPaid(value: unknown, path = "CurrentPaid"): CurrentPaid {
   const fields = readers.readObject(value, path);
-  return {
-    man: readers.readField(fields, "man", path, readers.readNumber),
+  const result: CurrentPaid = {
+    krw: readers.readField(fields, "krw", path, readers.boundedInteger(9007199254740991, 0)),
     basis: readers.readField(fields, "basis", path, readers.vocabulary(parsePriceBasis)),
     as_of: readers.readField(fields, "as_of", path, readers.readString),
   };
+  readers.checkConditional(fields, path,
+    {},
+    {"properties": {"man": false}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as Budget. Throws on invalid field types or enum values. */
 export function parseBudget(value: unknown, path = "Budget"): Budget {
   const fields = readers.readObject(value, path);
   const result: Budget = {
-    value_man: readers.readField(fields, "value_man", path, readers.readNumber),
+    value_krw: readers.readField(fields, "value_krw", path, readers.boundedInteger(9007199254740991, 0)),
     set_by_user: readers.readField(fields, "set_by_user", path, readers.readBoolean),
-    min_man: readers.readField(fields, "min_man", path, readers.readNumber),
-    max_man: readers.readField(fields, "max_man", path, readers.readNumber),
-    step_man: readers.readField(fields, "step_man", path, readers.readNumber),
+    min_krw: readers.readField(fields, "min_krw", path, readers.boundedInteger(9007199254740991, 0)),
+    max_krw: readers.readField(fields, "max_krw", path, readers.boundedInteger(9007199254740991, 0)),
+    step_krw: readers.readField(fields, "step_krw", path, readers.boundedInteger(9007199254740991, 0)),
   };
+  readers.checkConditional(fields, path,
+    {},
+    {"properties": {"value_man": false, "min_man": false, "max_man": false, "step_man": false}},
+  );
   if (readers.hasField(fields, "current_paid")) {
     result.current_paid = parseCurrentPaid(fields.current_paid, `${path}.current_paid`);
   }
@@ -1031,12 +1130,15 @@ export function parseConditionMatch(value: unknown, path = "ConditionMatch"): Co
 export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   const fields = readers.readObject(value, path);
   const result: PriceLine = {
+    display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
   };
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^confirmed$"}}, "required": ["display_status"]},
+    {"required": ["krw", "basis", "as_of", "candidates", "premium_observation_ids"], "properties": {"candidates": {"minimum": 1}, "price_unavailable_reason": false, "man": false, "premium_observation_ids": {"minItems": 1, "uniqueItems": true, "items": {"pattern": "^premium:[0-9A-HJKMNP-TV-Z]{26}$"}}}, "if": {"properties": {"krw": {"minItems": 2}}, "required": ["krw"]}, "then": {"properties": {"candidates": {"minimum": 2}, "premium_observation_ids": {"minItems": 2, "maxItems": 2}}}, "else": {"properties": {"premium_observation_ids": {"maxItems": 1}}}},
+    {"required": ["price_unavailable_reason"], "properties": {"krw": false, "man": false, "premium_observation_ids": false}},
+  );
   if (readers.hasField(fields, "basis")) {
     result.basis = readers.vocabulary(parsePriceBasis)(fields.basis, `${path}.basis`);
-  }
-  if (readers.hasField(fields, "man")) {
-    result.man = readers.arrayOf(readers.readNumber)(fields.man, `${path}.man`);
   }
   if (readers.hasField(fields, "candidates")) {
     result.candidates = readers.readInteger(fields.candidates, `${path}.candidates`);
@@ -1052,6 +1154,12 @@ export function parsePriceLine(value: unknown, path = "PriceLine"): PriceLine {
   }
   if (readers.hasField(fields, "condition_match")) {
     result.condition_match = parseConditionMatch(fields.condition_match, `${path}.condition_match`);
+  }
+  if (readers.hasField(fields, "krw")) {
+    result.krw = readers.arrayOf(readers.boundedInteger(9007199254740991, 0), 1, 2)(fields.krw, `${path}.krw`);
+  }
+  if (readers.hasField(fields, "premium_observation_ids")) {
+    result.premium_observation_ids = readers.arrayOf(readers.readString)(fields.premium_observation_ids, `${path}.premium_observation_ids`);
   }
   return result;
 }
@@ -1076,7 +1184,6 @@ export function parsePlanGroup(value: unknown, path = "PlanGroup"): PlanGroup {
     row_label: readers.readField(fields, "row_label", path, readers.vocabulary(parseRowLabel)),
     price_line: readers.readField(fields, "price_line", path, parsePriceLine),
     coverage_occurrence_ids: readers.readField(fields, "coverage_occurrence_ids", path, readers.arrayOf(readers.readString)),
-    premium_observation_ids: readers.readField(fields, "premium_observation_ids", path, readers.arrayOf(readers.readString)),
     unresolved_items: readers.readField(fields, "unresolved_items", path, readers.arrayOf(parseUnresolvedItem)),
   };
   if (readers.hasField(fields, "subtitle")) {
@@ -1100,19 +1207,32 @@ export function parseNeedSummary(value: unknown, path = "NeedSummary"): NeedSumm
 /** Decode a JSON value as DiffItem. Throws on invalid field types or enum values. */
 export function parseDiffItem(value: unknown, path = "DiffItem"): DiffItem {
   const fields = readers.readObject(value, path);
-  return {
+  const result: DiffItem = {
     diff_type: readers.readField(fields, "diff_type", path, readers.vocabulary(parseDiffType)),
     amounts: readers.readField(fields, "amounts", path, readers.arrayOf(parseAmount)),
+    coverage_refs: readers.readField(fields, "coverage_refs", path, readers.arrayOf(readers.readString, 1)),
+    refs: readers.readField(fields, "refs", path, readers.arrayOf(readers.readString, 1)),
   };
+  readers.checkConditional(fields, path,
+    {},
+    {"properties": {"coverage_refs": {"items": {"pattern": "^cov:ted:[0-9A-HJKMNP-TV-Z]{26}/\\S+$"}}, "refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$"}}}, "if": {"properties": {"diff_type": {"pattern": "^(unknown|price_basis_diff)$"}}, "required": ["diff_type"]}, "then": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiffGroup. Throws on invalid field types or enum values. */
 export function parsePlanDiffGroup(value: unknown, path = "PlanDiffGroup"): PlanDiffGroup {
   const fields = readers.readObject(value, path);
-  return {
+  const result: PlanDiffGroup = {
     group: readers.readField(fields, "group", path, readers.vocabulary(parseDiffGroup)),
     items: readers.readField(fields, "items", path, readers.arrayOf(parseDiffItem)),
   };
+  readers.checkConditional(fields, path,
+    {"properties": {"group": {"pattern": "^added$"}}, "required": ["group"]},
+    {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(gain_coverage|gain_amount)$"}}}}}},
+    {"if": {"properties": {"group": {"pattern": "^reduced$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(lose_coverage|lose_amount|new_waiting|new_reduction|new_exclusion|term_change|limit_change|surrender_loss)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^unchanged$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(unchanged)$"}}}}}}, "else": {"if": {"properties": {"group": {"pattern": "^cost_and_unknown$"}}, "required": ["group"]}, "then": {"properties": {"items": {"items": {"properties": {"diff_type": {"pattern": "^(renewal_change|price_basis_diff|underwriting_unknown|unknown)$"}}}}}}}}},
+  );
+  return result;
 }
 
 /** Decode a JSON value as PlanDiff. Throws on invalid field types or enum values. */
@@ -1165,7 +1285,7 @@ export function parsePremiumComponent(value: unknown, path = "PremiumComponent")
 export function parsePremiumDerivationInput(value: unknown, path = "PremiumDerivationInput"): PremiumDerivationInput {
   const fields = readers.readObject(value, path);
   return {
-    amount_krw: readers.readField(fields, "amount_krw", path, readers.readInteger),
+    amount_krw: readers.readField(fields, "amount_krw", path, readers.boundedInteger(9007199254740991, 0)),
     evidence_ref: readers.readField(fields, "evidence_ref", path, readers.readString),
   };
 }
@@ -1184,8 +1304,8 @@ export function parsePremiumDerivation(value: unknown, path = "PremiumDerivation
   const fields = readers.readObject(value, path);
   const result: PremiumDerivation = {
     kind: readers.readField(fields, "kind", path, readers.vocabulary(parseDerivationKind)),
-    result_krw: readers.readField(fields, "result_krw", path, readers.readInteger),
-    inputs: readers.readField(fields, "inputs", path, readers.arrayOf(parsePremiumDerivationInput)),
+    result_krw: readers.readField(fields, "result_krw", path, readers.boundedInteger(9007199254740991, 0)),
+    inputs: readers.readField(fields, "inputs", path, readers.arrayOf(parsePremiumDerivationInput, 1)),
   };
   if (readers.hasField(fields, "count")) {
     result.count = readers.readInteger(fields.count, `${path}.count`);
@@ -1205,78 +1325,225 @@ export function parsePremiumDerivation(value: unknown, path = "PremiumDerivation
 /** Decode a JSON value as PremiumObservation. Throws on invalid field types or enum values. */
 export function parsePremiumObservation(value: unknown, path = "PremiumObservation"): PremiumObservation {
   const fields = readers.readObject(value, path);
-  const result: PremiumObservation = {
+  const result = {
     id: readers.readField(fields, "id", path, readers.readString),
-    evidence: readers.readField(fields, "evidence", path, readers.arrayOf(parseEvidenceLink)),
-    price_basis: readers.readField(fields, "price_basis", path, readers.vocabulary(parsePriceBasis)),
+    evidence: readers.readField(fields, "evidence", path, readers.frozenArrayOf(parseEvidenceLink, 1)),
+    price_basis: readers.readField(fields, "price_basis", path, readers.vocabulary(parsePublicPriceBasis)),
     observed_at: readers.readField(fields, "observed_at", path, readers.readString),
-    missing_dimensions: readers.readField(fields, "missing_dimensions", path, readers.arrayOf(readers.readString)),
+    missing_dimensions: readers.readField(fields, "missing_dimensions", path, readers.frozenArrayOf(readers.readString)),
     comparison_eligible: readers.readField(fields, "comparison_eligible", path, readers.readBoolean),
     value_state: readers.readField(fields, "value_state", path, readers.vocabulary(parseValueState)),
     review_status: readers.readField(fields, "review_status", path, readers.vocabulary(parseReviewStatus)),
     origin: readers.readField(fields, "origin", path, readers.vocabulary(parseAssertionOrigin)),
   };
-  if (readers.hasField(fields, "product_ref")) {
-    result.product_ref = readers.readString(fields.product_ref, `${path}.product_ref`);
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "product_ref") ? { product_ref: parsePublicIdentifier(fields.product_ref, `${path}.product_ref`) } : {}),
+    ...(readers.hasField(fields, "sales_config_ref") ? { sales_config_ref: readers.readString(fields.sales_config_ref, `${path}.sales_config_ref`) } : {}),
+    ...(readers.hasField(fields, "coverage_ref") ? { coverage_ref: readers.readString(fields.coverage_ref, `${path}.coverage_ref`) } : {}),
+    ...(readers.hasField(fields, "components") ? { components: readers.frozenArrayOf(parsePremiumComponent, 1)(fields.components, `${path}.components`) } : {}),
+    ...(readers.hasField(fields, "source_revision") ? { source_revision: readers.readString(fields.source_revision, `${path}.source_revision`) } : {}),
+    ...(readers.hasField(fields, "raw_amount") ? { raw_amount: readers.nullable(readers.readInteger)(fields.raw_amount, `${path}.raw_amount`) } : {}),
+    ...(readers.hasField(fields, "derivation_kind") ? { derivation_kind: readers.vocabulary(parseDerivationKind)(fields.derivation_kind, `${path}.derivation_kind`) } : {}),
+    ...(readers.hasField(fields, "derivation") ? { derivation: parsePremiumDerivation(fields.derivation, `${path}.derivation`) } : {}),
+    ...(readers.hasField(fields, "source_published_at") ? { source_published_at: readers.readString(fields.source_published_at, `${path}.source_published_at`) } : {}),
+    ...(readers.hasField(fields, "source_as_of") ? { source_as_of: readers.readString(fields.source_as_of, `${path}.source_as_of`) } : {}),
+    ...(readers.hasField(fields, "effective_from") ? { effective_from: readers.readString(fields.effective_from, `${path}.effective_from`) } : {}),
+    ...(readers.hasField(fields, "effective_to") ? { effective_to: readers.readString(fields.effective_to, `${path}.effective_to`) } : {}),
+    ...(readers.hasField(fields, "effective_open_ended") ? { effective_open_ended: readers.readBoolean(fields.effective_open_ended, `${path}.effective_open_ended`) } : {}),
+    ...(readers.hasField(fields, "payment_cycle") ? { payment_cycle: readers.readString(fields.payment_cycle, `${path}.payment_cycle`) } : {}),
+    ...(readers.hasField(fields, "conditions") ? { conditions: readers.frozenMapOf(readers.readString)(fields.conditions, `${path}.conditions`) } : {}),
+    ...(readers.hasField(fields, "condition_sources") ? { condition_sources: readers.frozenMapOf(parsePublicIdentifier)(fields.condition_sources, `${path}.condition_sources`) } : {}),
+    ...(readers.hasField(fields, "package_binding") ? { package_binding: readers.readString(fields.package_binding, `${path}.package_binding`) } : {}),
+    ...(readers.hasField(fields, "comparison_basis_id") ? { comparison_basis_id: parsePublicIdentifier(fields.comparison_basis_id, `${path}.comparison_basis_id`) } : {}),
+    ...(readers.hasField(fields, "unknown_reason") ? { unknown_reason: readers.readString(fields.unknown_reason, `${path}.unknown_reason`) } : {}),
+    ...(readers.hasField(fields, "review_decision_id") ? { review_decision_id: readers.readString(fields.review_decision_id, `${path}.review_decision_id`) } : {}),
+  }) as PremiumObservation;
+}
+
+/** Decode a JSON value as PublicNeedReason. Throws on invalid field types or enum values. */
+export function parsePublicNeedReason(value: unknown, path = "PublicNeedReason"): PublicNeedReason {
+  const fields = readers.readObject(value, path);
+  const result: PublicNeedReason = {
+    statement_kind: readers.readField(fields, "statement_kind", path, readers.readString),
+    text_template_id: readers.readField(fields, "text_template_id", path, parsePublicIdentifier),
+    evidence: readers.readField(fields, "evidence", path, readers.arrayOf(readers.readString)),
+    assertion_refs: readers.readField(fields, "assertion_refs", path, readers.arrayOf(readers.readString)),
+  };
+  readers.checkConditional(fields, path,
+    {"properties": {"statement_kind": {"pattern": "^user_assumption$"}}},
+    {"required": ["request_assumption_key"]},
+  );
+  if (readers.hasField(fields, "criterion_version_ref")) {
+    result.criterion_version_ref = readers.readString(fields.criterion_version_ref, `${path}.criterion_version_ref`);
   }
-  if (readers.hasField(fields, "sales_config_ref")) {
-    result.sales_config_ref = readers.readString(fields.sales_config_ref, `${path}.sales_config_ref`);
+  if (readers.hasField(fields, "eval_ref")) {
+    result.eval_ref = readers.readString(fields.eval_ref, `${path}.eval_ref`);
   }
-  if (readers.hasField(fields, "coverage_ref")) {
-    result.coverage_ref = readers.readString(fields.coverage_ref, `${path}.coverage_ref`);
+  if (readers.hasField(fields, "unknown_overlap")) {
+    result.unknown_overlap = readers.arrayOf(parsePublicUnknownOverlap)(fields.unknown_overlap, `${path}.unknown_overlap`);
   }
-  if (readers.hasField(fields, "components")) {
-    result.components = readers.arrayOf(parsePremiumComponent)(fields.components, `${path}.components`);
-  }
-  if (readers.hasField(fields, "source_revision")) {
-    result.source_revision = readers.readString(fields.source_revision, `${path}.source_revision`);
-  }
-  if (readers.hasField(fields, "raw_amount")) {
-    result.raw_amount = readers.nullable(readers.readInteger)(fields.raw_amount, `${path}.raw_amount`);
-  }
-  if (readers.hasField(fields, "derivation_kind")) {
-    result.derivation_kind = readers.vocabulary(parseDerivationKind)(fields.derivation_kind, `${path}.derivation_kind`);
-  }
-  if (readers.hasField(fields, "derivation")) {
-    result.derivation = parsePremiumDerivation(fields.derivation, `${path}.derivation`);
-  }
-  if (readers.hasField(fields, "source_published_at")) {
-    result.source_published_at = readers.readString(fields.source_published_at, `${path}.source_published_at`);
-  }
-  if (readers.hasField(fields, "source_as_of")) {
-    result.source_as_of = readers.readString(fields.source_as_of, `${path}.source_as_of`);
-  }
-  if (readers.hasField(fields, "effective_from")) {
-    result.effective_from = readers.readString(fields.effective_from, `${path}.effective_from`);
-  }
-  if (readers.hasField(fields, "effective_to")) {
-    result.effective_to = readers.readString(fields.effective_to, `${path}.effective_to`);
-  }
-  if (readers.hasField(fields, "effective_open_ended")) {
-    result.effective_open_ended = readers.readBoolean(fields.effective_open_ended, `${path}.effective_open_ended`);
-  }
-  if (readers.hasField(fields, "payment_cycle")) {
-    result.payment_cycle = readers.readString(fields.payment_cycle, `${path}.payment_cycle`);
-  }
-  if (readers.hasField(fields, "conditions")) {
-    result.conditions = readers.mapOf(readers.readString)(fields.conditions, `${path}.conditions`);
-  }
-  if (readers.hasField(fields, "condition_sources")) {
-    result.condition_sources = readers.mapOf(readers.readString)(fields.condition_sources, `${path}.condition_sources`);
-  }
-  if (readers.hasField(fields, "package_binding")) {
-    result.package_binding = readers.readString(fields.package_binding, `${path}.package_binding`);
-  }
-  if (readers.hasField(fields, "comparison_basis_id")) {
-    result.comparison_basis_id = readers.readString(fields.comparison_basis_id, `${path}.comparison_basis_id`);
-  }
-  if (readers.hasField(fields, "unknown_reason")) {
-    result.unknown_reason = readers.readString(fields.unknown_reason, `${path}.unknown_reason`);
-  }
-  if (readers.hasField(fields, "review_decision_id")) {
-    result.review_decision_id = readers.readString(fields.review_decision_id, `${path}.review_decision_id`);
+  if (readers.hasField(fields, "request_assumption_key")) {
+    result.request_assumption_key = parsePublicIdentifier(fields.request_assumption_key, `${path}.request_assumption_key`);
   }
   return result;
+}
+
+/** Decode a JSON value as PublicUnknownOverlap. Throws on invalid field types or enum values. */
+export function parsePublicUnknownOverlap(value: unknown, path = "PublicUnknownOverlap"): PublicUnknownOverlap {
+  const fields = readers.readObject(value, path);
+  const result = {
+    ref: readers.readField(fields, "ref", path, parsePublicIdentifier),
+    state: readers.readField(fields, "state", path, readers.readString),
+  };
+  return Object.freeze(result) as PublicUnknownOverlap;
+}
+
+/** Decode a JSON value as PublicNeedDependency. Throws on invalid field types or enum values. */
+export function parsePublicNeedDependency(value: unknown, path = "PublicNeedDependency"): PublicNeedDependency {
+  const fields = readers.readObject(value, path);
+  const result = {
+    dependency_state: readers.readField(fields, "dependency_state", path, readers.readString),
+    unknown_overlap: readers.readField(fields, "unknown_overlap", path, readers.frozenArrayOf(parsePublicUnknownOverlap)),
+  };
+  return Object.freeze(result) as PublicNeedDependency;
+}
+
+/** Decode a JSON value as PublicDecisiveInput. Throws on invalid field types or enum values. */
+export function parsePublicDecisiveInput(value: unknown, path = "PublicDecisiveInput"): PublicDecisiveInput {
+  const fields = readers.readObject(value, path);
+  return {
+    input: readers.readField(fields, "input", path, parsePublicIdentifier),
+    why_it_changes_verdict: readers.readField(fields, "why_it_changes_verdict", path, readers.readString),
+  };
+}
+
+/** Decode a JSON value as PublicNeedResult. Throws on invalid field types or enum values. */
+export function parsePublicNeedResult(value: unknown, path = "PublicNeedResult"): PublicNeedResult {
+  const fields = readers.readObject(value, path);
+  const result: PublicNeedResult = {
+    id: readers.readField(fields, "id", path, parsePublicIdentifier),
+    release_id: readers.readField(fields, "release_id", path, readers.readString),
+    input_hash: readers.readField(fields, "input_hash", path, readers.readString),
+    verdict: readers.readField(fields, "verdict", path, readers.vocabulary(parseNeedVerdict)),
+    reasons: readers.readField(fields, "reasons", path, readers.arrayOf(parsePublicNeedReason)),
+    decisive_inputs: readers.readField(fields, "decisive_inputs", path, readers.arrayOf(parsePublicDecisiveInput)),
+    result_state: readers.readField(fields, "result_state", path, parseResultState),
+  };
+  if (readers.hasField(fields, "criteria_release_id")) {
+    result.criteria_release_id = readers.readString(fields.criteria_release_id, `${path}.criteria_release_id`);
+  }
+  if (readers.hasField(fields, "dependency")) {
+    result.dependency = parsePublicNeedDependency(fields.dependency, `${path}.dependency`);
+  }
+  return result;
+}
+
+/** Decode a JSON value as PublicEvaluationResult. Throws on invalid field types or enum values. */
+export function parsePublicEvaluationResult(value: unknown, path = "PublicEvaluationResult"): PublicEvaluationResult {
+  const fields = readers.readObject(value, path);
+  const result = {
+    rule_id: readers.readField(fields, "rule_id", path, parsePublicIdentifier),
+    rule_version: readers.readField(fields, "rule_version", path, parsePublicIdentifier),
+    release_id: readers.readField(fields, "release_id", path, readers.nullable(readers.readString)),
+    rule_content_hash: readers.readField(fields, "rule_content_hash", path, readers.readString),
+    evidence_refs: readers.readField(fields, "evidence_refs", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    schema_version: readers.readField(fields, "schema_version", path, parsePublicIdentifier),
+    engine_version: readers.readField(fields, "engine_version", path, parsePublicIdentifier),
+    eligibility: readers.readField(fields, "eligibility", path, readers.vocabulary(parseTri)),
+    payout: readers.readField(fields, "payout", path, parsePayoutResult),
+    missing_inputs: readers.readField(fields, "missing_inputs", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    trace: readers.readField(fields, "trace", path, readers.frozenArrayOf(parsePublicTraceEntry)),
+    input_snapshot_hash: readers.readField(fields, "input_snapshot_hash", path, readers.readString),
+  };
+  readers.checkConditional(fields, path,
+    {"required": ["evidence_refs"]},
+    {"properties": {"evidence_refs": {"items": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$"}}, "trace": {"items": {"properties": {"evidence_ref": {"pattern": "^(?:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+|clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?|ted:[0-9A-HJKMNP-TV-Z]{26}|premium:[0-9A-HJKMNP-TV-Z]{26}|assertion:[0-9A-HJKMNP-TV-Z]{26}|rule:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+#[0-9a-f]{12}|obs:src:[^\\s]+/[0-9]{4}-[0-9]{2}-[0-9]{2}T[^\\s/]+/[0-9a-f]{16}|raw:sha256:[0-9a-f]{64}|eval:[0-9A-HJKMNP-TV-Z]{26}|crit:[a-z0-9_-]+@[0-9]+)$"}}}}}},
+  );
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "contract_effect") ? { contract_effect: parseContractEffectResult(fields.contract_effect, `${path}.contract_effect`) } : {}),
+    ...(readers.hasField(fields, "amount_issues") ? { amount_issues: readers.frozenArrayOf(parsePublicCalculationIssue, 1)(fields.amount_issues, `${path}.amount_issues`) } : {}),
+    ...(readers.hasField(fields, "publication_state") ? { publication_state: readers.vocabulary(parsePublicationState)(fields.publication_state, `${path}.publication_state`) } : {}),
+  }) as PublicEvaluationResult;
+}
+
+/** Decode a JSON value as PublicTraceEntry. Throws on invalid field types or enum values. */
+export function parsePublicTraceEntry(value: unknown, path = "PublicTraceEntry"): PublicTraceEntry {
+  const fields = readers.readObject(value, path);
+  const result = {
+    path: readers.readField(fields, "path", path, parsePublicIdentifier),
+    op: readers.readField(fields, "op", path, parsePublicIdentifier),
+    result: readers.readField(fields, "result", path, parsePublicText),
+  };
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "evidence_ref") ? { evidence_ref: parsePublicIdentifier(fields.evidence_ref, `${path}.evidence_ref`) } : {}),
+  }) as PublicTraceEntry;
+}
+
+/** Decode a JSON value as PublicCalculationIssue. Throws on invalid field types or enum values. */
+export function parsePublicCalculationIssue(value: unknown, path = "PublicCalculationIssue"): PublicCalculationIssue {
+  const fields = readers.readObject(value, path);
+  const result = {
+    code: readers.readField(fields, "code", path, readers.vocabulary(parseCalculationIssueCode)),
+    path: readers.readField(fields, "path", path, parsePublicIdentifier),
+  };
+  return Object.freeze(result) as PublicCalculationIssue;
+}
+
+/** Decode a JSON value as PublicInputJudgement. Throws on invalid field types or enum values. */
+export function parsePublicInputJudgement(value: unknown, path = "PublicInputJudgement"): PublicInputJudgement {
+  const fields = readers.readObject(value, path);
+  return {
+    input_name: readers.readField(fields, "input_name", path, parsePublicIdentifier),
+    value: readers.readField(fields, "value", path, readers.vocabulary(parseTri)),
+    judged_by: readers.readField(fields, "judged_by", path, readers.readString),
+    evidence_assertion_ids: readers.readField(fields, "evidence_assertion_ids", path, readers.arrayOf(readers.readString)),
+  };
+}
+
+/** Decode a JSON value as PublicBlockedBy. Throws on invalid field types or enum values. */
+export function parsePublicBlockedBy(value: unknown, path = "PublicBlockedBy"): PublicBlockedBy {
+  const fields = readers.readObject(value, path);
+  return {
+    reason: readers.readField(fields, "reason", path, readers.readString),
+    held_conclusions: readers.readField(fields, "held_conclusions", path, readers.arrayOf(parsePublicIdentifier)),
+  };
+}
+
+/** Decode a JSON value as PublicExplain. Throws on invalid field types or enum values. */
+export function parsePublicExplain(value: unknown, path = "PublicExplain"): PublicExplain {
+  const fields = readers.readObject(value, path);
+  return {
+    template_id: readers.readField(fields, "template_id", path, parsePublicIdentifier),
+    text: readers.readField(fields, "text", path, readers.readString),
+    amounts: readers.readField(fields, "amounts", path, readers.arrayOf(parseAmount)),
+  };
+}
+
+/** Decode a JSON value as PublicScenarioResult. Throws on invalid field types or enum values. */
+export function parsePublicScenarioResult(value: unknown, path = "PublicScenarioResult"): PublicScenarioResult {
+  const fields = readers.readObject(value, path);
+  const result = {
+    release_id: readers.readField(fields, "release_id", path, readers.readString),
+    cov_id: readers.readField(fields, "cov_id", path, readers.readString),
+    judgements: readers.readField(fields, "judgements", path, readers.frozenArrayOf(parsePublicInputJudgement)),
+    blocked_by: readers.readField(fields, "blocked_by", path, readers.frozenArrayOf(parsePublicBlockedBy)),
+    remaining_gaps: readers.readField(fields, "remaining_gaps", path, readers.frozenArrayOf(readers.readString)),
+    display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
+    result_state: readers.readField(fields, "result_state", path, parseResultState),
+  };
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"explain": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}}},
+  );
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "evaluation") ? { evaluation: parsePublicEvaluationResult(fields.evaluation, `${path}.evaluation`) } : {}),
+    ...(readers.hasField(fields, "explain") ? { explain: parsePublicExplain(fields.explain, `${path}.explain`) } : {}),
+    ...(readers.hasField(fields, "result_code") ? { result_code: readers.readString(fields.result_code, `${path}.result_code`) } : {}),
+  }) as PublicScenarioResult;
 }
 
 /** Decode a JSON value as RawAsset. Throws on invalid field types or enum values. */
@@ -1287,29 +1554,29 @@ export function parseRawAsset(value: unknown, path = "RawAsset"): RawAsset {
     sha256: readers.readField(fields, "sha256", path, readers.readString),
     bytes: readers.readField(fields, "bytes", path, readers.readInteger),
     object_key: readers.readField(fields, "object_key", path, readers.readString),
-    observation_refs: readers.readField(fields, "observation_refs", path, readers.arrayOf(readers.readString)),
+    observation_refs: readers.readField(fields, "observation_refs", path, readers.arrayOf(readers.readString, 1)),
   };
 }
 
 /** Decode a JSON value as ReleaseMembers. Throws on invalid field types or enum values. */
 export function parseReleaseMembers(value: unknown, path = "ReleaseMembers"): ReleaseMembers {
   const fields = readers.readObject(value, path);
-  const result: ReleaseMembers = {
-    raw_assets: readers.readField(fields, "raw_assets", path, readers.arrayOf(readers.readString)),
-    segments: readers.readField(fields, "segments", path, readers.arrayOf(readers.readString)),
-    terms_editions: readers.readField(fields, "terms_editions", path, readers.arrayOf(readers.readString)),
-    terms_lineages: readers.readField(fields, "terms_lineages", path, readers.arrayOf(readers.readString)),
-    clauses: readers.readField(fields, "clauses", path, readers.arrayOf(readers.readString)),
-    nodes: readers.readField(fields, "nodes", path, readers.arrayOf(readers.readString)),
-    assertions: readers.readField(fields, "assertions", path, readers.arrayOf(readers.readString)),
-    conflicts: readers.readField(fields, "conflicts", path, readers.arrayOf(readers.readString)),
-    gaps: readers.readField(fields, "gaps", path, readers.arrayOf(readers.readString)),
-    premium_observations: readers.readField(fields, "premium_observations", path, readers.arrayOf(readers.readString)),
+  const result = {
+    raw_assets: readers.readField(fields, "raw_assets", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    segments: readers.readField(fields, "segments", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    terms_editions: readers.readField(fields, "terms_editions", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    terms_lineages: readers.readField(fields, "terms_lineages", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    clauses: readers.readField(fields, "clauses", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    nodes: readers.readField(fields, "nodes", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    assertions: readers.readField(fields, "assertions", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    conflicts: readers.readField(fields, "conflicts", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    gaps: readers.readField(fields, "gaps", path, readers.frozenArrayOf(parsePublicIdentifier)),
+    premium_observations: readers.readField(fields, "premium_observations", path, readers.frozenArrayOf(parsePublicIdentifier)),
   };
-  if (readers.hasField(fields, "criteria_release_ref")) {
-    result.criteria_release_ref = readers.readString(fields.criteria_release_ref, `${path}.criteria_release_ref`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "criteria_release_ref") ? { criteria_release_ref: parseCriteriaReleaseId(fields.criteria_release_ref, `${path}.criteria_release_ref`) } : {}),
+  }) as ReleaseMembers;
 }
 
 /** Decode a JSON value as ModelVersion. Throws on invalid field types or enum values. */
@@ -1325,39 +1592,33 @@ export function parseModelVersion(value: unknown, path = "ModelVersion"): ModelV
 /** Decode a JSON value as ReleaseManifest. Throws on invalid field types or enum values. */
 export function parseReleaseManifest(value: unknown, path = "ReleaseManifest"): ReleaseManifest {
   const fields = readers.readObject(value, path);
-  const result: ReleaseManifest = {
+  const result = {
     release_id: readers.readField(fields, "release_id", path, readers.readString),
     created_at: readers.readField(fields, "created_at", path, readers.readString),
     frozen_at: readers.readField(fields, "frozen_at", path, readers.readString),
     members: readers.readField(fields, "members", path, parseReleaseMembers),
-    rule_files: readers.readField(fields, "rule_files", path, readers.mapOf(readers.readString)),
+    rule_files: readers.readField(fields, "rule_files", path, readers.frozenMapOf(readers.readString)),
     input_stage_edition: readers.readField(fields, "input_stage_edition", path, readers.readString),
     content_sha256: readers.readField(fields, "content_sha256", path, readers.readString),
     onto_version: readers.readField(fields, "onto_version", path, readers.readString),
     vocabulary_version: readers.readField(fields, "vocabulary_version", path, readers.readString),
     label_dictionary_version: readers.readField(fields, "label_dictionary_version", path, readers.readString),
     schema_version: readers.readField(fields, "schema_version", path, readers.readString),
-    extractor_versions: readers.readField(fields, "extractor_versions", path, readers.arrayOf(readers.readString)),
-    model_versions: readers.readField(fields, "model_versions", path, readers.arrayOf(parseModelVersion)),
+    extractor_versions: readers.readField(fields, "extractor_versions", path, readers.frozenArrayOf(readers.readString)),
+    model_versions: readers.readField(fields, "model_versions", path, readers.frozenArrayOf(parseModelVersion)),
     engine_version: readers.readField(fields, "engine_version", path, readers.readString),
-    rule_schema_versions: readers.readField(fields, "rule_schema_versions", path, readers.arrayOf(readers.readString)),
+    rule_schema_versions: readers.readField(fields, "rule_schema_versions", path, readers.frozenArrayOf(readers.readString)),
     capability_table_hash: readers.readField(fields, "capability_table_hash", path, readers.readString),
     explain_template_hash: readers.readField(fields, "explain_template_hash", path, readers.readString),
     constraint_report_id: readers.readField(fields, "constraint_report_id", path, readers.readString),
   };
-  if (readers.hasField(fields, "shadow_compare_report_id")) {
-    result.shadow_compare_report_id = readers.readString(fields.shadow_compare_report_id, `${path}.shadow_compare_report_id`);
-  }
-  if (readers.hasField(fields, "superseded_by")) {
-    result.superseded_by = readers.readString(fields.superseded_by, `${path}.superseded_by`);
-  }
-  if (readers.hasField(fields, "withdrawn_at")) {
-    result.withdrawn_at = readers.readString(fields.withdrawn_at, `${path}.withdrawn_at`);
-  }
-  if (readers.hasField(fields, "withdrawal_reason")) {
-    result.withdrawal_reason = readers.readString(fields.withdrawal_reason, `${path}.withdrawal_reason`);
-  }
-  return result;
+  return Object.freeze({
+    ...result,
+    ...(readers.hasField(fields, "shadow_compare_report_id") ? { shadow_compare_report_id: readers.readString(fields.shadow_compare_report_id, `${path}.shadow_compare_report_id`) } : {}),
+    ...(readers.hasField(fields, "superseded_by") ? { superseded_by: readers.readString(fields.superseded_by, `${path}.superseded_by`) } : {}),
+    ...(readers.hasField(fields, "withdrawn_at") ? { withdrawn_at: readers.readString(fields.withdrawn_at, `${path}.withdrawn_at`) } : {}),
+    ...(readers.hasField(fields, "withdrawal_reason") ? { withdrawal_reason: readers.readString(fields.withdrawal_reason, `${path}.withdrawal_reason`) } : {}),
+  }) as ReleaseManifest;
 }
 
 /** Decode a JSON value as Rule. Throws on invalid field types or enum values. */
@@ -1434,6 +1695,10 @@ export function parseScenarioResult(value: unknown, path = "ScenarioResult"): Sc
     display_status: readers.readField(fields, "display_status", path, readers.vocabulary(parseDisplayStatus)),
     result_state: readers.readField(fields, "result_state", path, parseResultState),
   };
+  readers.checkConditional(fields, path,
+    {"properties": {"display_status": {"pattern": "^data_missing$"}}, "required": ["display_status"]},
+    {"properties": {"explain": {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}}}},
+  );
   if (readers.hasField(fields, "evaluation")) {
     result.evaluation = parseEvaluationResult(fields.evaluation, `${path}.evaluation`);
   }
@@ -1484,6 +1749,6 @@ export function parseTermsEdition(value: unknown, path = "TermsEdition"): TermsE
   return {
     id: readers.readField(fields, "id", path, readers.readString),
     edition_status: readers.readField(fields, "edition_status", path, readers.readString),
-    parts: readers.readField(fields, "parts", path, readers.arrayOf(parseTermsEditionPart)),
+    parts: readers.readField(fields, "parts", path, readers.arrayOf(parseTermsEditionPart, 1)),
   };
 }

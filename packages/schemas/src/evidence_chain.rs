@@ -95,7 +95,7 @@ impl EvidenceChain<'_> {
             .members
             .assertions
             .iter()
-            .map(String::as_str)
+            .map(|value| value.as_str())
             .collect();
         let mut seen = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
@@ -148,14 +148,14 @@ impl EvidenceChain<'_> {
             || rule.release_id.as_deref() != release
             || rule.publication_state != PublicationState::Released
             || result.publication_state != Some(PublicationState::Released)
-            || result.engine_version != self.manifest.engine_version
+            || result.engine_version.as_str() != self.manifest.engine_version
             || !self
                 .manifest
                 .rule_schema_versions
                 .contains(&rule.schema_version)
-            || result.schema_version != rule.schema_version
-            || result.rule_id != rule.rule_id
-            || result.rule_version != rule.rule_version
+            || result.schema_version.as_str() != rule.schema_version
+            || result.rule_id.as_str() != rule.rule_id
+            || result.rule_version.as_str() != rule.rule_version
             || result.rule_content_hash != content_hash
             || !is_hex(&content_hash, 64, 64)
             || result.evidence_refs != rule.evidence_refs
@@ -230,7 +230,7 @@ impl EvidenceChain<'_> {
         let members = &self.manifest.members;
         let clause = unique(self.clauses.iter().filter(|c| c.id == id))
             .filter(|c| {
-                members.clauses.contains(&id)
+                members.clauses.iter().any(|member| member.as_str() == id)
                     && c.origin == AssertionOrigin::Pipeline
                     && !c.quote.trim().is_empty()
                     && !c.clause_path.trim().is_empty()
@@ -244,7 +244,10 @@ impl EvidenceChain<'_> {
         let segment_id = parts.segment.to_string();
         let segment = unique(self.segments.iter().filter(|s| s.id == segment_id))
             .filter(|s| {
-                members.segments.contains(&s.id)
+                members
+                    .segments
+                    .iter()
+                    .any(|member| member.as_str() == s.id)
                     && clause.segment_id == s.id
                     && clause.raw_asset_id == s.raw_asset_id
                     && s.origin == AssertionOrigin::Pipeline
@@ -264,7 +267,10 @@ impl EvidenceChain<'_> {
         };
         let raw = unique(self.assets.iter().filter(|a| a.id == *raw_id))
             .filter(|a| {
-                members.raw_assets.contains(raw_id)
+                members
+                    .raw_assets
+                    .iter()
+                    .any(|member| member.as_str() == raw_id)
                     && sha == a.sha256
                     && sha.starts_with(&parts.segment.raw_sha)
                     && a.bytes > 0
@@ -314,7 +320,7 @@ impl EvidenceChain<'_> {
                         .members
                         .terms_editions
                         .iter()
-                        .any(|member| member == id)
+                        .any(|member| member.as_str() == id)
                     && unique(self.editions.iter().filter(|e| e.id == id))
                         .is_some_and(|e| e.edition_status == "confirmed" && !e.parts.is_empty())
             })

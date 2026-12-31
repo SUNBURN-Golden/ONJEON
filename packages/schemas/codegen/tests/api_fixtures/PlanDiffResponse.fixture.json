@@ -1,0 +1,28 @@
+{
+  "release_id": "rel:20261001-1",
+  "plan_id": "plan:01J0000000000000000000000A",
+  "against_plan_id": "plan:01J0000000000000000000000B",
+  "diff": {
+    "groups": [
+      {
+        "group": "cost_and_unknown",
+        "items": [
+          {
+            "diff_type": "price_basis_diff",
+            "amounts": [
+              {
+                "display_status": "data_missing"
+              }
+            ],
+            "coverage_refs": [
+              "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
+            ],
+            "refs": [
+              "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

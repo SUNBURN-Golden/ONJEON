@@ -1,6 +1,6 @@
 use onjeon_contracts::{
-    checks::PremiumComparisonBasis, Assertion, AssertionOrigin, PremiumObservation, PriceBasis,
-    ReviewStatus,
+    checks::PremiumComparisonBasis, Assertion, AssertionOrigin, PremiumObservation,
+    PublicPriceBasis, ReviewStatus,
 };
 use onjeon_knowledge_premium::{compare_price, Price, Subtotal};
 
@@ -15,7 +15,11 @@ fn standalone(id: usize, amount: i64) -> PremiumObservation {
     ))
     .unwrap();
     row.id = format!("premium:{id:026}");
-    row.product_ref = Some(format!("product:fixture-insurer/product-{id}"));
+    row.product_ref = Some(
+        format!("product:fixture-insurer/product-{id}")
+            .try_into()
+            .unwrap(),
+    );
     row.sales_config_ref = Some(format!("sc:{id:026}"));
     row.origin = AssertionOrigin::Pipeline;
     row.review_status = ReviewStatus::Accepted;
@@ -133,8 +137,8 @@ fn premium_claimed_eligibility_needs_evidence_time_review_and_all_dimensions() {
 fn premium_operations_require_the_selected_basis_date_cycle_and_composition() {
     let reference = standalone(1, 100);
     let changes: &[fn(&mut PremiumObservation)] = &[
-        |p| p.comparison_basis_id = Some("other".into()),
-        |p| p.price_basis = PriceBasis::TableDerived,
+        |p| p.comparison_basis_id = Some("other".to_owned().try_into().unwrap()),
+        |p| p.price_basis = PublicPriceBasis::TableDerived,
         |p| {
             p.conditions
                 .as_mut()
@@ -324,7 +328,7 @@ fn subtotal_counts_each_priced_subject_once_and_holds_competing_revisions() {
 // Each insurer's terms use distinct coverage occurrences, including the two riders.
 fn insurer_bundle(id: usize, amount: i64) -> PremiumObservation {
     let mut row = standalone(id, amount);
-    row.product_ref = Some(format!("product:insurer-{id}/plan"));
+    row.product_ref = Some(format!("product:insurer-{id}/plan").try_into().unwrap());
     row.package_binding = Some("source_bundle".into());
     let main = row.components.as_ref().unwrap()[0].clone();
     row.components = Some(

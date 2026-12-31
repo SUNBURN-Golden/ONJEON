@@ -19,6 +19,7 @@ pass=0; fail=0
 tmp_cluster=""
 suffix="$$"
 PUB="onjeon_dbtest_pub_$suffix"; PRV="onjeon_dbtest_prv_$suffix"; MUT="onjeon_dbtest_mut_$suffix"; GUARD="onjeon_dbtest_guard_$suffix"; ATOM="onjeon_dbtest_atom_$suffix"
+AGUARD="onjeon_dbtest_aguard_$suffix"; PUP="onjeon_dbtest_pup_$suffix"
 # 역할 속성 시험용 이름(클러스터 전역 실제 역할 네 개는 건드리지 않는다).
 R1="onjeon_dbtest_dw_$suffix"; R2="onjeon_dbtest_kw_$suffix"; R3="onjeon_dbtest_cw_$suffix"; R4="onjeon_dbtest_p_$suffix"
 admin_base=""
@@ -29,7 +30,7 @@ bad() { fail=$((fail + 1)); say "FAIL  $1"; [ $# -ge 2 ] && printf '%s\n' "$2" |
 
 cleanup() {
   if [ -n "${admin_base:-}" ] || [ -n "${tmp_cluster:-}" ]; then
-    for d in "$PUB" "$PRV" "$MUT" "$GUARD" "$ATOM"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
+    for d in "$PUB" "$PRV" "$MUT" "$GUARD" "$AGUARD" "$PUP" "$ATOM"; do psql_admin postgres -c "DROP DATABASE IF EXISTS \"$d\"" >/dev/null 2>&1; done
     for r in "$R1" "$R2" "$R3" "$R4"; do psql_admin postgres -c "DROP ROLE IF EXISTS \"$r\"" >/dev/null 2>&1; done
   fi
   rm -f "/tmp/onjeon-dbtest-roles.$$" "/tmp/onjeon-dbtest-rg.$$" "/tmp/onjeon-dbtest-atom.$$"
@@ -224,7 +225,7 @@ for r in data_writer knowledge_writer criteria_writer; do
 done
 must_fail "personal cannot create TEMP tables in the personal DB" "$PRV" personal "permission denied to create temporary tables" "CREATE TEMP TABLE sneaky_tmp (x int);"
 
-say "== 공개 DB 02 → 03 → 04 업그레이드 =="
+say "== 공개 DB 02 → 03 → 04 → 05 업그레이드 =="
 # 뒤의 변이 시험이 재사용할 임시 DB에 기존 마이그레이션을 02까지 적용한다.
 psql_admin postgres -c "CREATE DATABASE \"$MUT\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
@@ -260,6 +261,31 @@ psql_admin postgres -c "DROP DATABASE \"$GUARD\"" || exit 1
 psql_admin "$MUT" --single-transaction -f "$here/04_premium_derivation.sql" || exit 1
 must_ok "upgraded schema stores a derived price with structured derivation" "$MUT" data_writer \
   "$(D 31 "'monthly'" period_total_over_count "'{\"kind\":\"period_total_over_count\",\"result_krw\":12000,\"inputs\":[{\"amount_krw\":36000,\"evidence_ref\":\"$CL\"}],\"count\":3}'::jsonb")"
+# 05는 01_schema.sql을 고치지 않는 새 마이그레이션이다. 04 상태의 기존 DB에는 금액을 모르는 관측도
+# 숫자로 저장돼 있을 수 있으므로, 조용히 깨지지 않고 무엇을 고쳐야 하는지 알린 뒤 거부해야 한다.
+psql_admin postgres -c "CREATE DATABASE \"$AGUARD\"" || exit 1
+psql_admin "$AGUARD" --single-transaction -f "$here/00_roles.sql" -f "$here/01_schema.sql" \
+  -f "$db_dir/criteria/01_criteria.sql" -f "$here/02_grants.sql" -f "$db_dir/criteria/02_grants.sql" \
+  -f "$here/03_engine_version.sql" -f "$here/04_premium_derivation.sql" || exit 1
+must_ok "schema before 05 stores an unreadable price by inventing a number" "$AGUARD" data_writer \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 32)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','pending','pipeline');"
+if psql_admin "$AGUARD" --single-transaction -f "$here/05_premium_unknown_amount.sql" >/tmp/onjeon-dbtest-05.$$ 2>&1; then
+  [ "$(q "$AGUARD" "SELECT raw_amount IS NULL AND unknown_reason = 'migrated: amount unknown before 05' FROM premium_observation WHERE id='premium:$(uid 32)'")" = "t" ]     && ok "05 upgrade clears invented amounts on existing unknown rows and keeps their ids"     || bad "05 upgrade did not clear the invented amount on an existing unknown row"
+  [ "$(q "$AGUARD" "SELECT count(*) FROM pg_trigger WHERE tgname='append_only' AND tgrelid='public.premium_observation'::regclass AND tgenabled='O'")" = "1" ]     && ok "05 upgrade restores append_only on premium_observation"     || bad "05 upgrade left append_only disabled"
+else
+  bad "05 upgrade migrates existing unknown rows instead of refusing them" "$(cat /tmp/onjeon-dbtest-05.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-05.$$
+psql_admin postgres -c "DROP DATABASE \"$AGUARD\"" || exit 1
+psql_admin "$MUT" --single-transaction -f "$here/05_premium_unknown_amount.sql" || exit 1
+[ "$(q "$MUT" "SELECT raw_amount FROM premium_observation WHERE id='premium:$(uid 31)'")" = '12000' ] \
+  && ok "05 upgrade preserves an existing observed/derived amount" || bad "05 upgrade changed a known amount"
+must_ok "upgraded schema stores an unreadable price with NULL amount and reason" "$MUT" data_writer \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 51)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "upgraded schema rejects an unreadable price with a numeric amount" "$MUT" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 52)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "upgraded schema rejects an observed price without an amount" "$MUT" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 53)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','pending','pipeline');"
 
 say "== 구조: 모든 공개 테이블에 K8 트리거, 정본 대조 =="
 n_tables="$(q "$PUB" "SELECT count(*) FROM pg_tables WHERE schemaname IN ('public','criteria')")"
@@ -333,6 +359,17 @@ must_ok "price row with conditions but blank package/as-of is preserved with hon
   "$(P 8 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "NULL" "'{package_binding,as_of}'")"
 must_ok "complete accepted price row is eligible" "$PUB" knowledge_writer \
   "$(P 9 true accepted pipeline "'$RD_OK'" "'{\"age\":\"40\"}'::jsonb" "'none'" "'2026-01-01'" "'{}'")"
+# I1: 금액을 읽지 못한 상태는 0원이나 임의의 숫자로 저장하지 않고 NULL + 이유로 보존한다.
+must_ok "unreadable price keeps a NULL amount with a reason" "$PUB" data_writer \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 46)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "unreadable price cannot carry a numeric amount" "$PUB" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 47)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');"
+must_fail "an observed price without an amount is rejected" "$PUB" data_writer "chk_premium_amount_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 48)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','pending','pipeline');"
+must_fail "an unknown price needs a non-blank reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 49)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'not_found','  ','pending','pipeline');"
+must_fail "an observed price cannot carry an unknown reason" "$PUB" data_writer "chk_premium_unknown_reason_matches_value_state" \
+  "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 50)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'observed','이유 없음','pending','pipeline');"
 must_fail "derived price without a derivation kind is rejected" "$PUB" data_writer "chk_premium_derivation_kind" \
   "$(D 32 "'monthly'" none NULL)"
 must_fail "derived price with a free-text derivation is rejected" "$PUB" data_writer "chk_premium_derivation" \
@@ -574,9 +611,19 @@ must_fail "unknown consent purpose is rejected" "$PRV" personal "consent_purpose
 must_fail "snapshot 'matched' without a release/sales config is rejected" "$PRV" personal "chk_snapshot_match_has_config" \
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match) VALUES ('contract:$(uid 1)','$PID','matched');"
 must_fail "snapshot component with an unknown fact_source is rejected" "$PRV" personal "vocab_fact_source" \
-  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1,\"fact_source\":\"guess\",\"confirm_party\":\"user\",\"as_of\":\"2026-01-01\"}]');"
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1,\"value_state\":\"observed\",\"fact_source\":\"guess\",\"confirm_party\":\"user\",\"as_of\":\"2026-01-01\"}]');"
 must_ok "snapshot with vocabulary-valid components (contract: ids are legal here)" "$PRV" personal \
-  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','upload:$(uid 1)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+  "INSERT INTO personal.contract_snapshot (id,person_id,upload_id,version_match,components) VALUES ('contract:$(uid 1)','$PID','upload:$(uid 1)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_ok "snapshot component keeps an unreadable amount unknown instead of a number" "$PRV" personal \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 2)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with an unknown state cannot carry an amount" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 3)','$PID','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":0,\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component without a reason for an unknown amount is rejected" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 4)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"not_found\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with a known state but no amount is rejected" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 5)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "snapshot component with a JSON-null value_state is rejected (not treated as SQL NULL)" "$PRV" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 6)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":null,\"unknown_reason\":\"x\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 must_ok "assumption v1 then v2 superseding v1" "$PRV" personal \
   "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at) VALUES ('assume:$(uid 1)',1,'$PID','income','{\"v\":1}','{}',now());
 INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',2,'$PID','income','{\"v\":2}','{}',now(),1);"
@@ -631,6 +678,34 @@ for r in data_writer knowledge_writer criteria_writer; do
 done
 must_fail "personal DB has no public knowledge tables" "$PRV" personal "does not exist" "SELECT * FROM assertion;"
 
+say "== 개인 DB 01 → 03 업그레이드 =="
+# 01_schema.sql은 고치지 않는다. 기존 설치(01~02)에 03을 적용해 value_state 계약이 실제로 추가되는지 본다.
+psql_admin postgres -c "CREATE DATABASE \"$PUP\"" || exit 1
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/00_roles.sql" -f "$db_dir/personal/01_schema.sql" \
+  -f "$db_dir/personal/02_grants.sql" || exit 1
+must_ok "schema before 03 stores a component without value_state" "$PUP" personal \
+  "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 40)');
+INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 40)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+if psql_admin "$PUP" --single-transaction -f "$db_dir/personal/03_components_value_state.sql" >/tmp/onjeon-dbtest-p03.$$ 2>&1; then
+  bad "03 upgrade refuses components without value_state (expected rejection, but it succeeded)"
+elif grep -qF "without a valid value_state" /tmp/onjeon-dbtest-p03.$$; then
+  ok "03 upgrade refuses components without value_state with a clear message"
+else
+  bad "03 upgrade refuses components without value_state (wrong reason)" "$(cat /tmp/onjeon-dbtest-p03.$$)"
+fi
+rm -f /tmp/onjeon-dbtest-p03.$$
+# contract_snapshot은 append_only가 아니므로 기존 행을 새 계약 모양으로 고친 뒤 다시 적용할 수 있다.
+psql_admin "$PUP" --single-transaction -c "SET ROLE personal; UPDATE personal.contract_snapshot SET components='[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]' WHERE id='contract:$(uid 40)';" || exit 1
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/03_components_value_state.sql" || exit 1
+must_ok "03 upgrade keeps a corrected existing component" "$PUP" personal \
+  "SELECT 1 FROM personal.contract_snapshot WHERE id='contract:$(uid 40)';"
+must_ok "upgraded personal schema stores an unreadable amount with NULL and a reason" "$PUP" personal \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 41)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "upgraded personal schema rejects an unreadable amount stored as a number" "$PUP" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 42)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"insured_amount_krw\":1000,\"value_state\":\"unreadable\",\"unknown_reason\":\"스캔 판독 불가\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+must_fail "upgraded personal schema rejects an observed component without an amount" "$PUP" personal "contract_snapshot_components_check" \
+  "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 43)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+
 say "== 변이 시험: 제약을 풀면 같은 입력이 통과해야 한다 (시험이 그 제약을 보고 있다는 증거) =="
 mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE [TEMPLATE]  — 변이마다 새 복제본에서 하나만 푼다. 기본 복제본은 $PUB.
   local tpl="${6:-$PUB}"
@@ -651,6 +726,8 @@ mutate "I12 grants" x "GRANT INSERT ON node TO personal;" "INSERT INTO node (id,
 mutate "fk_realizes_edition" x "ALTER TABLE assertion DROP CONSTRAINT fk_realizes_edition;" "$(A 203 "$SEG" realizes "'ted:$(uid 99)'" pending c1 pipeline NULL "$EV_OBS_SEG")" knowledge_writer
 mutate "chk_structural_ref_object" x "ALTER TABLE assertion DROP CONSTRAINT chk_structural_ref_object;" "INSERT INTO assertion (id,subject,predicate,value,scope,recorded_at,observed_at,evidence,criticality,value_state,review_status,extractor_tool,extractor_version,origin,onto_version,created_by_run) VALUES ('a:$(uid 921)','$SEG','realizes','{\"raw\":\"x\"}','{}',now(),now(),'$EV_OBS_SEG'::jsonb,'c1','observed','pending','tool','1','pipeline','onto-0.2','run-1');" knowledge_writer
 mutate "chk_premium_missing_no_null" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_missing_no_null;" "$(P 205 false pending pipeline NULL "'{\"age\":\"40\"}'::jsonb" "NULL" "'2026-01-01'" "'{NULL}'")" data_writer
+mutate "chk_premium_amount_matches_value_state" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_amount_matches_value_state;" "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,unknown_reason,review_status,origin) VALUES ('premium:$(uid 208)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','가격표 스캔 판독 불가','pending','pipeline');" data_writer
+mutate "chk_premium_unknown_reason_matches_value_state" x "ALTER TABLE premium_observation DROP CONSTRAINT chk_premium_unknown_reason_matches_value_state;" "INSERT INTO premium_observation (id,evidence,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 209)','$EV_OBS_RAW'::jsonb,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'not_found','pending','pipeline');" data_writer
 mutate "chk_c0_basis" x "DROP TRIGGER assertion_guard ON assertion;" "$(A 204 "n:cov9" has_condition "'n:y'" accepted c0 pipeline "'$RD_OK'" "$EV_BASIS_SUM")" knowledge_writer
 mutate "reject_late_write on consent" x "DROP TRIGGER reject_late_write ON personal.consent;" "INSERT INTO personal.consent (id,person_id,purpose,granted_at,version) VALUES ('consent:$(uid 4)','$PID','document_processing',now(),'v1');" personal "$PRV"
 mutate "reject_late_write on profile" x "DROP TRIGGER reject_late_write ON personal.profile;" "INSERT INTO personal.profile (person_id) VALUES ('person:$(uid 9)');" personal "$PRV"

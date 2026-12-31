@@ -270,3 +270,46 @@ fn k16_annex_fingerprint_changed_in_place() {
     });
     caught("K16", &a);
 }
+
+#[test]
+fn k8_uses_contract_token_boundaries() {
+    for note in [
+        "assume:abc@1",
+        "consent:abc",
+        "PERSON:abc",
+        "DEL:abc",
+        "upload:abc",
+        "contract:abc",
+        "subcontract:abc",
+    ] {
+        let a = broken(|a| set(a, "nodes", "codes:c44", "note", json!(note)));
+        assert_eq!(
+            codes(&check_candidate(&a)).contains(&"K8"),
+            note != "subcontract:abc"
+        );
+    }
+}
+
+#[test]
+fn unresolved_exclusion_ranges_never_grant_membership() {
+    for value in [None, Some(json!("C44")), Some(json!([])), Some(json!([42]))] {
+        let mut a = abox();
+        if let Some(v) = value {
+            set(&mut a, "nodes", "codes:c44", "ranges", v)
+        } else {
+            unset(&mut a, "nodes", "codes:c44", "ranges")
+        }
+        assert!(codes(&check_candidate(&a)).contains(&"K3"));
+        assert_eq!(
+            membership(
+                &candidate_view(&a).unwrap(),
+                "cat:hana_cancer_x_breast_genital",
+                "C44",
+                None
+            )
+            .unwrap()
+            .value,
+            onjeon_contracts::Tri::Unknown
+        );
+    }
+}

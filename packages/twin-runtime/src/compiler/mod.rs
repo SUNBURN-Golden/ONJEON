@@ -40,10 +40,14 @@ pub fn compile(e: &EvidenceSet, release: &str) -> Result<Candidate, &'static str
         || value.raw.replace(',', "") != format!("{krw}원")
         || e.nodes.get(&e.coverage)
             != Some(&json!({"trigger":"accident","exclusion":"excluded","edition":e.edition.id}))
-        || !e.clause.quote.ends_with(&format!(
-            "사고가 발생하고 제외 조건이 없으면 {}을 지급한다.",
-            value.raw
-        ))
+        || e.clause
+            .quote
+            .strip_prefix("시험 전용 조항. ")
+            .unwrap_or(&e.clause.quote)
+            != format!(
+                "사고가 발생하고 제외 조건이 없으면 {}을 지급한다.",
+                value.raw
+            )
     {
         return Err(UNSUPPORTED);
     }
@@ -87,6 +91,10 @@ mod tests {
         a.origin = AssertionOrigin::Pipeline;
         let candidate = compile(&e, id).unwrap();
         assert_eq!(candidate.rule.evidence_refs[1], e.clause.id);
+        let mut altered = e.clone();
+        altered.clause.quote =
+            "교통사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.".into();
+        assert_eq!(compile(&altered, id), Err(UNSUPPORTED));
         let mut altered = e.clone();
         altered.assertions[0].evidence.clear();
         assert_eq!(compile(&altered, id), Err(UNSUPPORTED));

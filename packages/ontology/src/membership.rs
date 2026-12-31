@@ -109,6 +109,15 @@ pub fn membership(view: &View, cat: &str, code: &str, as_of: Option<&str>) -> Re
     })
 }
 
+pub(crate) fn ranges(raw: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    raw.get("ranges")?.as_array().filter(|items| {
+        !items.is_empty()
+            && items
+                .iter()
+                .all(|r| r.as_str().is_some_and(|s| in_range("C00", s).is_ok()))
+    })
+}
+
 fn member(
     view: &View,
     cat: &str,
@@ -147,12 +156,9 @@ fn member(
         };
         if n.class == "CodeSet" {
             refs.insert(n.id.clone());
-            let ranges = n
-                .raw
-                .get("ranges")
-                .and_then(|r| r.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let Some(ranges) = ranges(&n.raw) else {
+                return Ok(None);
+            };
             for r in ranges {
                 let r = r.as_str().ok_or_else(|| {
                     OntologyError::BadCode(format!("{}: range must be text", n.id))

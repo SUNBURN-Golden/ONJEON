@@ -22,7 +22,6 @@ pub const ANCHORS: [&str; 7] = [
     "청구일",
 ];
 pub const DURATION_UNITS: [&str; 3] = ["day", "calendar_month", "calendar_year"];
-pub const PRIVATE_PREFIXES: [&str; 3] = ["contract:", "person:", "upload:"];
 
 /// Code of the violations only the service profile raises (fixtures cannot be accepted knowledge).
 pub const PROFILE_VIOLATION: &str = "PROFILE";
@@ -149,6 +148,9 @@ fn duration(view: &View, node: &str) -> Option<(String, String)> {
 fn k3_k8_nodes(view: &View, cur: &[&Assertion], v: &mut Vec<Violation>) {
     for n in &view.nodes {
         if n.class == "CodeSet" {
+            if crate::membership::ranges(&n.raw).is_none() {
+                v.push(Violation::new("K3", &n.id, "코드 집합 범위 미확인"));
+            }
             for k in ["code_system", "edition", "effective", "judged_as_of"] {
                 if n.get_str(k).is_none() {
                     v.push(Violation::new("K3", &n.id, format!("코드 집합에 {k} 없음")));
@@ -257,14 +259,27 @@ fn k3_k8_nodes(view: &View, cur: &[&Assertion], v: &mut Vec<Violation>) {
         }
     }
     // K8: nothing in the public sections names a private-zone id
-    let blob: String = SECTIONS
-        .iter()
-        .map(|k| Value::Array(view.raw.get(*k).cloned().unwrap_or_default()).to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
-    for p in PRIVATE_PREFIXES {
-        if blob.contains(p) {
-            v.push(Violation::new("K8", p, "공개 영역에 개인 영역 식별자"));
+    fn private(v: &Value) -> bool {
+        let restricted =
+            |text: &String| onjeon_contracts::PublicText::try_from(text.clone()).is_err();
+        match v {
+            Value::String(text) => restricted(text),
+            Value::Object(map) => map.iter().any(|(k, v)| restricted(k) || private(v)),
+            Value::Array(items) => items.iter().any(private),
+            _ => false,
+        }
+    }
+    for section in SECTIONS {
+        if view
+            .raw
+            .get(section)
+            .is_some_and(|rows| rows.iter().any(private))
+        {
+            v.push(Violation::new(
+                "K8",
+                section,
+                "공개 영역에 개인 영역 식별자",
+            ));
         }
     }
 }

@@ -663,9 +663,10 @@ fn ontology_abox(abox: &Abox) -> Abox {
                 .cloned()
                 .unwrap_or(Value::Null);
         }
-        if row.get("time").is_none() {
-            row["time"] =
-                json!({"valid_from":row.get("effective_from"),"valid_to":row.get("effective_to")});
+        for key in ["effective_from", "effective_to"] {
+            if row[key].is_string() && (row["time"].is_object() || row["time"].is_null()) {
+                row["time"][key] = row[key].clone();
+            }
         }
         if row.get("decision").is_none()
             && row.get("review_decision_id").is_some_and(|v| !v.is_null())

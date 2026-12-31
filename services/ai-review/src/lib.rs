@@ -499,11 +499,16 @@ impl ProposedField {
             let mut chars = p.chars().rev();
             match chars.next() {
                 Some(c) if c.is_numeric() => true,
-                Some(c) if SCALES.contains(c) => chars.next().is_some_and(|before| {
-                    before.is_numeric()
-                        || "일이삼사오육칠팔구一二三四五六七八九".contains(before)
-                        || SCALES.contains(before)
-                }),
+                Some(c) if SCALES.contains(c) => match chars.next() {
+                    // A scale that starts a token has an implicit coefficient of one.
+                    None => true,
+                    Some(before) => {
+                        !before.is_alphanumeric()
+                            || before.is_numeric()
+                            || "일이삼사오육칠팔구一二三四五六七八九".contains(before)
+                            || SCALES.contains(before)
+                    }
+                },
                 _ => false,
             }
         };

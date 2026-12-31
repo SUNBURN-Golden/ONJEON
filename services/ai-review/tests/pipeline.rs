@@ -106,6 +106,9 @@ fn korean_particles_are_not_numeric_scales() {
         "보험금 오만 500원 지급",
         "보험금 1억2천만 500원 지급",
         "보험금 오만, 500원 지급",
+        "보험금 만 500원 지급",
+        "천 500원 지급",
+        "보험금 (백 500원) 지급",
     ] {
         assert!(
             matches!(run(quote, "500원", 500), Err(Error::QuoteMismatch)),

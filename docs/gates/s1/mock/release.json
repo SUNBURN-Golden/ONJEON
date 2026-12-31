@@ -33,7 +33,7 @@
       "rules/fixed-accident.json": "cc61b44a697bc82436dc649e6554cdbe3ec42ab09fcaa73246276414dc26fd3d"
     },
     "input_stage_edition": "fixed-1",
-    "content_sha256": "bea42a24f87357a947c2f6da8967b26814fff4df90c47998106839fdc9078c5e",
+    "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
     "onto_version": "onto-0.2",
     "vocabulary_version": "1.12.0",
     "label_dictionary_version": "test-only",
@@ -159,7 +159,7 @@
         "tool": "mock-docproc",
         "version": "1.0"
       },
-      "review_status": "pending",
+      "review_status": "accepted",
       "origin": "pipeline",
       "path_slug": "art7"
     },
@@ -233,7 +233,7 @@
     "scenario": true
   },
   "decision_hashes": {
-    "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV": "c32fb10d1b4a5c9aa9764bb24eead6b904f244c7b6a822c1b659c549c584aef8",
-    "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY": "5a3807770c83c7ab26389e654c4e7ac3dd71b4f3a0cd504f1d67527c2a03a054"
+    "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV": "f89fac302aa2ecaa953b354d95f760e2b38cdb1b8cd1291f8b27d204c01c145f",
+    "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY": "9e47d643137086988389eef7681f2943ceb8ce6fdf5716af357cf918074adeca"
   }
 }

@@ -97,6 +97,24 @@ fn extraction_checks_waiting_period_anchor_and_unit_without_conversions() {
 }
 
 #[test]
+fn waiting_period_binds_each_duration_to_its_own_anchor_and_boundary() {
+    let mut i = input();
+    i.target = Target::WaitingPeriod;
+    i.clause.quote = "계약일 포함 90일, 부활일 제외 30일".into();
+    let mut p = json!({
+        "clause_id":i.clause.id, "quote":i.clause.quote, "raw":"30일", "normalized":30,
+        "unit":"day", "anchor":"계약일", "anchor_day_counted":true
+    });
+    assert!(matches!(
+        extract(i.clone(), p.clone()),
+        Err(Error::InvalidAnchor)
+    ));
+    p["anchor"] = json!("부활일");
+    p["anchor_day_counted"] = json!(false);
+    extract(i, p).unwrap();
+}
+
+#[test]
 fn extraction_rejects_summary_unresolved_and_uncertain_sources() {
     let i = input();
     let mut summary = i.clone();

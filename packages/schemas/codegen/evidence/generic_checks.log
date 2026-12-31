@@ -1,7 +1,7 @@
 $ cargo fmt --all -- --check
 exit code: 0
 $ cargo clippy --locked --all-targets -- -D warnings
-    Finished `dev` profile [unoptimized] target(s) in 0.09s
+    Finished `dev` profile [unoptimized] target(s) in 0.10s
 exit code: 0
 $ env ONJ_COMPAT_ALL_CLIENTS=1 cargo test --all --locked --offline -- --skip python_codegen_suite_passes
     Finished `test` profile [unoptimized] target(s) in 0.09s
@@ -62,7 +62,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests/pipeline.rs (target/debug/deps/pipeline-a2ecaab28840a286)
 
-running 8 tests
+running 9 tests
 test extraction_checks_waiting_period_anchor_and_unit_without_conversions ... ok
 test extraction_persists_only_pending_with_observed_source ... ok
 test extraction_rejects_summary_unresolved_and_uncertain_sources ... ok
@@ -71,8 +71,9 @@ test extraction_source_instructions_are_data ... ok
 test review_disagreement_holds_and_never_counts_as_an_approval ... ok
 test review_single_family_stays_pending_and_production_is_disabled ... ok
 test review_uses_two_families_and_links_immutable_decisions ... ok
+test waiting_period_binds_each_duration_to_its_own_anchor_and_boundary ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running unittests src/lib.rs (target/debug/deps/onjeon_api-11b7734305aa1ed1)
 
@@ -117,7 +118,7 @@ test personal_events_never_infer_a_code_or_accept_attachments ... ok
 test personal_leak_no_shared_cache_cross_session_or_replay_after_consent_withdrawal ... ok
 test personal_plans_pin_basis_assumptions_and_report_lost_coverage ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.23s
 
      Running unittests src/lib.rs (target/debug/deps/onjeon_api_types-69dc3578c1d4da7c)
 
@@ -138,7 +139,7 @@ test tests::operation_table_matches_the_openapi_documents ... ok
 test tests::personal_and_console_are_never_publicly_cacheable ... ok
 test tests::python_openapi_suite_passes ... ..............................................
 ----------------------------------------------------------------------
-Ran 46 tests in 0.354s
+Ran 46 tests in 0.359s
 
 OK
 ok
@@ -146,7 +147,7 @@ test tests::skeleton_operations_are_not_exposed_by_default ... ok
 test tests::the_spec_pins_private_no_store_on_every_personal_and_console_response ... ok
 test tests::unknown_enum_values_fail_instead_of_defaulting ... ok
 
-test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
 
      Running unittests src/lib.rs (target/debug/deps/onjeon_collect-4690c7f473059caa)
 
@@ -186,7 +187,7 @@ test sigv4::tests::archive_sigv4_matches_aws_example ... ok
 test store::tests::archive_local_put_new_is_atomic ... ok
 test store::tests::archive_local_rejects_traversal_keys ... ok
 
-test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
 
      Running unittests src/main.rs (target/debug/deps/onjeon_collect-3ecd81f29d680005)
 
@@ -265,7 +266,7 @@ test python_put_once_same_and_different_bytes ... ok
 test python_raw_hash_layout_idempotence_and_corruption ... ok
 test python_symlink_escape_is_refused_for_reads_writes_and_listing ... ok
 
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running tests/http_conformance.rs (target/debug/deps/http_conformance-744ef38b54ba7f04)
 
@@ -421,22 +422,23 @@ test tests::view_model_tests::view_and_snapshot_fixtures_pass_the_contract_check
 test tests::vocabulary_mappings_match_the_registry ... ok
 test tests::vocabulary_metadata_preserves_labels_and_rejects_aliases_on_the_wire ... ok
 
-test result: ok. 130 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 8.65s
+test result: ok. 130 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 12.65s
 
      Running tests/evidence_chain.rs (target/debug/deps/evidence_chain-3bc6c060fe86ba55)
 
-running 9 tests
+running 10 tests
 test assertion_namespaces_join_by_exact_ulid ... ok
 test direct_clauses_require_in_scope_basis_and_legacy_ids_are_ineligible ... ok
 test evaluation_joins_both_reference_forms_to_a_pinned_source ... ok
 test evaluation_rejects_tampered_rule_and_trace_identity ... ok
+test evaluation_requires_an_accepted_clause_even_for_an_approved_assertion ... ok
 test every_missing_or_inconsistent_hop_fails_closed ... ok
 test observations_join_flat_collector_keys_to_the_checked_in_registry ... ok
 test only_realizations_current_in_the_frozen_release_support_a_segment ... ok
 test release_pins_original_bytes_at_the_selected_rule_path ... ok
 test superseded_coverage_claims_cannot_supply_rule_basis ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running unittests src/lib.rs (target/debug/deps/onjeon_criteria-b928d5cfef245ad7)
 
@@ -552,14 +554,14 @@ test canonical_node_class_blocks_extension_bypass_after_reconnect ... ok
 test canonical_segment_fingerprint_blocks_extension_bypass_after_reconnect ... ok
 test persistence_restart_db_constraints_and_candidate_integration ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.90s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.99s
 
      Running tests/r26.rs (target/debug/deps/r26-f3b2a3a5e5a800d4)
 
 running 1 test
 test profile_historical_vs_service ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
 
      Running tests/repository.rs (target/debug/deps/repository-9816d01ba0db81cd)
 
@@ -622,7 +624,7 @@ test edition_one_rider_revised_in_integrated ... ok
 test edition_repack_same ... ok
 test unknown_edition_is_an_error_and_unconfirmed_when_resolving ... ok
 
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
 
      Running tests/fixture_origin/main.rs (target/debug/deps/fixture_origin-e5f8a47dc174fcad)
 
@@ -634,7 +636,7 @@ test fixture_origin_hashes_not_in_r2_listing ... ok
 test fixture_origin_marker_mutations_are_detected ... ok
 test fixture_origin_rules_are_all_fixture_only ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests/golden.rs (target/debug/deps/golden-aafbc4efd23ed3ea)
 
@@ -649,7 +651,7 @@ test scope_relation_with_an_empty_universe_is_not_comparable ... ok
 test scope_relation_with_unknown_membership_is_not_comparable ... ok
 test the_eleven_questions_match_the_reference ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 
      Running tests/input_link.rs (target/debug/deps/input_link-daeb84cf76f3aa87)
 
@@ -737,7 +739,7 @@ test tests::import_requires_explicit_confirmations_and_edit_flags ... ok
 test tests::mapping_ambiguous_or_invalid_evidence_never_selects_a_version ... ok
 test tests::mapping_ignores_latest_and_holds_only_dependent_conclusions ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
 
      Running unittests src/main.rs (target/debug/deps/onjeon_personal-9f57173fd4477142)
 
@@ -868,7 +870,7 @@ test same_input_gives_byte_identical_output ... ok
 test synthetic_fixture_rule_is_fixture_only ... ok
 test trace_records_every_evaluated_node_and_hash_changes_with_input ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s
 
      Running tests/harness_guards.rs (target/debug/deps/harness_guards-765d2c07b793b625)
 
@@ -901,14 +903,14 @@ test rule_ids_and_versions_reject_characters_outside_the_evidence_ref_token ... 
 test valid_identifiers_are_preserved_in_every_result_state ... ok
 test valid_identity_and_distinct_refs_survive_loading_reloading_and_evaluation ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests/immutable_rule_doctests.rs (target/debug/deps/immutable_rule_doctests-f0eb8d5945c38f76)
 
 running 1 test
 test immutable_rule_doctests_fail_only_on_private_field_access ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 
      Running tests/irrelevant_branch_errors.rs (target/debug/deps/irrelevant_branch_errors-c8dd507742196306)
 
@@ -976,7 +978,7 @@ test rule_json_depth_limit_is_inclusive ... ok
 test rule_json_node_budget_is_shared_by_eligibility_and_amount ... ok
 test rule_json_node_limit_is_inclusive_and_covers_metadata ... ok
 
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
 
      Running tests/mutation.rs (target/debug/deps/mutation-e149d486906f767d)
 
@@ -1077,7 +1079,7 @@ test waiting_period_units_are_not_interchangeable ... ok
 test whole_life_accident_and_disease_death_never_both_pay ... ok
 test whole_life_leap_day_self_harm_boundary_is_g13_pending ... ok
 
-test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
 
      Running tests/real_clauses_02.rs (target/debug/deps/real_clauses_02-19be5975edc6f0c4)
 
@@ -1086,7 +1088,7 @@ test kb_fine_prorates_only_excess_liability_and_rejects_a_precomputed_share ... 
 test real_02_clauses_match_their_sources_cases_and_executed_operators ... ok
 test wholelife_replays_legacy_cases_with_article_8_partial_beneficiary_exception ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
      Running tests/review_fixes.rs (target/debug/deps/review_fixes-2f2243e50176f41f)
 
@@ -1152,7 +1154,7 @@ test unknown_eligibility_with_rule_02_amount_stays_undetermined ... ok
 test zero_denominator_issue_follows_the_amount_that_is_used ... ok
 test zero_operands_that_are_known_differ_from_unknown_ones ... ok
 
-test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
      Running tests/snapshot_hash.rs (target/debug/deps/snapshot_hash-7a6e8f94c5649476)
 
@@ -1184,7 +1186,7 @@ test unknown_eligibility_handles_all_any_errors_inside_conditional_amount ... ok
 test unknown_eligibility_preserves_successful_conditional_amounts_and_blockers ... ok
 test unknown_is_never_reported_as_zero_or_not_payable ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
 
      Running tests/static_types.rs (target/debug/deps/static_types-fed22a08ea39fa9a)
 
@@ -1455,7 +1457,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 1 test
 test services/knowledge/src/lib.rs - KnowledgeRepository (line 157) - compile fail ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
    Doc-tests onjeon_ontology
 
@@ -1476,7 +1478,7 @@ test packages/rules-engine/src/rule.rs - rule::Rule (line 271) ... ok
 test packages/rules-engine/src/rule.rs - rule::Rule (line 284) - compile fail ... ok
 test packages/rules-engine/src/rule.rs - rule::Rule (line 293) - compile fail ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
 
    Doc-tests onjeon_twin_runtime
 
@@ -4105,7 +4107,7 @@ test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSo
 test_partial_detect_marks_publication_ready_without_masking_exit_status (test_workflow_sources.WorkflowSources.test_partial_detect_marks_publication_ready_without_masking_exit_status) ... ok
 
 ----------------------------------------------------------------------
-Ran 2562 tests in 503.650s
+Ran 2562 tests in 503.632s
 
 OK (skipped=8)
 check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass

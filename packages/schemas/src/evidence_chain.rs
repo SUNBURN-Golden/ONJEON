@@ -240,6 +240,7 @@ impl EvidenceChain<'_> {
             .filter(|c| {
                 members.clauses.iter().any(|member| member.as_str() == id)
                     && c.origin == AssertionOrigin::Pipeline
+                    && c.review_status == ReviewStatus::Accepted
                     && !c.quote.trim().is_empty()
                     && !c.clause_path.trim().is_empty()
                     && c.page == i64::from(parts.page)

@@ -8,16 +8,16 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `f7ba1fd8ef48bb1c5e93d289e51380988fd1fd8d` |
-| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `aa938e6e3f91d87a1c8e6724154f654b7aea5e15` |
+| 수집 시작 시 HEAD | `4c81baa4b74298ad86a3e7478cd337edd20233cc` |
+| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `141f86c393b4894cc2262311a4da15546bc4a4df` |
 | 검사 대상 | 위 HEAD에서 준비한 작업 트리. 커밋 전 편집을 포함하는 실제 검사 대상은 아래 SHA-256으로 확인한다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `a3e90dc4609b1041c3fb1033d6ef3b68801a4682af274700406ebacaf6e6abc1` |
-| 수집 출처와 로그 묶음 sha256 | `06da7472cf8acb5720f97da8eefa7d2d44be00fb1a17013e45e83e0047e4cb22` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `085eda6a3a9290c881735eb11568cc8a1467cad0f61ad1bd35acbfdda8c9aa44` |
+| 수집 출처와 로그 묶음 sha256 | `a0e418189a4961bfa6bc3bff8b17f5cfb89249ec4422108b99b765919fe2dde3` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
-| 실행 환경 | 2026-12-07 KST, Linux x86_64 |
+| 실행 환경 | 2026-12-31 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
 | Python | 3.13.5, boto3 1.43.100 |
-| 클라이언트 | Node 24.22.1, TypeScript 5.9.3, Dart 3.13.5 |
+| 클라이언트 | Node 24.24.0, TypeScript 5.9.3, Dart 3.13.5 |
 | 명령 도구 | Bash 5.2.37, Git 2.47.3 |
 
 ## 로그와 결과

@@ -65,7 +65,7 @@
       "tool": "mock-docproc",
       "version": "1.0"
     },
-    "review_status": "pending",
+    "review_status": "accepted",
     "origin": "pipeline",
     "path_slug": "art7"
   },

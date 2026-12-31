@@ -409,8 +409,11 @@ impl ProposedField {
                 let anchor = self.anchor.as_deref().ok_or(Error::InvalidAnchor)?;
                 let counted = self.anchor_day_counted.ok_or(Error::InvalidAnchor)?;
                 let boundary = if counted { "포함" } else { "제외" };
+                // A single quote can give different periods for signing and reinstatement.
                 if !matches!(anchor, "계약일" | "부활일")
-                    || !self.quote.contains(&format!("{anchor} {boundary}"))
+                    || !self
+                        .quote
+                        .contains(&format!("{anchor} {boundary} {}", self.raw))
                 {
                     return Err(Error::InvalidAnchor);
                 }

@@ -65,6 +65,8 @@ impl Records {
             .push(realizes.id.clone().try_into().unwrap());
         manifest.engine_version = onjeon_rules_engine::ENGINE_VERSION.into();
         clause.origin = AssertionOrigin::Pipeline;
+        clause.review_status = ReviewStatus::Accepted;
+        clause.hold_reason = None;
         segment.origin = AssertionOrigin::Pipeline;
         edition.edition_status = "confirmed".into();
         // A rule may cite the clause directly or through the assertion record.
@@ -177,6 +179,24 @@ fn evaluation_joins_both_reference_forms_to_a_pinned_source() {
         records.verify(&records.evaluate()).unwrap_err().step,
         "assertion → clause"
     );
+}
+
+#[test]
+fn evaluation_requires_an_accepted_clause_even_for_an_approved_assertion() {
+    let mut records = Records::new();
+    let evaluation = records.evaluate();
+    records.verify(&evaluation).unwrap();
+    for status in [
+        ReviewStatus::Hold,
+        ReviewStatus::Rejected,
+        ReviewStatus::Pending,
+    ] {
+        records.clauses[0].review_status = status;
+        assert_eq!(
+            records.verify(&evaluation).unwrap_err().step,
+            "assertion → clause"
+        );
+    }
 }
 
 #[test]

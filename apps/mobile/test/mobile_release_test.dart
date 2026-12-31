@@ -18,9 +18,9 @@ import 'support/pump_app.dart';
 /// Replay exactly the responses recorded by the mock gate. Do not repair
 /// missing source links or conditions in the test double.
 final class _Replay implements PublicReader {
-  final Map<String, dynamic> data = jsonDecode(
-    File('../../docs/gates/s1/mock/api.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final Map<String, dynamic> data =
+      jsonDecode(File('../../docs/gates/s1/mock/api.json').readAsStringSync())
+          as Map<String, dynamic>;
   String get id => data['coverage']['cov_id'] as String;
 
   @override
@@ -127,12 +127,40 @@ void _checkConditions(WidgetTester tester, _Replay replay, String amount) {
 bool _hasScore(WidgetTester tester) => tester
     .widgetList<Text>(find.byType(Text))
     .any(
-      (t) =>
-          RegExp(r'순위|추천|최선|종합\s*점수|총점')
-              .hasMatch(t.data ?? t.textSpan?.toPlainText() ?? ''),
+      (t) => RegExp(
+        r'순위|추천|최선|종합\s*점수|총점',
+      ).hasMatch(t.data ?? t.textSpan?.toPlainText() ?? ''),
     );
 
 void main() {
+  test('held limits in another layer prevent a benefit reading', () async {
+    final reader = _Replay();
+    final layers = reader.data['coverage']['layers'] as List;
+    final limit =
+        (layers[1]['lines'] as List).firstWhere(
+              (line) => line['kind'] == 'limit',
+            )
+            as Map<String, dynamic>;
+    layers.add({
+      'layer': 'limits_renewal',
+      'lines': [
+        {
+          ...limit,
+          'dependency': {
+            'dependency_state': 'held',
+            'unknown_overlap': [
+              {'ref': 'limit', 'state': 'hold'},
+            ],
+          },
+        },
+      ],
+    });
+    await expectLater(
+      Reading.load(reader, reader.id),
+      throwsA(same(brokenSource)),
+    );
+  });
+
   test('missing decisive condition prevents a benefit reading', () async {
     for (final kind in [
       'waiting',

@@ -23,7 +23,7 @@ class Reading {
     requireCurrent(detail.resultState);
     if (detail.layers.isEmpty) throw const ReadIssue(ScreenState.empty);
     final conditions = detail.layers
-        .where((l) => l.layer == 'when_not_paid')
+        .where((l) => l.layer != 'what_is_covered')
         .expand((l) => l.lines)
         .toList();
     final benefits = detail.layers
@@ -38,7 +38,9 @@ class Reading {
       'missing_inputs',
     };
     if (benefits.isEmpty ||
-        !conditions
+        !detail.layers
+            .where((l) => l.layer == 'when_not_paid')
+            .expand((l) => l.lines)
             .map((line) => line.kind)
             .toSet()
             .containsAll(requiredKinds)) {

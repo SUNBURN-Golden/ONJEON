@@ -249,6 +249,13 @@ try {
     await visit("/how-it-works");
     const submit = main.getByRole("button", { name: "예시 결과 확인" });
     assert.equal(await submit.count(), 1);
+    const limit = coverage.layers[1].lines.find((l) => l.kind === "limit");
+    coverage.layers.push({ layer: "limits_renewal", lines: [{ ...limit, dependency: {
+      dependency_state: "held", unknown_overlap: [{ ref: "limit", state: "hold" }],
+    } }] });
+    assert((await visit("/how-it-works")).includes("사례와 원문을 함께 확인할 수 없습니다"));
+    assert.equal(await submit.count(), 0);
+    coverage.layers.pop();
     coverage.layers[1].lines.find((l) => l.kind === "exclusion").dependency = {
       dependency_state: "held", unknown_overlap: [{ ref: "exclusion", state: "hold" }],
     };

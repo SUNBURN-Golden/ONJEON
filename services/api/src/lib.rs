@@ -33,6 +33,7 @@ pub struct Api {
     pub engine_calls: usize,
     held: bool,
     responses: BTreeMap<String, (Value, Reply)>,
+    reports: public::error_reports::Inbox,
 }
 
 impl Api {
@@ -46,6 +47,7 @@ impl Api {
             engine_calls: 0,
             held: false,
             responses: BTreeMap::new(),
+            reports: public::error_reports::Inbox::default(),
         })
     }
     pub fn apply_hold(&mut self, audit: &Value) -> Result<(), &'static str> {
@@ -137,6 +139,8 @@ impl Api {
                     json!({"release_id":self.frozen.manifest.release_id,"items":items}),
                 )
             }
+            ("POST", "/v1/error-reports") => self.report(body),
+            ("POST", "/v1/comparisons") => self.comparisons(body),
             ("POST", "/v1/scenarios") => self.scenarios(body),
             ("GET", "/health") => (
                 200,

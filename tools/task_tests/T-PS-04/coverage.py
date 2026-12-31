@@ -28,3 +28,12 @@ class PersonalBoundary(unittest.TestCase):
         for case in CASES:
             self.assertEqual(result.stdout.splitlines().count(f"test leak_{case} ... ok"), 1, result.stdout)
         self.assertRegex(result.stdout, r"(?m)^test result: ok\. 8 passed; 0 failed; 0 ignored;")
+        case = "personal_leak_no_shared_cache_cross_session_or_replay_after_consent_withdrawal"
+        api = subprocess.run(
+            ["cargo", "test", "--locked", "-p", "onjeon-api", "--test", "leak", case,
+             "--", "--exact", "--format", "pretty", "--color", "never"],
+            cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True,
+        )
+        self.assertEqual(api.returncode, 0, api.stderr + api.stdout)
+        self.assertEqual(api.stdout.splitlines().count(f"test {case} ... ok"), 1, api.stdout)
+        self.assertRegex(api.stdout, r"(?m)^test result: ok\. 1 passed; 0 failed; 0 ignored;")

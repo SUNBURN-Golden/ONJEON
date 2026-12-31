@@ -69,3 +69,5 @@ Orca speech events (excerpt)
 15:39:58.148657 - SPEECH OUTPUT: '제7조 · 12쪽 · [12.5,24,405.5,35] 시험 전용 조항. 사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.'
 15:39:58.358686 - SPEECH OUTPUT: '제외 사유가 있었어요 selected radio button.' {'established': False}
 15:39:58.424388 - SPEECH OUTPUT: '근거 조항 heading 2 clickable.' {'established': False}
+
+status-api PASS · loopback aggregate · matched denominator and 5 layers

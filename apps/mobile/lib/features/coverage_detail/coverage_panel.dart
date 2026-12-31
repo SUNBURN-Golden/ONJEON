@@ -5,6 +5,7 @@ import 'package:onjeon_contracts/onjeon_contracts.dart';
 
 import '../../app/routes.dart';
 import '../../design/tokens.g.dart';
+import '../compare/comparison.dart';
 import '../evidence/read_frame.dart';
 import '../evidence/source.dart';
 import 'reading.dart';
@@ -150,6 +151,16 @@ class _CoveragePanelState extends State<CoveragePanel> {
             buttonKey: const Key('start-scenario'),
             pressed: () => context.go(AppPaths.whatIf),
           ),
+          if (widget.client case final ComparisonReader comparison)
+            TextButton(
+              key: const Key('compare-coverages'),
+              onPressed: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Comparison(client: comparison, reading: data),
+                ),
+              ),
+              child: const Text('같은 상황으로 비교'),
+            ),
         ],
       ],
     ),

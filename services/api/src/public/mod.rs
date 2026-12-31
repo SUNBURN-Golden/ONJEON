@@ -1,5 +1,7 @@
+pub mod comparisons;
 pub mod coverage_status;
 mod coverages;
+pub(crate) mod error_reports;
 mod evidence;
 mod scenarios;
 

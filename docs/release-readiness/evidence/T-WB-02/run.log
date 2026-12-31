@@ -1,0 +1,9 @@
+test console::fixture::console_fixture_contract ... ok
+test console::fixture::console_role_matrix_and_listener_boundary ... ok
+test console::fixture::console_updates_are_checked_before_mutation_and_isolated ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.01s
+console projection PASS · bundled fixture matches verified S1 and review audit
+console gate PASS · defaults off · second factor required · unknown role denied
+console screens PASS · 10 routes · 3 projected assertions · bbox beside verdicts · read only
+console policy PASS · owner-only drill · local change resets · no writes
+T-WB-02: required_test_ids=[] (no required-ID tests declared)

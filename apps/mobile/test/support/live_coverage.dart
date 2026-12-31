@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:onjeon_api/onjeon_api.dart' show ScenarioRequest;
+import 'package:onjeon_api/onjeon_api.dart'
+    show ScenarioRequest, ComparisonRequest;
 import 'package:onjeon_api/public_client.dart';
 import 'package:onjeon_contracts/onjeon_contracts.dart';
 import 'package:onjeon_mobile/app/app.dart';
@@ -22,7 +23,7 @@ final previewUrl =
 // adapter uses real sockets. All requests still use the generated client.
 class _LocalNetwork extends HttpOverrides {}
 
-class _NativeReader implements PublicReader {
+class _NativeReader implements PublicReader, ComparisonReader {
   _NativeReader(this.client);
   final PublicClient client;
   final List<String> references = [];
@@ -30,6 +31,10 @@ class _NativeReader implements PublicReader {
   Future<T> _network<T>(Future<T> Function() action) => Zone.root.run(
     () => HttpOverrides.runWithHttpOverrides(action, _LocalNetwork()),
   );
+
+  @override
+  Future<CompareView> compare(ComparisonRequest request) =>
+      _network(() => client.compare(request));
 
   @override
   Future<CoverageDetail> coverage(String covId) =>
@@ -145,6 +150,14 @@ void liveCoverage({required bool device}) {
       expect(find.textContaining(term), findsWidgets);
     }
     await _capture(tester, 'evidence');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await _tap(tester, 'compare-coverages');
+    await _waitFor(tester, 'compare-amount');
+    expect(find.text('예시 B · 확인 필요'), findsOneWidget);
+    expect(find.text('5,000,000원 · 근거 보기'), findsOneWidget);
+    expect(tester.getBottomLeft(find.text('확인할 질문')).dy, lessThan(844));
+    await _capture(tester, 'comparison');
     await tester.pageBack();
     await tester.pumpAndSettle();
     await _tap(tester, 'start-scenario');

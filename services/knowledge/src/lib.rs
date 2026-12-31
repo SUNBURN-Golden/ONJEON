@@ -1,5 +1,9 @@
 //! Append-only knowledge APIs. Use `KnowledgeRepository::connect` for durable service
 //! storage; `new` is an isolated in-memory repository for tests and offline checks.
+#[path = "../gaps/mod.rs"]
+pub mod gaps;
+#[path = "../isolation/mod.rs"]
+pub mod isolation;
 mod postgres_store;
 pub mod release;
 use onjeon_ontology::{

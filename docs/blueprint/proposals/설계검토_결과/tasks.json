@@ -7732,7 +7732,10 @@
         "services/api/src/public/error_reports/**",
         "services/knowledge/isolation/**",
         "tools/task_tests/T-AP-06/**",
-        "docs/release-readiness/evidence/T-AP-06/**"
+        "docs/release-readiness/evidence/T-AP-06/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs",
+        "services/knowledge/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7788,7 +7791,10 @@
       "conflict_paths": [
         "services/api/src/public/error_reports/**",
         "tools/task_tests/T-AP-06/**",
-        "docs/release-readiness/evidence/T-AP-06/**"
+        "docs/release-readiness/evidence/T-AP-06/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs",
+        "services/knowledge/src/lib.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -7830,7 +7836,8 @@
         "services/api/src/public/gaps/**",
         "apps/web/app/console/gaps/**",
         "tools/task_tests/T-KN-10/**",
-        "docs/release-readiness/evidence/T-KN-10/**"
+        "docs/release-readiness/evidence/T-KN-10/**",
+        "services/knowledge/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7881,7 +7888,8 @@
       "conflict_paths": [
         "services/knowledge/gaps/**",
         "tools/task_tests/T-KN-10/**",
-        "docs/release-readiness/evidence/T-KN-10/**"
+        "docs/release-readiness/evidence/T-KN-10/**",
+        "services/knowledge/src/lib.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "없음(초안 생성은 T-KN-11)",
@@ -8015,7 +8023,14 @@
         "services/api/src/public/comparisons/**",
         "apps/mobile/lib/features/compare/**",
         "tools/task_tests/T-AP-07/**",
-        "docs/release-readiness/evidence/T-AP-07/**"
+        "docs/release-readiness/evidence/T-AP-07/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs",
+        "apps/mobile/lib/features/coverage_detail/coverage_panel.dart",
+        "apps/mobile/compare/**",
+        "apps/mobile/test/support/live_coverage.dart",
+        "packages/schemas/codegen/emit_api.py",
+        "packages/schemas/codegen/generated/dart-api/lib/public_client.dart"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -8084,7 +8099,14 @@
         "services/api/src/public/comparisons/**",
         "apps/mobile/lib/features/compare/**",
         "tools/task_tests/T-AP-07/**",
-        "docs/release-readiness/evidence/T-AP-07/**"
+        "docs/release-readiness/evidence/T-AP-07/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs",
+        "apps/mobile/lib/features/coverage_detail/coverage_panel.dart",
+        "apps/mobile/compare/**",
+        "apps/mobile/test/support/live_coverage.dart",
+        "packages/schemas/codegen/emit_api.py",
+        "packages/schemas/codegen/generated/dart-api/lib/public_client.dart"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -8129,7 +8151,9 @@
         "services/api/src/personal/events/**",
         "apps/mobile/lib/features/actual_event/**",
         "tools/task_tests/T-AP-08/**",
-        "docs/release-readiness/evidence/T-AP-08/**"
+        "docs/release-readiness/evidence/T-AP-08/**",
+        "apps/mobile/test/actual_event/**",
+        "apps/mobile/lib/screens/me_screen.dart"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -8186,7 +8210,10 @@
       "conflict_paths": [
         "services/api/src/personal/events/**",
         "tools/task_tests/T-AP-08/**",
-        "docs/release-readiness/evidence/T-AP-08/**"
+        "docs/release-readiness/evidence/T-AP-08/**",
+        "apps/mobile/lib/features/actual_event/**",
+        "apps/mobile/test/actual_event/**",
+        "apps/mobile/lib/screens/me_screen.dart"
       ],
       "immediate_audit": false,
       "blocked_by": "병합: D-06(사건 사실 입력 범위·진단서)·D-07(청구 안내 범위). 진술 입력·조건부 계산 골격은 ADR-0005 안에서 시작 가능",

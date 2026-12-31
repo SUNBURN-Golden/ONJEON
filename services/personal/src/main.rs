@@ -29,12 +29,12 @@ fn main() -> io::Result<()> {
         code: "alpha".into(),
         link: PinnedCoverage {
             release_id: release.into(),
-            sc_id: "sc:01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
+            sc_id: "sc:01BX5ZZKBKACTAV9WEVGEMMVRY".into(),
             cov_id: format!("cov:{edition}/art7"),
             edition: AppliedEdition {
                 ted_id: edition.into(),
                 basis_evidence:
-                    "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0".into(),
+                    "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0".into(),
                 from: "2024-01-01".into(),
                 to: Some("2024-12-31".into()),
             },

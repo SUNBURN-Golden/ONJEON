@@ -379,7 +379,11 @@ final class PublicApiException implements Exception {
 
 /// Native transport. The generated operation table owns each path and method.
 /// Do not follow redirects or forward device/user credentials.
-final class PublicClient implements PublicReader {
+abstract interface class ComparisonReader {
+  Future<CompareView> compare(ComparisonRequest request);
+}
+
+final class PublicClient implements PublicReader, ComparisonReader {
   final Uri _origin;
   static const _timeout = Duration(seconds: 10);
 
@@ -408,6 +412,11 @@ final class PublicClient implements PublicReader {
   Future<PublicScenarioResult> scenario(ScenarioRequest request) async =>
       PublicScenarioResult.fromJson(
           await _request('create_scenario', body: request.toJson()));
+
+  @override
+  Future<CompareView> compare(ComparisonRequest request) async =>
+      CompareView.fromJson(
+          await _request('create_comparison', body: request.toJson()));
 
   Future<Map<String, dynamic>> _request(String id,
       {String? parameter, Map<String, dynamic>? body}) async {

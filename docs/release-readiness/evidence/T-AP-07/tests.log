@@ -1,0 +1,14 @@
+first-view-priority -> Acceptance.test_first_view_priority
+decisive-conditions-not-hidden -> Acceptance.test_decisive_conditions_not_hidden
+no-composite-score -> Acceptance.test_no_composite_score
+comparison-independent-of-paid-fields -> Acceptance.test_comparison_independent_of_paid_fields
+test_first_view_priority (task_coverage_T_AP_07.Acceptance.test_first_view_priority) ... ok
+test_decisive_conditions_not_hidden (task_coverage_T_AP_07.Acceptance.test_decisive_conditions_not_hidden) ... ok
+test_no_composite_score (task_coverage_T_AP_07.Acceptance.test_no_composite_score) ... ok
+test_comparison_independent_of_paid_fields (task_coverage_T_AP_07.Acceptance.test_comparison_independent_of_paid_fields) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 5.558s
+
+OK
+T-AP-07: required=4, ran=4, skipped=0, expected_failures=0, coverage=PASS

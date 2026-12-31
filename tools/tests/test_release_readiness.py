@@ -6,6 +6,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,7 @@ class ReleaseReadinessTests(unittest.TestCase):
         self.evidence.mkdir()
         self.registry = self.root / "tasks.json"
         self.purpose = self.root / "purpose.md"
+        self.invariant_table = self.root / "invariants.md"
         self.tasks_state = self.root / "tasks_state.json"
         self.data = {
             "tasks": [{"id": f"T-AA-{i:02}"} for i in range(1, 21)],
@@ -98,6 +100,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             "version": 1,
             "rows": {f"P{i:02}": self.record(f"P{i:02}", RETAINED_TESTS.get(f"P{i:02}")) for i in range(1, 21)},
             "features": {"feature": self.record("feature", ["screen flow", "data trace"])},
+            "invariants": {},
             "evidence_records": {},
         }
         self.manifest["rows"]["P18"]["evidence"].append("conditions.capture")
@@ -112,6 +115,17 @@ class ReleaseReadinessTests(unittest.TestCase):
             (self.evidence / reference).write_text("Synthetic task evidence.\n")
             self.ledger["tasks"][tid] = {"state": "done", "merge_sha": "a" * 40,
                                          "evidence_path": reference}
+        self.invariant_rows = ["| 불변식 | 과제/필수 시험 ID |", "| --- | --- |"]
+        for number, task in enumerate(self.data["tasks"][:18], 1):
+            iid, tid, name = f"I{number}", task["id"], f"invariant-test-{number}"
+            task.update(required_test_ids=[name], tests=[f"시험 {name}: case"])
+            self.invariant_rows.append(f"| {iid} | `{tid}/{name}` |")
+            log = f"{tid}/invariant.log"
+            (self.evidence / log).write_text(f"ONJEON_INVARIANT {name} PASS\n")
+            self.manifest["invariants"][iid] = {
+                "environment": "release", "evidence": [self.ledger["tasks"][tid]["evidence_path"]],
+                "acceptance_tests": [{"name": name, "log": log, "exit_code": 0}],
+            }
         self.write()
 
     def record(self, key, names=None):
@@ -196,11 +210,11 @@ class ReleaseReadinessTests(unittest.TestCase):
 
     def producer_for(self, owners):
         group, key = owners[0]
-        return f"T-AA-{int(key[1:]):02d}" if group == "rows" else "T-AA-01"
+        return f"T-AA-{int(key[1:]):02d}" if group in ("rows", "invariants") else "T-AA-01"
 
     def evidence_id_for(self, owners, number):
         row_keys = {key for group, key in owners if group == "rows"}
-        if len(owners) == 1 and owners[0][0] == "rows":
+        if len(owners) == 1 and owners[0][0] in ("rows", "invariants"):
             base = f"E-{owners[0][1]}-"
         elif len(owners) == 1 and owners[0][0] == "features":
             base = f"E-F-{owners[0][1]}-"
@@ -218,7 +232,7 @@ class ReleaseReadinessTests(unittest.TestCase):
         if not isinstance(records, dict):
             return
         owners = {}
-        for group in ("rows", "features"):
+        for group in ("rows", "features", "invariants"):
             group_records = self.manifest.get(group)
             if not isinstance(group_records, dict):
                 continue
@@ -363,12 +377,14 @@ class ReleaseReadinessTests(unittest.TestCase):
             self.sync_provenance()
         self.registry.write_text(json.dumps(self.data))
         self.purpose.write_text(self.table)
+        self.invariant_table.write_text("\n".join(self.invariant_rows) + "\n")
         self.tasks_state.write_text(json.dumps(self.ledger))
         (self.evidence / "readiness.json").write_text(json.dumps(self.manifest))
 
     def cli(self, *extra):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "--registry", str(self.registry),
                                "--purpose", str(self.purpose), "--tasks-state", str(self.tasks_state),
+                               "--invariant-table", str(self.invariant_table),
                                "--evidence", str(self.evidence),
                                "--json", *map(str, extra)], cwd=self.root, capture_output=True, text=True)
 
@@ -398,6 +414,103 @@ class ReleaseReadinessTests(unittest.TestCase):
                 report = self.report(0)
                 self.assertEqual({"open": 0, "closed": 20, "excluded": 0}, report["rows_counts"])
                 self.assertEqual(1, report["features_counts"]["closed"])
+                self.assertEqual(18, report["invariants_counts"]["closed"])
+
+    def test_invariant_table_cannot_omit_duplicate_or_invent_rows(self):
+        original = self.invariant_rows[:]
+        for mutation, expected in (
+            (original[:-1], "missing invariant rows: ['I18']"),
+            (original + original[-1:], "duplicate or malformed invariant row: I18"),
+            (original[:-1] + [original[-1].replace("I18", "I19")], "malformed invariant row: I19"),
+            (original[:-1] + [original[-1].replace("T-AA-18", "T-ZZ-99")], "unknown owner"),
+            (original[:-1] + [original[-1].replace("`T-AA-18/invariant-test-18`", "")], "invalid invariant task/test"),
+        ):
+            with self.subTest(expected=expected):
+                self.invariant_rows = mutation
+                self.write()
+                result = self.cli()
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn(expected, result.stderr)
+
+    def test_invariant_requires_registration_and_test_description_on_its_owner(self):
+        owner, unrelated = self.data["tasks"][:2]
+        for field in ("required_test_ids", "tests"):
+            with self.subTest(field=field):
+                value = owner.pop(field)
+                unrelated[field].extend(value)
+                self.write()
+                result = self.cli()
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn(f"I1: T-AA-01/invariant-test-1", result.stderr)
+                owner[field] = value
+
+    def test_invariant_log_must_pass_under_its_own_task(self):
+        record = self.manifest["invariants"]["I1"]
+        log = record["acceptance_tests"][0]
+        own_log = self.evidence / log["log"]
+        passing = own_log.read_text()
+        for contents in ("passing log for anything", passing + passing, passing + passing.replace("PASS", "FAIL")):
+            with self.subTest(contents=contents):
+                own_log.write_text(contents)
+                report = self.report(1)
+                self.assertEqual(20, report["rows_counts"]["closed"])
+                self.assertEqual(1, report["features_counts"]["closed"])
+                self.assertIn("one passing named verdict", " ".join(report["invariants"]["I1"]["reasons"]))
+        other = self.evidence / "T-AA-02/borrowed.log"
+        other.write_text(passing)
+        own_log.unlink()
+        own_log.symlink_to(other)
+        self.assertIn("owning task", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
+        log["log"] = "T-AA-02/borrowed.log"
+        self.assertIn("owning task", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
+        own_log.unlink()
+        own_log.write_text(passing)
+        log.update(log="T-AA-01/invariant.log", exit_code=1)
+        self.assertIn("did not pass", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
+
+    def test_multi_owner_invariant_rejects_swapped_producing_task(self):
+        # I6-style: two owners. The API log stays under its owner directory,
+        # but its provenance names the other mapped task.
+        self.invariant_rows[2] = self.invariant_rows[2].removesuffix(" |") + ", `T-AA-02/invariant-test-2` |"
+        record = self.manifest["invariants"]["I1"]
+        record["acceptance_tests"].extend(self.manifest["invariants"]["I2"]["acceptance_tests"])
+        self.report(0)
+        log_id = self.record_id("T-AA-01/invariant.log")
+        self.manifest["evidence_records"][log_id]["producing_task"] = "T-AA-02"
+        reasons = " ".join(self.report(1)["invariants"]["I1"]["reasons"])
+        self.assertIn("does not own evidence path T-AA-01/invariant.log", reasons)
+
+    def test_invariant_needs_evidence_from_every_mapped_owner(self):
+        self.invariant_rows[2] = self.invariant_rows[2].removesuffix(" |") + ", `T-AA-02/invariant-test-2` |"
+        record = self.manifest["invariants"]["I1"]
+        self.assertIn("missing acceptance test: invariant-test-2",
+                      self.report(1)["invariants"]["I1"]["reasons"])
+        record["acceptance_tests"].extend(self.manifest["invariants"]["I2"]["acceptance_tests"])
+        self.report(0)
+        self.ledger["tasks"]["T-AA-02"]["state"] = "building"
+        self.assertIn("T-AA-02: not post_merge", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
+
+    def test_invariant_fixture_or_missing_evidence_keeps_gate_open(self):
+        record = self.manifest["invariants"]["I1"]
+        record["environment"] = "fixture"
+        self.assertIn("missing release evidence environment", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
+        record["environment"] = "release"
+        del record["evidence"]
+        self.assertIn("missing/invalid evidence references", self.report(1)["invariants"]["I1"]["reasons"])
+        del self.manifest["invariants"]
+        self.assertEqual(18, self.report(1)["invariants_counts"]["open"])
+
+    def test_passing_invariant_log_still_requires_release_provenance(self):
+        records = self.manifest["evidence_records"]
+        log_id = self.record_id("T-AA-01/invariant.log")
+        records[log_id]["origin"] = "fixture"
+        report = self.report(1)
+        self.assertIn("origin=fixture", " ".join(report["invariants"]["I1"]["reasons"]))
+        self.assertEqual(1, report["invariants_counts"]["open"])
+        del records[log_id]
+        report = json.loads(self.raw_report(1).stdout)
+        self.assertIn("missing provenance record for acceptance log",
+                      " ".join(report["invariants"]["I1"]["reasons"]))
 
     def test_p18_p19_require_a_passing_d16_confirmation_round(self):
         # Both rows stay open when the result is missing, tampered with, or
@@ -458,6 +571,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertEqual({"open": 20, "closed": 0, "excluded": 0}, report["rows_counts"])
             self.assertEqual({f"P{i:02}" for i in range(1, 21)}, set(report["rows"]))
+            self.assertEqual(18, report["invariants_counts"]["open"])
 
     def test_purpose_rows_all_closed_every_row_requires_evidence_and_logs(self):
         for i in range(1, 21):
@@ -562,14 +676,16 @@ class ReleaseReadinessTests(unittest.TestCase):
     def test_evidence_directory_cannot_be_a_file(self):
         self.assertEqual(2, self.cli("--evidence", self.registry).returncode)
 
-    def test_text_output_reports_both_gate_counts(self):
+    def test_text_output_reports_all_gate_counts(self):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--registry", str(self.registry),
                                  "--purpose", str(self.purpose), "--tasks-state", str(self.tasks_state),
+                                 "--invariant-table", str(self.invariant_table),
                                  "--evidence", str(self.evidence)],
                                 cwd=self.root, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("purpose-rows-all-closed: open=0, closed=20, excluded=0", result.stdout)
         self.assertIn("release-readiness-rejects-incomplete: open=0, closed=1, excluded=0", result.stdout)
+        self.assertIn("invariant-tests-all-verified: open=0, closed=18, excluded=0", result.stdout)
 
     def test_partial_scope_keeps_each_release_requirement(self):
         # Preserve the real scope notes alongside synthetic task references.
@@ -1514,6 +1630,25 @@ class ReleaseReadinessTests(unittest.TestCase):
 
 
 class RepositoryScaffoldTests(unittest.TestCase):
+    def test_audited_invariants_link_to_their_enforcement_tasks(self):
+        _, tasks = C.read_tasks(C.BUNDLE / "tasks.json")
+        rows = C.read_invariants(C.INVARIANT_TABLE, tasks)
+        blueprint = (ROOT / "docs/BLUEPRINT.md").read_text(encoding="utf-8")
+        self.assertCountEqual(rows, re.findall(r"^\| (I\d+) \|", blueprint, re.MULTILINE))
+        self.assertEqual({
+            "evidence-chain-contract": "T-AP-02", "screen-evidence-chain": "T-MB-02",
+        }, rows["I6"]["test_owners"])
+        self.assertEqual({"T-CT-06", "T-AP-07", "T-AP-09"}, set(rows["I10"]["tasks"]))
+        self.assertEqual({"T-CT-06", "T-OP-07"}, set(rows["I15"]["tasks"]))
+        self.assertEqual("T-OP-05", rows["I16"]["test_owners"]["rollback-manifest-swap"])
+        rollback = "tools/drills/rollback.sh"
+        owner = tasks["T-OP-05"]
+        self.assertIn(rollback, owner["allowed_paths"])
+        self.assertIn(rollback, owner["conflict_paths"])
+        self.assertIn(f"path:{rollback}", owner["produces"])
+        self.assertIn(f"bash {rollback}", owner["tests"])
+        self.assertIn("invariant-tests-all-verified", tasks["T-OP-08"]["required_test_ids"])
+
     def test_repository_scaffold_exists_and_starts_incomplete(self):
         evidence = ROOT / "docs/release-readiness/evidence"
         self.assertTrue((evidence / "README.md").is_file())
@@ -1537,6 +1672,8 @@ class RepositoryScaffoldTests(unittest.TestCase):
                                      report["rows_counts"])
                     self.assertEqual({"open": 64, "closed": 0, "excluded": 0},
                                      report["features_counts"])
+                    self.assertEqual({"open": 18, "closed": 0, "excluded": 0},
+                                     report["invariants_counts"])
                     self.assertEqual(C.ROW_IDS, set(report["rows"]))
                 else:
                     self.assertIn("purpose-rows-all-closed: open=20, closed=0, excluded=0",

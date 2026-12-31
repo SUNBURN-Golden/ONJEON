@@ -48,8 +48,11 @@ class PurposeProgress(unittest.TestCase):
         self.tasks_state = self.root / TASKS_STATE
         self.tasks_state.parent.mkdir(parents=True)
         self.manifest = self.evidence / "readiness.json"
+        invariant_tests = [f"case-{i}" for i in range(1, 19)]
         self.write_json(self.registry, {
-            "tasks": [{"id": task} for task in ("T-AA-01", "T-AA-02", "T-AA-03")],
+            "tasks": [{"id": "T-AA-01"}, {"id": "T-AA-02"},
+                      {"id": "T-AA-03", "required_test_ids": invariant_tests,
+                       "tests": [f"시험 {name}: case" for name in invariant_tests]}],
             "feature_registry": [{"id": "one", "tasks": ["T-AA-01"],
                                   "acceptance_tests": ["test"], "excluded": False}],
         })
@@ -57,6 +60,11 @@ class PurposeProgress(unittest.TestCase):
             "| # | 구현 작업 | 증거 ID |\n|---|---|---|\n"
             "| P01 | T-AA-01, T-AA-02 | E-P01 |\n"
             + "".join(f"| P{i:02} | T-AA-03 | E-P{i:02} |\n" for i in range(2, 21)),
+            encoding="utf-8",
+        )
+        (self.root / "docs/blueprint/INVARIANT_TESTS.md").write_text(
+            "| 불변식 | 과제/필수 시험 ID |\n| --- | --- |\n"
+            + "".join(f"| I{i} | `T-AA-03/{name}` |\n" for i, name in enumerate(invariant_tests, 1)),
             encoding="utf-8",
         )
         self.write_states({"T-AA-01": {"merge_sha": "a" * 40, "state": None, "evidence_path": None}})

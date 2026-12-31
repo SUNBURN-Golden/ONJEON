@@ -20,6 +20,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -105,6 +106,12 @@ class RunnerIoError(unittest.TestCase):
         rows = json.loads(p.stdout)
         self.assertEqual(len(rows), len(batch))
         return rows
+
+    def test_executed_release_cases_use_the_ontology_namespace(self):
+        results = ontology_check.release_tests(self.runner)
+        cases = [(name.split()[0], passed) for name, _, passed, _ in results
+                 if re.match(r"^(?:ONTO-)?I\d+\b", name)]
+        self.assertEqual([(f"ONTO-I{i}", True) for i in range(1, 8)], cases)
 
     def write_rule(self, directory, **changes):
         """Synthetic rules only; never change the frozen ontology rule files."""

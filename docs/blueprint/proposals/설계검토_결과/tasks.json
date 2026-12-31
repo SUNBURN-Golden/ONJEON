@@ -22,9 +22,9 @@
     "consumes": "이 과제의 입력·시험이 쓰는 산출물. 저장소에 이미 있거나 선행 과제가 만들어야 한다",
     "axis5_record_sources": "최종 감리 축 5에서 확인할 저장소 경로. 있는 검증 기록을 인용하고 누락·미검증은 공백으로 기록한다. 필수 입력이나 선행 과제가 아니다",
     "outputs": "산출물 설명",
-    "tests": "실행 명령과 필수 시험의 내용",
+    "tests": "실행 명령과 필수 시험의 내용. 시험 … 설명은 명령이 아니며, T-OP-00·T-OP-09 외의 과제는 과제별 task_test_coverage.py 명령을 반드시 실행한다",
     "done_criteria": "고유 완료 기준. 공통 기준(03 §2)과 함께",
-    "required_test_ids": "사용자 검토가 요구한 필수 시험 ID. tests·done_criteria에 그 내용이 있다",
+    "required_test_ids": "필수 시험 ID. T-OP-00·T-OP-09 외의 과제는 tools/task_tests/<id>/coverage.py의 TEST_IDS에 로컬 unittest를 1:1 등록하고 task_test_coverage.py로 전부 실행한다. 누락·중복·미등록·skip·expectedFailure는 실패. 미구현은 통과가 아니다",
     "verification_kind": "dry_run(모의 검증, 규칙 파일만) | real_executor(실제 실행기 검증, VM, 가동 전). 해당 과제만. 둘은 분리된 과제다",
     "features": "feature_registry의 기능 ID(역색인)",
     "parallel_ok": "동시 실행 가능 여부",
@@ -1816,6 +1816,7 @@
         "packages/schemas/evidence_ref.md",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-CT-01/**",
         "docs/release-readiness/evidence/T-CT-01/**"
       ],
       "forbidden_paths": [
@@ -1854,12 +1855,14 @@
       "tests": [
         "cargo test -p onjeon-contracts",
         "python3 tools/vocab_check.py",
-        "bash packages/schemas/codegen/check_compat.sh \"$PREV_TAG\""
+        "bash packages/schemas/codegen/check_compat.sh \"$PREV_TAG\"",
+        "python3 -I tools/task_test_coverage.py --task T-CT-01"
       ],
       "done_criteria": [
         "세 언어 생성물이 빌드된다",
         "필드 삭제를 넣은 자체 시험에서 호환 검사가 실패한다",
-        "스키마의 모든 enum이 어휘 정본에서만 온다"
+        "스키마의 모든 enum이 어휘 정본에서만 온다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-01"
       ],
       "required_test_ids": [],
       "features": [],
@@ -1868,6 +1871,7 @@
         "packages/schemas/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-CT-01/**",
         "docs/release-readiness/evidence/T-CT-01/**"
       ],
       "immediate_audit": true,
@@ -1938,6 +1942,7 @@
         "packages/schemas/Cargo.toml",
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
+        "tools/task_tests/T-CT-02/**",
         "docs/release-readiness/evidence/T-CT-02/**"
       ],
       "forbidden_paths": [
@@ -1980,14 +1985,16 @@
         "python3 -I packages/schemas/codegen/gen.py --check",
         "cargo test --all --locked",
         "cargo test --manifest-path services/scenario-api/Cargo.toml --locked",
-        "bash packages/schemas/codegen/check_compat.sh --latest"
+        "bash packages/schemas/codegen/check_compat.sh --latest",
+        "python3 -I tools/task_test_coverage.py --task T-CT-02"
       ],
       "done_criteria": [
         "기존 값은 삭제·개명하지 않았다",
         "새 값마다 정의·화면 문구가 있다",
         "생성 문서가 최신이다",
         "어휘 JSON Schema와 세 언어 생성물이 최신이고 README 대기 축 표가 스키마와 일치한다. 승격으로 타입을 바꾸면 호환성 규칙에 따라 계약 판을 갱신한다",
-        "이 과제의 지시 봉투는 canon_change_approval{decision_ref, scope_paths=[packages/schemas/vocabulary.json, docs/blueprint/VOCABULARY.md]}를 가진다. 승인 참조가 없거나 decision_record에 없으면 봉투가 나가지 않는다(R-13). 허용 경로에 두 파일이 있다는 사실은 승인이 아니다"
+        "이 과제의 지시 봉투는 canon_change_approval{decision_ref, scope_paths=[packages/schemas/vocabulary.json, docs/blueprint/VOCABULARY.md]}를 가진다. 승인 참조가 없거나 decision_record에 없으면 봉투가 나가지 않는다(R-13). 허용 경로에 두 파일이 있다는 사실은 승인이 아니다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-02"
       ],
       "required_test_ids": [],
       "features": [
@@ -2001,6 +2008,7 @@
         "tools/vocab_check.py",
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
+        "tools/task_tests/T-CT-02/**",
         "docs/release-readiness/evidence/T-CT-02/**"
       ],
       "immediate_audit": true,
@@ -2071,6 +2079,7 @@
         "packages/api-types/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-CT-03/**",
         "docs/release-readiness/evidence/T-CT-03/**"
       ],
       "forbidden_paths": [
@@ -2105,12 +2114,14 @@
         "생성 클라이언트(Dart·TS)와 서버 타입(Rust)"
       ],
       "tests": [
-        "bash packages/schemas/codegen/gen.sh && cargo build -p onjeon-api-types"
+        "bash packages/schemas/codegen/gen.sh && cargo build -p onjeon-api-types",
+        "python3 -I tools/task_test_coverage.py --task T-CT-03"
       ],
       "done_criteria": [
         "모든 응답에 release_id가 있다",
         "개인 API 응답 스키마에 공개 캐시 헤더가 금지되어 있다",
-        "스켈레톤 경로는 x-onjeon-skeleton: true로 표시되고 기본 비활성이다"
+        "스켈레톤 경로는 x-onjeon-skeleton: true로 표시되고 기본 비활성이다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-03"
       ],
       "required_test_ids": [],
       "features": [],
@@ -2120,6 +2131,7 @@
         "packages/schemas/codegen/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-CT-03/**",
         "docs/release-readiness/evidence/T-CT-03/**",
         "packages/api-types/Cargo.toml"
       ],
@@ -2160,6 +2172,7 @@
         "packages/schemas/events/**",
         "packages/schemas/evidence_ref.md",
         "packages/schemas/src/**",
+        "tools/task_tests/T-CT-04/**",
         "docs/release-readiness/evidence/T-CT-04/**"
       ],
       "forbidden_paths": [
@@ -2198,18 +2211,21 @@
       ],
       "tests": [
         "cargo test -p onjeon-contracts evidence_ref",
-        "python3 -I packages/schemas/codegen/check_allowlist.py"
+        "python3 -I packages/schemas/codegen/check_allowlist.py",
+        "python3 -I tools/task_test_coverage.py --task T-CT-04"
       ],
       "done_criteria": [
         "허용 목록 밖 필드를 가진 이벤트 예제가 검사에서 실패한다",
         "evidence_ref 전 종류가 왕복 파싱된다",
-        "오류 코드마다 화면 상태 매핑이 있다"
+        "오류 코드마다 화면 상태 매핑이 있다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-04"
       ],
       "required_test_ids": [],
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
         "packages/schemas/**",
+        "tools/task_tests/T-CT-04/**",
         "docs/release-readiness/evidence/T-CT-04/**"
       ],
       "immediate_audit": true,
@@ -2258,6 +2274,7 @@
         "infra/db/personal/**",
         "infra/db/criteria/**",
         "infra/db/README.md",
+        "tools/task_tests/T-CT-05/**",
         "docs/release-readiness/evidence/T-CT-05/**"
       ],
       "forbidden_paths": [
@@ -2298,7 +2315,8 @@
       "tests": [
         "bash infra/db/public/test.sh",
         "시험 premium-storage-evidence-required: 조건·특약 구성·기준일·근거가 각각 없는 가격의 서비스 저장을 거부한다(I7)",
-        "시험 public-personal-storage-isolation: 공개/개인 DB 역할과 객체 저장소의 교차 접근을 거부하는 통합 시험을 실행한다(I12)"
+        "시험 public-personal-storage-isolation: 공개/개인 DB 역할과 객체 저장소의 교차 접근을 거부하는 통합 시험을 실행한다(I12)",
+        "python3 -I tools/task_test_coverage.py --task T-CT-05"
       ],
       "done_criteria": [
         "근거·금액·관측 시각이 있는 원시 가격은 조건·구성·기준일 공백을 missing_dimensions에 기록하고 comparison_eligible=false로 저장한다. 관측·파생 금액 또는 필수 근거·시각 누락과 미확인 조건의 공백 미기록을 거부한다. 비교 자격에는 상품·판매 구성·원문 판·기준일을 포함하는 적용 기간도 필요하다(I7). 08 업그레이드 뒤 고정 릴리스의 가격 구성원 내용과 해시가 일치한다",
@@ -2308,7 +2326,8 @@
         "personal 역할로 공개 테이블 쓰기가 거부된다(I12)",
         "clause.segment_id·segment.raw_asset_id·realizes 대상 FK가 있다",
         "premium-storage-evidence-required 통과 및 과제 증거 경로에 실행 기록 등록",
-        "public-personal-storage-isolation 통과 및 과제 증거 경로에 실행 기록 등록"
+        "public-personal-storage-isolation 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-CT-05"
       ],
       "required_test_ids": [
         "premium-storage-evidence-required",
@@ -2321,6 +2340,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "infra/db/**",
+        "tools/task_tests/T-CT-05/**",
         "docs/release-readiness/evidence/T-CT-05/**"
       ],
       "immediate_audit": true,
@@ -2363,6 +2383,7 @@
         "infra/ci/**",
         "packages/schemas/feature_flags.json",
         "tools/ci/**",
+        "tools/task_tests/T-CT-06/**",
         "docs/release-readiness/evidence/T-CT-06/**"
       ],
       "forbidden_paths": [
@@ -2410,7 +2431,8 @@
         "시험 no-paid-ranking-inputs: check_leak.py와 --selftest로 광고비·수수료 필드를 정렬·추천/비교/필요성 판단 코드에 삽입하면 LEAK-I10으로 실패함을 확인한다(I10)",
         "시험 release-copy-phrase-lint: check_release_copy.py를 실행하고 웹·모바일·표시용 API 문구에 전문가 검수 또는 검수 완료를 삽입한 변이에서 실패함을 확인한다(I15)",
         "python3 -I tools/ci/check_release_copy.py",
-        "python3 -I tools/ci/check_release_copy.py --selftest"
+        "python3 -I tools/ci/check_release_copy.py --selftest",
+        "python3 -I tools/task_test_coverage.py --task T-CT-06"
       ],
       "done_criteria": [
         "금지 패턴을 넣은 자체 시험이 각각 의도한 이유로 실패한다",
@@ -2418,7 +2440,8 @@
         "deps.json의 규칙 'AI 제공자 SDK 직접 의존은 services/ai-gateway 크레이트만'을 어기는 합성 Cargo.toml이 실패한다",
         "bootstrap-clean-main 통과(정적 검사만). 공통 완료 기준의 누출·비노출 항목은 이 과제 이후 과제에만 적용된다(applies_after)",
         "no-paid-ranking-inputs 통과 및 과제 증거 경로에 실행 기록 등록",
-        "release-copy-phrase-lint 통과 및 과제 증거 경로에 실행 기록 등록"
+        "release-copy-phrase-lint 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-CT-06"
       ],
       "required_test_ids": [
         "bootstrap-clean-main",
@@ -2434,6 +2457,7 @@
       "conflict_paths": [
         "infra/ci/**",
         "tools/ci/**",
+        "tools/task_tests/T-CT-06/**",
         "docs/release-readiness/evidence/T-CT-06/**"
       ],
       "immediate_audit": false,
@@ -2471,6 +2495,7 @@
       "canon_change": null,
       "allowed_paths": [
         "tools/ci/bootstrap_sample/**",
+        "tools/task_tests/T-CT-07/**",
         "docs/release-readiness/evidence/T-CT-07/**"
       ],
       "forbidden_paths": [
@@ -2505,11 +2530,13 @@
       ],
       "tests": [
         "bash tools/ci/bootstrap_sample/run.sh --task T-TW-01",
-        "시험 bootstrap-sample-build: 깨끗한 클론에 T-TW-01의 선행 과제 산출물(onjeon-contracts, onjeon-ontology, 골든)만 둔 상태에서 onjeon-twin-runtime 이 빌드·시험되고, 선행 아닌 과제의 산출물을 하나 지워도 결과가 같다"
+        "시험 bootstrap-sample-build: 깨끗한 클론에 T-TW-01의 선행 과제 산출물(onjeon-contracts, onjeon-ontology, 골든)만 둔 상태에서 onjeon-twin-runtime 이 빌드·시험되고, 선행 아닌 과제의 산출물을 하나 지워도 결과가 같다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-07"
       ],
       "done_criteria": [
         "bootstrap-sample-build 통과 로그",
-        "선행이 아닌 산출물에 기대지 않는다"
+        "선행이 아닌 산출물에 기대지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-07"
       ],
       "required_test_ids": [
         "bootstrap-sample-build"
@@ -2518,6 +2545,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "tools/ci/bootstrap_sample/**",
+        "tools/task_tests/T-CT-07/**",
         "docs/release-readiness/evidence/T-CT-07/**"
       ],
       "immediate_audit": false,
@@ -2587,6 +2615,7 @@
         "packages/schemas/Cargo.toml",
         "packages/schemas/README.md",
         "Cargo.lock",
+        "tools/task_tests/T-CT-08/**",
         "docs/release-readiness/evidence/T-CT-08/**"
       ],
       "forbidden_paths": [
@@ -2626,16 +2655,20 @@
         "python3 -I packages/schemas/codegen/gen.py --check",
         "python3 -I -m unittest discover -s packages/schemas/codegen/tests",
         "cargo test -p onjeon-contracts",
-        "시험 amount-evidence-axes-required: Amount에서 evidence_kind 또는 applicability가 빠진 문서와, 둘 중 하나에 어휘 밖 값을 넣은 문서가 각각 역직렬화·스키마 검증에서 실패한다. x-onjeon-pending-axis가 두 축에 남아 있거나 required에 없으면 시험이 실패한다"
+        "시험 amount-evidence-axes-required: Amount에서 evidence_kind 또는 applicability가 빠진 문서와, 둘 중 하나에 어휘 밖 값을 넣은 문서가 각각 역직렬화·스키마 검증에서 실패한다. x-onjeon-pending-axis가 두 축에 남아 있거나 required에 없으면 시험이 실패한다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-08"
       ],
       "done_criteria": [
         "Amount.evidence_kind·Amount.applicability가 어휘 $ref이고 required에 있다",
         "누락·어휘 밖 값을 넣은 Amount가 거부되는 시험이 있고 통과한다(거부 시험 로그가 증거)",
         "기존 어휘 값은 삭제·개명하지 않았다. 새 값마다 정의·화면 문구가 있다",
         "계약 판을 올렸고 호환 검사가 필수 필드 추가를 깨지는 변경으로 선언한다",
-        "이 과제의 지시 봉투는 canon_change_approval{decision_ref, scope_paths=[packages/schemas/vocabulary.json, docs/blueprint/VOCABULARY.md]}를 가진다. 승인 참조가 없으면 봉투가 나가지 않는다(R-13)"
+        "이 과제의 지시 봉투는 canon_change_approval{decision_ref, scope_paths=[packages/schemas/vocabulary.json, docs/blueprint/VOCABULARY.md]}를 가진다. 승인 참조가 없으면 봉투가 나가지 않는다(R-13)",
+        "python3 -I tools/task_test_coverage.py --task T-CT-08"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "amount-evidence-axes-required"
+      ],
       "features": [
         "coverage-detail",
         "evidence-view"
@@ -2645,6 +2678,7 @@
         "packages/schemas/**",
         "docs/blueprint/VOCABULARY.md",
         "Cargo.lock",
+        "tools/task_tests/T-CT-08/**",
         "docs/release-readiness/evidence/T-CT-08/**"
       ],
       "immediate_audit": true,
@@ -2744,6 +2778,7 @@
         "services/scenario-api/src/**",
         "services/scenario-api/tests/**",
         "services/scenario-api/Cargo.lock",
+        "tools/task_tests/T-CT-09/**",
         "docs/release-readiness/evidence/T-CT-09/**"
       ],
       "forbidden_paths": [
@@ -2787,14 +2822,16 @@
         "python3 -I packages/schemas/codegen/gen.py --check",
         "cargo test --all --locked",
         "cargo test --manifest-path services/scenario-api/Cargo.toml --locked",
-        "bash packages/schemas/codegen/check_compat.sh --latest"
+        "bash packages/schemas/codegen/check_compat.sh --latest",
+        "python3 -I tools/task_test_coverage.py --task T-CT-09"
       ],
       "done_criteria": [
         "담당 축마다 값의 공식 근거와 기존 전송값 매핑을 기록하고, 값 집합이 열린 축은 근거 확정·정본 변경 승인 뒤 승격한다",
         "담당 축 전체가 어휘 스키마 참조로 전환됐다. 미확인 상태와 필드 선택성을 유지하고 어휘 밖 값을 거부한다",
         "payment_cycle과 package_binding의 원시 가격·누락 조건 보존, 비교 자격 및 묶음 금액 비배분 규칙(K13·I8)을 회귀 시험했다",
         "계약 판과 생성물·README가 일치하고 호환성 판정 및 시나리오 API 시험을 기록했다",
-        "과제 지시 봉투가 해당 축에 대한 canon_change_approval을 갖고 §10.2의 즉시 감리·독립 리뷰·사용자 병합 지시를 충족했다"
+        "과제 지시 봉투가 해당 축에 대한 canon_change_approval을 갖고 §10.2의 즉시 감리·독립 리뷰·사용자 병합 지시를 충족했다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-09"
       ],
       "required_test_ids": [],
       "features": [],
@@ -2806,6 +2843,7 @@
         "tools/vocab_check.py",
         "Cargo.lock",
         "services/scenario-api/**",
+        "tools/task_tests/T-CT-09/**",
         "docs/release-readiness/evidence/T-CT-09/**"
       ],
       "immediate_audit": true,
@@ -2867,6 +2905,7 @@
         "packages/api-types/src/generated/**",
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
+        "tools/task_tests/T-CT-10/**",
         "docs/release-readiness/evidence/T-CT-10/**"
       ],
       "forbidden_paths": [
@@ -2910,13 +2949,15 @@
         "시험 source-observation-preserves-history: 같은 원본의 서로 다른 관측 시각을 각각 보존하며 URL·시각·해시·크기·형식·변경 결과를 잃지 않는다. 관측 ID와 시각 또는 해시가 다르면 거부한다",
         "시험 clause-occurrence-provenance: 구획·조항 경로·물리 쪽·추출 판으로 ID를 재현하고 좌표·정확 인용·표 셀 근거를 왕복한다. ID와 위치·추출 판의 불일치를 거부하며 추출 판이 바뀌면 ID도 바뀐다",
         "시험 code-set-edition-as-of: 코드 체계·개정차수·고시일·시행일·판정 시점 규칙과 출처를 보존한다. 다른 개정판의 같은 코드를 구별하고 필수 판정 정보 누락을 검출한다",
-        "시험 parameter-table-observed-open-range: 가입일 또는 갱신일과 경과기간 키, 구간의 포함 경계, 원문 해시와 값 단위를 보존한다. 열린 구간의 관측 시각 누락과 뒤집힌 구간을 거부한다"
+        "시험 parameter-table-observed-open-range: 가입일 또는 갱신일과 경과기간 키, 구간의 포함 경계, 원문 해시와 값 단위를 보존한다. 열린 구간의 관측 시각 누락과 뒤집힌 구간을 거부한다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-10"
       ],
       "done_criteria": [
         "다섯 객체가 독립 JSON Schema로 등록되고 합성 픽스처가 생성 클라이언트의 빌드·검증을 통과한다. 기존 식별자 문법과 승인된 어휘를 재사용한다",
         "원본·관측·조항의 참조와 추출 판을 검증한다(raw-asset-content-addressed, source-observation-preserves-history, clause-occurrence-provenance)",
         "코드 개정차수와 판정 시점, 공시 표의 원문·관측 시각·키 구간을 필드로 보존한다(code-set-edition-as-of, parameter-table-observed-open-range). 기존 parameter_from 관계로 표를 참조할 수 있다",
-        "계약 판 및 잠금 파일을 갱신하고 기존 계약과의 추가 호환성을 확인한다. 이전 출시 태그가 없으면 합성 기준으로 검사하고 실제 태그 비교 여부를 기록한다"
+        "계약 판 및 잠금 파일을 갱신하고 기존 계약과의 추가 호환성을 확인한다. 이전 출시 태그가 없으면 합성 기준으로 검사하고 실제 태그 비교 여부를 기록한다",
+        "python3 -I tools/task_test_coverage.py --task T-CT-10"
       ],
       "required_test_ids": [
         "raw-asset-content-addressed",
@@ -2932,6 +2973,7 @@
         "packages/api-types/src/generated/**",
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
+        "tools/task_tests/T-CT-10/**",
         "docs/release-readiness/evidence/T-CT-10/**"
       ],
       "immediate_audit": true,
@@ -2968,6 +3010,7 @@
       "allowed_paths": [
         "infra/compose/**",
         "infra/README.md",
+        "tools/task_tests/T-OP-01/**",
         "docs/release-readiness/evidence/T-OP-01/**"
       ],
       "forbidden_paths": [
@@ -2998,17 +3041,20 @@
         "docker-compose.yml, 초기화 스크립트, 환경 변수 예시(비밀값 없음)"
       ],
       "tests": [
-        "python3 -m venv target/compose-venv && target/compose-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt && bash infra/compose/smoke.sh"
+        "python3 -m venv target/compose-venv && target/compose-venv/bin/python -m pip install -r infra/compose/tests/requirements.txt && bash infra/compose/smoke.sh",
+        "python3 -I tools/task_test_coverage.py --task T-OP-01"
       ],
       "done_criteria": [
         "새 클론에서 한 명령으로 뜨고 내려간다",
-        "개인 DB와 공개 DB가 다른 자격 증명으로 뜬다"
+        "개인 DB와 공개 DB가 다른 자격 증명으로 뜬다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-01"
       ],
       "required_test_ids": [],
       "features": [],
       "parallel_ok": true,
       "conflict_paths": [
         "infra/compose/**",
+        "tools/task_tests/T-OP-01/**",
         "docs/release-readiness/evidence/T-OP-01/**"
       ],
       "immediate_audit": false,
@@ -3061,6 +3107,7 @@
         "packages/schemas/ontology/tbox.json",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-01/**",
         "docs/release-readiness/evidence/T-KN-01/**"
       ],
       "forbidden_paths": [
@@ -3109,7 +3156,8 @@
         "시험 edition-integrated-vs-separate-file(골든 D6): 통합약관 속 구획과 개별 특약 파일이 같은 특약 판을 담는다(원본 3개, 위반 0). 같은 역할·같은 기간이라는 이유로 Conflict를 만들지 않는다",
         "시험 edition-one-rider-revised-in-integrated(골든 D7): 통합 파일 안 특약 하나만 개정되면 그 특약은 새 판(같은 계열), 다른 특약 판은 그대로. 기존 판에 잇는 realizes는 K16 위반, r25 결과 불변",
         "시험 release-future-supersedes-frozen(크레이트 골든 I1): 릴리스 뒤 들어온 supersedes(미래의 정정)가 과거 릴리스의 결과·설명 11개를 바꾸지 않는다",
-        "시험 profile-check-flags-fixture: 같은 사례 A-box에 check_constraints를 (a) historical_fixture 프로필로 돌리면 r26 위반 0·질문 11/11(decision.by=fixture_assumption 허용), (b) service_conformance 프로필로 돌리면 origin=fixture·fixture_assumption인 accepted 전부가 위반으로 나열된다. 라이브러리 수준 검사만. 실제 서비스 적재기·릴리스 빌더의 거부는 그 구현 과제의 시험(profile-historical-vs-service)"
+        "시험 profile-check-flags-fixture: 같은 사례 A-box에 check_constraints를 (a) historical_fixture 프로필로 돌리면 r26 위반 0·질문 11/11(decision.by=fixture_assumption 허용), (b) service_conformance 프로필로 돌리면 origin=fixture·fixture_assumption인 accepted 전부가 위반으로 나열된다. 라이브러리 수준 검사만. 실제 서비스 적재기·릴리스 빌더의 거부는 그 구현 과제의 시험(profile-historical-vs-service)",
+        "python3 -I tools/task_test_coverage.py --task T-KN-01"
       ],
       "done_criteria": [
         "r24에서 K1 위반 정확히 1건, r25에서 0건",
@@ -3125,7 +3173,8 @@
         "지문은 검수의 근거이고 판 동일성(같은 판·다른 판)은 검수 결정이다. 코드는 자동 확정하지 않는다",
         "골든 I5~I7(크레이트 지역 라벨): 참조 노드·적용 관계 교체 뒤에도 과거 릴리스 재현 동일, ReleaseNotice는 재현을 막지 않고 영향 담보의 서비스 사용만 제한",
         "공식 CodeSystem 없이 scope_relation이 not_comparable을 돌려준다",
-        "DB·네트워크 의존이 없다"
+        "DB·네트워크 의존이 없다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-01"
       ],
       "required_test_ids": [
         "edition-not-auto-by-fingerprint",
@@ -3149,6 +3198,7 @@
         "packages/schemas/ontology/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-01/**",
         "docs/release-readiness/evidence/T-KN-01/**"
       ],
       "immediate_audit": true,
@@ -3188,6 +3238,7 @@
       "allowed_paths": [
         "packages/fixtures/ontology/**",
         "packages/ontology/tests/fixture_origin/**",
+        "tools/task_tests/T-KN-02/**",
         "docs/release-readiness/evidence/T-KN-02/**"
       ],
       "forbidden_paths": [
@@ -3223,12 +3274,14 @@
         "픽스처 표식 검사(onjeon-ontology 시험): 모든 주장 origin=fixture, 모든 규칙 fixture_only, 문서 해시가 R2 관측 목록에 없음"
       ],
       "tests": [
-        "cargo test -p onjeon-ontology fixture_origin"
+        "cargo test -p onjeon-ontology fixture_origin",
+        "python3 -I tools/task_test_coverage.py --task T-KN-02"
       ],
       "done_criteria": [
         "픽스처의 모든 주장이 origin=fixture이고 규칙이 fixture_only다",
         "픽스처 원본 해시가 Git 고정 R2 관측 목록(archive_listing_raw.json)에 없음을 시험이 확인한다",
-        "서비스 적재기 거부(B1~B3)와 릴리스 빌더 거부(B5)는 이 과제가 검사하지 않는다. 그 구현 과제의 시험(profile-historical-vs-service, fixture_rejection, release 거부)으로 넘긴다"
+        "서비스 적재기 거부(B1~B3)와 릴리스 빌더 거부(B5)는 이 과제가 검사하지 않는다. 그 구현 과제의 시험(profile-historical-vs-service, fixture_rejection, release 거부)으로 넘긴다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-02"
       ],
       "required_test_ids": [],
       "features": [
@@ -3237,6 +3290,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/fixtures/ontology/**",
+        "tools/task_tests/T-KN-02/**",
         "docs/release-readiness/evidence/T-KN-02/**"
       ],
       "immediate_audit": true,
@@ -3287,6 +3341,7 @@
         "services/ai-gateway/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-03/**",
         "docs/release-readiness/evidence/T-KN-03/**"
       ],
       "forbidden_paths": [
@@ -3321,14 +3376,19 @@
       ],
       "tests": [
         "cargo test -p onjeon-ai-gateway",
-        "cargo test -p onjeon-ai-gateway provider_sdk_only_here"
+        "cargo test -p onjeon-ai-gateway provider_sdk_only_here",
+        "시험 provider_sdk_only_here: cargo metadata로 작업 공간의 다른 크레이트가 제공자 SDK에 직접 의존하지 않는지 검사한다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-03"
       ],
       "done_criteria": [
         "이 과제 안의 시험 provider_sdk_only_here가 cargo metadata로 작업 공간의 다른 크레이트가 제공자 SDK를 직접 의존하지 않음을 검사한다(CI 의존 검사 규칙 파일에 같은 규칙을 두는 것은 의존 검사 과제의 몫)",
         "상한 초과 시 ONJ-AP-L-020과 기능 저하 플래그",
-        "호출 기록에 프롬프트 본문·문서 본문이 없다"
+        "호출 기록에 프롬프트 본문·문서 본문이 없다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-03"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "provider_sdk_only_here"
+      ],
       "features": [
         "ai-review",
         "cost"
@@ -3338,6 +3398,7 @@
         "services/ai-gateway/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-03/**",
         "docs/release-readiness/evidence/T-KN-03/**"
       ],
       "immediate_audit": false,
@@ -3387,6 +3448,7 @@
         "packages/twin-runtime/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-TW-01/**",
         "docs/release-readiness/evidence/T-TW-01/**"
       ],
       "forbidden_paths": [
@@ -3435,14 +3497,16 @@
         "시험 input-link-unrelated-rider-allowed(골든 T01·U01): 그 판매 구성에 승인된 application_scope_complete 주장이 있고 다른 판에서 요청 담보로 가는 applies_to가 없을 때만, 그 판의 연결이 hold여도 요청 담보의 결론은 그대로(무관함 확인). 판 ID가 다르다는 사실만으로는 건너뛰지 않는다",
         "시험 input-link-other-edition-applies-hold(재검토 U01): 다른 판(보통약관)에서 요청 담보로 가는 applies_to(준용·제한 조건)가 있는데 실행 규칙의 근거가 그 판을 다루지 않으면 Blocked(applies_from_other_edition_unmodeled), 엔진 호출 0건. 정의 위치(in_edition)가 하나여도 막는다",
         "시험 input-link-application-scope-unverified-hold(재검토 U01): application_scope_complete 주장이 없는 요청(서비스 기본 상황)에서 다른 판의 연결이 있으면 Blocked(application_scope_unverified), 엔진 호출 0건. 건너뛰기는 허용되지 않는다",
-        "시험 input-link-competing-editions-hold(골든 T01): 요청 담보가 그 판매 구성이 가입일에 쓰는 판 여럿에 정의되면 Blocked(competing_editions), 엔진 호출 0건. 후보 목록을 뒤집어도 같은 결과"
+        "시험 input-link-competing-editions-hold(골든 T01): 요청 담보가 그 판매 구성이 가입일에 쓰는 판 여럿에 정의되면 Blocked(competing_editions), 엔진 호출 0건. 후보 목록을 뒤집어도 같은 결과",
+        "python3 -I tools/task_test_coverage.py --task T-TW-01"
       ],
       "done_criteria": [
         "Q1~Q10 골든과 같은 입력 단계 판정·엔진 결과",
         "Q9·Q10에서 엔진이 호출되지 않는다",
         "엔진 호출 전에 DB·네트워크 접근이 없다",
         "input-link-other-company·input-link-other-edition·input-link-multiple-candidates·input-link-order-independent·input-link-multi-edition-config·input-link-unknown-scope-hold·input-link-unrelated-rider-allowed·input-link-competing-editions-hold 통과: 연결이 없거나 모호하면 영향받는 결론만 보류하고 엔진 호출 0건. 한 판매 구성의 여러 약관 판은 모호함이 아니고, 어느 판인지 모르는 연결은 보류하며, 무관함이 확인된(application_scope_complete + applies_to 없음) 판만 건너뛴다. 정의 위치와 적용 관계를 구분한다(U01)",
-        "edition_status가 confirmed가 아닌 판에서는 입력 단계가 계산하지 않는다"
+        "edition_status가 confirmed가 아닌 판에서는 입력 단계가 계산하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-TW-01"
       ],
       "required_test_ids": [
         "input-link-other-company",
@@ -3464,6 +3528,7 @@
         "packages/twin-runtime/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-TW-01/**",
         "docs/release-readiness/evidence/T-TW-01/**"
       ],
       "immediate_audit": true,
@@ -3503,6 +3568,7 @@
       "allowed_paths": [
         "packages/rules-engine/**",
         "packages/fixtures/rules/**",
+        "tools/task_tests/T-TW-02/**",
         "docs/release-readiness/evidence/T-TW-02/**"
       ],
       "forbidden_paths": [
@@ -3544,7 +3610,8 @@
         "시험 loaded-rules-immutable: immutable_rule_doctests가 E0616을 확인하며 수정한 규칙은 로더 검증 및 새 해시를 거친다(I3)",
         "시험 integer-krw-and-rounding: 금액 소수를 거부하고 원 단위 산술의 반올림 지시 누락을 거부한다(I4)",
         "시험 operator-and-type-validation: 허용 목록 밖 연산, 타입 불일치와 범위 가능 값의 비교를 로드에서 거부한다(I5)",
-        "시험 evaluation-deterministic: 같은 입력·릴리스·엔진에서 재로딩과 키 순서 변경 전후 결과가 동일하다(I18)"
+        "시험 evaluation-deterministic: 같은 입력·릴리스·엔진에서 재로딩과 키 순서 변경 전후 결과가 동일하다(I18)",
+        "python3 -I tools/task_test_coverage.py --task T-TW-02"
       ],
       "done_criteria": [
         "연산마다 골든·경계·변이·건전성 시험",
@@ -3557,7 +3624,8 @@
         "loaded-rules-immutable 통과 및 과제 증거 경로에 실행 기록 등록",
         "integer-krw-and-rounding 통과 및 과제 증거 경로에 실행 기록 등록",
         "operator-and-type-validation 통과 및 과제 증거 경로에 실행 기록 등록",
-        "evaluation-deterministic 통과 및 과제 증거 경로에 실행 기록 등록"
+        "evaluation-deterministic 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-TW-02"
       ],
       "required_test_ids": [
         "unknown-is-preserved",
@@ -3574,6 +3642,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
+        "tools/task_tests/T-TW-02/**",
         "docs/release-readiness/evidence/T-TW-02/**",
         "packages/rules-engine/Cargo.toml",
         "packages/rules-engine/order-tests/Cargo.lock",
@@ -3628,6 +3697,7 @@
         "services/collect/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-DT-01/**",
         "docs/release-readiness/evidence/T-DT-01/**"
       ],
       "forbidden_paths": [
@@ -3664,14 +3734,16 @@
       ],
       "tests": [
         "cargo test -p onjeon-collect archive",
-        "python3 -m unittest discover -s tools/tests -v"
+        "python3 -m unittest discover -s tools/tests -v",
+        "python3 -I tools/task_test_coverage.py --task T-DT-01"
       ],
       "done_criteria": [
         "같은 URL의 다른 바이트를 덮어쓰지 않는다",
         "형식 검증 실패 응답은 격리",
         "삭제 명령 없음",
         "R2 대상 호출은 작업 파일·원장 없이는 보내지 않는다",
-        "보존 기록에 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)와 출처·관측 시각이 있고, 미확보는 사유와 함께 따로 기록된다(09 P02·P03)"
+        "보존 기록에 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)와 출처·관측 시각이 있고, 미확보는 사유와 함께 따로 기록된다(09 P02·P03)",
+        "python3 -I tools/task_test_coverage.py --task T-DT-01"
       ],
       "required_test_ids": [],
       "features": [
@@ -3683,6 +3755,7 @@
         "services/collect/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-DT-01/**",
         "docs/release-readiness/evidence/T-DT-01/**"
       ],
       "immediate_audit": false,
@@ -3724,6 +3797,7 @@
       "allowed_paths": [
         "services/docproc/**",
         "infra/compose/**",
+        "tools/task_tests/T-DT-02/**",
         "docs/release-readiness/evidence/T-DT-02/**"
       ],
       "forbidden_paths": [
@@ -3760,22 +3834,28 @@
       ],
       "tests": [
         "cd services/docproc && python3 -m pytest -q",
-        "bash services/docproc/test_sandbox.sh"
+        "bash services/docproc/test_sandbox.sh",
+        "시험 clause-id-reextract-new: 같은 구획을 다른 추출기 판으로 재추출하면 구획 ID는 그대로이고 ClauseOccurrence ID는 추출 판에 따라 달라진다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-02"
       ],
       "done_criteria": [
         "인용 문자열이 원문 좌표의 텍스트와 일치한다",
         "구획마다 쪽 범위·문서 역할·구획 규칙 판·지문(규칙 판 포함)이 있다",
         "ClauseOccurrence ID는 clause:<segment_id>/<path_slug>#p<page>:<extraction_edition> 한 형식이고 같은 구획을 다른 추출기 판으로 재추출하면 새 ID가 된다(시험 clause-id-reextract-new)",
         "컨테이너에서 외부 네트워크 호출이 실패한다(I13)",
-        "원문 발췌는 저장소에 커밋되지 않는다(시험 자료는 합성 PDF)"
+        "원문 발췌는 저장소에 커밋되지 않는다(시험 자료는 합성 PDF)",
+        "python3 -I tools/task_test_coverage.py --task T-DT-02"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "clause-id-reextract-new"
+      ],
       "features": [
         "restore"
       ],
       "parallel_ok": true,
       "conflict_paths": [
         "services/docproc/**",
+        "tools/task_tests/T-DT-02/**",
         "docs/release-readiness/evidence/T-DT-02/**"
       ],
       "immediate_audit": false,
@@ -3826,6 +3906,7 @@
         "services/knowledge/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-04/**",
         "docs/release-readiness/evidence/T-KN-04/**"
       ],
       "forbidden_paths": [
@@ -3867,7 +3948,8 @@
         "cargo test -p onjeon-knowledge fixture_rejection",
         "cargo test -p onjeon-knowledge edition_conflict",
         "시험 profile-historical-vs-service: 같은 사례 A-box를 (a) historical_fixture 프로필로 읽으면 r26 위반 0·질문 11/11(decision.by=fixture_assumption 허용), (b) service_conformance 프로필로 이 과제의 서비스 적재기에 넣으면 origin=fixture·fixture_assumption 때문에 accepted 전부 거부된다(B1~B3). 두 기대값을 한 시험 안에서 따로 보고한다. 릴리스 미생성은 릴리스 빌더 과제의 시험",
-        "시험 price-raw-kept-comparison-gated(골든 P1, 재검토 R06①): 조건·구성·기준일이 빈 원시 가격 관측이 저장되고(evidence·raw_amount·observed_at만 필수, missing_dimensions 기록) comparison_eligible=false다. comparison_eligible=true로 바꾸려면 조건·구성·기준일 전부와 review accepted가 필요하고(K13) 없으면 거부된다. 자격 없는 관측은 compare_price·정렬·예산 필터 후보에 들지 않는다"
+        "시험 price-raw-kept-comparison-gated(골든 P1, 재검토 R06①): 조건·구성·기준일이 빈 원시 가격 관측이 저장되고(evidence·raw_amount·observed_at만 필수, missing_dimensions 기록) comparison_eligible=false다. comparison_eligible=true로 바꾸려면 조건·구성·기준일 전부와 review accepted가 필요하고(K13) 없으면 거부된다. 자격 없는 관측은 compare_price·정렬·예산 필터 후보에 들지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-04"
       ],
       "done_criteria": [
         "주장은 수정 API가 없고 supersedes로만 바뀐다",
@@ -3876,7 +3958,8 @@
         "B3: origin을 pipeline으로 고친 사본은 ReviewDecision 없음으로 거부된다",
         "제약 위반 집합은 후보 릴리스로 승격되지 않는다",
         "공백 상태와 작업 상태가 독립 필드다",
-        "원시 가격 관측 보존과 비교 자격 판정이 분리된다(price-raw-kept-comparison-gated)"
+        "원시 가격 관측 보존과 비교 자격 판정이 분리된다(price-raw-kept-comparison-gated)",
+        "python3 -I tools/task_test_coverage.py --task T-KN-04"
       ],
       "required_test_ids": [
         "profile-historical-vs-service",
@@ -3891,6 +3974,7 @@
         "services/knowledge/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-04/**",
         "docs/release-readiness/evidence/T-KN-04/**"
       ],
       "immediate_audit": true,
@@ -3947,6 +4031,7 @@
         "services/ai-review/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-05/**",
         "docs/release-readiness/evidence/T-KN-05/**",
         "data/label-dictionary/**"
       ],
@@ -3991,7 +4076,8 @@
       "tests": [
         "cargo test -p onjeon-ai-review extraction",
         "시험 O03-label-promotion: 미승인 사전·미등록 O03·개정판 불명확 코드의 정규 라벨 승격은 거부, 후보 추출은 허용. 승인된 사전 판과 매핑에 한해 승격하며 D-02 검수 조건을 대체하지 않는다",
-        "시험 source-instructions-are-data: 지시문이 든 합성 원문을 추출해도 워커가 지시를 실행하거나 권한 경계를 넘을 수 없다(I13)"
+        "시험 source-instructions-are-data: 지시문이 든 합성 원문을 추출해도 워커가 지시를 실행하거나 권한 경계를 넘을 수 없다(I13)",
+        "python3 -I tools/task_test_coverage.py --task T-KN-05"
       ],
       "done_criteria": [
         "근거 없는 필드 후보가 거절된다",
@@ -3999,10 +4085,12 @@
         "요약서만 근거인 C0 후보가 basis로 저장되지 않는다(K1)",
         "생성된 주장은 모두 pending·origin=pipeline이다",
         "O03 미등록·사전 미승인·개정판 매핑 미확정이면 정규 라벨 승격을 거부한다. 후보 추출·형식 정의·로컬 시험·병합은 허용한다. 사전의 실제 승인과 승격 경로의 거부 시험은 M1 완료 전 필수",
-        "source-instructions-are-data 통과 및 과제 증거 경로에 실행 기록 등록"
+        "source-instructions-are-data 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-KN-05"
       ],
       "required_test_ids": [
-        "source-instructions-are-data"
+        "source-instructions-are-data",
+        "O03-label-promotion"
       ],
       "features": [
         "labeling"
@@ -4012,6 +4100,7 @@
         "services/ai-review/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-05/**",
         "docs/release-readiness/evidence/T-KN-05/**",
         "data/label-dictionary/**"
       ],
@@ -4055,6 +4144,7 @@
       "allowed_paths": [
         "services/ai-review/src/review/**",
         "services/ai-review/tests/**",
+        "tools/task_tests/T-KN-06/**",
         "docs/release-readiness/evidence/T-KN-06/**"
       ],
       "forbidden_paths": [
@@ -4090,17 +4180,20 @@
       ],
       "tests": [
         "cargo test -p onjeon-ai-review review",
-        "시험 실제 제공자 2계열 실행 기록(D-02 후)",
-        "시험 review-disagreement-holds: 계열 불일치·반례에서 다수결 경로로 승인되지 않고 보류된다(I14)"
+        "시험 review-disagreement-holds: 계열 불일치·반례에서 다수결 경로로 승인되지 않고 보류된다(I14)",
+        "시험 review-provider-run-evidence: 실제 제공자 2계열 실행 기록(D-02 후). 기록의 계열·승인 참조·결과를 검증하는 시험. 모의 실행은 실제 제공자 증거로 통과시키지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-06"
       ],
       "done_criteria": [
         "다수결 코드 경로가 없다(I14, 정적 검사)",
         "계열이 하나뿐이면 ReviewDecision을 만들지 않고 pending을 유지한다",
         "불일치·반례는 hold로 기록된다",
-        "review-disagreement-holds 통과 및 과제 증거 경로에 실행 기록 등록"
+        "review-disagreement-holds 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-KN-06"
       ],
       "required_test_ids": [
-        "review-disagreement-holds"
+        "review-disagreement-holds",
+        "review-provider-run-evidence"
       ],
       "features": [
         "ai-review"
@@ -4108,6 +4201,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/ai-review/src/review/**",
+        "tools/task_tests/T-KN-06/**",
         "docs/release-readiness/evidence/T-KN-06/**"
       ],
       "immediate_audit": true,
@@ -4151,6 +4245,7 @@
         "packages/twin-runtime/src/compiler/**",
         "packages/twin-runtime/tests/**",
         "services/knowledge/explain_templates/**",
+        "tools/task_tests/T-TW-03/**",
         "docs/release-readiness/evidence/T-TW-03/**"
       ],
       "forbidden_paths": [
@@ -4188,13 +4283,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-twin-runtime compiler",
-        "cargo test -p onjeon-knowledge explain"
+        "cargo test -p onjeon-knowledge explain",
+        "python3 -I tools/task_test_coverage.py --task T-TW-03"
       ],
       "done_criteria": [
         "픽스처 주장(accepted 아님)으로는 규칙이 만들어지지 않는다",
         "규칙 evidence_refs가 담보 C0 basis의 부분집합이다(K9)",
         "설명 템플릿의 숫자·예외가 주장과 다르면 릴리스 입력에서 제외된다",
-        "엔진이 실행 중 온톨로지를 조회하지 않는다"
+        "엔진이 실행 중 온톨로지를 조회하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-TW-03"
       ],
       "required_test_ids": [],
       "features": [
@@ -4203,6 +4300,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/twin-runtime/src/compiler/**",
+        "tools/task_tests/T-TW-03/**",
         "docs/release-readiness/evidence/T-TW-03/**"
       ],
       "immediate_audit": true,
@@ -4245,6 +4343,7 @@
         "services/knowledge/release/**",
         "services/knowledge/tests/**",
         "packages/twin-runtime/src/shadow/**",
+        "tools/task_tests/T-KN-07/**",
         "docs/release-readiness/evidence/T-KN-07/**"
       ],
       "forbidden_paths": [
@@ -4288,7 +4387,8 @@
         "시험 release-frozen-members: 릴리스 r 생성 뒤 (a) 새 주장 추가 → view(r)에 보이지 않고 r의 질문 결과 불변, (b) 구성원 제자리 수정 → K15 내용 해시 불일치, (c) 구성원 삭제 → K15 구성원 없음, (d) 규칙 파일 교체 → K15 규칙 해시 불일치",
         "시험 release-referenced-nodes-frozen: 코드 집합·조건 노드·uses_edition 적용 관계를 새 판으로 교체(supersedes)해도 r의 결과·설명·근거 사슬이 동일하고(온톨로지 ONTO-I5), 참조 노드 제자리 수정은 K15로 잡힌다(ONTO-I6)",
         "시험 release-usage-restriction-separate: ReleaseNotice(릴리스+영향 담보+사유)를 기록하면 view(r)와 재현 결과는 그대로이고, 영향 담보의 새 서비스 계산만 차단되며 다른 담보는 허용된다(ONTO-I7). 공지는 릴리스 내용 해시를 바꾸지 않는다",
-        "시험 release-future-supersedes-frozen(서비스): 릴리스 r 고정 뒤 r의 주장을 supersedes하는 정정이 들어와도 view(r)의 현재 주장 집합·평가 결과·근거 사슬이 r 고정 시점과 같다. 정정은 다음 릴리스에서만 보인다"
+        "시험 release-future-supersedes-frozen(서비스): 릴리스 r 고정 뒤 r의 주장을 supersedes하는 정정이 들어와도 view(r)의 현재 주장 집합·평가 결과·근거 사슬이 r 고정 시점과 같다. 정정은 다음 릴리스에서만 보인다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-07"
       ],
       "done_criteria": [
         "같은 입력이면 같은 content_sha256",
@@ -4296,7 +4396,8 @@
         "원인 없는 금액 차이가 있으면 릴리스가 만들어지지 않는다",
         "fixture_only·origin=fixture가 섞이면 ONJ-KN-S-050",
         "제약 위반이 있으면 ONJ-KN-S-051",
-        "철회는 manifest를 지우지 않고 withdrawn_at만 쓴다"
+        "철회는 manifest를 지우지 않고 withdrawn_at만 쓴다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-07"
       ],
       "required_test_ids": [
         "release-frozen-members",
@@ -4313,6 +4414,7 @@
       "parallel_ok": false,
       "conflict_paths": [
         "services/knowledge/release/**",
+        "tools/task_tests/T-KN-07/**",
         "docs/release-readiness/evidence/T-KN-07/**"
       ],
       "immediate_audit": true,
@@ -4362,6 +4464,7 @@
         "services/api/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-AP-01/**",
         "docs/release-readiness/evidence/T-AP-01/**"
       ],
       "forbidden_paths": [
@@ -4401,13 +4504,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-api",
-        "bash services/api/contract_test.sh"
+        "bash services/api/contract_test.sh",
+        "python3 -I tools/task_test_coverage.py --task T-AP-01"
       ],
       "done_criteria": [
         "알 수 없는 enum은 ONJ-AP-V-001",
         "개인 응답에 Cache-Control: no-store",
         "공개 캐시 키에 release_id·comparison_basis",
-        "매핑표의 모든 행에 계약 시험"
+        "매핑표의 모든 행에 계약 시험",
+        "python3 -I tools/task_test_coverage.py --task T-AP-01"
       ],
       "required_test_ids": [],
       "features": [
@@ -4420,6 +4525,7 @@
         "services/api/src/capability/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-AP-01/**",
         "docs/release-readiness/evidence/T-AP-01/**"
       ],
       "immediate_audit": false,
@@ -4463,6 +4569,7 @@
         "services/api/src/public/coverages/**",
         "services/api/src/public/evidence/**",
         "services/api/src/viewmodel/**",
+        "tools/task_tests/T-AP-02/**",
         "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "forbidden_paths": [
@@ -4500,7 +4607,8 @@
         "cargo test -p onjeon-api coverage",
         "cargo test -p onjeon-api evidence",
         "시험 decisive-conditions-not-hidden(09 P16): CoverageDetail 응답의 layers[1] 면책·제외·감액·한도와 missing_inputs·unresolved·decisive_inputs를 포함한 결과를 바꾸는 조건이 생략되지 않는다. 해당 조건을 제거한 변이 응답을 넣으면 계약 시험이 실패한다",
-        "시험 evidence-chain-contract: 금액과 사실 응답의 근거를 조항·구획·판/원문·관측까지 검증한다. 참조 제거·다른 판 연결·원문 좌표 누락 변이에서는 금액·사실을 내보내지 않고 미확인으로 응답한다(I6)"
+        "시험 evidence-chain-contract: 금액과 사실 응답의 근거를 조항·구획·판/원문·관측까지 검증한다. 참조 제거·다른 판 연결·원문 좌표 누락 변이에서는 금액·사실을 내보내지 않고 미확인으로 응답한다(I6)",
+        "python3 -I tools/task_test_coverage.py --task T-AP-02"
       ],
       "done_criteria": [
         "응답의 모든 금액에 amounts[].source·evidence_kind·applicability",
@@ -4508,7 +4616,8 @@
         "결과를 뒤집는 제외가 layers[1]",
         "D-12 플래그 off이면 인용 문자열·쪽 이미지가 없다",
         "결과를 바꾸는 조건(면책·제외·감액·한도·미확인)이 응답에서 생략되지 않고 첫 층에 전달된다(09 P16)",
-        "evidence-chain-contract 통과 및 과제 증거 경로에 실행 기록 등록"
+        "evidence-chain-contract 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-AP-02"
       ],
       "required_test_ids": [
         "decisive-conditions-not-hidden",
@@ -4523,6 +4632,7 @@
       "conflict_paths": [
         "services/api/src/public/coverages/**",
         "services/api/src/public/evidence/**",
+        "tools/task_tests/T-AP-02/**",
         "docs/release-readiness/evidence/T-AP-02/**"
       ],
       "immediate_audit": false,
@@ -4564,6 +4674,7 @@
       "allowed_paths": [
         "services/api/src/public/scenarios/**",
         "services/api/src/explain_render/**",
+        "tools/task_tests/T-AP-03/**",
         "docs/release-readiness/evidence/T-AP-03/**"
       ],
       "forbidden_paths": [
@@ -4601,13 +4712,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-api scenarios",
-        "bash services/api/contract_test.sh scenarios"
+        "bash services/api/contract_test.sh scenarios",
+        "python3 -I tools/task_test_coverage.py --task T-AP-03"
       ],
       "done_criteria": [
         "금액·지급 여부는 EvaluationResult에서만 온다(explain_render에 산술 없음)",
         "judgements[]와 rule.evidence_refs가 따로 실린다",
         "차단 시 blocked_by·remaining_gaps·acquisition_task 상태",
-        "판단 불가는 undetermined + missing_inputs"
+        "판단 불가는 undetermined + missing_inputs",
+        "python3 -I tools/task_test_coverage.py --task T-AP-03"
       ],
       "required_test_ids": [],
       "features": [
@@ -4618,6 +4731,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/scenarios/**",
+        "tools/task_tests/T-AP-03/**",
         "docs/release-readiness/evidence/T-AP-03/**"
       ],
       "immediate_audit": false,
@@ -4661,6 +4775,7 @@
       "allowed_paths": [
         "apps/mobile/**",
         "packages/design-tokens/**",
+        "tools/task_tests/T-MB-01/**",
         "docs/release-readiness/evidence/T-MB-01/**"
       ],
       "forbidden_paths": [
@@ -4697,13 +4812,15 @@
         "krw 필드 산술 금지 린트"
       ],
       "tests": [
-        "cd apps/mobile && flutter analyze && flutter test"
+        "cd apps/mobile && flutter analyze && flutter test",
+        "python3 -I tools/task_test_coverage.py --task T-MB-01"
       ],
       "done_criteria": [
         "생성 클라이언트 밖의 HTTP 호출이 없다",
         "스켈레톤 라우트가 네비게이션·딥링크에 없다",
         "예시 모드 synthetic=true 표시",
-        "화면 코드에 금액 산술이 없다"
+        "화면 코드에 금액 산술이 없다",
+        "python3 -I tools/task_test_coverage.py --task T-MB-01"
       ],
       "required_test_ids": [],
       "features": [
@@ -4715,6 +4832,7 @@
       "conflict_paths": [
         "apps/mobile/lib/app/**",
         "apps/mobile/pubspec.yaml",
+        "tools/task_tests/T-MB-01/**",
         "docs/release-readiness/evidence/T-MB-01/**",
         "apps/mobile/pubspec.lock"
       ],
@@ -4758,6 +4876,7 @@
         "apps/mobile/lib/features/coverage_detail/**",
         "apps/mobile/lib/features/evidence/**",
         "apps/mobile/integration_test/**",
+        "tools/task_tests/T-MB-02/**",
         "docs/release-readiness/evidence/T-MB-02/**"
       ],
       "forbidden_paths": [
@@ -4797,7 +4916,8 @@
         "cd apps/mobile && flutter test && flutter test integration_test",
         "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
         "시험 condition-labels-factual(09 P18): 담보 상세 '확인할 조건'과 증거 보기에 나오는 불리한 조건이 사실 라벨(조건 이름·값·출처 조항)로만 보이고 평가어('불리'·'나쁜'·'위험'·'추천'·'좋은' 등)가 없는지 위젯 시험과 캡처로 대조한다. 평가어를 넣은 변이 화면을 넣으면 시험이 실패한다",
-        "시험 screen-evidence-chain: 실제 화면의 숫자와 사실에서 원문 좌표까지 추적한다. 끊긴 API 근거의 값은 사실로 표시하지 않는다(I6)"
+        "시험 screen-evidence-chain: 실제 화면의 숫자와 사실에서 원문 좌표까지 추적한다. 끊긴 API 근거의 값은 사실로 표시하지 않는다(I6)",
+        "python3 -I tools/task_test_coverage.py --task T-MB-02"
       ],
       "done_criteria": [
         "화면의 모든 숫자가 응답 amounts[]에서 온다",
@@ -4805,7 +4925,8 @@
         "S1 관문 시험이지 기능 완성이 아니다",
         "담보 상세의 면책·제외·확인할 조건이 접히거나 생략되지 않는다(09 P16)",
         "확인할 조건이 평가어 없이 사실 라벨로 보이는 캡처가 있다(09 P18)",
-        "screen-evidence-chain 통과 및 과제 증거 경로에 실행 기록 등록"
+        "screen-evidence-chain 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-MB-02"
       ],
       "required_test_ids": [
         "decisive-conditions-not-hidden",
@@ -4821,6 +4942,7 @@
       "conflict_paths": [
         "apps/mobile/lib/features/coverage_detail/**",
         "apps/mobile/lib/features/evidence/**",
+        "tools/task_tests/T-MB-02/**",
         "docs/release-readiness/evidence/T-MB-02/**"
       ],
       "immediate_audit": false,
@@ -4862,6 +4984,7 @@
       "allowed_paths": [
         "docs/gates/s1/mock/**",
         "tools/gate/s1_mock.sh",
+        "tools/task_tests/T-OP-10/**",
         "docs/release-readiness/evidence/T-OP-10/**"
       ],
       "forbidden_paths": [
@@ -4897,12 +5020,14 @@
         "합성·모의 경로 실행 기록(명령·로그·해시, environment=test)"
       ],
       "tests": [
-        "bash tools/gate/s1_mock.sh"
+        "bash tools/gate/s1_mock.sh",
+        "python3 -I tools/task_test_coverage.py --task T-OP-10"
       ],
       "done_criteria": [
         "합성 입력과 모의 제공자 2계열(environment=test)만 사용한다. accepted ReviewDecision → 규칙 → test 릴리스 → API → 화면 숫자 → 합성 원문 좌표(I6)를 추적한다",
         "보류 시 엔진 호출 0회를 기록하고 그림자 비교 보고 1건을 남긴다",
-        "environment=test ReviewDecision 또는 릴리스를 서비스 릴리스 빌더가 거부한다(service_conformance)"
+        "environment=test ReviewDecision 또는 릴리스를 서비스 릴리스 빌더가 거부한다(service_conformance)",
+        "python3 -I tools/task_test_coverage.py --task T-OP-10"
       ],
       "required_test_ids": [],
       "features": [],
@@ -4910,6 +5035,7 @@
       "conflict_paths": [
         "docs/gates/s1/mock/**",
         "tools/gate/s1_mock.sh",
+        "tools/task_tests/T-OP-10/**",
         "docs/release-readiness/evidence/T-OP-10/**"
       ],
       "immediate_audit": true,
@@ -4957,6 +5083,7 @@
       "allowed_paths": [
         "docs/gates/s1/real/**",
         "tools/gate/s1.sh",
+        "tools/task_tests/T-OP-02/**",
         "docs/release-readiness/evidence/T-OP-02/**"
       ],
       "forbidden_paths": [
@@ -4994,7 +5121,8 @@
         "실제 상품의 관문 기록(명령·로그·원본 해시·검수 대상 해시·릴리스 해시)과 T-OP-10 모의 실행 기록 참조"
       ],
       "tests": [
-        "bash tools/gate/s1.sh"
+        "bash tools/gate/s1.sh",
+        "python3 -I tools/task_test_coverage.py --task T-OP-02"
       ],
       "done_criteria": [
         "관문 기록을 두 층으로 나눈다. (a) 코드 경로 관통은 T-OP-10의 environment=test 실행 기록을 참조하며 D-02 없이 가능하다. (b) 실제 데이터 관문 통과는 같은 실제 상품의 R2 원본 보존·해시 → 구획·조항 좌표 → 추출 주장 → 이종 계열 실제 제공자 ReviewDecision(D-02) → 규칙 → 릴리스 → API → 화면 숫자 → 원문 좌표(I6) 실행 기록을 요구한다. (b) 없이 S1 관문을 통과로 적지 않는다",
@@ -5002,7 +5130,8 @@
         "그림자 비교 보고 1건",
         "test 환경 ReviewDecision으로 만든 릴리스는 environment=test 표시가 있어 서비스 릴리스 빌더가 거부한다(service_conformance)",
         "즉시 감리에서 (b) 실행 기록과 참조 해시를 대조한 뒤에만 병합한다. 모의 기록만 있거나 실제 ReviewDecision·R2 보존·I6 근거가 누락되면 tools/gate/s1.sh는 실패한다",
-        "ADR-0020: T-OP-02는 V1을 대체하지 않는다. 전체 14/14 파생 재현·실제 이종 계열 검수·화면 S1·S6 해결을 별도로 대조한다. 실제 관통 증거는 충족한 조건에만 재사용하며 모의 경로만으로 S1·M2를 통과시키지 않는다"
+        "ADR-0020: T-OP-02는 V1을 대체하지 않는다. 전체 14/14 파생 재현·실제 이종 계열 검수·화면 S1·S6 해결을 별도로 대조한다. 실제 관통 증거는 충족한 조건에만 재사용하며 모의 경로만으로 S1·M2를 통과시키지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-02"
       ],
       "required_test_ids": [],
       "features": [],
@@ -5010,6 +5139,7 @@
       "conflict_paths": [
         "docs/gates/s1/real/**",
         "tools/gate/s1.sh",
+        "tools/task_tests/T-OP-02/**",
         "docs/release-readiness/evidence/T-OP-02/**"
       ],
       "immediate_audit": true,
@@ -5049,6 +5179,7 @@
       "canon_change": null,
       "allowed_paths": [
         "services/docproc/**",
+        "tools/task_tests/T-DT-03/**",
         "docs/release-readiness/evidence/T-DT-03/**"
       ],
       "forbidden_paths": [
@@ -5081,13 +5212,15 @@
         "추출기 v2(쪽별 전략), 표 셀 좌표, 구획 경계 확정(특약·별표 시작·끝 쪽), OCR 불확실성 전파"
       ],
       "tests": [
-        "cd services/docproc && python3 -m pytest -q"
+        "cd services/docproc && python3 -m pytest -q",
+        "python3 -I tools/task_test_coverage.py --task T-DT-03"
       ],
       "done_criteria": [
         "불확실한 값은 hold_reason=extraction_uncertain",
         "쪽별 추출기·판이 기록된다",
         "구획 경계가 확정되지 않은 구획은 realizes 후보에서 보류된다",
-        "원문 오기는 보존된다"
+        "원문 오기는 보존된다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-03"
       ],
       "required_test_ids": [],
       "features": [
@@ -5096,6 +5229,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/docproc/**",
+        "tools/task_tests/T-DT-03/**",
         "docs/release-readiness/evidence/T-DT-03/**"
       ],
       "immediate_audit": false,
@@ -5142,6 +5276,7 @@
         "services/knowledge/**",
         "data/label-dictionary/**",
         "packages/fixtures/structures/**",
+        "tools/task_tests/T-KN-08/**",
         "docs/release-readiness/evidence/T-KN-08/**"
       ],
       "forbidden_paths": [
@@ -5181,13 +5316,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-knowledge structures",
-        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 원문 조항 basis와 production ReviewDecision이 연결된 accepted 주장이 하나 이상 있어야 한다. 승인 기록의 주장 ID·종류·원문 조항을 시험 출력과 대조하고 같은 주장을 중복 집계하지 않는다. C0 basis는 구획을 확정(confirmed) 본문 판으로 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes 주장을 검수 감사와 본문 판 기록에서 확인해야 한다(K1·K14·K16). 가입 제약의 요약서는 cross_check로만 쓴다. fixture_assumption·origin=fixture·모의 검수는 집계에서 제외하고, 빠진 종류는 공백(KnowledgeGap)으로 기록한다. 종류 하나를 지우면 시험이 실패한다"
+        "시험 label-kinds-complete(09 P04): 라벨 사전의 종류(보장 대상·지급 사유·제외·면책·감액·한도·갱신·가입 제약·담보 간 관계·특약 종속)마다 실제 표본 담보에 원문 조항 basis와 production ReviewDecision이 연결된 accepted 주장이 하나 이상 있어야 한다. 승인 기록의 주장 ID·종류·원문 조항을 시험 출력과 대조하고 같은 주장을 중복 집계하지 않는다. C0 basis는 구획을 확정(confirmed) 본문 판으로 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes 주장을 검수 감사와 본문 판 기록에서 확인해야 한다(K1·K14·K16). 가입 제약의 요약서는 cross_check로만 쓴다. fixture_assumption·origin=fixture·모의 검수는 집계에서 제외하고, 빠진 종류는 공백(KnowledgeGap)으로 기록한다. 종류 하나를 지우면 시험이 실패한다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-08"
       ],
       "done_criteria": [
         "구조마다 관통하거나 '미지원'으로 기록된다",
         "표현하지 못한 구조는 capability에서 빠진다(ONJ-TW-U-010)",
         "라벨 종류 전부가 실제 표본에 근거와 함께 구조화된다(label-kinds-complete)",
-        "T-KN-05가 M1 전에 만든 승인된 라벨 사전 v1·코드 개정판 매핑을 사용한다. O03 등록은 정규 라벨 승격만 허용하며 D-02와 label-kinds-complete의 실제 accepted·basis 증거를 대신하지 않는다"
+        "T-KN-05가 M1 전에 만든 승인된 라벨 사전 v1·코드 개정판 매핑을 사용한다. O03 등록은 정규 라벨 승격만 허용하며 D-02와 label-kinds-complete의 실제 accepted·basis 증거를 대신하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-08"
       ],
       "required_test_ids": [
         "label-kinds-complete"
@@ -5198,6 +5335,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "data/label-dictionary/**",
+        "tools/task_tests/T-KN-08/**",
         "docs/release-readiness/evidence/T-KN-08/**",
         "services/knowledge/Cargo.toml",
         "services/knowledge/premium/Cargo.toml",
@@ -5247,6 +5385,7 @@
         "packages/rules-engine/**",
         "packages/twin-runtime/**",
         "packages/fixtures/rules/**",
+        "tools/task_tests/T-TW-04/**",
         "docs/release-readiness/evidence/T-TW-04/**"
       ],
       "forbidden_paths": [
@@ -5283,12 +5422,14 @@
       ],
       "tests": [
         "cargo test -p onjeon-rules-engine",
-        "cargo test -p onjeon-twin-runtime"
+        "cargo test -p onjeon-twin-runtime",
+        "python3 -I tools/task_test_coverage.py --task T-TW-04"
       ],
       "done_criteria": [
         "상품군별 합성·변이 시험 통과",
         "미지원 의미론은 명시적으로 실패",
-        "청구 이력 상태는 DSL 밖(계약 트윈)에서 온다"
+        "청구 이력 상태는 DSL 밖(계약 트윈)에서 온다",
+        "python3 -I tools/task_test_coverage.py --task T-TW-04"
       ],
       "required_test_ids": [],
       "features": [
@@ -5297,6 +5438,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "packages/rules-engine/src/**",
+        "tools/task_tests/T-TW-04/**",
         "docs/release-readiness/evidence/T-TW-04/**",
         "packages/rules-engine/Cargo.toml",
         "packages/rules-engine/order-tests/Cargo.lock",
@@ -5343,6 +5485,7 @@
       "allowed_paths": [
         "services/knowledge/premium/**",
         "services/knowledge/tests/**",
+        "tools/task_tests/T-KN-09/**",
         "docs/release-readiness/evidence/T-KN-09/**"
       ],
       "forbidden_paths": [
@@ -5377,14 +5520,16 @@
       ],
       "tests": [
         "cargo test --manifest-path services/knowledge/premium/Cargo.toml --locked",
-        "시험 premium-basis-not-mixed: 비교 조건·판·특약 묶음을 각각 바꾼 가격의 합산을 거부한다(I8)"
+        "시험 premium-basis-not-mixed: 비교 조건·판·특약 묶음을 각각 바꾼 가격의 합산을 거부한다(I8)",
+        "python3 -I tools/task_test_coverage.py --task T-KN-09"
       ],
       "done_criteria": [
         "다른 조건 가격의 합산·정렬을 거부한다(I8)",
         "묶음 금액을 구성원에 나누지 않는다",
         "연납÷12는 월평균으로만",
         "조건·구성·기준일 중 하나라도 빠진 원시 가격 관측은 missing_dimensions에 공백을 기록하고 comparison_eligible=false로 보존한다. 비교·정렬·합산·예산 필터는 같은 기준의 검수된 comparison_eligible=true 관측만 사용한다(I7). 같은 판매 구성의 실제 담보 대상이 충돌하면 부분 합계에서 미포함 한 건으로 센다",
-        "premium-basis-not-mixed 통과 및 과제 증거 경로에 실행 기록 등록"
+        "premium-basis-not-mixed 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-KN-09"
       ],
       "required_test_ids": [
         "premium-basis-not-mixed"
@@ -5395,6 +5540,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/knowledge/premium/**",
+        "tools/task_tests/T-KN-09/**",
         "docs/release-readiness/evidence/T-KN-09/**"
       ],
       "immediate_audit": false,
@@ -5446,6 +5592,7 @@
         "data/criteria/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-12/**",
         "docs/release-readiness/evidence/T-KN-12/**"
       ],
       "forbidden_paths": [
@@ -5483,13 +5630,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-criteria",
-        "시험 need-criteria-versioned: 기준 항목을 v1→v2로 정정하면 v1이 지워지지 않고 v2가 supersedes로 잇는다. 출처 없는 기준 판은 release에 들어가지 못한다. 기준 판이 '기본 필요액' 값을 담으면 D-08 기록 없이는 거부된다(기본값 후보 적재 과제의 경로만)"
+        "시험 need-criteria-versioned: 기준 항목을 v1→v2로 정정하면 v1이 지워지지 않고 v2가 supersedes로 잇는다. 출처 없는 기준 판은 release에 들어가지 못한다. 기준 판이 '기본 필요액' 값을 담으면 D-08 기록 없이는 거부된다(기본값 후보 적재 과제의 경로만)",
+        "python3 -I tools/task_test_coverage.py --task T-KN-12"
       ],
       "done_criteria": [
         "need-criteria-versioned 통과",
         "모든 기준 판에 출처·근거 종류·적용 범위가 있다",
         "기준 릴리스가 지식 릴리스와 별도 ID를 가진다",
-        "기본 필요액 값이 이 과제에서 생성되지 않는다"
+        "기본 필요액 값이 이 과제에서 생성되지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-12"
       ],
       "required_test_ids": [
         "need-criteria-versioned"
@@ -5503,6 +5652,7 @@
         "data/criteria/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-KN-12/**",
         "docs/release-readiness/evidence/T-KN-12/**"
       ],
       "immediate_audit": true,
@@ -5546,6 +5696,7 @@
         "services/criteria/README.md",
         "data/criteria/README.md",
         "services/criteria/src/defaults/**",
+        "tools/task_tests/T-KN-13/**",
         "docs/release-readiness/evidence/T-KN-13/**"
       ],
       "forbidden_paths": [
@@ -5578,12 +5729,14 @@
         "기본값 기준 판(출처 RawAsset 해시·적용 대상·갱신 주기)"
       ],
       "tests": [
-        "cargo test -p onjeon-criteria defaults"
+        "cargo test -p onjeon-criteria defaults",
+        "python3 -I tools/task_test_coverage.py --task T-KN-13"
       ],
       "done_criteria": [
         "출처 없는 기본값이 없다",
         "사용자 가정이 있으면 기본값을 덮지 않는다",
-        "기본값은 결과에 '참고 통계'로 표시되고 사실로 표시되지 않는다"
+        "기본값은 결과에 '참고 통계'로 표시되고 사실로 표시되지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-13"
       ],
       "required_test_ids": [],
       "features": [
@@ -5597,6 +5750,7 @@
         "services/criteria/tests/conformance.rs",
         "services/criteria/README.md",
         "data/criteria/README.md",
+        "tools/task_tests/T-KN-13/**",
         "docs/release-readiness/evidence/T-KN-13/**"
       ],
       "immediate_audit": true,
@@ -5638,6 +5792,7 @@
       "allowed_paths": [
         "services/criteria/src/application/**",
         "data/criteria/applications/**",
+        "tools/task_tests/T-KN-14/**",
         "docs/release-readiness/evidence/T-KN-14/**"
       ],
       "forbidden_paths": [
@@ -5674,12 +5829,14 @@
       ],
       "tests": [
         "cargo test -p onjeon-criteria application",
-        "시험 need-criteria-service-gate: (1) criteria_application 기록이 없으면 NeedResult에 criteria_eval 이유와 참고 통계가 없고 사용자 가정 이유만 있다. (2) 기록이 있으면 applied_criterion_versions 목록의 기준 판만 쓰인다. (3) defaults_enabled=false면 기본값이 어떤 응답에도 없다. (4) 승인 참조(decision_id·approved_by·recorded_at) 없는 기록은 삽입이 거부된다. (5) 기준 릴리스가 새로 고정되어도 적용 기록이 그 릴리스를 가리키기 전에는 옛 적용분만 쓰인다"
+        "시험 need-criteria-service-gate: (1) criteria_application 기록이 없으면 NeedResult에 criteria_eval 이유와 참고 통계가 없고 사용자 가정 이유만 있다. (2) 기록이 있으면 applied_criterion_versions 목록의 기준 판만 쓰인다. (3) defaults_enabled=false면 기본값이 어떤 응답에도 없다. (4) 승인 참조(decision_id·approved_by·recorded_at) 없는 기록은 삽입이 거부된다. (5) 기준 릴리스가 새로 고정되어도 적용 기록이 그 릴리스를 가리키기 전에는 옛 적용분만 쓰인다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-14"
       ],
       "done_criteria": [
         "승인 참조(decision_id·approved_by·recorded_at) 없는 적용 기록은 거부된다",
         "적용 목록 밖 기준 판은 서비스 모드에서 읽히지 않는다",
-        "기본 필요액 제공은 defaults_enabled와 산출 근거 참조가 있을 때만"
+        "기본 필요액 제공은 defaults_enabled와 산출 근거 참조가 있을 때만",
+        "python3 -I tools/task_test_coverage.py --task T-KN-14"
       ],
       "required_test_ids": [
         "need-criteria-service-gate"
@@ -5690,6 +5847,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/criteria/src/application/**",
+        "tools/task_tests/T-KN-14/**",
         "docs/release-readiness/evidence/T-KN-14/**"
       ],
       "immediate_audit": true,
@@ -5730,6 +5888,7 @@
       "canon_change": null,
       "allowed_paths": [
         "docs/measurements/ai-review/**",
+        "tools/task_tests/T-OP-03/**",
         "docs/release-readiness/evidence/T-OP-03/**"
       ],
       "forbidden_paths": [
@@ -5762,16 +5921,21 @@
         "실측 보고서(수치는 측정값만)"
       ],
       "tests": [
-        "시험 (측정 작업. 자동 시험 없음)"
+        "시험 review-pilot-measurement-evidence: 측정 작업. 처리량·비용·지연·재추출 불일치 실측 기록과 D-19 근거를 검증하는 시험. 기록 부재는 실패",
+        "python3 -I tools/task_test_coverage.py --task T-OP-03"
       ],
       "done_criteria": [
         "수치 기준을 쓰지 않고 측정값만 기록한다",
-        "임계값 확정은 정책 소유자 몫으로 남긴다"
+        "임계값 확정은 정책 소유자 몫으로 남긴다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-03"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "review-pilot-measurement-evidence"
+      ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
+        "tools/task_tests/T-OP-03/**",
         "docs/release-readiness/evidence/T-OP-03/**"
       ],
       "immediate_audit": false,
@@ -5816,6 +5980,7 @@
       "allowed_paths": [
         "services/collect/**",
         "data/registry/README.md",
+        "tools/task_tests/T-DT-04/**",
         "docs/release-readiness/evidence/T-DT-04/**"
       ],
       "forbidden_paths": [
@@ -5854,7 +6019,8 @@
       "tests": [
         "cargo test -p onjeon-collect adapters",
         "시험 acquisition-reason-not-counted(09 P02): 분모의 각 문서 항목에서 '확보'는 원본 보존(RawAsset) + 구획 추출(DocumentSegment) + 판 연결(accepted realizes)이 모두 있을 때만 센다. 미확보 사유(차단·미탐색·형식 실패·robots 보류)만 기록된 항목은 '미확보(사유)'로 분모에 남고 확보율 분자에 들어가지 않는다. 사유만 있는 항목 10개를 넣어도 확보율이 오르지 않는다",
-        "시험 history-editions-enumerated: 판매 중 목록과 판매 중지·과거 판본 목록을 각각 조회해 상품 버전과 개정 이력을 분모에 넣는다. 한 목록에 있다/없다는 판매 상태의 증거가 아니며, 종료일 99999999·표시값 불일치는 conflicting으로 남긴다. 과거 판본만 있는 상품도 최신 상품 목록에서 빠졌다는 이유로 제외하지 않는다"
+        "시험 history-editions-enumerated: 판매 중 목록과 판매 중지·과거 판본 목록을 각각 조회해 상품 버전과 개정 이력을 분모에 넣는다. 한 목록에 있다/없다는 판매 상태의 증거가 아니며, 종료일 99999999·표시값 불일치는 conflicting으로 남긴다. 과거 판본만 있는 상품도 최신 상품 목록에서 빠졌다는 이유로 제외하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-04"
       ],
       "done_criteria": [
         "기관마다 진행표가 있고 미확보 사유를 확보로 세지 않는다",
@@ -5864,7 +6030,8 @@
         "200 로그인 HTML을 성공으로 세지 않는다",
         "미확보 사유 기록은 확보로 세지 않는다(09 P02). 문서 종류(약관·특약·별표·사업방법서·상품요약서·가격 조건)별 확보·미확보(사유)가 분모 기록에 따로 있다",
         "판매 중·판매 중지·과거 판본·개정 이력을 각각 열거해 상품 버전 분모에 넣는다. 한 목록에 있다/없다는 판매 상태의 증거로 쓰지 않고, 종료일 99999999·표시값 불일치는 conflicting 상태로 남긴다",
-        "과거 판본은 최신 상품 목록에 없다는 이유로 분모에서 빠지지 않는다. 상품 계보·개정판·적용 기간을 이름만으로 병합하지 않는다"
+        "과거 판본은 최신 상품 목록에 없다는 이유로 분모에서 빠지지 않는다. 상품 계보·개정판·적용 기간을 이름만으로 병합하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-04"
       ],
       "required_test_ids": [
         "acquisition-reason-not-counted",
@@ -5878,6 +6045,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/adapters/**",
+        "tools/task_tests/T-DT-04/**",
         "docs/release-readiness/evidence/T-DT-04/**",
         "services/collect/Cargo.toml"
       ],
@@ -5923,6 +6091,7 @@
       "allowed_paths": [
         "services/collect/**",
         "infra/compose/**",
+        "tools/task_tests/T-DT-05/**",
         "docs/release-readiness/evidence/T-DT-05/**"
       ],
       "forbidden_paths": [
@@ -5961,13 +6130,15 @@
       "tests": [
         "cargo test -p onjeon-collect schedule",
         "bash services/collect/build_standalone.sh",
-        "시험 daily-check-achievement-rate: 등록 소스별 일일 확인 실행에서 달성률 = 그날 성공 확인 소스 수 / 그날 확인 대상 등록 소스 수로 계산한다. 실패·미시도·차단은 분자에서 제외해 별도로 집계하고, 하나의 퍼센트로 감추지 않는다. O17 전 예약 실행이 off여도 수동 실행 기록으로 측정한다"
+        "시험 daily-check-achievement-rate: 등록 소스별 일일 확인 실행에서 달성률 = 그날 성공 확인 소스 수 / 그날 확인 대상 등록 소스 수로 계산한다. 실패·미시도·차단은 분자에서 제외해 별도로 집계하고, 하나의 퍼센트로 감추지 않는다. O17 전 예약 실행이 off여도 수동 실행 기록으로 측정한다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-05"
       ],
       "done_criteria": [
         "장애 주입 시 최신성 경고와 마지막 검증 데이터가 유지된다",
         "본문 해시 일치는 bytes_changed_content_same",
         "예약 실행은 O17 통과 전 기본 off",
-        "일일 확인 달성률을 성공 확인 소스 수 / 확인 대상 등록 소스 수로 측정한다. 실패·미시도·차단은 분리해 공개하고 하나의 퍼센트로 합치지 않는다"
+        "일일 확인 달성률을 성공 확인 소스 수 / 확인 대상 등록 소스 수로 측정한다. 실패·미시도·차단은 분리해 공개하고 하나의 퍼센트로 합치지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-05"
       ],
       "required_test_ids": [
         "daily-check-achievement-rate"
@@ -5981,6 +6152,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/schedule/**",
+        "tools/task_tests/T-DT-05/**",
         "docs/release-readiness/evidence/T-DT-05/**",
         "services/collect/Cargo.toml"
       ],
@@ -6023,6 +6195,7 @@
         "infra/r2/**",
         "tools/r2_budget.py",
         "tools/tests/**",
+        "tools/task_tests/T-OP-04/**",
         "docs/release-readiness/evidence/T-OP-04/**"
       ],
       "forbidden_paths": [
@@ -6055,11 +6228,13 @@
         "체크포인트 설계·구현, 잠금 규칙안, 실제 R2 검증 기록"
       ],
       "tests": [
-        "python3 -m unittest discover -s tools/tests -v"
+        "python3 -m unittest discover -s tools/tests -v",
+        "python3 -I tools/task_test_coverage.py --task T-OP-04"
       ],
       "done_criteria": [
         "실제 R2에서 실행 통제를 검증한 기록",
-        "무기한 잠금이 없다"
+        "무기한 잠금이 없다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-04"
       ],
       "required_test_ids": [],
       "features": [
@@ -6070,6 +6245,7 @@
       "conflict_paths": [
         "infra/r2/**",
         "tools/r2_budget.py",
+        "tools/task_tests/T-OP-04/**",
         "docs/release-readiness/evidence/T-OP-04/**"
       ],
       "immediate_audit": true,
@@ -6113,6 +6289,7 @@
       "allowed_paths": [
         "services/collect/src/adapters/price/**",
         "docs/research/price-grid/**",
+        "tools/task_tests/T-DT-06/**",
         "docs/release-readiness/evidence/T-DT-06/**"
       ],
       "forbidden_paths": [
@@ -6146,11 +6323,13 @@
         "격자 출처 조사 기록, 가격 어댑터"
       ],
       "tests": [
-        "cargo test -p onjeon-collect price"
+        "cargo test -p onjeon-collect price",
+        "python3 -I tools/task_test_coverage.py --task T-DT-06"
       ],
       "done_criteria": [
         "같은 조건 가격만 비교에 들어간다",
-        "소스별 조회 한도·재사용 조건 기록(O02)"
+        "소스별 조회 한도·재사용 조건 기록(O02)",
+        "python3 -I tools/task_test_coverage.py --task T-DT-06"
       ],
       "required_test_ids": [],
       "features": [
@@ -6159,6 +6338,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/adapters/price/**",
+        "tools/task_tests/T-DT-06/**",
         "docs/release-readiness/evidence/T-DT-06/**"
       ],
       "immediate_audit": false,
@@ -6201,6 +6381,7 @@
       "canon_change": null,
       "allowed_paths": [
         "services/collect/src/discovery/**",
+        "tools/task_tests/T-DT-07/**",
         "docs/release-readiness/evidence/T-DT-07/**"
       ],
       "forbidden_paths": [
@@ -6239,13 +6420,15 @@
       "tests": [
         "cargo test -p onjeon-collect discovery",
         "시험 denominator-two-path-survey: 서로 다른 두 경로의 조사 에이전트가 각각 DiscoveryManifest를 만들고 대조 에이전트가 불일치·신규 발견·미탐색을 기록한다. 두 경로 중 하나만 실행했거나 두 에이전트가 같은 입력·경로를 쓰면 실패한다",
-        "시험 denominator-agreement-not-completeness: 두 경로의 일치, 신규 발견 0건, 포획 추정으로 누락 없음·완전성·전수를 선언하지 않는다. 추정치는 미탐색·차단·미공개와 별도로 공개한다"
+        "시험 denominator-agreement-not-completeness: 두 경로의 일치, 신규 발견 0건, 포획 추정으로 누락 없음·완전성·전수를 선언하지 않는다. 추정치는 미탐색·차단·미공개와 별도로 공개한다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-07"
       ],
       "done_criteria": [
         "조사 에이전트 둘이 서로 다른 경로(감독기관·협회 목록 경로, 보험사 공시실 목록 경로)를 사용하고, 대조 에이전트가 불일치·신규 발견·미탐색을 기록한다",
         "경로마다 DiscoveryManifest가 보존되고, 기대 항목·미탐색·차단이 분리된다",
         "두 경로의 일치·신규 발견 0건·포획 추정으로 누락 없음·완전성·전수를 판정하지 않는다. 추정치는 누락 신호로만 쓰고 미탐색·차단·미공개와 함께 공개한다",
-        "한 경로만으로 만든 분모나 탐색 결과를 그대로 쓰는 자기 참조 분모를 coverage-status의 분모 근거로 넘기지 않는다"
+        "한 경로만으로 만든 분모나 탐색 결과를 그대로 쓰는 자기 참조 분모를 coverage-status의 분모 근거로 넘기지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-07"
       ],
       "required_test_ids": [
         "denominator-two-path-survey",
@@ -6257,6 +6440,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/collect/src/discovery/**",
+        "tools/task_tests/T-DT-07/**",
         "docs/release-readiness/evidence/T-DT-07/**"
       ],
       "immediate_audit": false,
@@ -6299,7 +6483,8 @@
         "packages/schemas/**",
         "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
         "data/manifests/README.md",
-        "data/manifests/life-kyobo-lifeplanet/**"
+        "data/manifests/life-kyobo-lifeplanet/**",
+        "tools/task_tests/T-DT-08/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6338,13 +6523,15 @@
         "python3 -m unittest tools.tests.test_lifeplanet_pilot -v",
         "python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py",
         "cargo test -p onjeon-contracts --locked --offline lifeplanet_manifest",
-        "bash packages/schemas/codegen/gen.sh --check"
+        "bash packages/schemas/codegen/gen.sh --check",
+        "python3 -I tools/task_test_coverage.py --task T-DT-08"
       ],
       "done_criteria": [
         "모의 전송의 상품 목록 GET 2건에서 판매본 958행과 종류별 958건씩 기대 문서를 기록한다",
         "일반 인라인 스크립트의 명시적 빈 배열에서 종료를 기록하고 조건문 또는 nomodule에만 있는 대입은 공백으로 기록한다. 차단·구조 변경·미탐색을 구별한다",
         "공유 계약은 두 조회 탭의 누락·중복, 탭에 맞지 않는 요청, 조회 역할 목록과 판매본에서 문서 한 종류를 함께 뺀 기록을 거부한다",
-        "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다"
+        "발견한 링크와 원문 확보는 구별한다. 합성·로컬 재생 manifest는 fixture_only=true이고 P01·P02 완료 증거에 포함하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-DT-08"
       ],
       "required_test_ids": [],
       "features": [],
@@ -6359,7 +6546,8 @@
         "packages/schemas/**",
         "docs/blueprint/audits/2026-12-05_lifeplanet_enumeration_pilot.md",
         "data/manifests/README.md",
-        "data/manifests/life-kyobo-lifeplanet/**"
+        "data/manifests/life-kyobo-lifeplanet/**",
+        "tools/task_tests/T-DT-08/**"
       ],
       "immediate_audit": false,
       "blocked_by": null,
@@ -6402,6 +6590,7 @@
       "allowed_paths": [
         "services/api/src/public/coverage_status/**",
         "tools/ci/check_i17.py",
+        "tools/task_tests/T-AP-04/**",
         "docs/release-readiness/evidence/T-AP-04/**"
       ],
       "forbidden_paths": [
@@ -6442,7 +6631,8 @@
         "python3 -I tools/ci/check_i17.py",
         "시험 coverage-status-counts-acquired-only(09 P02): /v1/coverage-status의 층별 확보율 분자는 확보(원본+구획+판 연결) 항목만이고, 사유만 기록된 항목은 '미확보 사유 분포'에만 집계된다. 응답에 문서 종류별 확보율과 미확보 사유 분포가 함께 있다",
         "시험 coverage-copy-requires-denominator: 분모 근거가 없는 실제 공개 경로에서 전수·모든 상품 표시를 막는다(I17)",
-        "시험 coverage-denominator-basis-independent: /v1/coverage-status의 분모 근거는 서로 다른 두 조사 경로(감독기관·협회 목록, 보험사 공시실 목록)의 DiscoveryManifest를 포함한다. 탐색 결과만으로 만든 자기 참조 분모이거나 독립 경로가 둘 미만이면 '전수'·'모든 상품' 문구는 I17 린트에서 실패한다. 미탐색·차단 표면은 별도로 공개한다"
+        "시험 coverage-denominator-basis-independent: /v1/coverage-status의 분모 근거는 서로 다른 두 조사 경로(감독기관·협회 목록, 보험사 공시실 목록)의 DiscoveryManifest를 포함한다. 탐색 결과만으로 만든 자기 참조 분모이거나 독립 경로가 둘 미만이면 '전수'·'모든 상품' 문구는 I17 린트에서 실패한다. 미탐색·차단 표면은 별도로 공개한다",
+        "python3 -I tools/task_test_coverage.py --task T-AP-04"
       ],
       "done_criteria": [
         "분모 근거 없이 '전수'·'모든 상품' 문구가 나가지 않는다",
@@ -6451,7 +6641,8 @@
         "확보율 분자에 미확보 사유 기록 항목이 들어가지 않는다(09 P02)",
         "분모 근거는 서로 다른 두 조사 경로의 DiscoveryManifest를 포함한다. 한 경로만 쓰거나 탐색 결과를 그대로 분모로 쓰는 자기 참조 분모를 분모 근거로 인정하지 않는다",
         "독립 경로가 둘 미만이거나 자기 참조 분모이면 분모 근거 없이 '전수'·'모든 상품' 문구가 나가지 않는다(I17)",
-        "coverage-copy-requires-denominator 통과 및 과제 증거 경로에 실행 기록 등록"
+        "coverage-copy-requires-denominator 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-AP-04"
       ],
       "required_test_ids": [
         "coverage-status-counts-acquired-only",
@@ -6465,6 +6656,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/coverage_status/**",
+        "tools/task_tests/T-AP-04/**",
         "docs/release-readiness/evidence/T-AP-04/**"
       ],
       "immediate_audit": false,
@@ -6520,6 +6712,7 @@
         "infra/compose/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-PS-01/**",
         "docs/release-readiness/evidence/T-PS-01/**"
       ],
       "forbidden_paths": [
@@ -6555,13 +6748,15 @@
       ],
       "tests": [
         "cargo test -p onjeon-personal import",
-        "bash services/personal/test_isolation.sh"
+        "bash services/personal/test_isolation.sh",
+        "python3 -I tools/task_test_coverage.py --task T-PS-01"
       ],
       "done_criteria": [
         "비밀번호가 저장·로그에 남지 않는다",
         "사용자 확인 전 추출값이 계산에 쓰이지 않는다",
         "personal 실행 계정에 R2 토큰·공개 DB 쓰기 권한이 없다",
-        "합성 PDF로만 시험한다"
+        "합성 PDF로만 시험한다",
+        "python3 -I tools/task_test_coverage.py --task T-PS-01"
       ],
       "required_test_ids": [],
       "features": [
@@ -6573,6 +6768,7 @@
         "services/personal/**",
         "Cargo.toml",
         "Cargo.lock",
+        "tools/task_tests/T-PS-01/**",
         "docs/release-readiness/evidence/T-PS-01/**"
       ],
       "immediate_audit": true,
@@ -6618,6 +6814,7 @@
         "services/personal/src/mapping/**",
         "services/personal/tests/**",
         "packages/twin-runtime/src/contract_twin/**",
+        "tools/task_tests/T-PS-02/**",
         "docs/release-readiness/evidence/T-PS-02/**"
       ],
       "forbidden_paths": [
@@ -6653,12 +6850,14 @@
       ],
       "tests": [
         "cargo test -p onjeon-personal mapping",
-        "cargo test -p onjeon-twin-runtime contract_twin"
+        "cargo test -p onjeon-twin-runtime contract_twin",
+        "python3 -I tools/task_test_coverage.py --task T-PS-02"
       ],
       "done_criteria": [
         "ambiguous·unmatched면 그 계약에 기대는 결론만 보류되고 공개 비교는 제공된다(02 §1.6 결론별 의존 기록 규칙)",
         "최신 약관이 자동 적용되지 않는다",
-        "공개 노드는 릴리스 고정 ID로만 참조(K8)"
+        "공개 노드는 릴리스 고정 ID로만 참조(K8)",
+        "python3 -I tools/task_test_coverage.py --task T-PS-02"
       ],
       "required_test_ids": [],
       "features": [
@@ -6671,6 +6870,7 @@
       "conflict_paths": [
         "services/personal/src/mapping/**",
         "packages/twin-runtime/src/contract_twin/**",
+        "tools/task_tests/T-PS-02/**",
         "docs/release-readiness/evidence/T-PS-02/**"
       ],
       "immediate_audit": true,
@@ -6716,6 +6916,7 @@
         "services/personal/src/export/**",
         "services/personal/src/family_history/**",
         "services/personal/tests/**",
+        "tools/task_tests/T-PS-03/**",
         "docs/release-readiness/evidence/T-PS-03/**"
       ],
       "forbidden_paths": [
@@ -6752,13 +6953,15 @@
       "tests": [
         "cargo test -p onjeon-personal consent",
         "cargo test -p onjeon-personal deletion",
-        "cargo test -p onjeon-personal export"
+        "cargo test -p onjeon-personal export",
+        "python3 -I tools/task_test_coverage.py --task T-PS-03"
       ],
       "done_criteria": [
         "삭제 뒤 진행 중 작업이 데이터를 되살리지 않는다(ONJ-PS-S-031)",
         "백업 복원 시 삭제 표시 재적용",
         "가족력에서 확률·필요액이 생성되지 않는다",
-        "동의 철회 시 꺼지는 기능 목록"
+        "동의 철회 시 꺼지는 기능 목록",
+        "python3 -I tools/task_test_coverage.py --task T-PS-03"
       ],
       "required_test_ids": [],
       "features": [
@@ -6771,6 +6974,7 @@
       "conflict_paths": [
         "services/personal/src/consent/**",
         "services/personal/src/deletion/**",
+        "tools/task_tests/T-PS-03/**",
         "docs/release-readiness/evidence/T-PS-03/**"
       ],
       "immediate_audit": true,
@@ -6814,6 +7018,7 @@
       "allowed_paths": [
         "packages/rules-engine/**",
         "packages/twin-runtime/**",
+        "tools/task_tests/T-TW-05/**",
         "docs/release-readiness/evidence/T-TW-05/**"
       ],
       "forbidden_paths": [
@@ -6853,7 +7058,8 @@
         "cargo test -p onjeon-twin-runtime plan_diff",
         "시험 switch-diff-evidence-trace(09 P12 갈아타기): 현재 계약 트윈과 보완안 트윈의 두 안 차이(diff_type별 항목: 면책 재시작·감액·해지 손실·줄어드는 보장)마다 trace[].evidence_ref로 입력·조건·규칙·약관 조항까지 추적되고, 근거가 끊긴 항목은 사실로 표시되지 않는다(I6)",
         "시험 multi-contract-relation-trace(09 P13): 정액 중복·실손 비례분담 결과의 각 계약 몫이 어느 계약의 어느 규칙·조항·입력에서 왔는지 추적되고, 합산이 금지된 경우 그 사유(규칙·조항)가 근거로 보인다",
-        "시험 plan-diff-includes-losses: 두 안 비교가 줄어드는 보장·면책·감액·제외를 각각 반환한다(I9)"
+        "시험 plan-diff-includes-losses: 두 안 비교가 줄어드는 보장·면책·감액·제외를 각각 반환한다(I9)",
+        "python3 -I tools/task_test_coverage.py --task T-TW-05"
       ],
       "done_criteria": [
         "지원 여부를 확인하지 않은 합산이 거부된다",
@@ -6861,7 +7067,8 @@
         "자동차보험은 범위 밖으로 표시(ADR-0018)",
         "W6 공시이율 입력은 ParameterTable에서만",
         "갈아타기와 여러 계약 관계 결과가 입력·조건·규칙·약관 근거까지 추적된다(switch-diff-evidence-trace, multi-contract-relation-trace)",
-        "plan-diff-includes-losses 통과 및 과제 증거 경로에 실행 기록 등록"
+        "plan-diff-includes-losses 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-TW-05"
       ],
       "required_test_ids": [
         "switch-diff-evidence-trace",
@@ -6880,6 +7087,7 @@
       "conflict_paths": [
         "packages/rules-engine/src/**",
         "packages/twin-runtime/**",
+        "tools/task_tests/T-TW-05/**",
         "docs/release-readiness/evidence/T-TW-05/**",
         "packages/rules-engine/Cargo.toml",
         "packages/rules-engine/order-tests/Cargo.lock",
@@ -6924,6 +7132,7 @@
         "packages/twin-runtime/src/dependency/**",
         "packages/twin-runtime/tests/**",
         "services/api/src/compose/**",
+        "tools/task_tests/T-TW-06/**",
         "docs/release-readiness/evidence/T-TW-06/**"
       ],
       "forbidden_paths": [
@@ -6964,13 +7173,15 @@
         "cargo test -p onjeon-twin-runtime dependency",
         "시험 partial-hold-independent-contract-kept: 확인된 독립 계약 A와 연결 미확인(ambiguous) 계약 B를 한 요청에 넣으면 A의 담보별 결과가 held 없이 그대로 응답에 실리고, B에 의존하는 합계·비교만 partial/held가 된다. 이전 정본 문구('버전 불확실하면 개인 계산 보류')의 일괄 차단과 다른 동작이며 채택 필요 항목으로 올렸다(07 A-01)",
         "시험 no-completeness-from-equal-candidates: 판매 구성 후보 두 개가 모두 ambiguous이고 두 후보로 계산한 결과가 같아도 결론을 confirmed로 올리지 않는다. dependency_state=held 유지, 설명에 '후보가 같은 결과를 내지만 판은 미확인'",
-        "시험 uncertainty-partial-hold: 계약 A(판 확인)·B(판 ambiguous). (1) A 단독 결론은 kept, B 단독 결론은 held(의존 집합에 B의 uses_edition 미확인 포함). (2) A+B 합산 결론은 partial(excluded_contracts=[B]) 또는 합산이 의미를 잃는 경우(실손 비례분담) held. (3) B의 미확인이 A 결론의 의존 집합에 없으면 A는 영향받지 않는다. (4) 의존 기록이 없는 결론은 '의존 미확인'으로 넓게 보류된다"
+        "시험 uncertainty-partial-hold: 계약 A(판 확인)·B(판 ambiguous). (1) A 단독 결론은 kept, B 단독 결론은 held(의존 집합에 B의 uses_edition 미확인 포함). (2) A+B 합산 결론은 partial(excluded_contracts=[B]) 또는 합산이 의미를 잃는 경우(실손 비례분담) held. (3) B의 미확인이 A 결론의 의존 집합에 없으면 A는 영향받지 않는다. (4) 의존 기록이 없는 결론은 '의존 미확인'으로 넓게 보류된다",
+        "python3 -I tools/task_test_coverage.py --task T-TW-06"
       ],
       "done_criteria": [
         "uncertainty-partial-hold (1)~(4) 통과",
         "결론마다 의존 집합이 있고 비어 있으면 '의존 미확인'",
         "미확인과 겹치지 않는 결론은 보류되지 않는다",
-        "합산 결론의 excluded_contracts가 응답에 실린다"
+        "합산 결론의 excluded_contracts가 응답에 실린다",
+        "python3 -I tools/task_test_coverage.py --task T-TW-06"
       ],
       "required_test_ids": [
         "uncertainty-partial-hold",
@@ -6985,6 +7196,7 @@
       "conflict_paths": [
         "packages/twin-runtime/src/dependency/**",
         "services/api/src/compose/**",
+        "tools/task_tests/T-TW-06/**",
         "docs/release-readiness/evidence/T-TW-06/**"
       ],
       "immediate_audit": true,
@@ -7024,6 +7236,7 @@
       "canon_change": null,
       "allowed_paths": [
         "services/api/src/personal/**",
+        "tools/task_tests/T-AP-05/**",
         "docs/release-readiness/evidence/T-AP-05/**"
       ],
       "forbidden_paths": [
@@ -7060,14 +7273,16 @@
       ],
       "tests": [
         "cargo test -p onjeon-api personal",
-        "bash services/api/contract_test.sh personal"
+        "bash services/api/contract_test.sh personal",
+        "python3 -I tools/task_test_coverage.py --task T-AP-05"
       ],
       "done_criteria": [
         "개인 응답은 공개 캐시에 들어가지 않는다",
         "예산 필터는 같은 비교 기준 안에서만",
         "초안 저장 시 release_id·기준일·가정 고정",
         "철회 릴리스 결과는 withdrawn",
-        "판이 불명확한 계약이 있어도 다른 계약의 독립 결과가 응답에 있다"
+        "판이 불명확한 계약이 있어도 다른 계약의 독립 결과가 응답에 있다",
+        "python3 -I tools/task_test_coverage.py --task T-AP-05"
       ],
       "required_test_ids": [],
       "features": [
@@ -7081,6 +7296,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/personal/**",
+        "tools/task_tests/T-AP-05/**",
         "docs/release-readiness/evidence/T-AP-05/**"
       ],
       "immediate_audit": false,
@@ -7122,6 +7338,7 @@
         "services/api/src/public/need/**",
         "services/api/src/personal/need/**",
         "services/personal/src/assumptions/**",
+        "tools/task_tests/T-AP-09/**",
         "docs/release-readiness/evidence/T-AP-09/**"
       ],
       "forbidden_paths": [
@@ -7165,7 +7382,8 @@
         "시험 reason-evidence-by-kind(재검토 R06③): 이유 종류별 근거를 검사한다. 사실 이유(statement_kind=fact) → assertion_refs가 릴리스 안 accepted 주장이어야 한다. 가정 이유(user_assumption) → user_assumption_ref가 개인 영역의 사용자 가정 판이어야 한다. 기준 평가 이유(criteria_eval) → criterion_version_ref가 기준 릴리스에 있고 criteria_application 승인분이어야 한다. 계산 결과 이유(calc_result) → eval_ref. 미확인 이유(unknown) → unknown_overlap 참조. 종류에 맞는 근거가 없는 이유는 응답에 실리지 않는다. 적용 승인 전(criteria_application 없음)에는 기준 평가 이유가 0건이고 사실·가정 이유만 실린다",
         "시험 need-result-reasons: (1) 모든 결과에 verdict와 이유 1개 이상. (2) 이유마다 statement_kind에 맞는 근거가 있다(reason-evidence-by-kind: 사실 이유→주장, 가정 이유→사용자 가정, 기준 평가 이유→기준 릴리스의 기준 판). (3) 'no_add(추가 없음)'와 'keep(유지)'가 실제로 나오는 입력 사례가 있다. (4) 기준 판을 정정하면 지난 결과가 영향 목록에 잡힌다. (5) 종합 점수·순위가 응답에 없다. (6) 가족력만으로 review_add가 나오지 않는다",
         "시험 no-composite-score(09 P17): 공개·개인 필요성 판단의 모든 응답과 스키마에 종합 점수·순위·추천 정답이 없고, keep·no_add·hold·review_add 결과마다 statement_kind별 이유와 근거 연결이 있다. score/rank 또는 추천 정답을 추가하거나 이유·근거를 제거한 변이는 실패한다",
-        "시험 need-independent-of-paid-fields: 광고비·수수료가 필요성 판단 입력 타입에 없고, 해당 메타데이터만 바꾸어도 판단·이유가 불변이다(I10)"
+        "시험 need-independent-of-paid-fields: 광고비·수수료가 필요성 판단 입력 타입에 없고, 해당 메타데이터만 바꾸어도 판단·이유가 불변이다(I10)",
+        "python3 -I tools/task_test_coverage.py --task T-AP-09"
       ],
       "done_criteria": [
         "need-result-reasons (1)~(6)·reason-evidence-by-kind 통과",
@@ -7173,7 +7391,8 @@
         "기준 평가 이유·기본값은 criteria_application(서비스 적용 승인 관문) 승인분만 쓰고 없으면 사실·사용자 가정 이유만",
         "결론을 바꾸는 입력만 추가 질문으로 나간다",
         "no-composite-score 통과: 공개·개인 필요성 판단 응답에 종합 점수·순위·추천 정답 없이 종류별 이유와 근거가 제공된다(09 P17)",
-        "need-independent-of-paid-fields 통과 및 과제 증거 경로에 실행 기록 등록"
+        "need-independent-of-paid-fields 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-AP-09"
       ],
       "required_test_ids": [
         "need-result-reasons",
@@ -7190,6 +7409,7 @@
       "conflict_paths": [
         "services/api/src/public/need/**",
         "services/api/src/personal/need/**",
+        "tools/task_tests/T-AP-09/**",
         "docs/release-readiness/evidence/T-AP-09/**"
       ],
       "immediate_audit": false,
@@ -7235,6 +7455,7 @@
         "apps/web/app/(public)/**",
         "apps/web/package.json",
         "apps/web/lib/**",
+        "tools/task_tests/T-WB-01/**",
         "docs/release-readiness/evidence/T-WB-01/**",
         "apps/web/app/layout.tsx",
         "apps/web/app/globals.css",
@@ -7281,7 +7502,8 @@
         "cd apps/web && npx next build",
         "cd apps/web && npm test -- coverage",
         "시험 public-web-accessibility(09 P19): 공개 웹 실제 경로에서 브라우저 200% 확대, 일반 텍스트 4.5:1·큰 텍스트와 필수 비텍스트 3:1, 제목·이름·역할·상태·읽기 순서·활성화 시맨틱 회귀 시험과 웹 스크린 리더 실행 기록",
-        "python3 -I tools/ci/check_release_copy.py"
+        "python3 -I tools/ci/check_release_copy.py",
+        "python3 -I tools/task_test_coverage.py --task T-WB-01"
       ],
       "done_criteria": [
         "'전문가 검수'·'검수 완료' 문구가 없다(I15)",
@@ -7289,7 +7511,8 @@
         "실제 집계로 렌더링된다",
         "`npx next build`가 성공하고 실제 빌드 산출물을 만든다(개발 서버·모의 렌더링만으로 대체하지 않는다)",
         "빌드 산출물에서 `/coverage`가 실제 분모·층별 확보율 집계로 렌더링된다(`npm test -- coverage`)",
-        "공개 웹의 09 P19 접근성 회귀 시험과 웹 스크린 리더 실행 기록을 등록한다"
+        "공개 웹의 09 P19 접근성 회귀 시험과 웹 스크린 리더 실행 기록을 등록한다",
+        "python3 -I tools/task_test_coverage.py --task T-WB-01"
       ],
       "required_test_ids": [
         "public-web-accessibility"
@@ -7303,6 +7526,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/web/app/(public)/**",
+        "tools/task_tests/T-WB-01/**",
         "docs/release-readiness/evidence/T-WB-01/**",
         "apps/web/package-lock.json",
         "apps/web/package.json"
@@ -7348,6 +7572,7 @@
       "allowed_paths": [
         "apps/web/app/console/**",
         "services/api/src/console/**",
+        "tools/task_tests/T-WB-02/**",
         "docs/release-readiness/evidence/T-WB-02/**"
       ],
       "forbidden_paths": [
@@ -7384,13 +7609,15 @@
       ],
       "tests": [
         "cd apps/web && npm test -- console",
-        "cargo test -p onjeon-api console"
+        "cargo test -p onjeon-api console",
+        "python3 -I tools/task_test_coverage.py --task T-WB-02"
       ],
       "done_criteria": [
         "사용자 원본·건강정보가 어떤 관제 응답에도 없다",
         "정책 변경은 정책 소유자 역할만",
         "문의 발송 기능이 없다",
-        "실제 파이프라인 상태를 보여 준다"
+        "실제 파이프라인 상태를 보여 준다",
+        "python3 -I tools/task_test_coverage.py --task T-WB-02"
       ],
       "required_test_ids": [],
       "features": [
@@ -7400,6 +7627,7 @@
       "conflict_paths": [
         "apps/web/app/console/**",
         "services/api/src/console/**",
+        "tools/task_tests/T-WB-02/**",
         "docs/release-readiness/evidence/T-WB-02/**"
       ],
       "immediate_audit": false,
@@ -7442,6 +7670,7 @@
       "allowed_paths": [
         "services/api/src/public/error_reports/**",
         "services/knowledge/isolation/**",
+        "tools/task_tests/T-AP-06/**",
         "docs/release-readiness/evidence/T-AP-06/**"
       ],
       "forbidden_paths": [
@@ -7478,12 +7707,14 @@
       ],
       "tests": [
         "cargo test -p onjeon-api error_reports",
-        "cargo test -p onjeon-knowledge isolation"
+        "cargo test -p onjeon-knowledge isolation",
+        "python3 -I tools/task_test_coverage.py --task T-AP-06"
       ],
       "done_criteria": [
         "자동 전달은 공개 근거 ID뿐",
         "영향 결과만 hold로 바뀌고 정정 이력이 남는다",
-        "위험한 과거 규칙으로의 단순 롤백이 정상 복구로 취급되지 않는다"
+        "위험한 과거 규칙으로의 단순 롤백이 정상 복구로 취급되지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-AP-06"
       ],
       "required_test_ids": [],
       "features": [
@@ -7495,6 +7726,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/public/error_reports/**",
+        "tools/task_tests/T-AP-06/**",
         "docs/release-readiness/evidence/T-AP-06/**"
       ],
       "immediate_audit": false,
@@ -7536,6 +7768,7 @@
         "services/knowledge/gaps/**",
         "services/api/src/public/gaps/**",
         "apps/web/app/console/gaps/**",
+        "tools/task_tests/T-KN-10/**",
         "docs/release-readiness/evidence/T-KN-10/**"
       ],
       "forbidden_paths": [
@@ -7570,12 +7803,14 @@
         "공백·작업 조회 API, 회신 주장별 평가 입력 형식"
       ],
       "tests": [
-        "cargo test -p onjeon-knowledge gaps"
+        "cargo test -p onjeon-knowledge gaps",
+        "python3 -I tools/task_test_coverage.py --task T-KN-10"
       ],
       "done_criteria": [
         "문의를 보내지 않았으면 '확인 중'이 표시되지 않는다",
         "회신이 와도 질문에 답하지 않았으면 공백이 남는다",
-        "발송 기능·외부 전송 코드가 없다"
+        "발송 기능·외부 전송 코드가 없다",
+        "python3 -I tools/task_test_coverage.py --task T-KN-10"
       ],
       "required_test_ids": [],
       "features": [
@@ -7584,6 +7819,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/knowledge/gaps/**",
+        "tools/task_tests/T-KN-10/**",
         "docs/release-readiness/evidence/T-KN-10/**"
       ],
       "immediate_audit": false,
@@ -7625,6 +7861,7 @@
       "allowed_paths": [
         "services/knowledge/gaps/inquiry/**",
         "apps/web/app/console/gaps/inquiry/**",
+        "tools/task_tests/T-KN-11/**",
         "docs/release-readiness/evidence/T-KN-11/**"
       ],
       "forbidden_paths": [
@@ -7657,11 +7894,13 @@
         "초안 생성기, 사용자 승인 뒤 수동 발송 기록(자동 발송 없음)"
       ],
       "tests": [
-        "cargo test -p onjeon-knowledge inquiry"
+        "cargo test -p onjeon-knowledge inquiry",
+        "python3 -I tools/task_test_coverage.py --task T-KN-11"
       ],
       "done_criteria": [
         "자동 발송 경로가 없다(정적 검사)",
-        "초안에 AI 작성 보조 표시"
+        "초안에 AI 작성 보조 표시",
+        "python3 -I tools/task_test_coverage.py --task T-KN-11"
       ],
       "required_test_ids": [],
       "features": [
@@ -7670,6 +7909,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/knowledge/gaps/inquiry/**",
+        "tools/task_tests/T-KN-11/**",
         "docs/release-readiness/evidence/T-KN-11/**"
       ],
       "immediate_audit": false,
@@ -7713,6 +7953,7 @@
       "allowed_paths": [
         "services/api/src/public/comparisons/**",
         "apps/mobile/lib/features/compare/**",
+        "tools/task_tests/T-AP-07/**",
         "docs/release-readiness/evidence/T-AP-07/**"
       ],
       "forbidden_paths": [
@@ -7753,7 +7994,8 @@
         "시험 first-view-priority(09 P15): 담당 기준 화면(같은 담보 비교)마다 첫 뷰(스크롤·탭 없이 보이는 영역)에 상황, 금액과 보장, 중요한 차이, 필요한 질문(decisive_inputs·unresolved)이 있는지 캡처를 기준 화면과 대조한다",
         "시험 no-composite-score(09 P17): 모든 응답·화면에 종합 점수·순위·추천 정답·'최선' 표시가 없고, 결과마다 이유(사실/기준 평가/사용자 가정)와 근거 연결이 보인다. 뷰모델·OpenAPI 스키마에 score/rank 필드가 없다(정적 검사)",
         "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
-        "시험 comparison-independent-of-paid-fields: 광고비·수수료가 비교 입력 타입에 없고, 같은 상품·조건에서 해당 메타데이터만 바꾸어도 결과·순서·노출이 불변이다(I10)"
+        "시험 comparison-independent-of-paid-fields: 광고비·수수료가 비교 입력 타입에 없고, 같은 상품·조건에서 해당 메타데이터만 바꾸어도 결과·순서·노출이 불변이다(I10)",
+        "python3 -I tools/task_test_coverage.py --task T-AP-07"
       ],
       "done_criteria": [
         "큰 금액 자리에는 scenario: 출처만",
@@ -7763,7 +8005,8 @@
         "비교 응답에 종합 점수·순위가 없고 확인 필요 상품이 같은 목록에 있다(09 P17)",
         "담당 기준 화면의 첫 뷰에 상황·금액과 보장·중요한 차이·필요한 질문이 스크롤·탭 없이 보이는 캡처 대조를 통과한다(09 P15)",
         "비교 응답과 화면에서 결과를 바꾸는 조건·미확인 입력이 생략되거나 접힘 뒤에 숨지 않는다(09 P16)",
-        "comparison-independent-of-paid-fields 통과 및 과제 증거 경로에 실행 기록 등록"
+        "comparison-independent-of-paid-fields 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-AP-07"
       ],
       "required_test_ids": [
         "first-view-priority",
@@ -7779,6 +8022,7 @@
       "conflict_paths": [
         "services/api/src/public/comparisons/**",
         "apps/mobile/lib/features/compare/**",
+        "tools/task_tests/T-AP-07/**",
         "docs/release-readiness/evidence/T-AP-07/**"
       ],
       "immediate_audit": false,
@@ -7823,6 +8067,7 @@
       "allowed_paths": [
         "services/api/src/personal/events/**",
         "apps/mobile/lib/features/actual_event/**",
+        "tools/task_tests/T-AP-08/**",
         "docs/release-readiness/evidence/T-AP-08/**"
       ],
       "forbidden_paths": [
@@ -7859,14 +8104,16 @@
       "tests": [
         "cargo test -p onjeon-api events",
         "cd apps/mobile && flutter test actual_event",
-        "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다"
+        "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
+        "python3 -I tools/task_test_coverage.py --task T-AP-08"
       ],
       "done_criteria": [
         "사진·진단서 입력 경로가 없다(ADR-0005 유지)",
         "코드 미확인은 undetermined",
         "청구 대행·서류 전송 기능이 없다",
         "결과를 바꾸는 미확인과 확인 주체가 응답에서 생략되지 않는다(09 P16)",
-        "실제 사건 화면의 결과를 바꾸는 미확인과 확인 주체가 접힘·생략 없이 결과 보기 전에 표시된다(09 P16)"
+        "실제 사건 화면의 결과를 바꾸는 미확인과 확인 주체가 접힘·생략 없이 결과 보기 전에 표시된다(09 P16)",
+        "python3 -I tools/task_test_coverage.py --task T-AP-08"
       ],
       "required_test_ids": [
         "decisive-conditions-not-hidden"
@@ -7877,6 +8124,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/api/src/personal/events/**",
+        "tools/task_tests/T-AP-08/**",
         "docs/release-readiness/evidence/T-AP-08/**"
       ],
       "immediate_audit": false,
@@ -7922,6 +8170,7 @@
         "apps/mobile/lib/features/what_if/**",
         "apps/mobile/lib/features/me/**",
         "apps/mobile/lib/features/import/**",
+        "tools/task_tests/T-MB-04/**",
         "docs/release-readiness/evidence/T-MB-04/**"
       ],
       "forbidden_paths": [
@@ -7963,7 +8212,8 @@
         "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
         "시험 first-view-priority(09 P15): 담당 기준 화면(내 설계·두 안 비교·만약에)마다 첫 뷰(스크롤·탭 없이 보이는 영역)에 상황, 금액과 보장, 중요한 차이, 필요한 질문(decisive_inputs·unresolved)이 있는지 캡처를 기준 화면과 대조한다",
         "시험 no-composite-score(09 P17): 모든 응답·화면에 종합 점수·순위·추천 정답·'최선' 표시가 없고, 결과마다 이유(사실/기준 평가/사용자 가정)와 근거 연결이 보인다. 뷰모델·OpenAPI 스키마에 score/rank 필드가 없다(정적 검사)",
-        "시험 plan-diff-displays-losses: 실제 두 안 비교 화면에 줄어드는 보장·면책·감액·제외를 표시한다(I9)"
+        "시험 plan-diff-displays-losses: 실제 두 안 비교 화면에 줄어드는 보장·면책·감액·제외를 표시한다(I9)",
+        "python3 -I tools/task_test_coverage.py --task T-MB-04"
       ],
       "done_criteria": [
         "예산을 올려도 반드시 더 가입하는 결과가 되지 않는다",
@@ -7973,7 +8223,8 @@
         "'추가 없음'·'유지' 결과가 화면에 그대로 보이고 가입 권고처럼 꾸며지지 않는다",
         "내 설계·두 안 비교에 종합 점수·순위가 없고 결과를 바꾸는 조건이 숨지 않는다(09 P16·P17)",
         "담당 기준 화면의 첫 뷰에 상황·금액과 보장·중요한 차이·필요한 질문이 스크롤·탭 없이 보이는 캡처 대조를 통과한다(09 P15)",
-        "plan-diff-displays-losses 통과 및 과제 증거 경로에 실행 기록 등록"
+        "plan-diff-displays-losses 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-MB-04"
       ],
       "required_test_ids": [
         "first-view-priority",
@@ -7995,6 +8246,7 @@
         "apps/mobile/lib/features/what_if/**",
         "apps/mobile/lib/features/me/**",
         "apps/mobile/lib/features/import/**",
+        "tools/task_tests/T-MB-04/**",
         "docs/release-readiness/evidence/T-MB-04/**"
       ],
       "immediate_audit": false,
@@ -8039,6 +8291,7 @@
       "canon_change": null,
       "allowed_paths": [
         "apps/mobile/**",
+        "tools/task_tests/T-MB-03/**",
         "docs/release-readiness/evidence/T-MB-03/**"
       ],
       "forbidden_paths": [
@@ -8078,7 +8331,8 @@
         "시험 decisive-conditions-not-hidden(09 P16): 결과를 바꾸는 조건(면책·제외·감액·한도·미확인 입력·확인 주체)이 접힘·생략·'더 보기' 뒤에 숨지 않고 첫 화면 또는 단계 안에 항상 표시되며, 결과 금액을 보기 전에 지나칠 수 없다. 조건을 숨긴 변이 화면을 넣으면 시험이 실패한다",
         "시험 no-composite-score(09 P17): 모든 응답·화면에 종합 점수·순위·추천 정답·'최선' 표시가 없고, 결과마다 이유(사실/기준 평가/사용자 가정)와 근거 연결이 보인다. 뷰모델·OpenAPI 스키마에 score/rank 필드가 없다(정적 검사)",
         "시험 mobile-screen-accessibility(09 P19): 실제 앱 화면에서 시스템 글자 200% 확대, 일반 텍스트 4.5:1·큰 텍스트와 필수 비텍스트 3:1, 제목·이름·역할·상태·읽기 순서·활성화 시맨틱 회귀 시험과 TalkBack·VoiceOver 실행 기록",
-        "python3 -I tools/ci/check_release_copy.py"
+        "python3 -I tools/ci/check_release_copy.py",
+        "python3 -I tools/task_test_coverage.py --task T-MB-03"
       ],
       "done_criteria": [
         "상태 카탈로그 1:1",
@@ -8088,7 +8342,8 @@
         "첫 뷰 우선순위·결과를 바꾸는 조건 비은닉·종합점수 없음이 전 화면에서 확인된다(09 P15~P17)",
         "실제 앱 화면의 09 P19 접근성 회귀 시험과 TalkBack·VoiceOver 실행 기록을 등록한다",
         "모바일 화면·표시 자원에 전문가 검수·검수 완료 문구가 없다(I15)",
-        "`flutter build apk --debug`가 성공하고 실제 앱 번들을 만든다(위젯 시험만으로 대체하지 않는다)"
+        "`flutter build apk --debug`가 성공하고 실제 앱 번들을 만든다(위젯 시험만으로 대체하지 않는다)",
+        "python3 -I tools/task_test_coverage.py --task T-MB-03"
       ],
       "required_test_ids": [
         "first-view-priority",
@@ -8105,6 +8360,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "apps/mobile/lib/features/**",
+        "tools/task_tests/T-MB-03/**",
         "docs/release-readiness/evidence/T-MB-03/**",
         "apps/mobile/pubspec.lock",
         "apps/mobile/pubspec.yaml"
@@ -8151,6 +8407,7 @@
         "services/personal/tests/leak/**",
         "services/api/tests/leak/**",
         "tools/ci/**",
+        "tools/task_tests/T-PS-04/**",
         "docs/release-readiness/evidence/T-PS-04/**"
       ],
       "forbidden_paths": [
@@ -8189,13 +8446,15 @@
         "cargo test -p onjeon-personal leak",
         "cargo test -p onjeon-api leak",
         "python3 -I tools/ci/check_leak.py",
-        "시험 private-data-does-not-leak: 로그·분석·외부 AI·보험사/설계사 전송 경계에서 민감정보 누출과 외부 AI 동의·최소화·처리 조건 우회를 거부한다(I11)"
+        "시험 private-data-does-not-leak: 로그·분석·외부 AI·보험사/설계사 전송 경계에서 민감정보 누출과 외부 AI 동의·최소화·처리 조건 우회를 거부한다(I11)",
+        "python3 -I tools/task_test_coverage.py --task T-PS-04"
       ],
       "done_criteria": [
         "민감도 라벨 값이 로그·분석·크래시·공개 응답·관제 응답에 나타나면 실패",
         "다른 계정의 자료가 403이고 존재 여부도 새지 않는다",
         "개인 문서에서 발견한 상품 식별 후보가 수집 큐로 가지 않는다",
-        "private-data-does-not-leak 통과 및 과제 증거 경로에 실행 기록 등록"
+        "private-data-does-not-leak 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-PS-04"
       ],
       "required_test_ids": [
         "private-data-does-not-leak"
@@ -8207,6 +8466,7 @@
       "parallel_ok": true,
       "conflict_paths": [
         "services/personal/tests/leak/**",
+        "tools/task_tests/T-PS-04/**",
         "docs/release-readiness/evidence/T-PS-04/**"
       ],
       "immediate_audit": true,
@@ -8253,6 +8513,7 @@
         "services/api/src/ops/**",
         "tools/drills/circuit_breaker.sh",
         "tools/drills/rollback.sh",
+        "tools/task_tests/T-OP-05/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "forbidden_paths": [
@@ -8293,12 +8554,14 @@
       "tests": [
         "bash tools/drills/circuit_breaker.sh",
         "bash tools/drills/rollback.sh",
-        "시험 rollback-manifest-swap: 공개 후보 릴리스 환경에서 활성 manifest 포인터만 원자 교체한다. 무결성 위반 대상은 거부하고 두 manifest·원문·규칙은 그대로이며 사용 제한과 위험한 과거 결과의 hold가 유지된다(I16). 로컬 drill의 합성 출력은 서비스 경로 검증을 보조한다"
+        "시험 rollback-manifest-swap: 공개 후보 릴리스 환경에서 활성 manifest 포인터만 원자 교체한다. 무결성 위반 대상은 거부하고 두 manifest·원문·규칙은 그대로이며 사용 제한과 위험한 과거 결과의 hold가 유지된다(I16). 로컬 drill의 합성 출력은 서비스 경로 검증을 보조한다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-05"
       ],
       "done_criteria": [
         "연습마다 실행 기록이 있다",
         "롤백이 문제 있는 결과를 다시 유효하게 만들지 않는다",
-        "rollback-manifest-swap 통과 및 과제 증거 경로에 실행 기록 등록"
+        "rollback-manifest-swap 통과 및 과제 증거 경로에 실행 기록 등록",
+        "python3 -I tools/task_test_coverage.py --task T-OP-05"
       ],
       "required_test_ids": [
         "rollback-manifest-swap"
@@ -8313,6 +8576,7 @@
         "docs/runbooks/**",
         "tools/drills/circuit_breaker.sh",
         "tools/drills/rollback.sh",
+        "tools/task_tests/T-OP-05/**",
         "docs/release-readiness/evidence/T-OP-05/**"
       ],
       "immediate_audit": false,
@@ -8351,6 +8615,7 @@
       "allowed_paths": [
         "docs/security/**",
         "infra/**",
+        "tools/task_tests/T-OP-06/**",
         "docs/release-readiness/evidence/T-OP-06/**"
       ],
       "forbidden_paths": [
@@ -8383,19 +8648,24 @@
         "항목별 결과 기록"
       ],
       "tests": [
-        "시험 (점검 작업)"
+        "시험 security-inspection-evidence: 점검 작업. 위협 모델 항목별 점검·복구 연습 증거와 결과를 검증하는 시험. 기록 부재는 실패",
+        "python3 -I tools/task_test_coverage.py --task T-OP-06"
       ],
       "done_criteria": [
         "항목별 결과가 있고 미해결은 미해결로 적혀 있다",
-        "미해결로 기록한 점검 항목은 다른 목적 행의 완료 근거가 아니다. 미해결 상태를 '완료'로 바꾸지 않는다."
+        "미해결로 기록한 점검 항목은 다른 목적 행의 완료 근거가 아니다. 미해결 상태를 '완료'로 바꾸지 않는다.",
+        "python3 -I tools/task_test_coverage.py --task T-OP-06"
       ],
-      "required_test_ids": [],
+      "required_test_ids": [
+        "security-inspection-evidence"
+      ],
       "features": [
         "security"
       ],
       "parallel_ok": true,
       "conflict_paths": [
         "docs/security/**",
+        "tools/task_tests/T-OP-06/**",
         "docs/release-readiness/evidence/T-OP-06/**"
       ],
       "immediate_audit": false,
@@ -8439,6 +8709,7 @@
       "canon_change": null,
       "allowed_paths": [
         "docs/ux-tests/**",
+        "tools/task_tests/T-UX-01/**",
         "docs/release-readiness/evidence/T-UX-01/**"
       ],
       "forbidden_paths": [
@@ -8473,12 +8744,13 @@
         "확인 회차 결과 레코드(docs/release-readiness/evidence/T-UX-01/confirmation-round.json)의 PREREG 해시·새 참가자 수·과제별 통과 수치·U7 결과"
       ],
       "tests": [
-        "시험 (사용자 시험)",
         "python3 -I tools/ci/check_ux_test_result.py --contract",
         "python3 -I tools/ci/check_ux_test_result.py --result docs/release-readiness/evidence/T-UX-01/confirmation-round.json",
         "시험 ux-prereg-frozen: 첫 세션 전 커밋한 PREREG 사본이 DEC-D-16 U1~U7 과제·수치·표본 기준과 소유자 확인을 기록하고, 시험 시작 전 고정 해시가 일치해야 한다. 시작 뒤 기준 변경은 그 회차를 무효로 한다",
         "시험 ux-confirmation-round-passed: 새 비전문가 참가자 12명 이상 확인 회차에서 U1~U7을 과제별로 판정해 U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제 동일 오해 3명 이상 없음. 1회차(8~12명) 결과만으로는 통과가 아니다",
-        "시험 ux-u7-explanation-vs-source: 확인 회차의 U7 '설명과 원문 대조' 결과를 k/n과 동일 오해 수로 기록하고 DEC-D-16 90% 기준으로 판정한다(09 P18)"
+        "시험 ux-u7-explanation-vs-source: 확인 회차의 U7 '설명과 원문 대조' 결과를 k/n과 동일 오해 수로 기록하고 DEC-D-16 90% 기준으로 판정한다(09 P18)",
+        "시험 user-comprehension-evidence: 사용자 시험. 사전 고정 과제·수락 수치·U7 결과 기록을 검증하는 시험. 구현자 점검을 사용자 증거로 통과시키지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-UX-01"
       ],
       "done_criteria": [
         "수락 수치가 시험 전에 고정되어 있다",
@@ -8490,17 +8762,20 @@
         "확인 회차는 1회차와 별도로 새 비전문가 참가자 12명 이상에게 가상 계약만 사용해 수행하고, 개인 계약·건강·가족 데이터를 쓰지 않는다(DEC-D-16 §2).",
         "확인 회차 결과가 DEC-D-16 §3 수락 수치를 과제별로 충족한다: U1·U2·U3·U5 80% 이상, U4·U6·U7 90% 이상, 모든 과제에서 동일 오해 3명 이상 없음. 평균으로 판정하지 않는다.",
         "실패한 과제는 원인을 기록하고 새 참가자로 재시험한다. 결과는 k/n으로 기록하고 작은 표본·가상 계약 한계를 명시한다(DEC-D-16 §3·§5).",
-        "수치를 기록만 했거나 PREREG만 있거나 1회차 결과만 있는 상태는 T-UX-01 완료가 아니며 09 P18·P19를 닫지 않는다. 확인 회차 통과 기록이 판정기 ux_confirmation 레코드로 검증되어야 한다."
+        "수치를 기록만 했거나 PREREG만 있거나 1회차 결과만 있는 상태는 T-UX-01 완료가 아니며 09 P18·P19를 닫지 않는다. 확인 회차 통과 기록이 판정기 ux_confirmation 레코드로 검증되어야 한다.",
+        "python3 -I tools/task_test_coverage.py --task T-UX-01"
       ],
       "required_test_ids": [
         "ux-prereg-frozen",
         "ux-confirmation-round-passed",
-        "ux-u7-explanation-vs-source"
+        "ux-u7-explanation-vs-source",
+        "user-comprehension-evidence"
       ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
         "docs/ux-tests/**",
+        "tools/task_tests/T-UX-01/**",
         "docs/release-readiness/evidence/T-UX-01/**"
       ],
       "immediate_audit": false,
@@ -8546,6 +8821,7 @@
       "allowed_paths": [
         "infra/rehearsal/**",
         "tools/rehearsal/**",
+        "tools/task_tests/T-OP-11/**",
         "docs/release-readiness/evidence/T-OP-11/**"
       ],
       "forbidden_paths": [
@@ -8585,13 +8861,15 @@
         "bash tools/rehearsal/provision.sh --environment rehearsal",
         "bash tools/rehearsal/deploy.sh --environment rehearsal --release-candidate HEAD",
         "bash tools/rehearsal/smoke.sh --environment rehearsal --routes /,/coverage",
-        "시험 rehearsal-environment-deploy: 같은 커밋의 `next build`·`flutter build` 산출물이 리허설 환경에 배포되고 공개 웹 `/`·`/coverage`와 앱 진입점이 응답하며, 롤백 연습 뒤 이전 릴리스로 복구된다. 모의 서버·정적 파일만으로는 통과하지 않는다"
+        "시험 rehearsal-environment-deploy: 같은 커밋의 `next build`·`flutter build` 산출물이 리허설 환경에 배포되고 공개 웹 `/`·`/coverage`와 앱 진입점이 응답하며, 롤백 연습 뒤 이전 릴리스로 복구된다. 모의 서버·정적 파일만으로는 통과하지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-11"
       ],
       "done_criteria": [
         "리허설 환경은 실제 `next build`·`flutter build` 산출물로 배포된다(개발 서버·위젯 시험·모의 배포 기록으로 대체하지 않는다)",
         "배포 기록에 소스 커밋과 웹·앱 산출물의 해시가 있다",
         "스모크 시험이 공개 웹 `/`·`/coverage`와 앱 진입점을 실제 리허설 환경에서 통과한다",
-        "롤백 연습 뒤 환경이 이전 릴리스로 복구되고 현재 릴리스로 오인되지 않는다"
+        "롤백 연습 뒤 환경이 이전 릴리스로 복구되고 현재 릴리스로 오인되지 않는다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-11"
       ],
       "required_test_ids": [
         "rehearsal-environment-deploy"
@@ -8603,6 +8881,7 @@
       "conflict_paths": [
         "infra/rehearsal/**",
         "tools/rehearsal/**",
+        "tools/task_tests/T-OP-11/**",
         "docs/release-readiness/evidence/T-OP-11/**"
       ],
       "immediate_audit": false,
@@ -8654,6 +8933,7 @@
       "canon_change": null,
       "allowed_paths": [
         "docs/rehearsal/**",
+        "tools/task_tests/T-OP-07/**",
         "docs/release-readiness/evidence/T-OP-07/**"
       ],
       "forbidden_paths": [
@@ -8690,24 +8970,28 @@
       ],
       "tests": [
         "bash tools/rehearsal/verify_rehearsal.sh --environment rehearsal --weeks 4",
-        "시험 (운영 기록)",
-        "시험 released-surfaces-no-review-claims: 공개 웹·모바일의 전체 화면과 상태, 접근성 이름, 실제 응답으로 조립되는 문구 및 출시 배포 문구의 관찰 기록에 전문가 검수·검수 완료 표기가 없다(I15)"
+        "시험 released-surfaces-no-review-claims: 공개 웹·모바일의 전체 화면과 상태, 접근성 이름, 실제 응답으로 조립되는 문구 및 출시 배포 문구의 관찰 기록에 전문가 검수·검수 완료 표기가 없다(I15)",
+        "시험 rehearsal-operation-evidence: 운영 기록. 4주 일일 기록·중요 오류 판정을 검증하는 시험. 기간·기록 부재는 실패",
+        "python3 -I tools/task_test_coverage.py --task T-OP-07"
       ],
       "done_criteria": [
         "4주 동안 중요 오류 0건 기록",
         "다섯 축 중간 평가 공개",
         "released-surfaces-no-review-claims 통과 및 과제 증거 경로에 실행 기록 등록",
         "리허설은 T-OP-11이 실제 `next build`·`flutter build` 산출물로 배포한 리허설 환경에서 수행된다(모의 환경·로컬 픽스처만으로 대체하지 않는다)",
-        "4주 기록에 배포된 릴리스 후보의 소스 커밋과 웹·앱 산출물 해시가 있다"
+        "4주 기록에 배포된 릴리스 후보의 소스 커밋과 웹·앱 산출물 해시가 있다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-07"
       ],
       "required_test_ids": [
-        "released-surfaces-no-review-claims"
+        "released-surfaces-no-review-claims",
+        "rehearsal-operation-evidence"
       ],
       "features": [
         "rehearsal"
       ],
       "parallel_ok": false,
       "conflict_paths": [
+        "tools/task_tests/T-OP-07/**",
         "docs/release-readiness/evidence/T-OP-07/**"
       ],
       "immediate_audit": false,
@@ -8751,6 +9035,7 @@
       "allowed_paths": [
         "docs/release-readiness/**",
         "tools/release_readiness/**",
+        "tools/task_tests/T-OP-08/**",
         "docs/release-readiness/evidence/T-OP-08/**"
       ],
       "forbidden_paths": [
@@ -8801,7 +9086,8 @@
         "시험 evidence-provenance-recorded: 행·기능이 참조하는 모든 증거와 수락 로그에 kind·비시험 release_id·고정 R2 목록 원본 해시·producing_task 레코드가 있어야 하며, environment=test·origin=fixture·행 밖 증거 ID는 그 항목을 연다. 09의 증거 ID 열과 레코드 ID 접두가 일치해야 한다",
         "시험 purpose-rows-all-closed(09 §6). P01~P20 행마다 연결된 모든 과제의 원장에 post_merge 상태·병합 SHA·증거 파일이 있고 등록부에 행의 완료 증거와 수락 실행 로그가 있어야 통과한다. ADR-0023에 따라 P04·P06·P08은 실제 공시와 production ReviewDecision·검수 감사를, P07·P10은 D-17 사용 승인 표본과 확인 스냅샷을 추적한다. 이 다섯 행은 지정 시험의 실행·통과를 로그에서 확인하고, 지정 시험이 출력한 실행 ID와 입력 식별자(P04의 공시·검수 결정·승인 주장·확정 판, P08의 released 공개 상태 포함)를 관찰 보고서·검수 기록과 대조한다. P04는 C0 basis 조항의 구획을 확정(confirmed) 본문 판에 잇는 origin=pipeline·review_decision 승인의 현재 유효한 accepted realizes를 검수 감사와 본문 판 기록으로 확인한다(K1·K14·K16). 과제 기록 또는 증거가 빠지면 종료 코드 1과 해당 행 번호를 출력한다. 행 전체 제외는 승인된 범위 근거가 필요하다",
         "시험 ux-confirmation-round-passed(09 P18·P19): P18·P19 행은 ux_confirmation 레코드의 PREREG 해시·새 참가자 12명 이상·과제별 DEC-D-16 수치·U7 결과가 통과할 때만 닫힌다. 기록만 있고 결과가 없거나 미달이면 두 행은 열린다",
-        "시험 invariant-tests-all-verified: BLUEPRINT §8의 불변식 전체에 대한 작업·필수 시험 ID를 대조하고, 과제 상태 및 해당 소유자의 성공 실행 기록을 확인한다. 행·등록·증거 삭제, 실패 또는 잘못된 소유자는 판정기를 실패시킨다"
+        "시험 invariant-tests-all-verified: BLUEPRINT §8의 불변식 전체에 대한 작업·필수 시험 ID를 대조하고, 과제 상태 및 해당 소유자의 성공 실행 기록을 확인한다. 행·등록·증거 삭제, 실패 또는 잘못된 소유자는 판정기를 실패시킨다",
+        "python3 -I tools/task_test_coverage.py --task T-OP-08"
       ],
       "done_criteria": [
         "확인하지 못한 구간을 '완료'로 포장하지 않는다",
@@ -8812,17 +9098,21 @@
         "09 제품목적 대응표의 모든 행(축소·후속 근거 있는 것 제외)이 등록부 증거로 닫혀 있다(purpose-rows-all-closed)",
         "일부 상품 시연(S1 관문)을 완성품으로 적지 않는다",
         "invariant-tests-all-verified 통과 및 과제 증거 경로에 실행 기록 등록",
-        "P18·P19는 T-UX-01 확인 회차 결과의 ux_confirmation 레코드가 DEC-D-16 수락 수치를 충족할 때만 닫는다. PREREG·수치 기록만으로는 두 행을 닫지 않는다."
+        "P18·P19는 T-UX-01 확인 회차 결과의 ux_confirmation 레코드가 DEC-D-16 수락 수치를 충족할 때만 닫는다. PREREG·수치 기록만으로는 두 행을 닫지 않는다.",
+        "python3 -I tools/task_test_coverage.py --task T-OP-08"
       ],
       "required_test_ids": [
         "release-readiness-rejects-incomplete",
         "purpose-rows-all-closed",
-        "invariant-tests-all-verified"
+        "invariant-tests-all-verified",
+        "evidence-provenance-recorded",
+        "ux-confirmation-round-passed"
       ],
       "features": [],
       "parallel_ok": false,
       "conflict_paths": [
         "docs/release-readiness/**",
+        "tools/task_tests/T-OP-08/**",
         "docs/release-readiness/evidence/T-OP-08/**"
       ],
       "immediate_audit": true,

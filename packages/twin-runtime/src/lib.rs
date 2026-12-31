@@ -40,5 +40,6 @@ pub use resolve::{
 };
 pub use snapshot::Snapshot;
 
+pub mod benefits;
 pub mod compiler;
 pub mod shadow;

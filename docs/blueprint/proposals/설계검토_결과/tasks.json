@@ -5497,7 +5497,8 @@
         "packages/rules-engine/Cargo.toml",
         "packages/rules-engine/order-tests/Cargo.lock",
         "packages/rules-engine/order-tests/Cargo.toml",
-        "packages/twin-runtime/Cargo.toml"
+        "packages/twin-runtime/Cargo.toml",
+        "packages/twin-runtime/src/lib.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "O12는 해당 연산의 릴리스 포함만 막는다",
@@ -6645,7 +6646,9 @@
         "services/api/src/public/coverage_status/**",
         "tools/ci/check_i17.py",
         "tools/task_tests/T-AP-04/**",
-        "docs/release-readiness/evidence/T-AP-04/**"
+        "docs/release-readiness/evidence/T-AP-04/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -6711,7 +6714,9 @@
       "conflict_paths": [
         "services/api/src/public/coverage_status/**",
         "tools/task_tests/T-AP-04/**",
-        "docs/release-readiness/evidence/T-AP-04/**"
+        "docs/release-readiness/evidence/T-AP-04/**",
+        "services/api/src/lib.rs",
+        "services/api/src/public/mod.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -7516,7 +7521,8 @@
         "apps/web/package-lock.json",
         "apps/web/next.config.*",
         "apps/web/tsconfig.json",
-        "apps/web/next-env.d.ts"
+        "apps/web/next-env.d.ts",
+        "apps/web/.gitignore"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -7583,7 +7589,8 @@
         "tools/task_tests/T-WB-01/**",
         "docs/release-readiness/evidence/T-WB-01/**",
         "apps/web/package-lock.json",
-        "apps/web/package.json"
+        "apps/web/package.json",
+        "apps/web/.gitignore"
       ],
       "immediate_audit": false,
       "blocked_by": "D-20은 배포만 막는다",

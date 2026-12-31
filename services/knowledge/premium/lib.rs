@@ -125,6 +125,11 @@ pub fn compare_price<'a>(
             .collect(),
         ..ComparisonPrices::default()
     };
+    // An observation ID is immutable. Ambiguous input must never leave one
+    // revision in the index while sorting or summing a different revision.
+    if prices.observations.len() != observations.len() {
+        return ComparisonPrices::default();
+    }
     let Some(&reference) = prices.observations.get(reference_id) else {
         return prices;
     };

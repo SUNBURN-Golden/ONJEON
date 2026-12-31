@@ -123,6 +123,7 @@ impl Api {
             return self.evidence(id);
         }
         match (method, path) {
+            ("GET", "/v1/coverage-status" | "/v1/releases/current") => self.coverage_status(path),
             ("GET", "/v1/gaps") => {
                 let items = if self.held || !self.verified() {
                     vec![

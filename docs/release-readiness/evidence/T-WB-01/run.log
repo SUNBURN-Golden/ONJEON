@@ -1,0 +1,71 @@
+▲ Next.js 16.5.3 (Turbopack)
+✓ Running next.config.mjs took 13ms
+- Experiments (use with caution):
+  · cpus: 2
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 292ms
+  Running TypeScript ...
+  Finished TypeScript in 1753ms ...
+  Collecting page data using 2 workers ...
+  Generating static pages using 2 workers (0/7) ...
+  Generating static pages using 2 workers (1/7)
+  Generating static pages using 2 workers (3/7)
+  Generating static pages using 2 workers (5/7)
+✓ Generating static pages using 2 workers (7/7) in 162ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ƒ /coverage
+├ ƒ /coverage/releases
+├ ƒ /how-it-works
+├ ○ /legal/privacy
+├ ○ /legal/terms
+├ ○ /principles
+├ ƒ /status
+└ ○ /support
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+coverage PASS · 5 layers · reasons separate · zero denominator · 6 invalid responses withheld
+releases PASS · 2 snapshots · correction · mismatched history discarded
+Chrome zoom 200% verified (devicePixelRatio = 2)
+route PASS / · 보장받는 조건, 놓치기 쉬운 예외 · no overflow · axe WCAG A/AA · text 6.44 controls 6.50
+route PASS /how-it-works · 선택부터 근거까지 · no overflow · axe WCAG A/AA · text 5.81 controls 6.44
+route PASS /principles · 온전의 원칙 · no overflow · axe WCAG A/AA · text 6.44 controls n/a
+route PASS /coverage · 자료 범위 · no overflow · axe WCAG A/AA · text 6.44 controls n/a
+route PASS /coverage/releases · 변경과 정정 · no overflow · axe WCAG A/AA · text 6.44 controls n/a
+route PASS /status · 서비스 상태 · no overflow · axe WCAG A/AA · text 6.44 controls n/a
+route PASS /support · 도움말 · no overflow · axe WCAG A/AA · text 5.81 controls n/a
+route PASS /legal/privacy · 개인정보 처리방침 · no overflow · axe WCAG A/AA · text 5.81 controls n/a
+route PASS /legal/terms · 이용약관 · no overflow · axe WCAG A/AA · text 5.81 controls n/a
+public-web-accessibility PASS · 9 routes · title · roles · ordered focus · Enter opens details
+scenario PASS · S1 HTTP · confirmed amount · evidence · exclusion clears amount
+
+Orca speech events (excerpt)
+15:39:52.645570 - SPEECH OUTPUT: 'heading 1'
+15:39:53.106624 - SPEECH OUTPUT: 'heading 1'
+15:39:53.532669 - SPEECH OUTPUT: '온전 홈 link.' {'established': False}
+15:39:53.570118 - SPEECH OUTPUT: '이용 방법 link.' {'established': False}
+15:39:53.870744 - SPEECH OUTPUT: '원칙 link.' {'established': False}
+15:39:54.164565 - SPEECH OUTPUT: '자료 범위 link.' {'established': False}
+15:39:54.801490 - SPEECH OUTPUT: 'heading 1'
+15:39:55.681901 - SPEECH OUTPUT: '알려진 자료 공백'
+15:39:55.685026 - SPEECH OUTPUT: 'collapsed'
+15:39:55.934790 - SPEECH OUTPUT: '알려진 자료 공백 toggle button collapsed.' {'established': False}
+15:39:56.593880 - SPEECH OUTPUT: 'expanded' {'established': False}
+15:39:57.629688 - SPEECH OUTPUT: 'heading 1'
+15:39:58.015007 - SPEECH OUTPUT: 'selected'
+15:39:58.016262 - SPEECH OUTPUT: 'radio button'
+15:39:58.028562 - SPEECH OUTPUT: 'not selected'
+15:39:58.029290 - SPEECH OUTPUT: 'radio button'
+15:39:58.098234 - SPEECH OUTPUT: '이 조건에서 지급되는 예시 금액은 5,000,000원입니다.'
+15:39:58.112558 - SPEECH OUTPUT: '근거 조항 보기'
+15:39:58.131457 - SPEECH OUTPUT: '근거 조항'
+15:39:58.148657 - SPEECH OUTPUT: '제7조 · 12쪽 · [12.5,24,405.5,35] 시험 전용 조항. 사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.'
+15:39:58.358686 - SPEECH OUTPUT: '제외 사유가 있었어요 selected radio button.' {'established': False}
+15:39:58.424388 - SPEECH OUTPUT: '근거 조항 heading 2 clickable.' {'established': False}

@@ -584,3 +584,52 @@ fn premium_distinguishes_an_evidenced_zero_from_an_unpriced_selection() {
         }
     );
 }
+
+#[test]
+fn premium_basis_not_mixed() {
+    let reference = standalone(1, 100);
+    let changes: &[fn(&mut PremiumObservation)] = &[
+        |r| {
+            r.conditions
+                .as_mut()
+                .unwrap()
+                .insert("age".into(), "41".into());
+        },
+        |r| {
+            let raw = format!("raw:sha256:{}", "a".repeat(64));
+            r.source_revision = Some(raw.clone());
+            r.evidence[0].ref_ = raw;
+        },
+        |r| {
+            r.components.as_mut().unwrap()[0].cov_ref =
+                "cov:ted:01ARZ3NDEKTSV4RRFFQ69G5FAZ/rider".into()
+        },
+        |r| r.package_binding = Some("requires_main".into()),
+        |r| r.comparison_basis_id = Some("other".to_owned().try_into().unwrap()),
+    ];
+    for change in changes {
+        let mut conflicting = reference.clone();
+        conflicting.id = format!("premium:{:026}", 2);
+        change(&mut conflicting);
+        let rows = [reference.clone(), conflicting.clone()];
+        let comparison = compare_price(&reference.id, &BASIS, &rows, &[]);
+        assert_eq!(
+            comparison.selected_subtotal(&[&reference.id, &conflicting.id]),
+            Subtotal {
+                known_krw: None,
+                unpriced_count: 1
+            }
+        );
+    }
+
+    let mut duplicate = reference.clone();
+    duplicate.raw_amount = Some(99);
+    let rows = [reference.clone(), duplicate];
+    let comparison = compare_price(&reference.id, &BASIS, &rows, &[]);
+    assert!(comparison.by_price().is_empty());
+    assert!(comparison.within_budget(1000).is_empty());
+    assert_eq!(
+        comparison.selected_subtotal(&[&reference.id]).known_krw,
+        None
+    );
+}

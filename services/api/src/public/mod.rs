@@ -1,3 +1,4 @@
+pub mod coverage_status;
 mod coverages;
 mod evidence;
 mod scenarios;

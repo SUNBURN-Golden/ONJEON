@@ -1,0 +1,6 @@
+environment=test, offline fixtures only
+$ cargo test --locked --offline -p onjeon-collect --lib --test adapters
+test adapters::price::tests::price_grid_keeps_headers_bundle_gaps_and_original_payment_cycle ... ok
+test adapters::price::tests::price_rejects_mislabeled_units_swapped_headers_and_ambiguous_cells ... ok
+$ python3 -I tools/task_test_coverage.py --task T-DT-06
+T-DT-06: required_test_ids=[] (no required-ID tests declared)

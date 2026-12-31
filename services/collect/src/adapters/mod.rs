@@ -26,6 +26,7 @@ pub mod fetch;
 pub mod institution;
 pub mod listpage;
 pub mod manifest;
+pub mod price;
 pub mod progress;
 pub mod registry;
 pub mod robots;

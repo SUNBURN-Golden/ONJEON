@@ -1,0 +1,6 @@
+environment=test, offline fixtures only
+$ cargo test --locked --offline -p onjeon-collect --lib --test adapters
+test discovery::tests::denominator_two_path_survey ... ok
+test discovery::tests::denominator_agreement_not_completeness ... ok
+$ python3 -I tools/task_test_coverage.py --task T-DT-07
+T-DT-07: required=2, ran=2, skipped=0, expected_failures=0, coverage=PASS

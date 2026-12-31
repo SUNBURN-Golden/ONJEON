@@ -8,7 +8,7 @@ Audit 9에서 M1의 RawAsset·SourceObservation·ClauseOccurrence와 §5.2 조�
 
 | 경로 | 내용 |
 |---|---|
-| `vocabulary.json` | 상태 어휘 정본(1.10.1). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식, Audit 8 계약 스냅샷 민감도 등)만 한다 |
+| `vocabulary.json` | 상태 어휘 정본(1.11.0). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식, Audit 8 계약 스냅샷 민감도 등)만 한다 |
 | `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `raw_asset`, `source_observation`, `document_segment`, `clause_occurrence`, `terms_edition`, `rule`, `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `public_scenario_result`, `public_need_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
@@ -118,15 +118,13 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 
 ### 어휘 승격 대기 축 (`x-onjeon-pending-axis`)
 
-값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 18개, 필드 26개다.
+값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 16개, 필드 23개다.
 
 | 축 | 쓰는 필드 | 담당 과제 |
 |---|---|---|
 | `applicability` | `Amount.applicability`, `CompareCell.applicability` | T-CT-08 |
 | `blocked_reason` | `BlockedBy.reason`, `PublicBlockedBy.reason` | T-CT-09 |
 | `chain_level` | `ChainStep.level` | T-CT-09 |
-| `contract_effect` | `ContractEffectResult.conditional_effect`, `ContractEffectResult.effect` | T-CT-09 |
-| `contract_effect_kind` | `ContractEffectResult.kind` | T-CT-09 |
 | `dependency_producer` | `ConclusionDependency.produced_by` | T-CT-09 |
 | `dependency_state` | `DependencyInfo.dependency_state`, `DependencyStatus.dependency_state`, `PublicNeedDependency.dependency_state` | T-CT-09 |
 | `detail_layer` | `DetailLayer.layer` | T-CT-09 |
@@ -140,6 +138,10 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 | `plan_tab` | `PlanView.tab` | T-CT-09 |
 | `statement_kind` | `NeedReason.statement_kind`, `PublicNeedReason.statement_kind` | T-CT-09 |
 | `value_kind` | `AssertionValue.value_kind` | T-CT-09 |
+
+### 1.11.0에서 승격된 축 (Audit 7·8)
+
+`ContractEffectResult.kind`는 `contract_effect_kind`, `effect`와 `conditional_effect`는 `contract_effect`를 참조한다. 계약 0.2.0의 세 필드는 생성 enum이며 엔진이 전송하는 기존 코드와 일치한다. 미등록 코드는 거부한다. [변경 범위](../../docs/decisions/DEC-CANON-AUDIT7-CONTRACT-EFFECT.md).
 
 ### 1.6.0에서 승격된 축 (T-CT-02)
 

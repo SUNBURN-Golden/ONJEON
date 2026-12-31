@@ -689,7 +689,7 @@ fn shared_rule_json_round_trips_through_the_engine_and_contract() {
                 "engine result breaks a contract invariant: {wire}"
             );
             let effect = typed.contract_effect.expect("rule-0.1 fixture effect");
-            assert_eq!(effect.kind, CONTRACT_EFFECT_NONE, "{wire}");
+            assert_eq!(effect.kind.as_str(), CONTRACT_EFFECT_NONE, "{wire}");
             checked += 1;
         }
     }
@@ -728,56 +728,52 @@ fn rule_engine_output_deserializes_into_evaluation_result() {
         let effect = typed
             .contract_effect
             .expect("the current engine reports contract_effect for rule-0.1 fixtures");
-        assert_eq!(effect.kind, CONTRACT_EFFECT_NONE, "{wire}");
+        assert_eq!(effect.kind.as_str(), CONTRACT_EFFECT_NONE, "{wire}");
     }
 }
 
 #[test]
 fn rule_02_contract_effects_round_trip() {
     use onjeon_rules_engine::Rule;
-    let rule = json!({
+    let mut rule = json!({
         "rule_id": "contract-effect-probe", "rule_version": "1", "schema_version": "rule-0.2",
         "inputs": {"hit": "bool", "insured_amount_krw": "money_krw"},
         "eligibility": "hit", "amount": "insured_amount_krw",
-        "contract_effect": "void_refund_premium",
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
-    let rule = Rule::from_json(&rule).expect("the current engine must load the rule-0.2 fixture");
-    let shapes = [
-        (
-            json!({"hit": true, "insured_amount_krw": 100}),
-            Tri::True,
-            CONTRACT_EFFECT_APPLIES,
-            Some("void_refund_premium"),
-            None,
-        ),
-        (
-            json!({"hit": false}),
-            Tri::False,
-            CONTRACT_EFFECT_NONE,
-            None,
-            None,
-        ),
-        (
-            json!({"insured_amount_krw": 100}),
-            Tri::Unknown,
-            CONTRACT_EFFECT_UNDETERMINED,
-            None,
-            Some("void_refund_premium"),
-        ),
-    ];
-    for (inputs, eligibility, kind, effect, conditional) in shapes {
-        let wire = serde_json::to_string(&rule.evaluate(&inputs).unwrap()).unwrap();
-        let typed = round_trip::<EvaluationResult>(&wire);
-        assert_eq!(typed.eligibility, eligibility, "{wire}");
-        assert_eq!(check_evaluation_result(&typed), vec![], "{wire}");
-        let ce = typed
-            .contract_effect
-            .expect("a rule-0.2 engine reports contract_effect");
-        assert_eq!(ce.kind, kind);
-        assert_eq!(ce.effect.as_deref(), effect);
-        assert_eq!(ce.conditional_effect.as_deref(), conditional);
+    for &effect in ContractEffect::ALL {
+        rule["contract_effect"] = json!(effect);
+        let loaded = Rule::from_json(&rule).unwrap();
+        for (hit, eligibility) in [
+            (json!(true), Tri::True),
+            (json!(false), Tri::False),
+            (Value::Null, Tri::Unknown),
+        ] {
+            let expected = match (eligibility, effect) {
+                (_, ContractEffect::None) | (Tri::False, _) => ContractEffectResult {
+                    kind: ContractEffectKind::None,
+                    effect: None,
+                    conditional_effect: None,
+                },
+                (Tri::True, effect) => ContractEffectResult {
+                    kind: ContractEffectKind::Applies,
+                    effect: Some(effect),
+                    conditional_effect: None,
+                },
+                (Tri::Unknown, effect) => ContractEffectResult {
+                    kind: ContractEffectKind::Undetermined,
+                    effect: None,
+                    conditional_effect: Some(effect),
+                },
+            };
+            let inputs = json!({"hit": hit, "insured_amount_krw": 100});
+            let wire = serde_json::to_string(&loaded.evaluate(&inputs).unwrap()).unwrap();
+            let typed = round_trip::<EvaluationResult>(&wire);
+            assert_eq!(typed.eligibility, eligibility, "{wire}");
+            assert_eq!(typed.contract_effect, Some(expected), "{wire}");
+            assert_eq!(check_evaluation_result(&typed), vec![], "{wire}");
+        }
     }
 }
 
@@ -2001,7 +1997,7 @@ fn scenario_display_status_matches_the_payout() {
         conditional_amount: None,
     };
     engine.contract_effect = Some(ContractEffectResult {
-        kind: CONTRACT_EFFECT_NONE.into(),
+        kind: ContractEffectKind::None,
         effect: None,
         conditional_effect: None,
     });
@@ -2087,6 +2083,28 @@ fn publishable_evaluation_needs_evidence_refs() {
 }
 
 #[test]
+fn contract_effect_requires_known_string_codes() {
+    for (src, field) in [
+        (fixture!("EvaluationResult.payable"), "kind"),
+        (fixture!("EvaluationResult.payable"), "effect"),
+        (
+            fixture!("EvaluationResult.undetermined"),
+            "conditional_effect",
+        ),
+    ] {
+        let mut wire: Value = serde_json::from_str(src).unwrap();
+        let valid_code = wire["contract_effect"][field].as_str().unwrap().to_owned();
+        for invalid in [json!("cancelled"), json!({valid_code: null}), json!(0)] {
+            wire["contract_effect"][field] = invalid;
+            assert!(
+                serde_json::from_value::<EvaluationResult>(wire.clone()).is_err(),
+                "{wire}"
+            );
+        }
+    }
+}
+
+#[test]
 fn evaluation_result_invariants_catch_mismatched_kinds() {
     let payable: EvaluationResult =
         serde_json::from_str(fixture!("EvaluationResult.payable")).unwrap();
@@ -2126,15 +2144,11 @@ fn evaluation_result_invariants_catch_mismatched_kinds() {
 
     let mut e = payable.clone();
     let ce = e.contract_effect.as_mut().unwrap();
-    ce.conditional_effect = ce.effect.clone();
+    ce.conditional_effect = ce.effect;
     assert_eq!(rules(&e), vec!["contract_effect_fields_match_kind"]);
 
-    let mut e = payable.clone();
-    e.contract_effect.as_mut().unwrap().kind = "cancelled".into();
-    assert_eq!(rules(&e), vec!["contract_effect_kind_known"]);
-
     let mut e = undetermined.clone();
-    e.contract_effect.as_mut().unwrap().kind = "applies".into();
+    e.contract_effect.as_mut().unwrap().kind = ContractEffectKind::Applies;
     assert_eq!(
         rules(&e),
         vec![

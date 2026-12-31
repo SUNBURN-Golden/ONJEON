@@ -110,6 +110,8 @@
 
 Audit 1에서 빠진 DSL 축은 어휘 1.7.0의 `input_type`·`rounding`·`duration_unit`·`rule_operator`로 등록했다. 내부 enum `InputType`·`Rounding`·`DurUnit`과 `rule.rs`의 로더 허용 목록이 출처다. 리터럴 생성자와 `input`, 세 키 형식의 `if`도 연산자 축에 포함한다. 엔진의 허용 동작은 바꾸지 않았다. 회귀 검증은 `cargo test -p onjeon-rules-engine --test vocabulary`로 실행한다. 기존 어휘에서는 새 시험 4개가 각각 축 누락으로 실패한다.
 
+rule-0.2의 `contract_effect`는 계약 효과 선언이고 `contract_effect_kind`는 주어진 입력에서의 판정이다. [어휘 1.11.0](../../docs/blueprint/VOCABULARY.md)의 값 집합을 로더·직렬화와 대조한다. rule-0.1은 효과 선언을 허용하지 않는다.
+
 Audit 2의 어휘 1.8.0은 `rule_operator`에 `str`을 추가하며, 두 DSL 버전의 로더 수용과 생성된 Rust·TypeScript·Dart 어휘에도 반영한다.
 
 요율 리터럴은 `"0.5"`와 `{"rate":"0.5"}` 두 표현 모두 끝자리 ±1 변이를 만든다. 생성기 회귀 테스트는 소수·정수·0의 정확한 변이와 명시적 요율의 입력 이름 충돌을 확인한다. 실제 변호사선임비용 규칙의 요율 3개를 명시적 표현으로 바꿔도 변이 79개(요율 변이 6개 포함)가 유지되고 골든 표에 모두 잡히는지 검증한다.

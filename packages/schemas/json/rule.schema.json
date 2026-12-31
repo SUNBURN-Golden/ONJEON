@@ -59,8 +59,7 @@
       "pattern": "^(synthetic_not_a_real_product|real_clause_design_validation|ontology_case_validation)$"
     },
     "contract_effect": {
-      "type": "string",
-      "pattern": "^(none|void_refund_premium|terminated_pay_reserve)$"
+      "$ref": "vocabulary.schema.json#/$defs/contract_effect"
     }
   },
   "required": [

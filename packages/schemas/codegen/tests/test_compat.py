@@ -252,6 +252,39 @@ class Versions(unittest.TestCase):
             with self.assertRaisesRegex(sm.SchemaError, "no valid contract version"):
                 sm.contracts_version(manifest)
 
+    def test_contract_effect_enum_promotion_requires_a_minor_bump(self):
+        axes = {
+            "kind": "contract_effect_kind",
+            "effect": "contract_effect",
+            "conditional_effect": "contract_effect",
+        }
+
+        def restore_string_fields(result):
+            for field, axis in axes.items():
+                result["properties"][field] = {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$",
+                    "x-onjeon-pending-axis": axis,
+                }
+
+        def remove_new_axes(vocab):
+            vocab["axes"] = [axis for axis in vocab["axes"] if axis["id"] not in axes.values()]
+
+        current, legacy = models(
+            prop("evaluation_result.schema.json", "ContractEffectResult")(restore_string_fields),
+            mutate_vocab=remove_new_axes,
+        )
+        breaking, _ = compat.diff(legacy, current)
+        self.assertCountEqual(
+            breaking,
+            [
+                f"field type changed: ContractEffectResult.{field}: string pattern=^[a-z][a-z0-9_]*$ -> enum {axis}"
+                for field, axis in axes.items()
+            ],
+        )
+        version = sm.contracts_version(sm.SCHEMAS_DIR / "Cargo.toml")
+        self.assertIsNone(compat.required_bump_ok("0.1.0", version, breaking=True, changed=True))
+
     def test_version_rule(self):
         ok = compat.required_bump_ok
         self.assertIsNone(ok("0.1.0", "0.1.0", False, False))

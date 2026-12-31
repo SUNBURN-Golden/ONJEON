@@ -60,6 +60,22 @@ class Lint(unittest.TestCase):
         roots = {s.name for s in model.structs.values() if s.root}
         self.assertEqual(roots, set(REQUIRED_TYPES))
 
+    def test_terminated_pay_reserve_describes_g23_contract_expiry_on_death(self):
+        # G23 and kyobo_cancer_terms.md, main policy Appendix 1, note 2.
+        expected = "보험기간 중 피보험자가 사망하면 보험회사가 사망 당시의 계약자적립액을 지급하고 계약은 소멸함"
+        axis = sm.build_model().axes["contract_effect"]
+        effect = next(value for value in axis.values if value["code"] == "terminated_pay_reserve")
+        self.assertEqual(effect["concept_ko"], expected)
+        repo_root = sm.SCHEMAS_DIR.parents[1]
+        for path in (
+            repo_root / "docs/blueprint/VOCABULARY.md",
+            sm.SCHEMAS_DIR / "src/generated/vocabulary.rs",
+            gen.DART_DIR / "lib/src/vocabulary.dart",
+        ):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(expected, text, path)
+            self.assertNotIn("계약 해지 및 책임준비금 지급", text, path)
+
     def lint_errors(self, mutate, vocab_mutate=None):
         with tempfile.TemporaryDirectory() as t:
             d = copy_schemas(Path(t))
@@ -317,6 +333,25 @@ class Generated(unittest.TestCase):
             if path.suffix in (".rs", ".ts", ".dart"):
                 self.assertIn("@generated", path.read_text(encoding="utf-8").splitlines()[0], path)
 
+    def test_mobile_pubspec_lock_matches_generated_dart_contracts_version(self):
+        lock_path = sm.SCHEMAS_DIR.parents[1] / "apps/mobile/pubspec.lock"
+        if not lock_path.is_file():
+            self.skipTest("apps/mobile/pubspec.lock not present in pruned checkout")
+        in_entry = False
+        version = None
+        for line in lock_path.read_text(encoding="utf-8").splitlines():
+            if line == "  onjeon_contracts:":
+                in_entry = True
+                continue
+            if in_entry:
+                if not line.startswith("    "):
+                    break
+                m = re.fullmatch(r'    version: "([0-9]+\.[0-9]+\.[0-9]+)"', line)
+                if m:
+                    version = m.group(1)
+                    break
+        self.assertEqual(version, sm.contracts_version(sm.SCHEMAS_DIR / "Cargo.toml"))
+
 
 class EvidenceRefs(unittest.TestCase):
     def setUp(self):
@@ -505,6 +540,28 @@ class Fixtures(unittest.TestCase):
             "sales_config_ref", "components", "effective_from", "effective_to", "source_revision",
         ):
             self.assertIn(key, full)  # the fully populated shape is what the Dart/TS builds exercise
+
+    def test_contract_effect_fields_reject_codes_outside_the_vocabulary(self):
+        for shape, field in (
+            ("payable", "kind"),
+            ("payable", "effect"),
+            ("undetermined", "conditional_effect"),
+        ):
+            with self.subTest(field=field):
+                errors = self.broken(
+                    f"EvaluationResult.{shape}.fixture.json",
+                    lambda doc: doc["contract_effect"].update({field: "cancelled"}),
+                )
+                self.assertTrue(
+                    any(f"$.contract_effect.{field}" in error and "vocabulary" in error for error in errors),
+                    errors,
+                )
+
+    def test_legacy_evaluation_result_may_omit_contract_effect(self):
+        self.assertEqual(
+            self.broken("EvaluationResult.payable.fixture.json", lambda doc: doc.pop("contract_effect")),
+            [],
+        )
 
     def broken(self, name, fn):
         doc = copy.deepcopy(self.docs[name])

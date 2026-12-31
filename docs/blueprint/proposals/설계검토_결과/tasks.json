@@ -1217,6 +1217,15 @@
       "merge": [],
       "release": []
     },
+    "CANON-AUDIT7-CONTRACT-EFFECT": {
+      "status": "delegated",
+      "decided_by": "Codex",
+      "record_ref": "docs/decisions/DEC-CANON-AUDIT7-CONTRACT-EFFECT.md",
+      "start": [],
+      "real_data": [],
+      "merge": [],
+      "release": []
+    },
     "CANON-T-CT-02": {
       "status": "conditional",
       "decided_by": "Fable 5.1 (ONJEON autoloop)",

@@ -114,6 +114,8 @@ import {
   parseCapability,
   parseCapabilityState,
   parseConfirmParty,
+  parseContractEffect,
+  parseContractEffectKind,
   parseContractSnapshotSensitivity,
   parseContractVersionMatch,
   parseCorrectionReason,
@@ -914,13 +916,13 @@ export function parseTraceEntry(value: unknown, path = "TraceEntry"): TraceEntry
 export function parseContractEffectResult(value: unknown, path = "ContractEffectResult"): ContractEffectResult {
   const fields = readers.readObject(value, path);
   const result: ContractEffectResult = {
-    kind: readers.readField(fields, "kind", path, readers.readString),
+    kind: readers.readField(fields, "kind", path, readers.vocabulary(parseContractEffectKind)),
   };
   if (readers.hasField(fields, "effect")) {
-    result.effect = readers.readString(fields.effect, `${path}.effect`);
+    result.effect = readers.vocabulary(parseContractEffect)(fields.effect, `${path}.effect`);
   }
   if (readers.hasField(fields, "conditional_effect")) {
-    result.conditional_effect = readers.readString(fields.conditional_effect, `${path}.conditional_effect`);
+    result.conditional_effect = readers.vocabulary(parseContractEffect)(fields.conditional_effect, `${path}.conditional_effect`);
   }
   return result;
 }
@@ -1648,7 +1650,7 @@ export function parseRule(value: unknown, path = "Rule"): Rule {
     result.example_kind = readers.readString(fields.example_kind, `${path}.example_kind`);
   }
   if (readers.hasField(fields, "contract_effect")) {
-    result.contract_effect = readers.readString(fields.contract_effect, `${path}.contract_effect`);
+    result.contract_effect = readers.vocabulary(parseContractEffect)(fields.contract_effect, `${path}.contract_effect`);
   }
   return result;
 }

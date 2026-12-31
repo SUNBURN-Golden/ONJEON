@@ -2,7 +2,7 @@
 """Read-only registry, access and supervisory evidence checks (stdlib only).
 
 Usage (repository root): python3 -I tools/registry_check.py
-Add --denominator to emit the validated institution IDs, one per line.
+Add --denominator to emit the validated V0 institution IDs, one per line.
 Add --access-digests to emit the evidence for reachable HTTP 200 observations.
 Use --registry-dir DIR for ID cross-references alone in a standalone CSV export.
 Only homepage, homepage_redirect and disclosure purposes identify entities.
@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 INSURERS = "insurers.csv"
 OTHER_INSTITUTIONS = "cooperatives_and_others.csv"
 SCOPE_TABLES = (INSURERS, OTHER_INSTITUTIONS)
-ENTITY_TABLES = (*SCOPE_TABLES, "excluded_or_historical.csv")
+ENTITY_TABLES = (*SCOPE_TABLES, rn.HISTORICAL_TABLE)
+INSURER_SECTORS = {"life", "non_life", "reinsurance", "guarantee"}
 SOURCES = "sources.csv"
 ACCESS_LOG = "access_log.csv"
 SCOPE_COLUMNS = {"in_denominator", "scope_adr"}
@@ -128,7 +129,7 @@ SUPERVISORY_REQUEST_SPECS = {
        for source_id, (method, url, post_data, extension) in SUPERVISORY_LIST_REQUESTS.items()},
 }
 REQUIRED = {
-    **{name: {"insurer_id", "name_ko", "listed_in", "home_access", "disclosure_access"}
+    **{name: {"insurer_id", "name_ko", "sector", "listed_in", "home_access", "disclosure_access"}
        for name in ENTITY_TABLES},
     SOURCES: {"source_id", "url", "retrieved_at", "http_status", "sha256", "notes"},
     ACCESS_LOG: {"purpose", "url", "attempted_at", "result", "host_access", "host",
@@ -138,6 +139,11 @@ REQUIRED = {
 }
 for name in SCOPE_TABLES:
     REQUIRED[name].update(SCOPE_COLUMNS)
+REQUIRED[rn.HISTORICAL_TABLE].update({
+    "in_current_assoc_list", "historical_product_scope", "historical_scope_reason",
+    "successor_insurer_id", "successor_evidence_url", "disclosure_gap_reason",
+    "product_list_status", "product_list_reason", "product_list_reason_codes",
+})
 
 
 def check(root=ROOT):
@@ -255,6 +261,7 @@ def _inspect(root):
 
     entities, sources = index_ids(tables, fail)
     denominator_ids = check_scope(tables, fail)
+    check_historical_scope(tables[rn.HISTORICAL_TABLE], entities, fail)
     matched = check_authority_crosscheck(tables, entities, sources, fail)
     for name in ENTITY_TABLES:
         for line, row in tables[name]:
@@ -589,6 +596,58 @@ def check_scope(tables, fail):
     return included
 
 
+def check_historical_scope(rows, entities, fail):
+    name = rn.HISTORICAL_TABLE
+    successors = {}
+    for line, row in rows:
+        scope = row["historical_product_scope"]
+        if scope not in rn.HISTORICAL_SCOPES:
+            fail(name, line, f"invalid historical_product_scope {scope!r}")
+        if row["in_current_assoc_list"] != "false":
+            fail(name, line, "historical evidence requires in_current_assoc_list=false")
+        for field in ("historical_scope_reason", "disclosure_gap_reason", "product_list_reason"):
+            if not row[field].strip():
+                fail(name, line, f"missing {field}")
+
+        if row["product_list_status"] == "unqueried":
+            expected = rn.product_list_codes(row)
+            if row["product_list_reason_codes"] != expected:
+                fail(name, line, f"product_list_reason_codes must be {expected!r} for {scope!r}")
+        elif scope in rn.HISTORICAL_INACTIVE_REASONS:
+            fail(name, line, f"{scope!r} requires product_list_status='unqueried'")
+
+        successor = row["successor_insurer_id"]
+        evidence = row["successor_evidence_url"]
+        if not successor and not evidence:
+            continue
+        entity = entities.get(successor)
+        if (successor == row["insurer_id"] or entity is None or entity[0] == OTHER_INSTITUTIONS
+                or entity[2]["sector"] not in INSURER_SECTORS):
+            fail(name, line, f"invalid successor_insurer_id {successor!r}")
+        elif row["insurer_id"] and row["insurer_id"] not in successors:
+            successors[row["insurer_id"]] = (line, successor)
+        try:
+            url = urlsplit(evidence)
+            valid_url = (url.scheme == "https" and url.hostname and url.username is None
+                         and not any(ch.isspace() for ch in evidence))
+        except ValueError:
+            valid_url = False
+        if not valid_url:
+            fail(name, line, "successor_evidence_url must be a public HTTPS source")
+
+    for start, (line, current) in successors.items():
+        path = [start]
+        seen = {start}
+        while current:
+            path.append(current)
+            if current in seen:
+                fail(name, line, f"circular successor_insurer_id chain: {' -> '.join(path)}")
+                break
+            seen.add(current)
+            nxt = successors.get(current)
+            current = nxt[1] if nxt else None
+
+
 def check_authority_crosscheck(tables, entities, sources, fail):
     """Verify the dated list joins and their provenance using only local evidence."""
     for source_id, (method, url, post_data, extension) in SUPERVISORY_LIST_REQUESTS.items():
@@ -628,7 +687,7 @@ def check_authority_crosscheck(tables, entities, sources, fail):
                 fail(CROSSCHECK, line, f"{ref} disagrees with {column} and supervisory category {category!r}")
 
         table, key, name = (row[column] for column in ("registry_table", "registry_id", "registry_name"))
-        comparison = {"insurers.csv": "matched", "excluded_or_historical.csv": "excluded", "": "missing"}
+        comparison = {"insurers.csv": "matched", rn.HISTORICAL_TABLE: "excluded", "": "missing"}
         if table not in comparison or row["comparison"] != comparison[table]:
             fail(CROSSCHECK, line, f"invalid comparison for registry_table {table!r}")
         if not row["fisis_id"] and not row["fine_id"]:
@@ -710,7 +769,7 @@ def source_map(root):
 def main():
     parser = argparse.ArgumentParser(description="Validate the institution registry.")
     output = parser.add_mutually_exclusive_group()
-    output.add_argument("--denominator", action="store_true", help="print the validated institution IDs")
+    output.add_argument("--denominator", action="store_true", help="print the validated V0 institution IDs")
     output.add_argument("--access-digests", action="store_true", help="print the validated access digest CSV")
     output.add_argument("--registry-dir", type=Path, help="check only cross-references in a standalone CSV export")
     output.add_argument("--source-map", action="store_true", help="print validated joins as JSON")

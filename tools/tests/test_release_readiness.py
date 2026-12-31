@@ -468,6 +468,18 @@ class ReleaseReadinessTests(unittest.TestCase):
         log.update(log="T-AA-01/invariant.log", exit_code=1)
         self.assertIn("did not pass", " ".join(self.report(1)["invariants"]["I1"]["reasons"]))
 
+    def test_multi_owner_invariant_rejects_swapped_producing_task(self):
+        # I6-style: two owners. The API log stays under its owner directory,
+        # but its provenance names the other mapped task.
+        self.invariant_rows[2] = self.invariant_rows[2].removesuffix(" |") + ", `T-AA-02/invariant-test-2` |"
+        record = self.manifest["invariants"]["I1"]
+        record["acceptance_tests"].extend(self.manifest["invariants"]["I2"]["acceptance_tests"])
+        self.report(0)
+        log_id = self.record_id("T-AA-01/invariant.log")
+        self.manifest["evidence_records"][log_id]["producing_task"] = "T-AA-02"
+        reasons = " ".join(self.report(1)["invariants"]["I1"]["reasons"])
+        self.assertIn("does not own evidence path T-AA-01/invariant.log", reasons)
+
     def test_invariant_needs_evidence_from_every_mapped_owner(self):
         self.invariant_rows[2] = self.invariant_rows[2].removesuffix(" |") + ", `T-AA-02/invariant-test-2` |"
         record = self.manifest["invariants"]["I1"]

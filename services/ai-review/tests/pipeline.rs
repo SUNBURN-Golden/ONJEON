@@ -74,7 +74,7 @@ fn archived_months_share_processing_budget() {
 
 #[test]
 fn compound_korean_amount_cannot_be_truncated() {
-    for prefix in ["1만", "2억 ", "3천"] {
+    for prefix in ["1만", "2억 ", "3천", "1萬", "1만 1, ", "1만 1 "] {
         let mut i = input();
         i.clause.quote = format!("보험금 {prefix}500원 지급");
         let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":"500원","normalized":500,"unit":"KRW"});

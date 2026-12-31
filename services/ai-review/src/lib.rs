@@ -490,12 +490,16 @@ impl ProposedField {
         let Some((at, _)) = occurrences.next() else {
             return Err(Error::QuoteMismatch);
         };
+        let prefix = &self.quote[..at];
+        let amount_prefix = prefix.trim_end();
+        let scale_or_digit = |c: char| c.is_numeric() || "십백천만억조경十百千萬億兆京".contains(c);
         if occurrences.next().is_some()
-            || self.quote[..at].ends_with(|c: char| c.is_numeric() || ",.-+".contains(c))
+            || prefix.ends_with(|c: char| c.is_numeric() || ",.-+".contains(c))
             || (suffix == "원"
-                && self.quote[..at]
-                    .trim_end()
-                    .ends_with(['십', '백', '천', '만', '억', '조', '경']))
+                && (amount_prefix.ends_with(scale_or_digit)
+                    || amount_prefix
+                        .strip_suffix([',', '.'])
+                        .is_some_and(|p| p.trim_end().ends_with(scale_or_digit))))
         {
             return Err(Error::QuoteMismatch);
         }

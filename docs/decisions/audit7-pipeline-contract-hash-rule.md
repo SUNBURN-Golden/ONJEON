@@ -16,16 +16,20 @@
 - 로컬 사본은 `objects/sha256/<aa>/<bb>/<sha256>` 구조로 제공한다. [갱신 도구](../../tools/rebaseline_html_samples.py)가 각 행의 바이트 SHA-256을 먼저 대조한 뒤 `content_sha256`·`content_hash_rule`을 함께 갱신한다. 원본이 없거나 해시가 다르면 CSV를 쓰지 않고 중단한다.
 - 현재 출처 재수집으로 대체하지 않는다. 동적 HTML은 받을 때마다 바이트가 달라지므로, 지금 받은 바이트는 2026-10-09 스냅샷의 기준값이 될 수 없다.
 
-## 이 작업 트리에서 하지 않는 것
+## Audit 7 당시 보류 상태
 
 - 이 빌드 작업 트리에는 R2 자격 증명이 없다(DEC-D-04: 토큰은 ONJEON box secrets env에서만 읽는다). 이 노드는 보관소 요청을 보내지 않았으며, 사본 제공과 도구 실행은 승인된 담당자의 후속 작업이다.
 - 사본이 준비되기 전까지 `samples.csv` 12~14행은 2026-10-09에 계산한 v1 기준값을 보존한다. 규칙 이름이 다르면 `detect`는 본문 해시를 비교하지 않고 `changed`로 보고하므로 이 3건의 변경 감지가 거칠어지는 열화는 [검증 안내](../blueprint/validation/README.md#html-본문-해시)에 공개한다. v1 기준값을 v3와 비교하거나, 원본 없이 v3 값을 만들지 않는다.
 - 보호된 `docs/data/DATA_PIPELINE_CONTRACT.md` 40·55행의 v1→v3 직접 정정은 이 노드의 편집 범위가 아니다. 정정 전에는 BLUEPRINT §4의 v3 기준이 문서 위계(ADR-0011)로 우선한다. 두 행의 정정은 `docs/data/` 편집 권한이 있는 경로에 남기며, 정정 시 이 결정의 회귀 시험 고정도 같은 변경에서 갱신한다.
 
+## Audit 9 실행 결과
+
+승인된 경로에서 원본 3건을 조회해 고정 바이트 SHA-256을 대조했고 `samples.csv`의 HTML 본문 해시와 규칙을 v3로 갱신했다. 보호 계약 §3과 §3.1의 적용 규칙은 [BLUEPRINT §4](../BLUEPRINT.md#4-시스템-계층)의 절별 정정표에 명시한다. [Audit 9 실행 증거](../../tools/evidence/audit9-html-hash-v1-v2-baseline/README.md).
+
 ## 검증
 
-[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 이 결정의 조건(고정 키 3건, 지정 실행 환경, SHA-256 선대조)과 보존된 v1 기준값, 보호 계약의 대기 중 정정, 검증 안내·감리 기록의 공개 상태를 대조한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. 실행 명령·결과는 [검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md)에 있다.
+[회귀 시험](../../tools/tests/test_audit7_pipeline_contract_hash_rule.py)은 고정 키 3건, v3 기준값, 설계도와 T-DT-05 작업 명세를 대조한다. 보호 계약 두 절의 원문을 읽고 각 절에 대응하는 설계도의 정정표를 적용해 코드의 현행 규칙과 일치하는지 확인한다. 로컬 원본 사본을 지정하면 기준값 재계산과 KB 판정도 검증한다. [갱신 도구 회귀 시험](../../tools/tests/test_rebaseline_html_samples.py)은 합성 보관 사본으로 호스트별 정규화, 해시·버전 동시 갱신, 누락·변조 시 CSV 보존을 확인한다. [Audit 7 당시 검증 증거](../../tools/evidence/audit7-pipeline-contract-hash-rule/README.md).
 
 ## 재검토 조건
 
-원본 사본 3건이 준비되어 기준값을 실제로 갱신할 때, 보호 계약의 두 행이 정정될 때 이 결정과 시험 고정을 함께 갱신한다. 사본 제공 경로가 거부되거나 담당자가 지정되지 않으면 이 결정을 다시 검토한다.
+보호 계약의 두 행이 정정되면 이 결정과 시험을 함께 갱신한다. 다음 규칙 판의 기준값을 계산할 때도 확인된 원본과 실행 결과를 기록한다.

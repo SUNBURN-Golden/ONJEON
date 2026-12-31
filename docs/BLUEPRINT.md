@@ -146,7 +146,12 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 검사한다. 거부된 응답은 `fetch_failed`로 기록하고
 현재 해시 비교·다운로드 캐시·원본 보관·성공 관측에서 제외한다. [Audit 9 검증 증거](blueprint/audits/2026-12-01_detect_soft_block_saved_as_changed.md).
 
-동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 버전 표기에는 이 기준을 적용한다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. 표본 기준값 갱신과 실측 상태는 [V1 검증 자료](blueprint/validation/README.md#html-본문-해시)를 따르며, 갱신에 필요한 원본 사본 제공은 [위임 결정](decisions/audit7-pipeline-contract-hash-rule.md)으로 기록했다.
+동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. §0.1에 따라 `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 표기는 아래 적용 규칙으로 읽는다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. HTML 표본 3건의 v3 기준값은 R2 원본의 바이트 SHA-256을 대조해 갱신했다. [V1 검증 자료](blueprint/validation/README.md#html-본문-해시) · [원본 사본 제공 결정](decisions/audit7-pipeline-contract-hash-rule.md).
+
+| 데이터 파이프라인 계약 | 기존 표기 | 적용 규칙 |
+|---|---|---|
+| [§3](data/DATA_PIPELINE_CONTRACT.md#3-문서-복원과-조항-단위) | `html-visible-text-v1` | `html-visible-text-v3` |
+| [§3.1](data/DATA_PIPELINE_CONTRACT.md#31-원본-보관과-두-검사-adr-0015-제공자-adr-0016) | `html-visible-text-v1` | `html-visible-text-v3` |
 
 출처 하나의 연결·리다이렉트·본문 읽기·재시도에는 120초를 함께 적용한다. 보관본 재현은
 추출·OCR 명령당 120초, 도구 버전 조회당 10초를 적용하고 임시 원본과 OCR 이미지를 정리한다.

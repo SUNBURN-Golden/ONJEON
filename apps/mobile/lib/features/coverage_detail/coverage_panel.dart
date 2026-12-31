@@ -88,10 +88,7 @@ class _CoveragePanelState extends State<CoveragePanel> {
                   ),
                 ],
               ),
-              for (final condition in data.conditions) ...[
-                const Divider(height: OnjeonSpace.xl),
-                _Line(line: condition, reading: data),
-              ],
+              ..._conditionRows(data),
             ],
           ),
         ),
@@ -165,6 +162,31 @@ class _CoveragePanelState extends State<CoveragePanel> {
       ],
     ),
   );
+}
+
+/// A group of plain statements from a single clause needs only one source
+/// button. Keep every distinct reference, value and amount in its own row.
+List<Widget> _conditionRows(Reading data) {
+  final ref = data.conditions.first.refs.first;
+  final shared =
+      data.conditions.length > 1 &&
+      data.conditions.every(
+        (line) =>
+            line.refs.length == 1 &&
+            line.refs.single == ref &&
+            (line.values?.isEmpty ?? true) &&
+            (line.amounts?.isEmpty ?? true),
+      );
+  return [
+    for (final line in data.conditions) ...[
+      const Divider(height: OnjeonSpace.lg),
+      if (shared)
+        Text(line.line, style: OnjeonText.label)
+      else
+        _Line(line: line, reading: data),
+    ],
+    if (shared) _Citation(label: '위 조건의 출처 조항 보기', source: data.sources[ref]!),
+  ];
 }
 
 class _Line extends StatelessWidget {

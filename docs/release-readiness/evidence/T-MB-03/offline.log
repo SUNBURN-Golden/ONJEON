@@ -2,7 +2,7 @@ Flutter headless binding on local synthetic examples.
 $ cd apps/mobile && flutter analyze --no-pub
 No issues found.
 $ flutter test --no-pub --reporter expanded
-120 passed, 1 skipped (live network case requires a loopback origin).
+125 passed, 1 skipped (live network case requires a loopback origin).
 $ bash tools/gate/s1_mock.sh (from repository root)
 The skipped live test ran here. See docs/gates/s1/mock/report.json.
 $ flutter build bundle --no-pub

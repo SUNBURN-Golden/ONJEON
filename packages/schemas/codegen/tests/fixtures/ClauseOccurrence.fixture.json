@@ -1,0 +1,43 @@
+{
+  "id": "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+  "segment_id": "seg:0123456789ab:p12-14:terms:seg-1.0",
+  "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "clause_path": "제7조",
+  "clause_path_basis": "inferred",
+  "page": 12,
+  "coordinate_system": "pdf-points-top-left-xmin-ymin-xmax-ymax",
+  "bbox": [
+    12.5,
+    24,
+    50.5,
+    35
+  ],
+  "quote": "시험 전용 조항",
+  "quote_basis": "poppler-layout-region",
+  "words": [
+    {
+      "text": "시험",
+      "bbox": [
+        12.5,
+        24,
+        26.5,
+        35
+      ]
+    }
+  ],
+  "parent_headings": [],
+  "table_cell": {
+    "row": 1,
+    "column": 2
+  },
+  "footnotes": [],
+  "definition_refs": [],
+  "extraction_edition": "docproc-text@1.0",
+  "extractor": {
+    "tool": "pdftotext",
+    "version": "24.02.0"
+  },
+  "review_status": "hold",
+  "hold_reason": "extraction_uncertain",
+  "origin": "fixture"
+}

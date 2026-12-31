@@ -1049,28 +1049,8 @@ fn check_scenario_display_status(s: &ScenarioResult, out: &mut Vec<Violation>) {
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
 /// eligibility, and every `kind` carries exactly the fields of that kind.
 pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
-    let mut out = Vec::new();
-    if e.publication_state
-        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
-    {
-        out.push(v(
-            "release_matches_publication_state",
-            "fixture_only requires a null release_id; candidate and released require a release_id",
-        ));
-    }
-    // The rule loader already refuses a publishable rule without evidence (principle 5) and
-    // permits an empty list only for fixture-only rules. A release id also marks a publishable
-    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
-    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
-    let publishable = e.release_id.is_some()
-        || e.publication_state
-            .is_some_and(|state| state != PublicationState::FixtureOnly);
-    if publishable && e.evidence_refs.is_empty() {
-        out.push(v(
-            "evidence_refs_required_for_publishable_rule",
-            "a rule that belongs to a release needs at least one evidence reference",
-        ));
-    }
+    let mut out = check_evaluation_evidence(e);
+
     let expected = match e.eligibility {
         Tri::True => Payout::Payable,
         Tri::False => Payout::NotPayable,
@@ -1164,6 +1144,56 @@ pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
                         ),
                     ));
                 }
+            }
+        }
+    }
+    out
+}
+
+/// Local evidence checks. Historic engine fixtures have no release binding and
+/// may still contain local IDs. A trace annotation always uses a canonical ref.
+pub fn check_evaluation_evidence(e: &EvaluationResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if e.publication_state
+        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
+    {
+        out.push(v(
+            "release_matches_publication_state",
+            "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
+    // The rule loader already refuses a publishable rule without evidence (principle 5) and
+    // permits an empty list only for fixture-only rules. A release id also marks a publishable
+    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
+    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
+    let publishable = e.release_id.is_some()
+        || e.publication_state
+            .is_some_and(|state| state != PublicationState::FixtureOnly);
+    if publishable && e.evidence_refs.is_empty() {
+        out.push(v(
+            "evidence_refs_required_for_publishable_rule",
+            "a rule that belongs to a release needs at least one evidence reference",
+        ));
+    }
+    let mut refs = HashSet::new();
+    for reference in &e.evidence_refs {
+        if reference.trim().is_empty()
+            || !refs.insert(reference)
+            || (e.release_id.is_some() && validate(reference).is_err())
+        {
+            out.push(v(
+                "evaluation_evidence_ref",
+                "invalid or duplicate rule evidence",
+            ));
+        }
+    }
+    for entry in &e.trace {
+        if let Some(reference) = &entry.evidence_ref {
+            if validate(reference).is_err() || !refs.contains(reference) {
+                out.push(v(
+                    "trace_evidence_ref",
+                    &format!("{} needs a valid reference in evidence_refs", entry.path),
+                ));
             }
         }
     }

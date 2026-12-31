@@ -168,7 +168,7 @@ pub fn observe(
 ) -> ArchiveResult<(String, PutOutcome, String, PutOutcome)> {
     if !keys::valid_source_id(&obs.source_id) {
         return Err(ArchiveError::BadInput(format!(
-            "source_id must be lower snake_case: {}",
+            "source_id must match [a-z0-9_-]+: {}",
             obs.source_id
         )));
     }
@@ -343,7 +343,7 @@ pub fn put_quarantined(
 ) -> ArchiveResult<QuarantineOutcome> {
     if !keys::valid_source_id(source_id) {
         return Err(ArchiveError::BadInput(format!(
-            "source_id must be lower snake_case: {source_id}"
+            "source_id must match [a-z0-9_-]+: {source_id}"
         )));
     }
     let digest = sha256_hex(body);
@@ -400,7 +400,7 @@ pub fn record_unacquired(
     use onjeon_contracts::AcquisitionStatus as A;
     if !keys::valid_source_id(&rec.source_id) {
         return Err(ArchiveError::BadInput(format!(
-            "source_id must be lower snake_case: {}",
+            "source_id must match [a-z0-9_-]+: {}",
             rec.source_id
         )));
     }

@@ -7,10 +7,10 @@ use onjeon_contracts::{
     errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
     BlockedBy, DisplayStatus, ErrorResponse, Explain, InputJudgement, ResultState, ScenarioResult,
 };
-use onjeon_twin_runtime::in_range;
 use onjeon_rules_engine::{
     confirmed_empty_class_money_list, date::parse_date, rule::InputType, EvalError,
 };
+use onjeon_twin_runtime::in_range;
 use onjeon_twin_runtime::{
     fill, load_rule_artifact, resolve_request, Chain, FillRequest, JudgedBy, OutsideInput, Snapshot,
 };
@@ -285,6 +285,9 @@ fn evaluate(
     let wire = serde_json::to_value(evaluation).map_err(projection_error)?;
     let evaluation: onjeon_contracts::EvaluationResult =
         serde_json::from_value(wire).map_err(projection_error)?;
+    if !onjeon_contracts::checks::check_evaluation_evidence(&evaluation).is_empty() {
+        return Err(internal_error());
+    }
     if let Some(issue) = evaluation
         .amount_issues
         .as_ref()

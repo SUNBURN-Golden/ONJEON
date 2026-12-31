@@ -1455,10 +1455,13 @@ fn publishable_evaluation_needs_evidence_refs() {
 
     // fixture_only rules may cite no clause (the engine loader allows an empty list).
     let mut fixture = payable.clone();
+    for step in &mut fixture.trace {
+        step.evidence_ref = None;
+    }
     fixture.evidence_refs.clear();
     assert!(check_evaluation_result(&fixture).is_empty());
 
-    let mut candidate = payable.clone();
+    let mut candidate = fixture.clone();
     candidate.publication_state = Some(PublicationState::Candidate);
     candidate.release_id = Some("rel:20261001-1".into());
     candidate.evidence_refs.clear();
@@ -1468,10 +1471,12 @@ fn publishable_evaluation_needs_evidence_refs() {
     );
 
     candidate.evidence_refs = vec!["clause-1".into()];
+    assert_eq!(rules(&candidate), vec!["evaluation_evidence_ref"]);
+    candidate.evidence_refs = payable.evidence_refs;
     assert!(check_evaluation_result(&candidate).is_empty());
 
     // A legacy result without publication_state cannot bypass the check when it names a release.
-    let mut legacy_publishable = payable.clone();
+    let mut legacy_publishable = fixture.clone();
     legacy_publishable.publication_state = None;
     legacy_publishable.release_id = Some("rel:20261001-1".into());
     legacy_publishable.evidence_refs.clear();
@@ -1694,7 +1699,7 @@ fn promoted_axes_reject_unknown_values_instead_of_keeping_a_string() {
 
 #[test]
 fn no_wire_type_exposes_floating_point_money() {
-    // money is integer KRW; the only f64 fields are the display-only 만원 values of the plan view
+    // Only displayed 만원 values and PDF coordinates can use fractional numbers.
     let types = std::fs::read_to_string(schemas_dir().join("src/generated/types.rs")).unwrap();
     let mut owner = String::new();
     let mut floats = Vec::new();
@@ -1720,6 +1725,8 @@ fn no_wire_type_exposes_floating_point_money() {
             "Budget.min_man",
             "Budget.step_man",
             "Budget.value_man",
+            "ClauseOccurrence.bbox",
+            "ClauseWord.bbox",
             "CurrentPaid.man",
             "PriceLine.man",
         ]

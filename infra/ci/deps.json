@@ -104,8 +104,8 @@
       "from": "onjeon-contracts",
       "to": "onjeon-rules-engine",
       "kind": "dev",
-      "import_paths": ["packages/schemas/src/tests.rs"],
-      "reason": "T-CT-01 round-trip test: the real engine output must deserialize into EvaluationResult. Test-only, not linked into the library"
+      "import_paths": ["packages/schemas/src/tests.rs", "packages/schemas/tests/evidence_chain.rs"],
+      "reason": "Contract tests deserialize engine results and verify release pins and evidence against the actual DSL loader"
     },
     {
       "from": "onjeon-ontology",

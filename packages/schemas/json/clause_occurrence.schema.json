@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "clause_occurrence.schema.json",
+  "title": "ClauseOccurrence",
+  "description": "조항이 나타난 위치와 정확 인용. ID에는 좌표 접미어를 넣지 않는다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/ClauseOccurrenceId"
+    },
+    "segment_id": {
+      "$ref": "common.schema.json#/$defs/SegmentRef"
+    },
+    "raw_asset_id": {
+      "$ref": "common.schema.json#/$defs/RawRef"
+    },
+    "clause_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "clause_path_basis": {
+      "type": "string",
+      "pattern": "^(printed|inferred)$"
+    },
+    "page": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "printed_page": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "coordinate_system": {
+      "type": "string",
+      "pattern": "^pdf-points-top-left-xmin-ymin-xmax-ymax$"
+    },
+    "bbox": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서."
+    },
+    "quote": {
+      "type": "string",
+      "minLength": 1
+    },
+    "quote_basis": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ClauseWord"
+      }
+    },
+    "parent_headings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "table_cell": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {}
+    },
+    "footnotes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "definition_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ClauseRef"
+      }
+    },
+    "extraction_edition": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$"
+    },
+    "extractor": {
+      "$ref": "#/$defs/ClauseExtractor"
+    },
+    "review_status": {
+      "$ref": "vocabulary.schema.json#/$defs/review_status"
+    },
+    "hold_reason": {
+      "$ref": "vocabulary.schema.json#/$defs/hold_reason"
+    },
+    "origin": {
+      "$ref": "vocabulary.schema.json#/$defs/assertion_origin"
+    }
+  },
+  "required": [
+    "id",
+    "segment_id",
+    "raw_asset_id",
+    "clause_path",
+    "clause_path_basis",
+    "page",
+    "coordinate_system",
+    "bbox",
+    "quote",
+    "extraction_edition",
+    "extractor",
+    "review_status",
+    "origin"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "ClauseWord": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서."
+        }
+      },
+      "required": [
+        "text",
+        "bbox"
+      ],
+      "additionalProperties": false
+    },
+    "ClauseExtractor": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "$ref": "common.schema.json#/$defs/Identifier"
+        },
+        "version": {
+          "$ref": "common.schema.json#/$defs/Identifier"
+        }
+      },
+      "required": [
+        "tool",
+        "version"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

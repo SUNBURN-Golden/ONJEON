@@ -24,6 +24,7 @@ import type {
   FactSource,
   Freshness,
   HoldReason,
+  InputType,
   KnowledgeFreshness,
   NeedVerdict,
   Payout,
@@ -139,6 +140,55 @@ export interface Assertion {
   origin: AssertionOrigin;
   onto_version: string;
   created_by_run: string;
+}
+
+/**
+ * ClauseWord
+ */
+export interface ClauseWord {
+  text: string;
+  /**
+   * 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+   */
+  bbox: number[];
+}
+
+/**
+ * ClauseExtractor
+ */
+export interface ClauseExtractor {
+  tool: string;
+  version: string;
+}
+
+/**
+ * 조항이 나타난 위치와 정확 인용. ID에는 좌표 접미어를 넣지 않는다.
+ */
+export interface ClauseOccurrence {
+  id: string;
+  segment_id: string;
+  raw_asset_id: string;
+  clause_path: string;
+  clause_path_basis: string;
+  page: number;
+  printed_page?: string | null;
+  coordinate_system: string;
+  /**
+   * 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+   */
+  bbox: number[];
+  quote: string;
+  quote_basis?: string;
+  words?: ClauseWord[];
+  parent_headings?: string[];
+  table_cell?: Record<string, unknown> | null;
+  footnotes?: string[];
+  definition_refs?: string[];
+  extraction_edition: string;
+  extractor: ClauseExtractor;
+  review_status: ReviewStatus;
+  hold_reason?: HoldReason;
+  origin: AssertionOrigin;
 }
 
 /**
@@ -625,6 +675,21 @@ export interface DiscoveryManifest {
 }
 
 /**
+ * 원본의 물리 쪽 구획. 약관 판 연결은 accepted realizes 주장에 둔다.
+ */
+export interface DocumentSegment {
+  id: string;
+  raw_asset_id: string;
+  page_from: number;
+  page_to: number;
+  doc_role: DocRole;
+  seg_rule_ver: string;
+  boundary: string;
+  fingerprint?: Fingerprint;
+  origin: AssertionOrigin;
+}
+
+/**
  * 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
  */
 export interface ErrorResponse {
@@ -684,6 +749,10 @@ export interface TraceEntry {
   path: string;
   op: string;
   result: string;
+  /**
+   * 규칙이 이 경로에 명시한 근거. 생략되면 규칙 수준 근거만 사용한다.
+   */
+  evidence_ref?: string;
 }
 
 /**
@@ -1165,6 +1234,17 @@ export interface PremiumObservation {
 }
 
 /**
+ * 내용 주소로 보관한 원본 바이트. URL과 시각은 관측 레코드에 둔다.
+ */
+export interface RawAsset {
+  id: string;
+  sha256: string;
+  bytes: number;
+  object_key: string;
+  observation_refs: string[];
+}
+
+/**
  * 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
  */
 export interface ReleaseMembers {
@@ -1243,6 +1323,29 @@ export interface ReleaseManifest {
 }
 
 /**
+ * 정식 근거를 쓰는 규칙 DSL 전송 형식. 표현식과 내용 해시는 엔진이 검증한다.
+ */
+export interface Rule {
+  rule_id: string;
+  rule_version: string;
+  release_id?: string | null;
+  schema_version: string;
+  calendar?: string;
+  inputs: Record<string, InputType>;
+  eligibility: unknown;
+  amount: unknown;
+  unknown_policy: string;
+  publication_state: PublicationState;
+  evidence_refs: string[];
+  /**
+   * 평가 trace 경로를 규칙 근거 한 건에 연결한다. 키 존재와 소속은 엔진이 검증한다.
+   */
+  trace_evidence_refs?: Record<string, string>;
+  example_kind?: string;
+  contract_effect?: string;
+}
+
+/**
  * 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
  */
 export interface InputJudgement {
@@ -1302,4 +1405,40 @@ export interface ScenarioResult {
   display_status: DisplayStatus;
   result_state: ResultState;
   dependency?: DependencyStatus;
+}
+
+/**
+ * 보관된 원본을 받은 한 번의 관측. source_id는 원장의 src: 식별자다.
+ */
+export interface SourceObservation {
+  id: string;
+  /**
+   * 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
+   */
+  source_id: string;
+  observed_at: string;
+  url: string;
+  raw_asset_id: string;
+  sha256: string;
+  bytes: number;
+  content_type: string;
+  doc_role: DocRole;
+  format?: string;
+}
+
+/**
+ * TermsEditionPart
+ */
+export interface TermsEditionPart {
+  role: string;
+  fingerprint: Fingerprint;
+}
+
+/**
+ * 보통약관 또는 특약 본문 판. 구성의 실현 관계는 accepted realizes 주장이다.
+ */
+export interface TermsEdition {
+  id: string;
+  edition_status: string;
+  parts: TermsEditionPart[];
 }

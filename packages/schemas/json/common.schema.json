@@ -120,6 +120,11 @@
       "pattern": "^clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+(@[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+)?$",
       "description": "evidence_ref 문법의 한 형식 (packages/schemas/evidence_ref.md)"
     },
+    "ClauseOccurrenceId": {
+      "type": "string",
+      "pattern": "^clause:seg:[0-9a-f]{12,64}:p[0-9]+-[0-9]+:[a-z][a-z0-9_]*:[A-Za-z0-9._-]+/[^\\s#]+#p[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$",
+      "description": "ClauseOccurrence 레코드 키. 좌표는 조항 속성과 참조의 선택 접미어에 담는다."
+    },
     "EditionRef": {
       "type": "string",
       "pattern": "^ted:[0-9A-HJKMNP-TV-Z]{26}$",

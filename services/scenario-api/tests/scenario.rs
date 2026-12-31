@@ -37,11 +37,22 @@ fn rule_snapshot_with_outside(
 }
 
 fn pin_rule(
+    abox: Abox,
+    inputs: Value,
+    eligibility: Value,
+    amount: Value,
+    outside: Value,
+) -> Snapshot {
+    pin_with_trace(abox, inputs, eligibility, amount, outside, None)
+}
+
+fn pin_with_trace(
     mut abox: Abox,
     inputs: Value,
     eligibility: Value,
     amount: Value,
     outside: Value,
+    evidence: Option<&str>,
 ) -> Snapshot {
     // Use the wire contract's identifier format without changing the shared A-box.
     for record in abox.sections.values_mut().flatten() {
@@ -52,7 +63,7 @@ fn pin_rule(
         }
     }
     // Reuse the fixture's existing approved link and freeze the synthetic rule bytes into it.
-    let rule = json!({
+    let mut rule = json!({
         "example_kind": "ontology_case_validation",
         "rule_id": "hana-2601-3d-cancer-dx", "rule_version": "audit-7", "schema_version": "rule-0.2",
         "inputs": inputs, "eligibility": eligibility, "amount": amount,
@@ -60,6 +71,10 @@ fn pin_rule(
         "unknown_policy": "use_three_valued_logic_never_default_to_zero",
         "evidence_refs": [], "publication_state": "fixture_only"
     });
+    if let Some(reference) = evidence {
+        rule["evidence_refs"] = json!([reference]);
+        rule["trace_evidence_refs"] = json!({"amount": reference});
+    }
     abox.rule_files.insert(
         "규칙/hana-2601-3d-cancer-dx.json".to_owned(),
         serde_json::to_vec(&rule).unwrap(),
@@ -84,6 +99,40 @@ fn pin_rule(
         freeze: frozen,
     });
     Snapshot::release(&abox, id).unwrap()
+}
+
+#[test]
+fn api_preserves_formal_trace_evidence_and_rejects_fixture_local_annotations() {
+    let canonical = "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let request = serde_json::from_value(json!({
+        "cov_id": COVERAGE, "facts": {}, "assumptions": {}, "idempotency_key": "trace-evidence"
+    }))
+    .unwrap();
+    let verified = BTreeMap::new();
+    let snapshot = trace_snapshot(json!({}), json!({"krw": 300}), Some(canonical));
+    let evaluation = create_scenario(&context(&snapshot, &verified), &request)
+        .unwrap()
+        .evaluation
+        .unwrap();
+    assert_eq!(evaluation.trace[1].evidence_ref.as_deref(), Some(canonical));
+
+    let snapshot = trace_snapshot(json!({}), json!({"krw": 300}), Some("fixture-local"));
+    let result = create_scenario(&context(&snapshot, &verified), &request);
+    assert!(matches!(
+        result,
+        Err(ScenarioError::Http { status: 500, .. })
+    ));
+}
+
+fn trace_snapshot(inputs: Value, amount: Value, evidence: Option<&str>) -> Snapshot {
+    pin_with_trace(
+        golden_abox(),
+        inputs,
+        json!(true),
+        amount,
+        json!([]),
+        evidence,
+    )
 }
 
 fn context<'a>(

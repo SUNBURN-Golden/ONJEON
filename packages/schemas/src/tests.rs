@@ -1626,24 +1626,21 @@ fn premium_comparison_requires_a_complete_priced_subject_and_source_revision() {
             .map(|v| v.rule)
             .collect();
         let fixed_dimension = matches!(field, "payment_cycle" | "comparison_basis_id");
-        let expected = if fixed_dimension {
-            vec![
-                "chk_premium_missing_dimensions",
-                "chk_premium_raw_vs_eligible",
-            ]
-        } else {
-            vec!["chk_premium_raw_vs_eligible"]
-        };
+        let mut expected = vec!["chk_premium_raw_vs_eligible"];
+        if fixed_dimension {
+            expected.insert(0, "chk_premium_missing_dimensions");
+        } else if field == "components" {
+            expected.push("chk_premium_missing_components");
+        }
         assert_eq!(rules, expected, "{field}");
         observation.comparison_eligible = false;
-        if fixed_dimension {
-            // These are fixed comparison dimensions, so a raw observation must record
-            // the absence before missing_dimensions can be checked independently.
+        if fixed_dimension || field == "components" {
+            expected.retain(|rule| *rule != "chk_premium_raw_vs_eligible");
             let rules: Vec<_> = check_premium_observation(&observation)
                 .iter()
                 .map(|v| v.rule)
                 .collect();
-            assert_eq!(rules, vec!["chk_premium_missing_dimensions"], "{field}");
+            assert_eq!(rules, expected, "{field}");
             observation.missing_dimensions.push(field.to_owned());
         }
         assert!(
@@ -1666,6 +1663,10 @@ fn premium_comparison_requires_a_complete_priced_subject_and_source_revision() {
         "chk_premium_raw_vs_eligible"
     );
     partial_amount.comparison_eligible = false;
+    assert_eq!(
+        check_premium_observation(&partial_amount)[0].rule,
+        "chk_premium_missing_components"
+    );
     partial_amount.missing_dimensions.push("components".into());
     assert!(check_premium_observation(&partial_amount).is_empty());
     assert_eq!(partial_amount.value_state, ValueState::Observed);
@@ -1678,6 +1679,16 @@ fn premium_comparison_requires_a_complete_priced_subject_and_source_revision() {
         check_premium_observation(&partially_identified_bundle)[0].rule,
         "chk_premium_raw_vs_eligible"
     );
+
+    let mut raw = partially_identified_bundle.clone();
+    raw.comparison_eligible = false;
+    raw.missing_dimensions.push("conditions.components".into());
+    assert_eq!(
+        check_premium_observation(&raw)[0].rule,
+        "chk_premium_missing_components"
+    );
+    raw.missing_dimensions.push("components".into());
+    assert!(check_premium_observation(&raw).is_empty());
 
     let mut single_coverage = partially_identified_bundle;
     single_coverage.package_binding = Some("none".into());

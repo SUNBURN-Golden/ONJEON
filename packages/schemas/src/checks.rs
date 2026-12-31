@@ -547,6 +547,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "the effective period must use valid dates in order and cannot have both an end date and an open end",
         ));
     }
+    let composition_complete = !components.is_empty()
+        && components.iter().all(|c| c.insured_amount_krw.is_some())
+        && p.coverage_ref
+            .as_ref()
+            .is_none_or(|id| components.len() == 1 && components[0].cov_ref == *id)
+        && (p.package_binding.as_deref() != Some("source_bundle") || components.len() >= 2);
     if p.comparison_eligible {
         // A `conflicting`, `not_found`, `unreadable`, `not_applicable` or `not_disclosed`
         // observation has no comparable amount even when raw_amount is present by mistake.
@@ -558,12 +564,6 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs value_state=observed|derived and an amount",
             ));
         }
-        let composition_complete = !components.is_empty()
-            && components.iter().all(|c| c.insured_amount_krw.is_some())
-            && p.coverage_ref
-                .as_ref()
-                .is_none_or(|id| components.len() == 1 && components[0].cov_ref == *id)
-            && (p.package_binding.as_deref() != Some("source_bundle") || components.len() >= 2);
         let covers_basis_date = period_valid
             && p.source_as_of.as_deref().is_some_and(|as_of| {
                 is_iso_date(as_of)
@@ -593,6 +593,16 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs review_status=accepted",
             ));
         }
+    }
+    // Match public.chk_premium_missing_components for inserts of raw observations too.
+    if p.package_binding.is_some()
+        && !composition_complete
+        && !missing_fields.contains("components")
+    {
+        out.push(v(
+            "chk_premium_missing_components",
+            "a known binding with an incomplete priced subject needs a components gap",
+        ));
     }
     out
 }

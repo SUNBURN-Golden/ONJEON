@@ -117,11 +117,10 @@ pub fn fixture_grid(
         if grid.package_binding.is_none() {
             gaps.push("package_binding".into());
         }
-        if grid
-            .components
-            .as_ref()
-            .is_none_or(|cs| cs.iter().any(|c| c.insured_amount_krw.is_none()))
-        {
+        if grid.components.as_ref().is_none_or(|cs| {
+            (grid.package_binding.as_deref() == Some("source_bundle") && cs.len() < 2)
+                || cs.iter().any(|c| c.insured_amount_krw.is_none())
+        }) {
             gaps.push("components".into());
         }
         let observation:PremiumObservation=serde_json::from_value(json!({
@@ -196,6 +195,11 @@ mod tests {
             complete.source_revision,
             changed[0].observation.source_revision
         );
+        table["components"].as_array_mut().unwrap().pop();
+        let partial = &read(&table).unwrap()[0].observation;
+        assert_eq!(partial.missing_dimensions, ["components"]);
+        assert_eq!(partial.raw_amount, Some(120001));
+        assert!(!partial.comparison_eligible);
         table.as_object_mut().unwrap().remove("components");
         table.as_object_mut().unwrap().remove("source_as_of");
         assert_eq!(

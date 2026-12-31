@@ -17,8 +17,7 @@ ALTER TABLE public.premium_observation
 ALTER TABLE public.premium_observation DISABLE TRIGGER append_only;
 UPDATE public.premium_observation
    SET raw_amount = NULL,
-       unknown_reason = COALESCE(NULLIF(btrim(unknown_reason, E' 	
-'), ''), 'migrated: amount unknown before 05')
+       unknown_reason = COALESCE(CASE WHEN unknown_reason ~ '[^[:space:]]' THEN unknown_reason END, 'migrated: amount unknown before 05')
  WHERE value_state NOT IN ('observed', 'derived');
 ALTER TABLE public.premium_observation ENABLE TRIGGER append_only;
 
@@ -31,7 +30,6 @@ ALTER TABLE public.premium_observation
     ADD CONSTRAINT chk_premium_unknown_reason_matches_value_state CHECK (
         CASE
             WHEN value_state IN ('observed', 'derived') THEN unknown_reason IS NULL
-            ELSE unknown_reason IS NOT NULL AND btrim(unknown_reason, E' 	
-') <> ''
+            ELSE unknown_reason IS NOT NULL AND unknown_reason ~ '[^[:space:]]'
         END
     );

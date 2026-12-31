@@ -49,14 +49,16 @@ class PublicAmountMigration(unittest.TestCase):
         self.assertIn("chk_premium_amount_matches_value_state", sql)
         self.assertIn("chk_premium_unknown_reason_matches_value_state", sql)
         self.assertIn("(value_state IN ('observed', 'derived')) = (raw_amount IS NOT NULL)", sql)
-        self.assertIn("btrim(unknown_reason) <> ''", sql)
+        self.assertIn("unknown_reason ~ '[^[:space:]]'", sql)
 
-    def test_migration_refuses_to_strand_rows_that_stored_a_numeric_unknown_amount(self):
+    def test_migration_clears_numeric_unknown_amounts_without_stranding_rows(self):
         sql = read(PUBLIC / "05_premium_unknown_amount.sql")
+        self.assertIn("DISABLE TRIGGER append_only", sql)
+        self.assertIn("SET raw_amount = NULL", sql)
+        self.assertIn("ENABLE TRIGGER append_only", sql)
         self.assertIn("value_state NOT IN ('observed', 'derived')", sql)
-        self.assertIn("cannot keep a numeric raw_amount", sql)
-        # The guard runs before the constraints are added.
-        self.assertLess(sql.index("cannot keep a numeric raw_amount"), sql.index("ADD CONSTRAINT chk_premium_amount_matches_value_state"))
+        self.assertLess(sql.index("SET raw_amount = NULL"), sql.index("ADD CONSTRAINT chk_premium_amount_matches_value_state"))
+        self.assertLess(sql.index("ENABLE TRIGGER append_only"), sql.index("ADD CONSTRAINT chk_premium_amount_matches_value_state"))
 
 
 class PersonalAmountMigration(unittest.TestCase):

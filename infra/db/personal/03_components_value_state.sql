@@ -29,8 +29,7 @@ BEGIN
       IF (e ? 'insured_amount_krw') AND (e -> 'insured_amount_krw') <> 'null'::jsonb THEN RETURN false; END IF;
       IF NOT (e ? 'unknown_reason')
          OR jsonb_typeof(e -> 'unknown_reason') <> 'string'
-         OR btrim(e ->> 'unknown_reason', E' 	
-') = '' THEN RETURN false; END IF;
+         OR (e ->> 'unknown_reason') !~ '[^[:space:]]' THEN RETURN false; END IF;
     END IF;
   END LOOP;
   RETURN true;

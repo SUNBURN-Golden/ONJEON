@@ -9,6 +9,8 @@ import 'package:onjeon_api/onjeon_api.dart' show ScenarioRequest;
 import 'package:onjeon_api/public_client.dart';
 import 'package:onjeon_contracts/onjeon_contracts.dart';
 import 'package:onjeon_mobile/app/routes.dart';
+import 'package:onjeon_mobile/features/coverage_detail/reading.dart';
+import 'package:onjeon_mobile/features/evidence/source.dart';
 import 'package:onjeon_mobile/session/app_session.dart';
 
 import 'support/pump_app.dart';
@@ -16,9 +18,9 @@ import 'support/pump_app.dart';
 /// Replay exactly the responses recorded by the mock gate. Do not repair
 /// missing source links or conditions in the test double.
 final class _Replay implements PublicReader {
-  final Map<String, dynamic> data =
-      jsonDecode(File('../../docs/gates/s1/mock/api.json').readAsStringSync())
-          as Map<String, dynamic>;
+  final Map<String, dynamic> data = jsonDecode(
+    File('../../docs/gates/s1/mock/api.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
   String get id => data['coverage']['cov_id'] as String;
 
   @override
@@ -125,12 +127,31 @@ void _checkConditions(WidgetTester tester, _Replay replay, String amount) {
 bool _hasScore(WidgetTester tester) => tester
     .widgetList<Text>(find.byType(Text))
     .any(
-      (t) => RegExp(
-        r'순위|추천|최선|종합\s*점수|총점',
-      ).hasMatch(t.data ?? t.textSpan?.toPlainText() ?? ''),
+      (t) =>
+          RegExp(r'순위|추천|최선|종합\s*점수|총점')
+              .hasMatch(t.data ?? t.textSpan?.toPlainText() ?? ''),
     );
 
 void main() {
+  test('missing decisive condition prevents a benefit reading', () async {
+    for (final kind in [
+      'waiting',
+      'exclusion',
+      'reduction',
+      'limit',
+      'missing_inputs',
+    ]) {
+      final reader = _Replay();
+      (reader.data['coverage']['layers'][1]['lines'] as List).removeWhere(
+        (line) => line['kind'] == kind,
+      );
+      await expectLater(
+        Reading.load(reader, reader.id),
+        throwsA(same(brokenSource)),
+      );
+    }
+  });
+
   testWidgets(
     'MB03 first-view-priority on routed S1 home shows situation and conditions',
     (tester) async {

@@ -94,6 +94,60 @@ fn policy(api: &mut PrivateApi, profile: &str, code: &str) -> String {
 }
 
 #[test]
+fn blocked_scenario_holds_private_dependencies() {
+    use sha2::Digest;
+    let mut snapshot = frozen();
+    snapshot.capabilities.insert("scenario".into(), false);
+    snapshot.manifest.content_sha256 =
+        format!("{:x}", sha2::Sha256::digest(snapshot.canonical_bytes()));
+    let cov = snapshot.evidence.coverage.clone();
+    let mut api = PrivateApi::synthetic(snapshot, private_binary()).unwrap();
+    call(
+        &mut api,
+        "POST",
+        "/v1/consents",
+        json!({"purpose":"service_required","version":"v1"}),
+    );
+    let result = call(
+        &mut api,
+        "POST",
+        "/v1/evaluations",
+        json!({"cov_ids":[cov],
+        "scenario":{"facts":{"accident":true,"excluded":false}},"idempotency_key":"disabled"}),
+    );
+    let item = &result["results"][0]["result"];
+    assert_eq!(item["blocked_by"][0]["reason"], "no_rule");
+    for dep in [&item["dependency"], &result["dependency"]] {
+        assert_eq!(dep["dependency_state"], "held");
+        assert_eq!(dep["unknown_overlap"][0]["state"], "hold");
+    }
+}
+
+#[test]
+fn assumptions_supersede_only_the_active_version() {
+    let (mut api, _, _) = setup();
+    let path = "/v1/me/assumptions";
+    let first = call(
+        &mut api,
+        "POST",
+        path,
+        json!({"name":"accident","value":true}),
+    );
+    let id = first["assumption_ref"]
+        .as_str()
+        .unwrap()
+        .strip_suffix("@1")
+        .unwrap();
+    assert!(id.starts_with("assume:") && id.len() == 33);
+    let update = json!({"name":"accident","value":false,"supersedes":format!("{id}@1")});
+    assert_eq!(
+        call(&mut api, "POST", path, update.clone())["assumption_ref"],
+        format!("{id}@2")
+    );
+    assert_eq!(api.handle("POST", path, update, None).status, 409);
+}
+
+#[test]
 fn personal_evaluations_keep_independent_contracts_and_withdraw_old_results() {
     let (mut api, profile, _) = setup();
     let first = policy(&mut api, &profile, "alpha");

@@ -20,7 +20,7 @@ export async function example() {
   if (!ref?.startsWith("clause:") ||
       !["waiting", "exclusion", "reduction", "limit", "missing_inputs"].every((k) => kinds.has(k)) ||
       [...benefit.lines, ...exclusions.lines].some((l) =>
-        !l.line.trim() || !l.refs.includes(ref) || l.display_status !== "confirmed" || l.gaps?.length)) return null;
+        l.dependency?.dependency_state === "held" || !l.line.trim() || !l.refs.includes(ref) || l.display_status !== "confirmed" || l.gaps?.length)) return null;
   const evidence = await api.evidence(ref);
   if (!evidence || !evidence.quote_shown || !current(evidence.result_state) ||
       evidence.release_id !== detail.release_id || evidence.ref !== ref ||

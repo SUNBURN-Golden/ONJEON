@@ -242,6 +242,21 @@ try {
     if (headed) await page.waitForTimeout(600);
     console.log("public-web-accessibility PASS · 9 routes · title · roles · ordered focus · Enter opens details");
   }
+  if (run === "all" || run === "scenario") {
+    const { coverage, evidence } = JSON.parse(readFileSync("../../docs/gates/s1/mock/api.json", "utf8"));
+    responses["/v1/coverages/" + encodeURIComponent(coverage.cov_id)] = coverage;
+    responses["/v1/evidence/" + encodeURIComponent(evidence.ref)] = evidence;
+    await visit("/how-it-works");
+    const submit = main.getByRole("button", { name: "예시 결과 확인" });
+    assert.equal(await submit.count(), 1);
+    coverage.layers[1].lines.find((l) => l.kind === "exclusion").dependency = {
+      dependency_state: "held", unknown_overlap: [{ ref: "exclusion", state: "hold" }],
+    };
+    assert((await visit("/how-it-works")).includes("사례와 원문을 함께 확인할 수 없습니다"));
+    assert.equal(await submit.count(), 0);
+    reset();
+    console.log("held exclusion blocks example PASS");
+  }
   if (live && (run === "all" || run === "scenario")) {
     const text = await visit("/how-it-works");
     assert(text.includes("12.5,24,405.5,35"), text);

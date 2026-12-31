@@ -235,6 +235,7 @@
         "sponsorship",
         "revenue_share",
         "광고비",
+        "수수료",
         "수수료율",
         "판매수수료"
       ],
@@ -258,7 +259,11 @@
       "ranking_path_globs": [
         "**/*sort*",
         "**/*rank*",
-        "**/*recommend*"
+        "**/*recommend*",
+        "services/api/src/public/comparisons/**",
+        "services/api/src/**/need/**",
+        "apps/**/features/compare/**",
+        "apps/**/features/need/**"
       ],
       "allow": []
     },

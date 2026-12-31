@@ -32,7 +32,7 @@ pub use input_stage::{
     fill, judge_time, load_rule_artifact, DurUnit, FillError, FillRequest, Filled, JudgedBy,
     OutsideInput, StageJudgement, TimeDuration, TimeJudgement,
 };
-pub use onjeon_ontology::Linked;
+pub use onjeon_ontology::{in_range, Linked};
 pub use resolve::{
     evaluate_request, resolve_chain, resolve_request, BlockReason, Blocked, Chain, Request,
     RequestOutcome,

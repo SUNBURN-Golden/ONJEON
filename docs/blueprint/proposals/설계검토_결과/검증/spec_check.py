@@ -107,6 +107,7 @@ PURPOSE_TEST_IDS = {
     "ux-u7-explanation-vs-source": "trace",
     "mobile-screen-accessibility": "trace",
     "public-web-accessibility": "trace",
+    "invariant-tests-all-verified": "trace",
 }
 
 # G20: 완료 증거 서술은 관찰 가능한 산출물·실행을 가리켜야 하며, 픽스처 통과나

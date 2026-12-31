@@ -7,7 +7,7 @@ use onjeon_contracts::{
     errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
     BlockedBy, DisplayStatus, ErrorResponse, Explain, InputJudgement, ResultState, ScenarioResult,
 };
-use onjeon_ontology::in_range;
+use onjeon_twin_runtime::in_range;
 use onjeon_rules_engine::{
     confirmed_empty_class_money_list, date::parse_date, rule::InputType, EvalError,
 };

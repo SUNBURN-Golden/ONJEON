@@ -75,6 +75,7 @@ def switch_case(rep, cx, t, label, mode, retries, expect_signal, expect_status):
         px = ProviderProxy(mode).start()
         try:
             instr, h, out = start_lease_with_cli(w, t, px, retries)
+            rep.used("claude CLI(시험 프록시, 더미 키)")
             rep.eq(f"[{label}] 실제 CLI가 빌더 프로세스로 building이 되었다", ("building", "cli-builder-1"), (w.state(HANDOFF), w.lease(HANDOFF)["builder"]))
             got = poll(lambda: (lambda o: o if o["result"] else None)(cli_output(out)))
             calls = px.message_calls()
@@ -151,15 +152,16 @@ def r6(rep, cx):
     # the other CLIs: nothing can be measured on this host
     for tid in ("cli-cursor", "cli-grokbuild", "cli-devin", "cli-claude-glm", "cli-gpt-route"):
         tt = cli_probe.target(tid)
-        ver = cli_probe.version(tt) if tt.get("command") else None
+        ver = cli_probe.version(tt) if cx.with_cli and tt.get("command") else None
         rep.unconfirmed(f"[{tt['label']}] 모델 제공자 상태가 CLI의 상태 채널로 데몬에 도달하는지",
                         f"{tt['unconfirmed_reason']}" + (f" (설치 확인: 버전 {ver})" if ver else ""))
     rep.evid("claude_rows", rows)
     rep.evid("runner_profile_for_unconfirmed", {"limit_exit_codes": [], "unavailable_exit_codes": [],
                                                  "note": "도달이 확인되지 않은 CLI는 provider_http_response·exit code 전환을 쓰지 않는다(그 CLI는 인증·버전 프로브로만 전환)"})
-    rep.not_proved("프록시는 CLI의 기본 주소 설정으로 가리킨 로컬 서버다. 실제 제공자가 내는 429·5xx 본문·헤더·재시도 지시와의 차이는 확인하지 못했다",
-                   "확인한 것은 이 CLI 버전과 이 출력 모드(stream-json)에서의 상태 채널이다. 다른 모드·버전은 다시 확인해야 한다",
-                   "claude CLI 밖의 실행 경로(Cursor, grokbuild, Devin, GLM 프로필, GPT Astra 경로)는 이 호스트에서 시험하지 못했다(§1b 확인표는 미확인으로 남는다)")
+    if rows:
+        rep.not_proved("프록시는 CLI의 기본 주소 설정으로 가리킨 로컬 서버다. 실제 제공자가 내는 429·5xx 본문·헤더·재시도 지시와의 차이는 확인하지 못했다",
+                       "확인한 것은 이 CLI 버전과 이 출력 모드(stream-json)에서의 상태 채널이다. 다른 모드·버전은 다시 확인해야 한다")
+    rep.not_proved("claude CLI 밖의 실행 경로(Cursor, grokbuild, Devin, GLM 프로필, GPT Astra 경로)는 이 호스트에서 시험하지 못했다(§1b 확인표는 미확인으로 남는다)")
 
 
 # =============================================================== R7
@@ -170,8 +172,9 @@ SITUATIONS = [("429", "429", 1, 2), ("500", "500", 3, 1), ("503", "503", 3, 1), 
 def r7(rep, cx):
     table = {}
     for t in cli_probe.TARGETS:
-        row = {"label": t["label"], "installed": bool(cli_probe.find(t)) if t.get("command") else False,
-               "version": cli_probe.version(t) if t.get("command") else None}
+        inspect_cli = cx.with_cli and t.get("command")
+        row = {"label": t["label"], "installed": bool(cli_probe.find(t)) if inspect_cli else None,
+               "version": cli_probe.version(t) if inspect_cli else None}
         if cx.with_cli and cli_available(t):
             px = ProviderProxy("ok").start()
             home = Path(cx.workdir or "/tmp") / f"rv-cli-home-{t['id']}"
@@ -180,6 +183,7 @@ def r7(rep, cx):
                 for name, mode, retries, times in SITUATIONS:
                     px.set_mode(mode)
                     runs[name] = [cli_probe.run_once(t, px.url, home, retries, cwd=str(home.parent)) for _ in range(times)]
+                    rep.used(f"{t['label']}(시험 프록시)", "시험 프록시")
                 closed = cli_probe.run_once(t, "http://127.0.0.1:9", home, 1, cwd=str(home.parent))
                 runs["connection_refused"] = [closed]
                 usage = cli_probe.run_once(t, px.url, home, 1, extra_args=["--no-such-flag-for-test"], cwd=str(home.parent))
@@ -194,7 +198,8 @@ def r7(rep, cx):
             row["status_channel"] = t["proxy"]["status_channel"]
         else:
             row["exit_codes"] = None
-            row["unconfirmed_reason"] = t.get("unconfirmed_reason", "이 실행에서 시험하지 않았다")
+            row["unconfirmed_reason"] = (t.get("unconfirmed_reason", "이 실행에서 시험하지 않았다")
+                                         if cx.with_cli else "--no-cli로 CLI 실행을 생략했다")
         table[t["id"]] = row
     rep.evid("exit_code_table", table)
     claude = table["cli-claude"]
@@ -217,8 +222,9 @@ def r7(rep, cx):
     for tid, row in table.items():
         if tid != "cli-claude":
             rep.unconfirmed(f"[{row['label']}] 종료 코드·구조화 오류 확인", row.get("unconfirmed_reason", "시험하지 않았다"))
-    rep.not_proved("종료 코드는 시험 프록시가 만든 상황에서 얻은 값이다. 공식 문서의 종료 코드 표와 대조하지 않았다",
-                   "§1b 확인표의 '모델 제공자 HTTP 응답을 데몬이 볼 수 있는 채널'은 claude CLI의 stream-json 출력(이 버전)만 확인되었다")
+    if claude.get("exit_codes"):
+        rep.not_proved("종료 코드는 시험 프록시가 만든 상황에서 얻은 값이다. 공식 문서의 종료 코드 표와 대조하지 않았다",
+                       "§1b 확인표의 '모델 제공자 HTTP 응답을 데몬이 볼 수 있는 채널'은 claude CLI의 stream-json 출력(이 버전)만 확인되었다")
 
 
 # =============================================================== R10
@@ -231,6 +237,7 @@ def r10(rep, cx):
             px = ProviderProxy("ok").start()
             try:
                 instr, h, out = start_lease_with_cli(w, t, px, 1, task=BASIC)
+                rep.used("claude CLI(시험 프록시)", "시험 프록시 계량")
                 got = poll(lambda: (lambda o: o if o["result"] else None)(cli_output(out)), timeout=60)
                 w.wait_gone(h, 20)
                 wall = max(1, int(round(time.time() - h.began)))
@@ -309,9 +316,10 @@ def r10(rep, cx):
                (len(w.snap().get("usage_retry", [])), w.daemon("retry-usage").result["written"],
                 (lambda r: (r["calls"], r["wall_s"], r["cost_units"]))(
                     [x for x in w.snap()["usage_record"] if x["task_id"] == BASIC and x["lease_generation"] == 1][0])))
-    rep.not_proved("호출 수·토큰은 프록시를 거친 호출만 계량한다. 프록시를 거치지 않는 직접 호출·제공자 청구액과의 대조는 하지 않았다(사람이 월 1회, 05 §3)",
-                   "cost_units의 단위는 명세에 정의가 없다. 이 시험은 프록시가 센 토큰 수를 넣었고 금액이 아니다",
-                   "누적 10^9는 스크립트 프로세스가 결과 봉투에 적은 자기 보고 값이다")
+    if "metering" in rep.evidence:
+        rep.not_proved("호출 수·토큰은 프록시를 거친 호출만 계량한다. 프록시를 거치지 않는 직접 호출·제공자 청구액과의 대조는 하지 않았다(사람이 월 1회, 05 §3)",
+                       "cost_units의 단위는 명세에 정의가 없다. 이 시험은 프록시가 센 토큰 수를 넣었고 금액이 아니다")
+    rep.not_proved("누적 10^9는 스크립트 프로세스가 결과 봉투에 적은 자기 보고 값이다")
 
 
 # =============================================================== R9, real CLI variant
@@ -326,6 +334,7 @@ def r9_real_cli(rep, cx):
         stop_beats = threading.Event()
         try:
             instr, h, out = start_lease_with_cli(w, t, px, 1, task=OTHER, argv_wrap=["sh", "-c", 'trap "" TERM; exec "$@"', "sh"])
+            rep.used("claude CLI(시험 프록시, 변형)")
             poll(lambda: px.message_calls(), timeout=60)
             rep.ok("[실제 CLI] CLI의 모델 호출이 프록시에 붙잡혀 있고 프로세스는 살아 있다(하트비트를 보내는 어댑터와 함께)",
                    h.popen.poll() is None and bool(px.message_calls()))

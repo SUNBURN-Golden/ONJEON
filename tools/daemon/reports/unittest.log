@@ -1,5 +1,5 @@
-# generated from parent commit 1bba043ceddbf0b134b7bd15f5629ca7884ff65c + tree hash of tools/daemon sources sha256:2ed734041f7cb02de0b0aeb7f985c181a55c9c1b17b26175cc2244741053d529
-# merge input main commit 7ed1ba8a56fc3716acaee1b1de63dec21b0a9ea7
+# generated from parent commit fde00194d1aab6f499ffb1049264d669389aaf5c + tree hash of tools/daemon sources sha256:cf31cde956d1db1f720f8005ce01f283bd39087b77c38538934febd38c649eac
+# merge input main commit d4a9de153d3f5c9909e5377a8ca41f42d6ea04e3
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -35,8 +35,6 @@ test_usage_is_recorded_whatever_the_amount (tools.tests.test_daemon_dry_run.Beha
 test_absolute_path_rejection_uses_a_synthetic_path_in_reports (tools.tests.test_daemon_dry_run.Cli.test_absolute_path_rejection_uses_a_synthetic_path_in_reports) ... ok
 test_all_scenarios_exit_zero_and_print_expected_and_actual (tools.tests.test_daemon_dry_run.Cli.test_all_scenarios_exit_zero_and_print_expected_and_actual) ... ok
 test_dry_run_summary_and_reports_share_provenance (tools.tests.test_daemon_dry_run.Cli.test_dry_run_summary_and_reports_share_provenance) ... ok
-test_evidence_logs_name_the_parent_commit_and_source_hash (tools.tests.test_daemon_dry_run.Cli.test_evidence_logs_name_the_parent_commit_and_source_hash)
-The logs are made before the commit that holds them, so they name the parent commit and a content hash of ... ok
 test_exit_code_is_one_when_one_check_differs (tools.tests.test_daemon_dry_run.Cli.test_exit_code_is_one_when_one_check_differs) ... ok
 test_pass_rows_print_the_full_transition_columns (tools.tests.test_daemon_dry_run.Cli.test_pass_rows_print_the_full_transition_columns)
 The report is what the final audit (T-OP-08) reads: no column is shortened, PASS rows included. ... ok
@@ -398,6 +396,6 @@ test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemo
 test_retry_rechecks_owner_stop_after_lease_preparation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_retry_rechecks_owner_stop_after_lease_preparation) ... ok
 
 ----------------------------------------------------------------------
-Ran 371 tests in 86.932s
+Ran 370 tests in 83.442s
 
 OK

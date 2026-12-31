@@ -409,12 +409,22 @@ def write_ts_probe(out: Path, prev_dir: Path, prev: sm.Model, names: list[str]) 
     parsers = {name: f"client.parse{name}" for name in prev.identifier_patterns
                if f"export function parse{name}(" in exports}
     types = (dest / "types.ts").read_text(encoding="utf-8")
+    # A public type can contain a branded child without being branded itself.
+    # Construct those children with the tagged parser and preserve their private
+    # marker when removing readonly from the surrounding literal arrays.
+    branded = [name for name in prev.structs
+               if f"export interface {name} extends Parsed{name}" in types
+               and f"export function parse{name}(" in exports]
+    parsers.update({name: f"client.parse{name}" for name in branded})
+    if branded:
+        keep = " | ".join("client." + name for name in sorted(branded))
+        lines[-1] = lines[-1].replace("extends string ?", f"extends string | {keep} ?")
     for name in names:
         value = json.loads((out / "docs" / f"{name}.json").read_text(encoding="utf-8"))
         doc = ts_value(value, sm.Type("ref", name=name), prev, parsers)
-        if f"export interface {name} extends Parsed{name}" in types:
+        if name in branded:
             # Parser-only branded documents must use the tagged client's constructor.
-            lines.append(f"export const check{name}: client.{name} = client.parse{name}({doc});")
+            lines.append(f"export const check{name}: client.{name} = {doc};")
             continue
         lines.extend([
             f"const sample{name} = {doc} as const;",

@@ -270,8 +270,15 @@ class Versions(unittest.TestCase):
         def remove_new_axes(vocab):
             vocab["axes"] = [axis for axis in vocab["axes"] if axis["id"] not in axes.values()]
 
+        old_rule_pattern = "^(none|void_refund_premium|terminated_pay_reserve)$"
+
+        def restore_contract_effect(jd):
+            prop("evaluation_result.schema.json", "ContractEffectResult")(restore_string_fields)(jd)
+            prop("rule.schema.json")(lambda rule: rule["properties"].update(
+                contract_effect={"type": "string", "pattern": old_rule_pattern}))(jd)
+
         current, legacy = models(
-            prop("evaluation_result.schema.json", "ContractEffectResult")(restore_string_fields),
+            restore_contract_effect,
             mutate_vocab=remove_new_axes,
         )
         breaking, _ = compat.diff(legacy, current)
@@ -280,7 +287,7 @@ class Versions(unittest.TestCase):
             [
                 f"field type changed: ContractEffectResult.{field}: string pattern=^[a-z][a-z0-9_]*$ -> enum {axis}"
                 for field, axis in axes.items()
-            ],
+            ] + [f"field type changed: Rule.contract_effect: string pattern={old_rule_pattern} -> enum contract_effect"],
         )
         version = sm.contracts_version(sm.SCHEMAS_DIR / "Cargo.toml")
         self.assertIsNone(compat.required_bump_ok("0.1.0", version, breaking=True, changed=True))

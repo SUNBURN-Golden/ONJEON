@@ -202,6 +202,45 @@ fn exact_payout_one_won_above_the_wire_limit_returns_a_contract_error() {
 }
 
 #[test]
+fn eligibility_division_by_zero_holds_conditional_payout() {
+    let snap = rule_snapshot(
+        json!({}),
+        json!({"gt":[{"divide_count":[{"krw":90},0,{"rounding":"floor","unit":1}]},{"krw":0}]}),
+        json!({"krw":100}),
+    );
+    let held = public(&context(&snap, &BTreeMap::new()), json!({}), Value::Null);
+    assert_eq!(held.display_status, DisplayStatus::Hold);
+    let evaluation = json!(held)["evaluation"].clone();
+    assert_eq!(
+        evaluation["amount_issues"],
+        json!([{"code":"zero_denominator","path":"eligibility.gt[0]"}])
+    );
+    assert_eq!(
+        evaluation["payout"]["conditional_amount"]["kind"],
+        "unknown"
+    );
+}
+
+#[test]
+fn restricted_or_withdrawn_release_blocks_new_calculations() {
+    let snap = snapshot(json!({}), json!({"krw":100}));
+    let verified = BTreeMap::new();
+    for (knowledge, restriction) in [
+        ("withdrawn", "none"),
+        ("fresh", "hold"),
+        ("fresh", "circuit_breaker"),
+        ("withdrawn", "circuit_breaker"),
+    ] {
+        let mut ctx = context(&snap, &verified);
+        ctx.result_state=serde_json::from_value(json!({"input_freshness":"fresh","knowledge_freshness":knowledge,"usage_restriction":restriction,"reproducible":true})).unwrap();
+        let held = public(&ctx, json!({}), Value::Null);
+        assert!(held.evaluation.is_none());
+        assert_eq!(held.display_status, DisplayStatus::Hold);
+        assert_eq!(held.blocked_by[0].reason.as_str(), "simulate_blocked");
+    }
+}
+
+#[test]
 fn zero_and_missing_denominators_have_distinct_api_responses() {
     let rounding = json!({"rounding": "floor", "unit": 1});
     for amount in [

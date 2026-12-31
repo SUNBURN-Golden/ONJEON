@@ -109,13 +109,11 @@ pub fn membership(view: &View, cat: &str, code: &str, as_of: Option<&str>) -> Re
     })
 }
 
-pub(crate) fn ranges(raw: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
-    raw.get("ranges")?.as_array().filter(|items| {
-        !items.is_empty()
-            && items
-                .iter()
-                .all(|r| r.as_str().is_some_and(|s| in_range("C00", s).is_ok()))
-    })
+pub(crate) fn ranges(raw: &serde_json::Value) -> Option<&[serde_json::Value]> {
+    raw.get("ranges")?
+        .as_array()
+        .map(Vec::as_slice)
+        .filter(|items| !items.is_empty() && items.iter().all(serde_json::Value::is_string))
 }
 
 fn member(
@@ -159,15 +157,14 @@ fn member(
             let Some(ranges) = ranges(&n.raw) else {
                 return Ok(None);
             };
+            let mut matched = false;
             for r in ranges {
                 let r = r.as_str().ok_or_else(|| {
                     OntologyError::BadCode(format!("{}: range must be text", n.id))
                 })?;
-                if in_range(code, r)? {
-                    return Ok(Some(true));
-                }
+                matched |= in_range(code, r)?;
             }
-            return Ok(Some(false));
+            return Ok(Some(matched));
         }
         member(view, &n.id, code, as_of, trail, refs, stack)
     };

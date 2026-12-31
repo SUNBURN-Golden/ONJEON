@@ -1061,9 +1061,14 @@ impl Rule {
                     .unwrap_or_else(|_| Ev::unknown(UnknownCauses::default()));
                 let mut causes = amt.causes;
                 causes.blockers.extend(elig.causes.blockers);
+                causes.issues.extend(elig.causes.issues);
                 (
                     Payout::Undetermined {
-                        conditional_amount: to_amount(&amt.v)?,
+                        conditional_amount: if causes.issues.is_empty() {
+                            to_amount(&amt.v)?
+                        } else {
+                            AmountOut::Unknown
+                        },
                     },
                     causes,
                 )

@@ -1,0 +1,14 @@
+services:
+  docproc-personal:
+    build: .
+    user: "65531:65531"
+    read_only: true
+    stdin_open: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 16
+    mem_limit: 384m
+    cpus: 1
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev

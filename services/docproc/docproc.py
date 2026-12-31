@@ -182,14 +182,24 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--segments", type=Path)
     group.add_argument("--verify", type=Path)
+    group.add_argument("--layout", type=Path)
     parser.add_argument("--origin", choices=("pipeline", "fixture"), default="pipeline")
     args = parser.parse_args()
     try:
         if args.verify:
-            verify(args.pdf, json.loads(args.verify.read_text()))
+            output = json.loads(args.verify.read_text())
+            if output.get("schema_version") == "docproc-2.0":
+                import layout
+                layout.verify(args.pdf, output)
+            else:
+                verify(args.pdf, output)
+        elif args.layout:
+            import layout
+            result = layout.extract(args.pdf, json.loads(args.layout.read_text()), args.origin)
+            print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         else:
             print(json.dumps(extract(args.pdf, json.loads(args.segments.read_text()), origin=args.origin), ensure_ascii=False, sort_keys=True))
-    except (ValueError, KeyError, OSError, subprocess.TimeoutExpired, ET.ParseError):
+    except (ValueError, TypeError, AttributeError, OverflowError, KeyError, OSError, subprocess.TimeoutExpired, ET.ParseError):
         parser.exit(1, "docproc: input or extraction validation failed\n")
 
 

@@ -1,0 +1,83 @@
+{
+  "publication_state": "fixture_only",
+  "origin": "fixture",
+  "recorded_at": "2026-10-01T09:00:00Z",
+  "dictionary_version": "v1-candidate.1",
+  "cases": [
+    {
+      "structure": "indemnity",
+      "event": {"eligible_expense_krw": 30000, "other_contracts": 1},
+      "unsupported": "중복 계약의 실손 비례분담 및 자기부담금",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA1","label":"보장 대상","predicate":"insured","value":{"raw":"가입자 본인","normalized":"self"}},
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA2","label":"제외","predicate":"excluded_purpose","value":{"raw":"미용 목적 제외","normalized":"cosmetic"}}
+      ]
+    },
+    {
+      "structure": "caregiver",
+      "event": {"renewal_date":"2026-02-01","elapsed_months":5},
+      "unsupported": "갱신일과 경과기간에 따른 공시표 조회",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA3","label":"한도","predicate":"parameter_from","object":"f_care_cost_param","hold_reason":"reference_unresolved"}
+      ]
+    },
+    {
+      "structure": "surgery",
+      "event": {"diagnosis_code":"C50","diagnosis_date":"2026-01-15"},
+      "unsupported": "판정 시점별 수술 분류표 및 동일 수술 중복 규칙",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA4","label":"지급 사유","predicate":"defined_by","object":"codes:fixture_9","hold_reason":"reference_unresolved"},
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA5","label":"담보 간 관계","predicate":"shares_limit","object":"cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/hospitalization"}
+      ]
+    },
+    {
+      "structure": "hospitalization",
+      "event": {"days":4, "previous_days":2},
+      "unsupported": "재입원 합산 일수와 기간별 한도",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA6","label":"면책","predicate":"waiting_days","value":{"raw":"최초 3일 제외","normalized":3,"unit":"day"}},
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA7","label":"한도","predicate":"annual_days","value":{"raw":"연간 30일까지","normalized":30,"unit":"day"}}
+      ]
+    },
+    {
+      "structure": "death",
+      "event": {"contract_elapsed_days":120, "cause":"illness"},
+      "unsupported": "사망 원인과 감액 기산점의 결합",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA8","label":"감액","predicate":"reduced_benefit","value":{"raw":"첫 계약연도 절반 지급","normalized":{"numerator":1,"denominator":2,"first_year_only":true}}}
+      ]
+    },
+    {
+      "structure": "driver",
+      "event": {"age":29,"licensed":true},
+      "unsupported": "면허 종류별 가입 조건 교차 검증",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FA9","label":"가입 제약","predicate":"entry_age_min","value":{"raw":"가입일 기준 30세 이상","normalized":30,"unit":"year"}}
+      ]
+    },
+    {
+      "structure": "rider_dependency",
+      "event": {"base_contract":"terminated"},
+      "unsupported": "주계약 해지의 종속 특약 전파",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FAA","label":"특약 종속","predicate":"terminates_with","object":"cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/death"}
+      ]
+    },
+    {
+      "structure": "renewal",
+      "event": {"enrollment_date":"2024-02-29"},
+      "unsupported": "윤일 가입의 갱신 종료일과 갱신 조건",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FAB","label":"갱신","predicate":"renewal_interval","value":{"raw":"3년마다 갱신","normalized":3,"unit":"calendar_year"}}
+      ]
+    },
+    {
+      "structure": "price",
+      "event": {"payment_cycle":"monthly","channel":"direct"},
+      "unsupported": "공식 가격 관측과 비교 기준의 연결",
+      "claims": [
+        {"id":"a:01ARZ3NDEKTSV4RRFFQ69G5FAC","label":"가입 제약","predicate":"enrollment_channel","value":{"raw":"다이렉트 전용","normalized":"direct"},"hold_reason":"reference_unresolved"}
+      ]
+    }
+  ]
+}

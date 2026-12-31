@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::path::{Component, Path};
 
+pub mod structures;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnowledgeError {
     FixturePath,

@@ -62,6 +62,9 @@ esac
 baseline_row=$(python3 -I "$codegen/compat_evidence.py" "$stage/check_compat.log")
 
 # The Python suite reads these logs. Run that suite once the staged logs are complete.
+# Workspace feature unification can produce a different test binary. Build the
+# package separately so Cargo's absolute compilation path stays out of both logs.
+ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline --no-run >&2
 capture env ONJ_COMPAT_ALL_CLIENTS=1 cargo test -p onjeon-contracts --locked --offline \
   -- --skip python_codegen_suite_passes >"$stage/cargo_test.log"
 {

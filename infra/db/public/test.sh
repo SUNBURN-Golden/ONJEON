@@ -270,11 +270,10 @@ psql_admin "$AGUARD" --single-transaction -f "$here/00_roles.sql" -f "$here/01_s
 must_ok "schema before 05 stores an unreadable price by inventing a number" "$AGUARD" data_writer \
   "INSERT INTO premium_observation (id,evidence,raw_amount,price_basis,observed_at,conditions,missing_dimensions,comparison_eligible,value_state,review_status,origin) VALUES ('premium:$(uid 32)','$EV_OBS_RAW'::jsonb,12000,'illustrative',now(),'{\"age\":\"40\"}'::jsonb,'{package_binding,as_of}',false,'unreadable','pending','pipeline');"
 if psql_admin "$AGUARD" --single-transaction -f "$here/05_premium_unknown_amount.sql" >/tmp/onjeon-dbtest-05.$$ 2>&1; then
-  bad "05 upgrade refuses non-observed rows with numeric amounts (expected rejection, but it succeeded)"
-elif grep -qF "cannot keep a numeric raw_amount" /tmp/onjeon-dbtest-05.$$; then
-  ok "05 upgrade refuses non-observed rows with numeric amounts with a clear message"
+  [ "$(q "$AGUARD" "SELECT raw_amount IS NULL AND unknown_reason = 'migrated: amount unknown before 05' FROM premium_observation WHERE id='premium:$(uid 32)'")" = "t" ]     && ok "05 upgrade clears invented amounts on existing unknown rows and keeps their ids"     || bad "05 upgrade did not clear the invented amount on an existing unknown row"
+  [ "$(q "$AGUARD" "SELECT count(*) FROM pg_trigger WHERE tgname='append_only' AND tgrelid='public.premium_observation'::regclass AND tgenabled='O'")" = "1" ]     && ok "05 upgrade restores append_only on premium_observation"     || bad "05 upgrade left append_only disabled"
 else
-  bad "05 upgrade refuses non-observed rows with numeric amounts (wrong reason)" "$(cat /tmp/onjeon-dbtest-05.$$)"
+  bad "05 upgrade migrates existing unknown rows instead of refusing them" "$(cat /tmp/onjeon-dbtest-05.$$)"
 fi
 rm -f /tmp/onjeon-dbtest-05.$$
 psql_admin postgres -c "DROP DATABASE \"$AGUARD\"" || exit 1

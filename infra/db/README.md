@@ -18,7 +18,7 @@ bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<d
 
 마이그레이션은 한 번 적용하는 판이다. `apply.sh`는 전체 파일을 **하나의 트랜잭션**으로 적용한다: 뒤 파일이 실패하면 앞 파일의 역할·스키마·권한도 함께 롤백되어 부분 적용 상태가 남지 않는다. 다시 적용하면 거부된다. 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
-공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03·04·05를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 05까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을, 05는 `raw_amount`의 NULL 허용·`unknown_reason` 열·금액↔`value_state` 제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다. 05는 금액을 모르는 상태(`observed`·`derived`가 아님)인 기존 행이 있으면 그 수와 고칠 방법을 알리고 거부한다(기존 행은 append_only라 UPDATE할 수 없으므로 정정 행을 새로 넣거나 별도 절차로 옮긴 뒤 적용한다).
+공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03·04·05를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 05까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을, 05는 `raw_amount`의 NULL 허용·`unknown_reason` 열·금액↔`value_state` 제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다. 05는 금액을 모르는 상태(`observed`·`derived`가 아님)인 기존 행이 있으면, 이 마이그레이션 안에서만 append_only를 잠시 끄고 그 행의 숫자를 NULL로 바꾸며 이유가 없으면 이전 사유를 남긴다. 행 id는 유지하고, 끝나면 append_only를 다시 켠다.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/03_engine_version.sql

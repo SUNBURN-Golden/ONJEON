@@ -22,13 +22,15 @@ BEGIN
     IF (e ->> 'value_state') IN ('observed', 'derived') THEN
       IF NOT (e ? 'insured_amount_krw')
          OR jsonb_typeof(e -> 'insured_amount_krw') <> 'number'
-         OR (e ->> 'insured_amount_krw')::numeric < 0 THEN RETURN false; END IF;
+         OR (e ->> 'insured_amount_krw')::numeric < 0
+         OR (e ->> 'insured_amount_krw')::numeric <> trunc((e ->> 'insured_amount_krw')::numeric) THEN RETURN false; END IF;
       IF e ? 'unknown_reason' THEN RETURN false; END IF;
     ELSE
       IF (e ? 'insured_amount_krw') AND (e -> 'insured_amount_krw') <> 'null'::jsonb THEN RETURN false; END IF;
       IF NOT (e ? 'unknown_reason')
          OR jsonb_typeof(e -> 'unknown_reason') <> 'string'
-         OR btrim(e ->> 'unknown_reason') = '' THEN RETURN false; END IF;
+         OR btrim(e ->> 'unknown_reason', E' 	
+') = '' THEN RETURN false; END IF;
     END IF;
   END LOOP;
   RETURN true;

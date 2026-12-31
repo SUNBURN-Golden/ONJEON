@@ -278,6 +278,20 @@ fn release_pins_original_bytes_at_the_selected_rule_path() {
 }
 
 #[test]
+fn unrelated_confirmed_edition_cannot_support_coverage() {
+    let mut r = Records::new();
+    let other = "ted:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    assert_ne!(r.editions[0].id, other);
+    r.editions[0].id = other.into();
+    r.assertions[1].object = Some(other.into());
+    r.manifest.members.terms_editions[0] = other.to_string().try_into().unwrap();
+    assert_eq!(
+        r.verify(&r.evaluate()).unwrap_err().step,
+        "segment → terms edition"
+    );
+}
+
+#[test]
 fn only_realizations_current_in_the_frozen_release_support_a_segment() {
     let mut records = Records::new();
     let evaluation = records.evaluate();

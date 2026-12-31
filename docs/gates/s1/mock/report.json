@@ -1,7 +1,7 @@
 {
   "clause": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
   "command": "bash tools/gate/s1_mock.sh",
-  "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
+  "content_sha256": "5d15f4986badc5d2153a1d1d09d5ff4ad73a91022a4f1d61c4b8a73f7df619ef",
   "environment": "test",
   "held_engine_calls": 0,
   "provider_families": [
@@ -13,15 +13,15 @@
   "service_rejected": true,
   "sha256": {
     "api.json": "6c15b796c4e5f4f80cbf3c2a535c381de64b5aa32e65f24c12323a745927dba9",
-    "audit.json": "5ee5dabe21270e6b3225c4b4fa4fed98300c3cea27af9f337be7483596f2ac27",
-    "comparison.png": "d893f19320bed46d0108c38fa0299f824e729844088d6ad29db9eb29fd51c313",
-    "conditions.png": "39d606a001571faebf2f2e333748ed12beeda66255ccd16d33e757d04b1f5f80",
-    "coverage.png": "2a3e942c5e05f8eb69913f686b2cd560e063348fd419a2b1bb529297faf8a751",
-    "evidence.png": "23df45f03d029e9ab903cf25bb26e18525b2e0d191324e96894307bf4b356d31",
+    "audit.json": "d8c9e8c83ae33cb582457d319561380a85be8f1c1aba20ad87b7e6021ed180e3",
+    "comparison.png": "c4b3bcf109b0e33cbf82a34c33e477b7db233fe83d793faa22c6bc7656d19f67",
+    "conditions.png": "68f17a274b5ce5683a6344abd62740104470007d6e89174c9bdf8661733e3cc3",
+    "coverage.png": "6fc51a846d01ba52d37f3fed4a5f5501f123d40ed0b0b953b934a40aa6ad44ab",
+    "evidence.png": "b0e9fb1c2018a296fdad9b4afea235c48560f22ac90da8d6441c2cf947da94f6",
     "need.log": "2319935f9c49d58d9b6faa45791bea84428abeb5dca651933f22e3f050a81c05",
-    "need.png": "6b3ee69529286efc45c4c8888ce7b4a39352a794f33d240372381037f9c2406e",
-    "release.json": "4f5c4bdc4609cf9adb450fc2399a6b439dc5e1cc9b76821f8cfa59d3f2a1d803",
-    "scenario.png": "22a286798b17fd41bcddd63159748103513263a68239476ba30386663a11c666",
+    "need.png": "17a7de2a3dee53a7dfe235632b595a2f797d0d6f086f27a8dc4b04aa9ac2bc22",
+    "release.json": "44bb328118abd14b930e95b375a6f47b95278072132ca42ad32a39752dcbfcbc",
+    "scenario.png": "8e05d3699ccdeff03b1faed63cf29374c60e199f24b8de996a252d129e29ea15",
     "screen.log": "c69460ab729a2a6b8f739eddfa65599d29cc9f945c7553973f9252fb768fe206",
     "shadow.json": "943158cd7f4ced173afc080e3cef7263aae155ce081ec51672f3f4e4719c9363"
   },

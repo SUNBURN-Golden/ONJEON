@@ -1,7 +1,7 @@
 {
   "decisions": [
     {
-      "audit_log_sha256": "f89fac302aa2ecaa953b354d95f760e2b38cdb1b8cd1291f8b27d204c01c145f",
+      "audit_log_sha256": "fa2ec7a56ef3d580d76bc145d38cf860ac898b94874d46900034b83be4d9cfec",
       "code_checks_passed": true,
       "cross_doc_conflict_free": true,
       "decided_at": "2026-10-01T09:00:00Z",
@@ -17,7 +17,7 @@
       "redteam_counterexamples": 0
     },
     {
-      "audit_log_sha256": "9e47d643137086988389eef7681f2943ceb8ce6fdf5716af357cf918074adeca",
+      "audit_log_sha256": "f0e752bcf046aa200de43da6ac9db72cbd4db57b2f28ba140dd82a426aaa3b17",
       "code_checks_passed": true,
       "cross_doc_conflict_free": true,
       "decided_at": "2026-10-01T09:00:00Z",
@@ -74,7 +74,7 @@
     "value_state": "observed"
   },
   "held_decision": {
-    "audit_log_sha256": "18e4a6f8574aebb54f43711e8beda6c23dc6cce2ba058a74dab8eb229b1fafc0",
+    "audit_log_sha256": "f07227c41e3f1eb1bee90279313a2d473bc336f72448407481f71eecd60d02e6",
     "code_checks_passed": false,
     "cross_doc_conflict_free": true,
     "decided_at": "2026-10-01T09:00:00Z",
@@ -92,7 +92,7 @@
   "review_records": [
     {
       "approval_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
-      "assertion_sha256": "bc90363d655a0d11b8e0df9db35954656d3429b43fda2f2351040f456159be7f",
+      "assertion_sha256": "2c3f5684b7247490b63532e31543515d67a0816b7e64fd76eab8614eebf6d8c8",
       "calls": [
         {
           "attempt": 0,
@@ -134,17 +134,17 @@
           "status": "ok"
         }
       ],
-      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "clause_sha256": "0b475293fcc1320d1bf16e0462445eb9324f666917c863f3317e19c5dc82ea32",
       "code_checks_passed": true,
       "counterexamples": 0,
       "cross_doc_conflict": false,
       "degraded": true,
       "proposal_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
-      "source_sha256": "36e45c3a3e8e312e353776ba5e19319b67dd57acf671c7806a4af95cf203bb9e"
+      "source_sha256": "15b9015b784268af784f227d914286d07dbaf79d117b0a09e170acc73e7831b5"
     },
     {
       "approval_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
-      "assertion_sha256": "7a3769178593c6dfac3f5cab42c8af988475306923c9af1e48d2fe9e7747897b",
+      "assertion_sha256": "e89feb3ad133b4d3b349aee91737bea71e079f64d53c6c28ea93a64502d6f991",
       "calls": [
         {
           "attempt": 0,
@@ -186,17 +186,17 @@
           "status": "ok"
         }
       ],
-      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "clause_sha256": "0b475293fcc1320d1bf16e0462445eb9324f666917c863f3317e19c5dc82ea32",
       "code_checks_passed": true,
       "counterexamples": 0,
       "cross_doc_conflict": false,
       "degraded": true,
       "proposal_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
-      "source_sha256": "93ac3155630ac24096777b1a586fc5e6bd32771d40a729b1d7c563b5b78b4940"
+      "source_sha256": "a532dfd291671c31ee7589d46311b6d9efa9d6b3dcd62b807b62b1e50a259662"
     },
     {
       "approval_sha256": "55cfe19453ae5e988d7d692bc2e69fc5ead72bcb099e51b78a95d2b6986ae987",
-      "assertion_sha256": "31ee749ef6b031c8435815ee46ea32f2124f798c4f3697731b85553983797ae5",
+      "assertion_sha256": "53dd5889c49fa9b182801970c6621e8ea6477e05162e0c53c43dce130ba7d6be",
       "calls": [
         {
           "attempt": 0,
@@ -238,13 +238,13 @@
           "status": "ok"
         }
       ],
-      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "clause_sha256": "0b475293fcc1320d1bf16e0462445eb9324f666917c863f3317e19c5dc82ea32",
       "code_checks_passed": false,
       "counterexamples": 0,
       "cross_doc_conflict": false,
       "degraded": true,
       "proposal_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
-      "source_sha256": "877cd9d57f804045aa76f979925f3b2f1597c9530631433a2f54e208f4628f00"
+      "source_sha256": "22975924cde3c7cf94358c097de41fbc967e61ab46c6f2268ac9d98daf14b431"
     }
   ],
   "service_rejected": true

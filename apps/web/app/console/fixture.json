@@ -34,7 +34,7 @@
     "manifest": {
       "capability_table_hash": "780462e00abc83662ac20b4060b78560de0e135f1561cb886c9cadb2380b2781",
       "constraint_report_id": "test-fixed-benefit-1",
-      "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
+      "content_sha256": "5d15f4986badc5d2153a1d1d09d5ff4ad73a91022a4f1d61c4b8a73f7df619ef",
       "created_at": "2026-10-01T09:00:00Z",
       "engine_version": "0.2.2+snapshot-json-1",
       "explain_template_hash": "366755530af59ef7e8c0cfc1f1c418934059734a7638bec1cccd3d619b05e415",

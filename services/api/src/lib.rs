@@ -101,16 +101,7 @@ impl Api {
             && f.manifest.rule_files.get(RULE_PATH) == Some(&hash)
             && f.chain().verify_basis(&rule).is_ok()
             && f.manifest.engine_version == onjeon_rules_engine::ENGINE_VERSION
-            && e.coverage.starts_with(&format!("cov:{}/", e.edition.id))
-            && f.template.source == e.clause.id
-            && e.assertions.iter().any(|a| {
-                a.id == f.template.amount_assertion
-                    && a.value
-                        .as_ref()
-                        .and_then(|v| v.normalized.as_ref())
-                        .and_then(Value::as_i64)
-                        == Some(f.template.amount_krw)
-            })
+            && e.explain_matches(&f.template, &rule)
     }
     pub fn handle(&mut self, method: &str, path: &str, body: Value) -> Reply {
         if let Some(id) = path
@@ -212,6 +203,27 @@ mod tests {
             .contains(&api.frozen.manifest.release_id));
         assert_eq!(error(400).1["code"], INVALID);
     }
+    #[test]
+    fn held_nonmember_cannot_supply_display_amount() {
+        let mut f = fixture();
+        let mut extra = f.evidence.assertions[0].clone();
+        extra.id = "a:01ARZ3NDEKTSV4RRFFQ69G5FAW".into();
+        extra.review_status = ReviewStatus::Hold;
+        extra.value.as_mut().unwrap().normalized = Some(json!(1));
+        f.template.amount_assertion = extra.id.clone();
+        f.template.amount_krw = 1;
+        f.evidence.assertions.push(extra);
+        f.manifest.explain_template_hash = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&f.template).unwrap())
+        );
+        f.manifest.content_sha256 = format!("{:x}", Sha256::digest(f.canonical_bytes()));
+        let id = f.evidence.coverage.clone();
+        let reply = Api::test(f).unwrap().coverage(&id);
+        assert_eq!(reply.1["display_status"], "data_missing");
+        assert!(!reply.1.to_string().contains("krw"));
+    }
+
     #[test]
     fn coverage_evidence_chain_contract() {
         let f = fixture();

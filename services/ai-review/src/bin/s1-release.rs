@@ -26,6 +26,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("unverified review".into());
     }
     let decisions = [amount.decision, edition.decision];
+    let records = [
+        serde_json::json!(amount.audit),
+        serde_json::json!(edition.audit),
+    ];
     if eligible_decisions(Target::Service, &decisions) != Err(FORBIDDEN) {
         return Err("test decision accepted".into());
     }
@@ -52,6 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         evidence.clone(),
         candidate.clone(),
         &decisions,
+        &records,
         1,
     ) != Err(INVALID)
     {
@@ -80,6 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         evidence,
         candidate,
         &decisions,
+        &records,
         count.try_into()?,
     )?;
     if release.rule_file != serde_json::to_string(&serialized)? {

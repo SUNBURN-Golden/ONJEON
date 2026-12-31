@@ -49,7 +49,7 @@ pub struct Reviewed {
 fn hash<T: Serialize>(v: &T) -> String {
     format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(v).expect("serializable audit record"))
+        Sha256::digest(serde_json::to_vec(&json!(v)).expect("serializable audit record"))
     )
 }
 

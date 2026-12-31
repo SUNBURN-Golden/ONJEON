@@ -270,6 +270,7 @@ fn persistence_restart_db_constraints_and_candidate_integration() {
     eligible["package_binding"] = json!("base");
     eligible["source_as_of"] = json!("2026-10-23");
     eligible["comparison_basis_id"] = json!("basis:test");
+    eligible["payment_cycle"] = json!("monthly");
     eligible["comparison_eligible"] = json!(true);
     eligible["missing_dimensions"] = json!([]);
     eligible["review_status"] = json!("accepted");

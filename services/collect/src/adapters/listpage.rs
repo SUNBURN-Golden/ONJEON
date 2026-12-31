@@ -290,18 +290,25 @@ pub fn parse_page(parser: &ListParser, body: &[u8]) -> Result<ParsedPage, &'stat
                     .ok_or("item lacks id field")?;
                 out.item_ids.push(id);
             }
-            if let Some(t) = total_field {
-                out.advertised_total = json_path(&v, t).and_then(|v| {
-                    v.as_u64()
-                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-                });
+            if let Some(total) = total_field.as_ref().and_then(|t| json_path(&v, t)) {
+                out.advertised_total = Some(
+                    total
+                        .as_u64()
+                        .or_else(|| total.as_str().and_then(|s| s.parse().ok()))
+                        .ok_or("invalid pagination total")?,
+                );
             }
-            if let Some(n) = next_field {
-                out.next_cursor = json_path(&v, n).and_then(|v| {
-                    v.as_str()
-                        .and_then(|s| (!s.is_empty()).then(|| s.to_string()))
-                        .or_else(|| v.as_u64().map(|x| x.to_string()))
-                });
+            if let Some(next) = next_field.as_ref().and_then(|n| json_path(&v, n)) {
+                out.next_cursor = match next {
+                    serde_json::Value::Null => None,
+                    serde_json::Value::String(s) if s.is_empty() => None,
+                    serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+                    _ => Some(
+                        next.as_u64()
+                            .ok_or("invalid pagination cursor")?
+                            .to_string(),
+                    ),
+                };
             }
             Ok(out)
         }

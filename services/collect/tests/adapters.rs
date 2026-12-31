@@ -1258,6 +1258,41 @@ mod adapters {
         assert_eq!(m.pages.len(), 2);
     }
 
+    #[test]
+    fn malformed_pagination_never_counts_as_empty() {
+        for body in [
+            r#"{"items":[],"total":"N/A","next":{"cursor":"p2"}}"#,
+            r#"{"items":[],"next":{"cursor":"p2"}}"#,
+            r#"{"items":[],"total":-1}"#,
+        ] {
+            let mut ff = FixtureFetch::new();
+            allow_all_robots(&mut ff, "h.fixture");
+            ff.add_json("https://h.fixture/api?c=c1", 200, body);
+            let mut gate = RobotsGate::new(86_400);
+            let mut en = Enumerator {
+                fetch: &ff,
+                gate: &mut gate,
+                clock: &clock,
+                page_cap_bytes: adapters::LIST_PAGE_MAX_BYTES,
+                rate_policy: "default".into(),
+            };
+            let mut p = plan("https://h.fixture/api?c={cursor}");
+            p.pagination = Pagination::Cursor {
+                first_cursor: "c1".into(),
+            };
+            p.parser = ListParser::Json {
+                items_path: "items".into(),
+                id_field: "id".into(),
+                total_field: Some("total".into()),
+                next_field: Some("next".into()),
+            };
+            let m = en.run(&p, &meta());
+            assert!(matches!(m.termination, Termination::ParseFailed { .. }));
+            assert!(!m.result.empty_success);
+            assert!(m.gaps.iter().any(|g| g.kind == "unexplored"));
+        }
+    }
+
     /// 빈 문자열 next는 '다음 없음'이다 — "" 커서를 따라가지 않는다.
     #[test]
     fn empty_string_next_cursor_is_absent() {

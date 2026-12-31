@@ -228,6 +228,11 @@ impl<'a> Enumerator<'a> {
                         page_kind: "parse_failed".into(),
                     });
                     gaps.push(gap("failed", &format!("page_{cursor}"), detail));
+                    gaps.push(gap(
+                        "unexplored",
+                        &format!("tail_after_{cursor}"),
+                        "parse_failed",
+                    ));
                     termination = Some(Termination::ParseFailed {
                         at_cursor: cursor.clone(),
                         detail: detail.into(),

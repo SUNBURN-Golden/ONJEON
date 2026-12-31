@@ -2,6 +2,8 @@
 
 기록일: 2026-12-09. 노드: `audit10-premium-eligibility-check`.
 
+통합 시 두 Cargo 로그의 실행 파일 경로에서 수집기별 절대 경로 접두사만 `<CARGO_TARGET_DIR>`로 치환하고 파일 끝의 빈 줄을 정리했다. 실행 결과와 검사 수는 원래 수집 당시의 값이다.
+
 ## 감리 지적과 현재 상태
 
 감리(대상 `main` `6855ad3`)는 `checks.rs:74-92`가 `value_state`·`payment_cycle`·`comparison_basis_id`를

@@ -1,5 +1,5 @@
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
-     Running unittests src/lib.rs (/workspace/onjeon-run/shared-target/debug/deps/onjeon_contracts-a6f716113cd32f4d)
+     Running unittests src/lib.rs (<CARGO_TARGET_DIR>/debug/deps/onjeon_contracts-a6f716113cd32f4d)
 
 running 82 tests
 test allowlist::tests::allowlist_checks_required_fields_and_event_names ... ok
@@ -102,4 +102,3 @@ test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-

@@ -16,7 +16,7 @@
 D-08, T-KN-14) 없이는 서비스 모드에 쓰이지 않는다. 시험 전용 자료는 이 디렉터리에 두지
 않는다 — `origin=fixture` 표식과 함께 `services/criteria/tests/fixtures/`에 둔다.
 
-`data/criteria/defaults/`는 이 과제의 것이 아니다. 기본 필요액·참고 통계 기본값 후보는
+[`defaults/`](defaults/README.md)는 별도 적재기를 사용한다. 기본 필요액·참고 통계 기본값 후보는
 T-KN-13의 경로이며, 기준 파일 어디에도 `default`·`defaults`·`default_*` 키를 쓸 수 없다
 (적재기가 거부한다). 기본값이 없으면 사용자 직접 가정만 쓴다(§1.5, O05).
 

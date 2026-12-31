@@ -5540,6 +5540,11 @@
       "canon_change": null,
       "allowed_paths": [
         "data/criteria/defaults/**",
+        "services/criteria/src/lib.rs",
+        "services/criteria/src/bin/verify_defaults.rs",
+        "services/criteria/tests/conformance.rs",
+        "services/criteria/README.md",
+        "data/criteria/README.md",
         "services/criteria/src/defaults/**",
         "docs/release-readiness/evidence/T-KN-13/**"
       ],
@@ -5587,11 +5592,16 @@
       "parallel_ok": true,
       "conflict_paths": [
         "data/criteria/defaults/**",
+        "services/criteria/src/lib.rs",
+        "services/criteria/src/bin/verify_defaults.rs",
+        "services/criteria/tests/conformance.rs",
+        "services/criteria/README.md",
+        "data/criteria/README.md",
         "docs/release-readiness/evidence/T-KN-13/**"
       ],
       "immediate_audit": true,
       "blocked_by": "없음. 후보 적재만 한다. 사용자에게 보이는 것은 T-KN-14의 적용 승인(D-08) 뒤",
-      "notes": "판단 기준 관리 신설. 후보는 applied=false로 적재되고 표시되지 않는다"
+      "notes": "판단 기준 관리 신설. 후보는 applied=false로 적재되고 표시되지 않는다. 실자료 납품은 cargo run --locked --offline -p onjeon-criteria --bin verify_defaults 통과가 필요하다. 원본 바이트와 수신 기록은 git 밖 로컬 보관소에서만 읽는다"
     },
     {
       "id": "T-KN-14",

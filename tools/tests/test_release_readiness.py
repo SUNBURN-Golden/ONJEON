@@ -42,9 +42,9 @@ ROW_RUNS = {
 }
 REVIEW = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RELEASE = "rel:20261201-1"
-SOURCE = "raw:sha256:" + "a" * 64
-RAW_ASSET = next(iter(json.loads(C.PINNED_R2_LISTING.read_text(encoding="utf-8"))["objects"].values()))
-SEGMENT = "seg:aaaaaaaaaaaa:p1-2:terms:rules"
+RAW_ASSET, OTHER_ASSET = [d for k, d in C.read_pinned_listing().items() if k.startswith("objects/sha256/")][:2]
+SOURCE = "raw:sha256:" + RAW_ASSET
+SEGMENT = f"seg:{RAW_ASSET[:12]}:p1-2:terms:rules"
 EDITION = "ted:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 REALIZES = "a:01ARZ3NDEKTSV4RRFFQ69G5FAV"
 KINDS = "보장 대상/지급 사유/제외/면책/감액/한도/갱신/가입 제약/담보 간 관계/특약 종속".split("/")
@@ -404,6 +404,16 @@ class ReleaseReadinessTests(unittest.TestCase):
         group = "rows" if key.startswith("P") else "features"
         self.assertEqual("open", report[group][key]["status"])
         self.assertIn(reason, " ".join(report[group][key]["reasons"]))
+
+    def test_unrelated_pinned_asset_cannot_substitute_for_disclosure(self):
+        self.sync_provenance()
+        for path in ("disclosure", "decision", "review-audit"):
+            record = self.manifest["evidence_records"][self.record_id(path)]
+            record["raw_asset_sha256"] = OTHER_ASSET
+            report = self.report(1)
+            for row in ("P04", "P06", "P08"):
+                self.assert_open(report, row, "disclosure")
+            record["raw_asset_sha256"] = RAW_ASSET
 
     def test_all_covered_and_all_post_merge_states(self):
         rules = json.loads((C.BUNDLE / "daemon_rules.json").read_text())
@@ -1076,13 +1086,16 @@ class ReleaseReadinessTests(unittest.TestCase):
     def test_p06_hold_must_identify_the_reviewed_decision_and_its_own_source(self):
         hold = self.get("hold_trace")
         other_decision = "rd:01ARZ3NDEKTSV4RRFFQ69G5FAW"
-        other_source = "raw:sha256:" + "b" * 64
+        other_source = "raw:sha256:" + OTHER_ASSET
         # Both pairs are genuinely present in this run. Crossing them is still incorrect.
         self.put("review-audit-2", self.get("review-audit") | {"review_decision_id": other_decision,
                                                                "disclosure_id": other_source})
         self.put("decision-2", self.get("decision") | {"id": other_decision, "disclosure_id": other_source,
                  "audit_log": "review-audit-2", "audit_log_sha256": self.digest("review-audit-2")})
         self.manifest["rows"]["P06"]["evidence"].extend(["decision-2", "review-audit-2"])
+        self.sync_provenance()
+        for path in ["decision-2", "review-audit-2"]:
+            self.manifest["evidence_records"][self.record_id(path)]["raw_asset_sha256"] = OTHER_ASSET
         trace = self.get("P06.json")
         self.put("P06.json", trace | {"review_decisions": trace["review_decisions"] | {other_decision: "decision-2"}})
         self.put("disclosure", self.get("disclosure") | {"disclosure_ids": [SOURCE, other_source]})
@@ -1114,7 +1127,7 @@ class ReleaseReadinessTests(unittest.TestCase):
         trace, basis = self.get("P04.json"), self.get("disclosure")
         audit = self.get("review-audit")
         for kind, old, new, criticality, expected in (
-            ("한도", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "c0", 1),
+            ("한도", RAW_ASSET[:12], "bbbbbbbbbbbb", "c0", 1),
             ("한도", ":terms:", ":summary:", "c0", 1),
             ("한도", ":terms:", ":summary:", "c1", 0),
             ("가입 제약", ":terms:", ":summary:", "c1", 1),

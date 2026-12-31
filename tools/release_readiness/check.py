@@ -555,12 +555,20 @@ def check_captures(report, keys, artifact):
         verified_bytes(artifact(capture.get("path")), capture.get("sha256"), f"{key} capture")
 
 
-def check_review_decisions(trace, reports, artifact, row):
+def check_review_decisions(trace, reports, artifact, row, valid_evidence, listing):
     disclosure = reports["disclosure"]
     sources = disclosure.get("disclosure_ids")
     require(disclosure.get("kind") == "public_disclosure" and strings(sources)
             and all(re.fullmatch(r"raw:sha256:[0-9a-f]{64}", source) for source in sources),
             "missing preserved public disclosure")
+    require(valid_evidence[trace["artifacts"]["disclosure"]] in sources,
+            "disclosure does not match its registered raw asset")
+    if listing is None:
+        listing = read_pinned_listing()
+    for source in sources:
+        digest = source.removeprefix("raw:sha256:")
+        require(listing.get(f"objects/sha256/{digest[:2]}/{digest[2:4]}/{digest}") == digest,
+                "disclosure absent from pinned raw objects")
     gate = reports["d02"]
     require(gate.get("gate") == "D-02" and gate.get("fulfilled") is True, "missing D-02 fulfillment")
     decisions = trace.get("review_decisions")
@@ -580,6 +588,8 @@ def check_review_decisions(trace, reports, artifact, row):
         require(audit.get("review_decision_id") == decision_id
                 and audit.get("decision_id", decision_id) == decision_id
                 and decision.get("disclosure_id") in sources
+                and valid_evidence[reference] == decision["disclosure_id"]
+                and valid_evidence[decision["audit_log"]] == decision["disclosure_id"]
                 and audit.get("disclosure_id") == decision["disclosure_id"]
                 and audit.get("outcome") == decision["outcome"],
                 "audit does not match the ReviewDecision, disclosure and outcome")
@@ -835,7 +845,7 @@ def check_private_sample(trace, reports, artifact, row, output):
     check_run_binding(output, trace, sample_id=sample, snapshot_id=snapshot["id"])
 
 
-def check_row_origin(row, record, directory, valid_logs, valid_evidence):
+def check_row_origin(row, record, directory, valid_logs, valid_evidence, listing):
     # Only open files already checked by the normal manifest path and log checks.
     def artifact(reference):
         require(isinstance(reference, str) and reference in valid_evidence,
@@ -863,7 +873,7 @@ def check_row_origin(row, record, directory, valid_logs, valid_evidence):
 
     kind = "released_product_twin" if row == "P08" else "public_disclosure"
     require(trace.get("kind") == kind, f"origin must be {kind}")
-    audits = check_review_decisions(trace, reports, artifact, row)
+    audits = check_review_decisions(trace, reports, artifact, row, valid_evidence, listing)
     if row == "P06":
         check_service_run(trace, reports, audits, output)
         return
@@ -916,7 +926,7 @@ def ux_confirmation_problem(row, record, directory):
 
 
 def inspect_item(item, record, task_problems, directory, evidence_records=None,
-                 evidence_problem_map=None):
+                 evidence_problem_map=None, listing=None):
     reasons = []
     evidence_records = evidence_records or {}
     evidence_problem_map = evidence_problem_map or {}
@@ -930,7 +940,7 @@ def inspect_item(item, record, task_problems, directory, evidence_records=None,
     if record.get("environment") != "release":
         reasons.append("missing release evidence environment (fixture/test evidence cannot close item)")
     evidence = record.get("evidence")
-    valid_evidence = set()
+    valid_evidence = {}
     if not strings(evidence):
         reasons.append("missing/invalid evidence references")
     else:
@@ -945,7 +955,7 @@ def inspect_item(item, record, task_problems, directory, evidence_records=None,
             elif evidence_id in evidence_problem_map:
                 reasons.append(f"{evidence_id}: {evidence_problem_map[evidence_id]}")
             else:
-                valid_evidence.add(reference)
+                valid_evidence[reference] = "raw:sha256:" + evidence_records[evidence_id]["raw_asset_sha256"]
     logs = record.get("acceptance_tests")
     names = set()
     valid_logs = {}
@@ -998,7 +1008,7 @@ def inspect_item(item, record, task_problems, directory, evidence_records=None,
             reasons.append(problem)
     if row in ROW_CHECKS:
         try:
-            check_row_origin(row, record, directory, valid_logs, valid_evidence)
+            check_row_origin(row, record, directory, valid_logs, valid_evidence, listing)
         except (ValueError, OSError) as exc:
             reasons.append(f"{row} origin: {exc}")
     return {"status": "open" if reasons else "closed", "reasons": reasons}
@@ -1014,12 +1024,13 @@ def check(registry, purpose, directory, tasks_state=TASKS_STATE, invariant_table
     items = [(item, manifest[group].get(key, {}))
              for group, known in groups for key, item in known.items()]
     problems = task_state_problems((item for item, _ in items), states, directory)
-    evidence_problem_map = evidence_problems(items, manifest["evidence_records"], read_pinned_listing())
+    listing = read_pinned_listing()
+    evidence_problem_map = evidence_problems(items, manifest["evidence_records"], listing)
     report = {"scope": "evidence coverage only; not T-OP-08 completion or release approval"}
     for group, known in groups:
         report[group] = {
             key: inspect_item(item, manifest[group].get(key, {}), problems, directory,
-                              manifest["evidence_records"], evidence_problem_map)
+                              manifest["evidence_records"], evidence_problem_map, listing)
             for key, item in sorted(known.items())
         }
         report[group + "_counts"] = {

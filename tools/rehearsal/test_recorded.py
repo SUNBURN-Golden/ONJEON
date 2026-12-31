@@ -66,6 +66,17 @@ class RecordedChecks(unittest.TestCase):
                 recorded.check_decision({"decision_ref": "DEC-D-04",
                                          "decision_sha256": recorded.sha256(b"unrelated")}, "a" * 40)
 
+    def test_rehearsal_requires_affirmative_scoped_owner_decision(self):
+        approval = (b"| decision_id | DEC-D-99 |\n| scope | DEC-D-03 rehearsal |\n"
+                    b"| decision | approved |\n| decided_by | owner |\n")
+        for doc in [b"D-03 rehearsal remains blocked", b"D-03 rehearsal remains blocked\n" + approval, approval.replace(b"approved", b"deferred"),
+                    approval.replace(b"owner", b"author"), approval.replace(b"D-03", b"D-04"),
+                    approval + b"| decision | blocked |\n"]:
+            with patch.object(recorded, "git", return_value=doc), self.assertRaises(preflight.Blocked):
+                recorded.check_decision({"decision_ref": "DEC-D-99", "decision_sha256": recorded.sha256(doc)}, "a"*40)
+        with patch.object(recorded, "git", return_value=approval):
+            recorded.check_decision({"decision_ref": "DEC-D-99", "decision_sha256": recorded.sha256(approval)}, "a"*40)
+
     def test_release_inventory_must_cover_candidate_routes_and_states(self):
         files = b"apps/web/app/(public)/page.tsx\0apps/web/app/(public)/coverage/page.tsx\0"
         files += b"apps/web/app/(public)/support/page.tsx\0"

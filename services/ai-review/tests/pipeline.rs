@@ -127,6 +127,68 @@ fn korean_particles_are_not_numeric_scales() {
 }
 
 #[test]
+fn all_numeral_and_scale_combinations_block_truncated_amounts() {
+    let run = |quote: &str| {
+        let mut i = input();
+        i.clause.quote = quote.into();
+        let p = json!({"clause_id":i.clause.id,"quote":i.clause.quote,"raw":"500원","normalized":500,"unit":"KRW"});
+        extract(i, p)
+    };
+    let numerals: [(&str, &str); 5] = [
+        ("ascii", "0123456789"),
+        ("full-width", "０１２３４５６７８９"),
+        ("hangul", "영공일이삼사오육칠팔구"),
+        ("han", "〇零一二三四五六七八九"),
+        ("financial han", "壹貳參叁肆伍陸柒捌玖"),
+    ];
+    let scales: [(&str, &str); 3] = [
+        ("hangul", "십백천만억조경"),
+        ("han", "十百千萬万億亿兆京"),
+        ("financial han", "拾佰仟"),
+    ];
+    let mut blocked = Vec::new();
+    for (numeral_kind, digits) in numerals {
+        for (_, scale_chars) in scales {
+            for digit in digits.chars() {
+                for scale in scale_chars.chars() {
+                    blocked.push((numeral_kind, format!("보험금 {digit}{scale} 500원 지급")));
+                }
+            }
+        }
+    }
+    for (_, scale_chars) in scales {
+        for scale in scale_chars.chars() {
+            blocked.push(("standalone", format!("보험금 {scale} 500원 지급")));
+            blocked.push(("standalone start", format!("{scale} 500원 지급")));
+            blocked.push((
+                "standalone punctuation",
+                format!("보험금 ({scale}, 500원) 지급"),
+            ));
+        }
+    }
+    let mut failures = Vec::new();
+    for (kind, quote) in &blocked {
+        let result = run(quote);
+        if !matches!(result, Err(Error::QuoteMismatch)) {
+            failures.push(format!("{kind}: {quote}: {:?}", result.map(|_| "accepted")));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    for quote in [
+        "사고 발생 시에만 500원 지급",
+        "입원 에만 500원 지급",
+        "해당 조건에만 500원 지급",
+        "계약 조건만 500원 지급",
+    ] {
+        let pending = run(quote).unwrap_or_else(|e| panic!("{quote}: {e:?}"));
+        let value = pending.assertion().value.clone().unwrap();
+        assert_eq!(value.raw, "500원", "{quote}");
+        assert_eq!(value.normalized, Some(json!(500)), "{quote}");
+    }
+}
+
+#[test]
 fn extraction_persists_only_pending_with_observed_source() {
     let source = input();
     let pending = extract(source.clone(), proposal(&source)).unwrap();

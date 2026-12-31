@@ -399,6 +399,41 @@ impl Input {
     }
 }
 
+macro_rules! numeral_scales {
+    () => {
+        "십백천만억조경十百千萬万億亿兆京拾佰仟"
+    };
+}
+const NUMERAL_SCALES: &str = numeral_scales!();
+const NUMERAL_CHARACTERS: &str = concat!(
+    "0123456789０１２３４５６７８９",
+    "영공일이삼사오육칠팔구",
+    "〇零一二三四五六七八九",
+    "壹貳參叁肆伍陸柒捌玖",
+    numeral_scales!()
+);
+
+fn is_numeral_character(c: char) -> bool {
+    c.is_numeric() || NUMERAL_CHARACTERS.contains(c)
+}
+
+/// Whether the text before an amount ends in a digit or a numeric scale.
+/// A scale is numeric after another numeral character (1만, 오만, 伍萬) or
+/// when it starts its own token (만). A word ending such as 시에만 is not.
+fn ends_with_numeric_prefix(p: &str) -> bool {
+    let mut chars = p.chars().rev();
+    match chars.next() {
+        Some(c) if NUMERAL_SCALES.contains(c) => match chars.next() {
+            None => true,
+            Some(before) => {
+                is_numeral_character(before) || before.is_whitespace() || !before.is_alphanumeric()
+            }
+        },
+        Some(c) => c.is_numeric(),
+        None => false,
+    }
+}
+
 impl ProposedField {
     fn checked(
         self,
@@ -492,33 +527,13 @@ impl ProposedField {
         };
         let prefix = &self.quote[..at];
         let amount_prefix = prefix.trim_end();
-        // A scale character continues a number only after a digit, a Korean
-        // numeral or another scale (1만, 오만, 1억2천만), not in a word like 시에만.
-        let scale_or_digit = |p: &str| {
-            const SCALES: &str = "십백천만억조경十百千萬億兆京";
-            let mut chars = p.chars().rev();
-            match chars.next() {
-                Some(c) if c.is_numeric() => true,
-                Some(c) if SCALES.contains(c) => match chars.next() {
-                    // A scale that starts a token has an implicit coefficient of one.
-                    None => true,
-                    Some(before) => {
-                        !before.is_alphanumeric()
-                            || before.is_numeric()
-                            || "일이삼사오육칠팔구一二三四五六七八九".contains(before)
-                            || SCALES.contains(before)
-                    }
-                },
-                _ => false,
-            }
-        };
         if occurrences.next().is_some()
             || prefix.ends_with(|c: char| c.is_numeric() || ",.-+".contains(c))
             || (suffix == "원"
-                && (scale_or_digit(amount_prefix)
+                && (ends_with_numeric_prefix(amount_prefix)
                     || amount_prefix
                         .strip_suffix([',', '.'])
-                        .is_some_and(|p| scale_or_digit(p.trim_end()))))
+                        .is_some_and(|p| ends_with_numeric_prefix(p.trim_end()))))
         {
             return Err(Error::QuoteMismatch);
         }

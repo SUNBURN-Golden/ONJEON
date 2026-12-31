@@ -8,11 +8,11 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 항목 | 값 |
 |---|---|
-| 수집 시작 시 HEAD | `2e057c5760044bd4925c4d882b87f71fee32f2e4` |
-| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `422a00c1887c0f4801bf50ac2c64620ef6dec54e` |
+| 수집 시작 시 HEAD | `79e3b9e328545db6174ad352044e45bf7151b03a` |
+| 수집 시작 HEAD의 `packages/schemas` Git 트리 | `ffef4be9b52652ada9c17e0ef335a84a1ff48797` |
 | 검사 대상 | 위 HEAD에서 준비한 작업 트리. 커밋 전 편집을 포함하는 실제 검사 대상은 아래 SHA-256으로 확인한다 |
-| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `085eda6a3a9290c881735eb11568cc8a1467cad0f61ad1bd35acbfdda8c9aa44` |
-| 수집 출처와 로그 묶음 sha256 | `d94fe86d28b5c043535fcc629469794bbd55084fcb589fb364bd421c02c30def` |
+| `packages/schemas` 트리 sha256 (`codegen/evidence/` 제외) | `b279edc8f9ce30c6ca9d81ebeb2432b18dd5c7ab389a6cfe75dc9463decbbc04` |
+| 수집 출처와 로그 묶음 sha256 | `1e244aa4c722b45ea79d1818432fd921b8e9c3a496a1df6f1c30b1d4740e19d8` |
 | 해시 계산 | `bash packages/schemas/codegen/tree_hash.sh`. 증거 디렉터리와 Python 캐시를 제외한 파일 경로·내용을 해시한다 |
 | 실행 환경 | 2026-12-31 KST, Linux x86_64 |
 | Rust | cargo·rustc 1.98.1, Clippy 0.1.98, rustfmt 1.9.0 |
@@ -24,7 +24,7 @@ Audit 9에서 엔진 결과의 `publication_state`를 공유 계약에 추가했
 
 | 로그 | 명령과 관측 결과 |
 |---|---|
-| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 33개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 26건과 OpenAPI 13건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
+| [build_check.log](build_check.log) | `ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh`는 생성물 34개와 Rust·TypeScript·Dart 계약 및 API 빌드를 검사했다. TypeScript 공유 계약 65건과 OpenAPI 14건의 런타임 시험, Dart 픽스처 왕복을 실행했다. 종료 0 |
 | [vocab_check.log](vocab_check.log) | `python3 tools/vocab_check.py`로 고정 어휘 1.9.0 기준판, 현행 정본, 생성 문서를 대조했다. 종료 0 |
 | [check_compat.log](check_compat.log) | 태그 목록, 필드 삭제 자체 시험, CI와 같은 `ONJ_COMPAT_ALL_CLIENTS=1`의 `--latest` 호출, 이전 릴리스를 요구하는 호출 순이다. 이전 릴리스가 없을 때 마지막 호출은 종료 코드 2를 반환한다 |
 | 이전 계약 릴리스 호환 검사 | 이전 `contracts-*` 태그와의 구조 비교에서 호환성을 깨는 변경을 확인했다. 계약 버전 증가가 이 변경을 허용해 검사는 종료 코드 0을 반환했고 이전 클라이언트 탐침은 건너뛰었다. |

@@ -9,87 +9,29 @@ self-test ok
 exit code: 0
 $ env ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 == structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
+BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+compatible optional field added: SnapshotComponent.unknown_reason
 compatible optional field added: ScenarioResult.result_code
-version 0.1.0 -> 0.2.0: 0 breaking, 1 compatible change(s)
+version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
 compatible
-== compile probe: contracts-0.1.0 client reads documents built from the new schemas
-ok   Assertion
-ok   CompareView
-ok   ContractSnapshot
-ok   CoverageDetail
-ok   DiscoveryManifest
-ok   ErrorResponse
-ok   EvaluationResult
-ok   EvidenceView
-ok   ExpectedDocument
-ok   NeedResult
-ok   PlanView
-ok   PremiumObservation
-ok   ReleaseManifest
-ok   ScenarioResult
-== TypeScript: type-check documents against the tagged client
-== Dart: read documents with the tagged client
-Resolving dependencies...
-Downloading packages...
-Got dependencies!
-Analyzing lib, bin...
-No issues found!
-ok   Assertion
-ok   CompareView
-ok   ContractSnapshot
-ok   CoverageDetail
-ok   DiscoveryManifest
-ok   ErrorResponse
-ok   EvaluationResult
-ok   EvidenceView
-ok   ExpectedDocument
-ok   NeedResult
-ok   PlanView
-ok   PremiumObservation
-ok   ReleaseManifest
-ok   ScenarioResult
-compatible with contracts-0.1.0
+breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
+compatible with contracts-0.1.0 (breaking, major bumped)
 exit code: 0
 $ env ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_CLIENTS=1 bash packages/schemas/codegen/check_compat.sh --latest
 == structural diff against contracts-0.1.0 (b5d57700876f8283aea7abb9e9c3ddeedbfe99ca)
+BREAKING   field type changed: SnapshotComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field no longer required: SnapshotComponent.insured_amount_krw
+BREAKING   required field added: SnapshotComponent.value_state
+BREAKING   field type changed: PremiumComponent.insured_amount_krw: integer minimum=0 -> integer nullable minimum=0
+BREAKING   field type changed: PremiumObservation.raw_amount: integer minimum=0 -> integer nullable minimum=0
+compatible optional field added: SnapshotComponent.unknown_reason
 compatible optional field added: ScenarioResult.result_code
-version 0.1.0 -> 0.2.0: 0 breaking, 1 compatible change(s)
+version 0.1.0 -> 0.2.0: 5 breaking, 2 compatible change(s)
 compatible
-== compile probe: contracts-0.1.0 client reads documents built from the new schemas
-ok   Assertion
-ok   CompareView
-ok   ContractSnapshot
-ok   CoverageDetail
-ok   DiscoveryManifest
-ok   ErrorResponse
-ok   EvaluationResult
-ok   EvidenceView
-ok   ExpectedDocument
-ok   NeedResult
-ok   PlanView
-ok   PremiumObservation
-ok   ReleaseManifest
-ok   ScenarioResult
-== TypeScript: type-check documents against the tagged client
-== Dart: read documents with the tagged client
-Resolving dependencies...
-Downloading packages...
-Got dependencies!
-Analyzing lib, bin...
-No issues found!
-ok   Assertion
-ok   CompareView
-ok   ContractSnapshot
-ok   CoverageDetail
-ok   DiscoveryManifest
-ok   ErrorResponse
-ok   EvaluationResult
-ok   EvidenceView
-ok   ExpectedDocument
-ok   NeedResult
-ok   PlanView
-ok   PremiumObservation
-ok   ReleaseManifest
-ok   ScenarioResult
-compatible with contracts-0.1.0
+breaking changes are declared by a major version bump; the previous client is expected to break, probe skipped
+compatible with contracts-0.1.0 (breaking, major bumped)
 exit code: 0

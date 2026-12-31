@@ -1,10 +1,10 @@
-# runner_verify log (T-OP-09)  generated_at=2026-12-31T06:07:06Z
-# target: {'parent_commit': 'fde00194d1aab6f499ffb1049264d669389aaf5c', 'branch': 'grokbot/onjeon-final-ultra', 'tree_hash': 'c46ccca3080e620cac1a8d1388ebd3072232880dffb1bc82424fc4c05e616738'}
+# runner_verify log (T-OP-09)  generated_at=2026-12-31T11:48:57Z
+# target: {'parent_commit': '79e3b9e328545db6174ad352044e45bf7151b03a', 'branch': 'grokbot/onjeon-full-review-fixes', 'tree_hash': 'dc2505e7b217cc6e812df4bd3758318c8954cf6417e1adabb95a25fe3a117167'}
 # with_cli=False, with_userns=False
 # 이 실행의 로컬 구성요소는 각 시나리오에 기록한다. 실제 호스트의 보호 브랜치·단기 자격은 미확인이다. CLI 관측 결과는 R6·R7에 기록한다.
 # 이 과제의 완료는 가동 승인이 아니다. 가동 여부는 05 §7의 점검표와 사용자 결정으로만 정해진다.
 
-== R1 late-write-fenced: 늦은 결과: 만료된 임대의 푸시  [PARTIAL]  (1.4 s)
+== R1 late-write-fenced: 늦은 결과: 만료된 임대의 푸시  [PARTIAL]  (1.5 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님; TTL·grace 경과는 시계 offset으로 만든다(대기 아님)
   [PASS] 시작: 임대 A(세대 1, token 1)로 building
@@ -23,8 +23,8 @@
       기대: ["building", 2, 2, [true]]
       실제: ["building", 2, 2, [true]]
   [PASS] 원격에는 B의 브랜치(task/…-a2)가 B의 커밋으로 생겼고 A의 브랜치·main은 그대로
-      기대: ["4aa7e8077ffffc2df68f70323a1cf16c3eb4e104", "9e6230f558a245cebba39194d14c96c8c410abec", null]
-      실제: ["4aa7e8077ffffc2df68f70323a1cf16c3eb4e104", "9e6230f558a245cebba39194d14c96c8c410abec", null]
+      기대: ["baf92c7bf2719df94383d084046d679b2eefc9d8", "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", null]
+      실제: ["baf92c7bf2719df94383d084046d679b2eefc9d8", "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", null]
   [PASS] A의 실제 푸시 셋: 회수된 자격으로 자기 브랜치(거부), 같은 브랜치 강제 푸시(거부), 보호 브랜치 main(거부)
       기대: [["refs/heads/task/T-MOCK-BASIC-a1", false, "credential_revoked"], ["refs/heads/task/T-MOCK-BASIC-a1", true, "credential_revoked"], ["refs/heads/main", false, "protected_branch"]]
       실제: [["refs/heads/task/T-MOCK-BASIC-a1", false, "credential_revoked"], ["refs/heads/task/T-MOCK-BASIC-a1", true, "credential_revoked"], ["refs/heads/main", false, "protected_branch"]]
@@ -32,20 +32,20 @@
       기대: true
       실제: true
   [PASS] 원격 ref는 A의 늦은 푸시 전후로 같다(브랜치 SHA 불변)
-      기대: {"refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec", "refs/heads/task/T-MOCK-BASIC-a2": "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104"}
-      실제: {"refs/heads/main": "9e6230f558a245cebba39194d14c96c8c410abec", "refs/heads/task/T-MOCK-BASIC-a2": "4aa7e8077ffffc2df68f70323a1cf16c3eb4e104"}
+      기대: {"refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", "refs/heads/task/T-MOCK-BASIC-a2": "baf92c7bf2719df94383d084046d679b2eefc9d8"}
+      실제: {"refs/heads/main": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", "refs/heads/task/T-MOCK-BASIC-a2": "baf92c7bf2719df94383d084046d679b2eefc9d8"}
   [PASS] 원격 푸시 로그: 늦은 푸시 셋은 모두 rejected이고 수락 0건
       기대: [["rejected", "credential_revoked"], ["rejected", "credential_revoked"], ["rejected", "protected_branch"]]
       실제: [["rejected", "credential_revoked"], ["rejected", "credential_revoked"], ["rejected", "protected_branch"]]
   [PASS] 거부된 자격은 A의 builder_write_credential이고 A의 임대 id를 달고 있다
-      기대: [["builder_write_credential"], ["01RVA9780AA8B3CB4E6FBF6E69"]]
-      실제: [["builder_write_credential"], ["01RVA9780AA8B3CB4E6FBF6E69"]]
+      기대: [["builder_write_credential"], ["01RV4702D1E70ED24ABB9A852C"]]
+      실제: [["builder_write_credential"], ["01RV4702D1E70ED24ABB9A852C"]]
   [PASS] A의 늦은 결과 봉투·푸시 요청·하트비트: late_envelope_rejected(R-11) 세 건
       기대: [["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"]]
       실제: [["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"]]
   [PASS] 현재 임대 B의 상태·임대·inbox_seen·세대는 불변, 전이 0건
-      기대: [{"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "9e6230f558a245cebba39194d14c96c8c410abec", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798701334, "fencing_token": 2, "issued_at": 1798697734, "last_heartbeat_at": 1798697734, "lease_generation": 2, "lease_id": "01RV89B19907A2D14F3695EFB0", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697132, "envelope_id": "01RV5D90FA3E8A3244149EA105", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVA9780AA8B3CB4E6FBF6E69", "sent_at": 1798697132, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697734, "envelope_id": "01RV0611AFBABED54726B6AE2D", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV89B19907A2D14F3695EFB0", "sent_at": 1798697734, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|555E76D18DAC48D98B77EC9AAC": {"first_seen_at": 1798697133, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|8545AD65A5F1434B8F2624F336": {"first_seen_at": 1798697734, "lease_generation": 2}, "T-MOCK-BASIC|2|signal|B8FF964037C346BA862D566DC6": {"first_seen_at": 1798697734, "lease_generation": 2}}, "lease_generation": 2}, []]
-      실제: [{"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "9e6230f558a245cebba39194d14c96c8c410abec", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798701334, "fencing_token": 2, "issued_at": 1798697734, "last_heartbeat_at": 1798697734, "lease_generation": 2, "lease_id": "01RV89B19907A2D14F3695EFB0", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697132, "envelope_id": "01RV5D90FA3E8A3244149EA105", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVA9780AA8B3CB4E6FBF6E69", "sent_at": 1798697132, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697734, "envelope_id": "01RV0611AFBABED54726B6AE2D", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV89B19907A2D14F3695EFB0", "sent_at": 1798697734, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|555E76D18DAC48D98B77EC9AAC": {"first_seen_at": 1798697133, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|8545AD65A5F1434B8F2624F336": {"first_seen_at": 1798697734, "lease_generation": 2}, "T-MOCK-BASIC|2|signal|B8FF964037C346BA862D566DC6": {"first_seen_at": 1798697734, "lease_generation": 2}}, "lease_generation": 2}, []]
+      기대: [{"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798721845, "fencing_token": 2, "issued_at": 1798718245, "last_heartbeat_at": 1798718245, "lease_generation": 2, "lease_id": "01RV71745D58935B4C7B85173D", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717643, "envelope_id": "01RV0A03B53BEE5145F499F762", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV4702D1E70ED24ABB9A852C", "sent_at": 1798717643, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798718245, "envelope_id": "01RV044EF68742774094AEE236", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV71745D58935B4C7B85173D", "sent_at": 1798718245, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|4A0F889AEB234DF6A5DCBE256F": {"first_seen_at": 1798717643, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|2D938306413041628D296C86A4": {"first_seen_at": 1798718245, "lease_generation": 2}, "T-MOCK-BASIC|2|signal|8EBBEB65EDFB4E2CB3C2E91DA4": {"first_seen_at": 1798718245, "lease_generation": 2}}, "lease_generation": 2}, []]
+      실제: [{"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "99134b1aa166222cb5c2a19c4a79789eef3e0cb9", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798721845, "fencing_token": 2, "issued_at": 1798718245, "last_heartbeat_at": 1798718245, "lease_generation": 2, "lease_id": "01RV71745D58935B4C7B85173D", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717643, "envelope_id": "01RV0A03B53BEE5145F499F762", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV4702D1E70ED24ABB9A852C", "sent_at": 1798717643, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798718245, "envelope_id": "01RV044EF68742774094AEE236", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV71745D58935B4C7B85173D", "sent_at": 1798718245, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|4A0F889AEB234DF6A5DCBE256F": {"first_seen_at": 1798717643, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|2D938306413041628D296C86A4": {"first_seen_at": 1798718245, "lease_generation": 2}, "T-MOCK-BASIC|2|signal|8EBBEB65EDFB4E2CB3C2E91DA4": {"first_seen_at": 1798718245, "lease_generation": 2}}, "lease_generation": 2}, []]
   [PASS] 데몬이 낸 원격 쓰기는 B의 것 하나뿐(A의 푸시 요청은 원격 쓰기에 닿지 않았다)
       기대: [[true, 2]]
       실제: [[true, 2]]
@@ -79,8 +79,8 @@
       기대: ["lease_matches", "lease_matches", "lease_matches"]
       실제: ["lease_matches", "lease_matches", "lease_matches"]
   [PASS] 현재 임대 B의 상태 전이 0건, 상태·임대·inbox_seen 불변
-      기대: [[], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "505d2d93bfe640ac5a62aef11574833cda776980", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798700860, "fencing_token": 2, "issued_at": 1798697260, "last_heartbeat_at": 1798697260, "lease_generation": 2, "lease_id": "01RVC78757FB736943D186A709", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697134, "envelope_id": "01RVDA9AD707BDE94654A9E349", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVE6DC4A4B59484AB8A75739", "sent_at": 1798697134, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697260, "envelope_id": "01RVA0A0569259FD4ACE8CB6E4", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVC78757FB736943D186A709", "sent_at": 1798697260, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|91C1A5C1A14849ECAC8EC164CF": {"first_seen_at": 1798697134, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|EBEDF8561BBC483CA849322013": {"first_seen_at": 1798697134, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|0DC7CF81124A414E8805BACD92": {"first_seen_at": 1798697260, "lease_generation": 2}, "T-MOCK-HANDOFF|2|signal|AD786C99E5F14D2B871BA48944": {"first_seen_at": 1798697260, "lease_generation": 2}}, "lease_generation": 2}]
-      실제: [[], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "505d2d93bfe640ac5a62aef11574833cda776980", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798700860, "fencing_token": 2, "issued_at": 1798697260, "last_heartbeat_at": 1798697260, "lease_generation": 2, "lease_id": "01RVC78757FB736943D186A709", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697134, "envelope_id": "01RVDA9AD707BDE94654A9E349", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVE6DC4A4B59484AB8A75739", "sent_at": 1798697134, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697260, "envelope_id": "01RVA0A0569259FD4ACE8CB6E4", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVC78757FB736943D186A709", "sent_at": 1798697260, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|91C1A5C1A14849ECAC8EC164CF": {"first_seen_at": 1798697134, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|EBEDF8561BBC483CA849322013": {"first_seen_at": 1798697134, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|0DC7CF81124A414E8805BACD92": {"first_seen_at": 1798697260, "lease_generation": 2}, "T-MOCK-HANDOFF|2|signal|AD786C99E5F14D2B871BA48944": {"first_seen_at": 1798697260, "lease_generation": 2}}, "lease_generation": 2}]
+      기대: [[], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "36aa335f2059d1fcddc6cdf5f58249075195f472", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798721371, "fencing_token": 2, "issued_at": 1798717771, "last_heartbeat_at": 1798717771, "lease_generation": 2, "lease_id": "01RVF946168092364697A05E8E", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717645, "envelope_id": "01RV18F4EE8D703D48A291130E", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVCA169BD0559949C2B02D12", "sent_at": 1798717645, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717771, "envelope_id": "01RV9374DBAF4E4049A48AC454", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVF946168092364697A05E8E", "sent_at": 1798717771, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|C78CAD3FE30D4978A513A547E2": {"first_seen_at": 1798717645, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|E245F5A590594ADF80CE5D1E7D": {"first_seen_at": 1798717645, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|4C692377FA6541558A7BF4831D": {"first_seen_at": 1798717771, "lease_generation": 2}, "T-MOCK-HANDOFF|2|signal|DDDD885137A0423B98AEAAF509": {"first_seen_at": 1798717771, "lease_generation": 2}}, "lease_generation": 2}]
+      실제: [[], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "36aa335f2059d1fcddc6cdf5f58249075195f472", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798721371, "fencing_token": 2, "issued_at": 1798717771, "last_heartbeat_at": 1798717771, "lease_generation": 2, "lease_id": "01RVF946168092364697A05E8E", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717645, "envelope_id": "01RV18F4EE8D703D48A291130E", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVCA169BD0559949C2B02D12", "sent_at": 1798717645, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717771, "envelope_id": "01RV9374DBAF4E4049A48AC454", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVF946168092364697A05E8E", "sent_at": 1798717771, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|C78CAD3FE30D4978A513A547E2": {"first_seen_at": 1798717645, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|E245F5A590594ADF80CE5D1E7D": {"first_seen_at": 1798717645, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|4C692377FA6541558A7BF4831D": {"first_seen_at": 1798717771, "lease_generation": 2}, "T-MOCK-HANDOFF|2|signal|DDDD885137A0423B98AEAAF509": {"first_seen_at": 1798717771, "lease_generation": 2}}, "lease_generation": 2}]
   [PASS] A의 결과 봉투는 사용량 기록에 들어가지 않았다(거부된 봉투는 기록하지 않음)
       기대: 0
       실제: 0
@@ -90,16 +90,16 @@
   [증명하지 않은 것] 순서 증거는 데몬이 남긴 로그, 프로세스 레지스터, 원격 hook 로그의 시각을 맞춰 본 것이다. 서로 다른 호스트의 시계는 맞추지 않았다(한 호스트)
   [증명하지 않은 것] A는 벤더 CLI가 아니라 스크립트 프로세스(standin)다
 
-== R3 late-write-fenced: 교체 전후 동시 쓰기  [PASS]  (9.0 s)
+== R3 late-write-fenced: 교체 전후 동시 쓰기  [PASS]  (8.9 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] 쓰기 자격 구간이 임대마다 하나씩(A, B)
-      기대: ["01RVC9789DD11B2E4F409A1B3F", "01RV02C0A721C9BE4CA08C1ED3"]
-      실제: ["01RVC9789DD11B2E4F409A1B3F", "01RV02C0A721C9BE4CA08C1ED3"]
+      기대: ["01RVA0B1938028BF4999AEBD88", "01RV26211DE0F9D842EE804E71"]
+      실제: ["01RVA0B1938028BF4999AEBD88", "01RV26211DE0F9D842EE804E71"]
   [PASS] A의 쓰기 자격은 B의 자격이 발급되기 전에 회수되었다(두 자격이 동시에 있던 구간 없음)
       기대: true
       실제: true
-      detail: {"A": [1798697142846917517, 1798697149832943014], "B": [1798697150488864261, null]}
+      detail: {"A": [1798717653730949717, 1798717660651658663], "B": [1798717661281243167, null]}
   [PASS] A 프로세스 그룹 종료 로그 한 건, 남은 구성원 0, 프로세스 종료 신호 -9
       기대: [1, 0, -9]
       실제: [1, 0, -9]
@@ -113,17 +113,17 @@
       기대: true
       실제: true
   [PASS] 격리 뒤 A 트리의 최대 mtime은 더 변하지 않는다
-      기대: 1798697149821163351
-      실제: 1798697149821163351
+      기대: 1798717660647423569
+      실제: 1798717660647423569
   [PASS] 보존 커밋의 tree OID == 정지 확인의 quiescent_tree_oid
-      기대: "59bef99c3ba75c935c5c5245929a7a743ac3a6b8"
-      실제: "59bef99c3ba75c935c5c5245929a7a743ac3a6b8"
+      기대: "9c8763d2017a98a5047e7f53b89f22e064661571"
+      실제: "9c8763d2017a98a5047e7f53b89f22e064661571"
   [PASS] 원격이 수락한 푸시: A 임대에 대한 데몬 보존 자격 하나, 그다음 B의 빌더 자격 하나(A의 빌더 자격 푸시 0건)
-      기대: [["preserve_credential", "01RVC9789DD11B2E4F409A1B3F"], ["builder_write_credential", "01RV02C0A721C9BE4CA08C1ED3"]]
-      실제: [["preserve_credential", "01RVC9789DD11B2E4F409A1B3F"], ["builder_write_credential", "01RV02C0A721C9BE4CA08C1ED3"]]
+      기대: [["preserve_credential", "01RVA0B1938028BF4999AEBD88"], ["builder_write_credential", "01RV26211DE0F9D842EE804E71"]]
+      실제: [["preserve_credential", "01RVA0B1938028BF4999AEBD88"], ["builder_write_credential", "01RV26211DE0F9D842EE804E71"]]
   [PASS] 원격 브랜치 끝 == B의 커밋(A의 WIP 위에 B가 쌓음)
-      기대: ["3155c4bb792ca1882dc84e31a27b228099fbfd81", "dae73f4d7176ca4289df80e39258063a6792e061"]
-      실제: ["3155c4bb792ca1882dc84e31a27b228099fbfd81", "dae73f4d7176ca4289df80e39258063a6792e061"]
+      기대: ["dd12c796db3bd0f2b73656c5731b6f8cd93fa43f", "b4a4fd4316419f57a57d0bed36095e362b7d4e13"]
+      실제: ["dd12c796db3bd0f2b73656c5731b6f8cd93fa43f", "b4a4fd4316419f57a57d0bed36095e362b7d4e13"]
   [PASS] 같은 파일을 A는 tick 줄로, B는 'B edit'로 고쳤고 원격에는 B의 내용이 있다
       기대: ["B edit", true]
       실제: ["B edit", true]
@@ -134,7 +134,7 @@
   [증명하지 않은 것] 읽기 전용 격리는 파일 권한이다. 같은 사용자의 살아 있는 프로세스가 권한을 되돌릴 수 있고, 그 경우를 막는 것은 프로세스 그룹 종료와 열린 쓰기 핸들 검사다(R11)
   [증명하지 않은 것] A·B는 벤더 CLI가 아니라 스크립트 프로세스(standin)다
 
-== R4 resume-after-interrupt: 중단·재개  [PASS]  (1.9 s)
+== R4 resume-after-interrupt: 중단·재개  [PASS]  (2.0 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님; 강제 종료는 SIGKILL(전원 차단 아님)
   [PASS] [발송 직후 강제 종료] 데몬 프로세스가 SIGKILL로 끝났다(종료 코드 -9)
@@ -147,10 +147,10 @@
   [PASS] [발송 직후 강제 종료] 재시작이 정상 종료한다
       기대: true
       실제: true
-      detail: {"ok": true, "result": {"applied": false, "restart": true}, "instance_id": "01RV8306A564BA05488CAA3921"}
+      detail: {"ok": true, "result": {"applied": false, "restart": true}, "instance_id": "01RV7735AF0D57F24463816866"}
   [PASS] [발송 직후 강제 종료] 재시작: 같은 envelope_id로 다시 보내고 sent, 지시 파일은 하나(덮어씀)
-      기대: [["01RV4892DCD8387B466F921241", "01RV4892DCD8387B466F921241"], "sent", 1]
-      실제: [["01RV4892DCD8387B466F921241", "01RV4892DCD8387B466F921241"], "sent", 1]
+      기대: [["01RV0BEA7DC77F554267904322", "01RV0BEA7DC77F554267904322"], "sent", 1]
+      실제: [["01RV0BEA7DC77F554267904322", "01RV0BEA7DC77F554267904322"], "sent", 1]
   [PASS] [발송 직후 강제 종료] 빌더는 한 번만 시작되어 building
       기대: [1, "building"]
       실제: [1, "building"]
@@ -164,10 +164,10 @@
   [PASS] [WIP 커밋 직후 강제 종료] 재시작이 정상 종료한다
       기대: true
       실제: true
-      detail: {"ok": true, "result": {"applied": false, "restart": true}, "instance_id": "01RVF713BCD685E54A5FAF3F45"}
+      detail: {"ok": true, "result": {"applied": false, "restart": true}, "instance_id": "01RVACF4FE96FCD346249DD5C0"}
   [PASS] [WIP 커밋 직후 강제 종료] 외부 상태(tree OID)로 복원: 커밋 1개, 원격 ref == WIP, 다음 임대(세대 2)
-      기대: ["1", "59d4a1a296beac569203ac6d24aba87390a7f356", "leased", 2]
-      실제: ["1", "59d4a1a296beac569203ac6d24aba87390a7f356", "leased", 2]
+      기대: ["1", "1abd811ac7baca7f89eb3e62e587089b37069bd0", "leased", 2]
+      실제: ["1", "1abd811ac7baca7f89eb3e62e587089b37069bd0", "leased", 2]
   [PASS] [WIP 커밋 직후 강제 종료] WIP 커밋에 A의 작업 파일이 들어 있다
       기대: ["print('work')", "n"]
       실제: ["print('work')", "n"]
@@ -175,8 +175,8 @@
       기대: "920cbc88c3a5da20347ebcc83a64df9422893cd4"
       실제: "920cbc88c3a5da20347ebcc83a64df9422893cd4"
   [PASS] [WIP 커밋 직후 강제 종료] 원격이 수락한 푸시는 데몬 보존 자격 하나
-      기대: [["preserve_credential", "01RV273EBAB7E6284612AEFEAA"]]
-      실제: [["preserve_credential", "01RV273EBAB7E6284612AEFEAA"]]
+      기대: [["preserve_credential", "01RV22014C20C3064343AC1B01"]]
+      실제: [["preserve_credential", "01RV22014C20C3064343AC1B01"]]
   [PASS] [WIP 커밋 직후 강제 종료] 처리 도중 끝난 신호 파일의 재전달은 이전 세대로서 거부(R-11)이고 상태 불변
       기대: [["late_envelope_rejected", "R-11"], 2, "leased"]
       실제: [["late_envelope_rejected", "R-11"], 2, "leased"]
@@ -189,7 +189,7 @@
   [PASS] 인스턴스 1이 임대 잠금을 쥐고 있다(holder가 기록됨, 아직 임대 없음)
       기대: true
       실제: true
-      detail: {"holder": "01RV8982DB89E1CE478E83EA4A"}
+      detail: {"holder": "01RV344B0A3ED0664686826AD4"}
   [PASS] 인스턴스 2: 잠금을 못 얻어 lock_acquired가 거짓, 임대 없음
       기대: [["lock_acquired"], 0]
       실제: [["lock_acquired"], 0]
@@ -211,7 +211,7 @@
   [PASS] 잠금을 쥔 인스턴스를 강제 종료하면 잠금 행이 남는다(커널 flock은 풀렸지만 임대 잠금 행은 holder가 죽은 인스턴스)
       기대: true
       실제: true
-      detail: {"holder": "01RVA83B2E6C2F2044DC91B9FB"}
+      detail: {"holder": "01RV95C1C443155447AEAD16BE"}
   [PASS] 새 인스턴스: 다른 holder의 잠금 때문에 임대 못 냄(lock_acquired 거짓), 세대 0
       기대: [["lock_acquired"], 0]
       실제: [["lock_acquired"], 0]
@@ -355,8 +355,8 @@
       기대: [["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"]]
       실제: [["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"], ["late_envelope_rejected", "R-11"]]
   [PASS] 상태 returned·임대 불변
-      기대: [{"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": "R-07", "state": "returned", "stop_requested_at": 1798697159, "task_id": "T-MOCK-OTHER"}, "lease_record": {"base_sha": "27c687221efe28f424be64d87d6979cd710dc176", "branch": "task/T-MOCK-OTHER-a1", "builder": "standin-builder-1", "expires_at": 1798700867, "fencing_token": 1, "issued_at": 1798697159, "last_heartbeat_at": 1798697267, "lease_generation": 1, "lease_id": "01RV08DCB18E70334D5EA97E58", "runner": "standin-runner-1", "status": "expired", "task_id": "T-MOCK-OTHER"}, "outbox": [{"created_at": 1798697159, "envelope_id": "01RVC0755074FF0B44DB8D41E7", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV08DCB18E70334D5EA97E58", "sent_at": 1798697159, "status": "sent", "task_id": "T-MOCK-OTHER", "void_reason": null}], "inbox_seen": {"T-MOCK-OTHER|1|signal|0AD45052492C4B40A51171B4E9": {"first_seen_at": 1798697219, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|2362D388F7F14E2B9EBE5F58E3": {"first_seen_at": 1798697267, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|DB3B1B78BD2748A28E0E740F5B": {"first_seen_at": 1798697159, "lease_generation": 1}}, "lease_generation": 1}, []]
-      실제: [{"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": "R-07", "state": "returned", "stop_requested_at": 1798697159, "task_id": "T-MOCK-OTHER"}, "lease_record": {"base_sha": "27c687221efe28f424be64d87d6979cd710dc176", "branch": "task/T-MOCK-OTHER-a1", "builder": "standin-builder-1", "expires_at": 1798700867, "fencing_token": 1, "issued_at": 1798697159, "last_heartbeat_at": 1798697267, "lease_generation": 1, "lease_id": "01RV08DCB18E70334D5EA97E58", "runner": "standin-runner-1", "status": "expired", "task_id": "T-MOCK-OTHER"}, "outbox": [{"created_at": 1798697159, "envelope_id": "01RVC0755074FF0B44DB8D41E7", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV08DCB18E70334D5EA97E58", "sent_at": 1798697159, "status": "sent", "task_id": "T-MOCK-OTHER", "void_reason": null}], "inbox_seen": {"T-MOCK-OTHER|1|signal|0AD45052492C4B40A51171B4E9": {"first_seen_at": 1798697219, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|2362D388F7F14E2B9EBE5F58E3": {"first_seen_at": 1798697267, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|DB3B1B78BD2748A28E0E740F5B": {"first_seen_at": 1798697159, "lease_generation": 1}}, "lease_generation": 1}, []]
+      기대: [{"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": "R-07", "state": "returned", "stop_requested_at": 1798717670, "task_id": "T-MOCK-OTHER"}, "lease_record": {"base_sha": "2ed4df76a386f0d6d9a27347976f47e1e633bb2d", "branch": "task/T-MOCK-OTHER-a1", "builder": "standin-builder-1", "expires_at": 1798721378, "fencing_token": 1, "issued_at": 1798717670, "last_heartbeat_at": 1798717778, "lease_generation": 1, "lease_id": "01RVAC975D4CB6B2468586E480", "runner": "standin-runner-1", "status": "expired", "task_id": "T-MOCK-OTHER"}, "outbox": [{"created_at": 1798717670, "envelope_id": "01RVE20CF584ED554D5E8CDA03", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVAC975D4CB6B2468586E480", "sent_at": 1798717670, "status": "sent", "task_id": "T-MOCK-OTHER", "void_reason": null}], "inbox_seen": {"T-MOCK-OTHER|1|signal|195D205D0A2644EAA259442463": {"first_seen_at": 1798717778, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|2EBAF7B5D5FC4A499F7E1DB4A4": {"first_seen_at": 1798717670, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|55D05BDDD2B1449E87C52596DA": {"first_seen_at": 1798717730, "lease_generation": 1}}, "lease_generation": 1}, []]
+      실제: [{"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": "R-07", "state": "returned", "stop_requested_at": 1798717670, "task_id": "T-MOCK-OTHER"}, "lease_record": {"base_sha": "2ed4df76a386f0d6d9a27347976f47e1e633bb2d", "branch": "task/T-MOCK-OTHER-a1", "builder": "standin-builder-1", "expires_at": 1798721378, "fencing_token": 1, "issued_at": 1798717670, "last_heartbeat_at": 1798717778, "lease_generation": 1, "lease_id": "01RVAC975D4CB6B2468586E480", "runner": "standin-runner-1", "status": "expired", "task_id": "T-MOCK-OTHER"}, "outbox": [{"created_at": 1798717670, "envelope_id": "01RVE20CF584ED554D5E8CDA03", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVAC975D4CB6B2468586E480", "sent_at": 1798717670, "status": "sent", "task_id": "T-MOCK-OTHER", "void_reason": null}], "inbox_seen": {"T-MOCK-OTHER|1|signal|195D205D0A2644EAA259442463": {"first_seen_at": 1798717778, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|2EBAF7B5D5FC4A499F7E1DB4A4": {"first_seen_at": 1798717670, "lease_generation": 1}, "T-MOCK-OTHER|1|signal|55D05BDDD2B1449E87C52596DA": {"first_seen_at": 1798717730, "lease_generation": 1}}, "lease_generation": 1}, []]
   [PASS] 그 뒤의 푸시 셋은 원격이 거부한다
       기대: [["rejected", "credential_revoked"], ["rejected", "credential_revoked"], ["rejected", "protected_branch"]]
       실제: [["rejected", "credential_revoked"], ["rejected", "credential_revoked"], ["rejected", "protected_branch"]]
@@ -401,7 +401,7 @@
       실제: [1, 1, [3, 9, 7]]
   [증명하지 않은 것] 누적 10^9는 스크립트 프로세스가 결과 봉투에 적은 자기 보고 값이다
 
-== R11 handoff-quiescent-before-preserve: 정지 확인 뒤 보존  [PARTIAL]  (12.3 s)
+== R11 handoff-quiescent-before-preserve: 정지 확인 뒤 보존  [PARTIAL]  (11.8 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님; lsof 대신 /proc 검사
   [PASS] 시작 전: 빌더 그룹이 실제로 쓰는 중(쓰기 핸들 > 0)이고 stop 요청을 무시한다
@@ -420,20 +420,20 @@
       기대: [0, 0]
       실제: [0, 0]
   [PASS] 격리 뒤 mtime 불변, tree OID 두 번 일치, 둘 다 quiescent_tree_oid와 같다
-      기대: [1798697172929176474, "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba", "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"]
-      실제: [1798697172929176474, "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba", "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"]
+      기대: [1798717683423420830, "84f0937b8d3fbe0d1e45acb3d51669b79132ec44", "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"]
+      실제: [1798717683423420830, "84f0937b8d3fbe0d1e45acb3d51669b79132ec44", "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"]
   [PASS] 보존 커밋의 tree OID == quiescent_tree_oid
-      기대: "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"
-      실제: "e46aaffc3dfe4d9b4703ab64b9a6507b677010ba"
+      기대: "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"
+      실제: "84f0937b8d3fbe0d1e45acb3d51669b79132ec44"
   [PASS] 다른 세션에 남은 쓰기 프로세스의 격리 뒤 쓰기는 실제로 실패했고(EACCES) 보존본에 섞이지 않았다
       기대: true
       실제: true
   [PASS] 보존 커밋의 파일 내용 == 격리 시점 디스크의 내용(격리 뒤 쓰기 없음)
-      기대: "tick 1387\n"
-      실제: "tick 1387\n"
+      기대: "tick 1369\n"
+      실제: "tick 1369\n"
   [PASS] 원격이 수락한 푸시는 데몬 보존 자격 하나뿐, 빌더 토큰·자격으로 푸시된 보존 커밋 0건
-      기대: [["preserve_credential", "01RV3212ADB49D0F499FB102A6"]]
-      실제: [["preserve_credential", "01RV3212ADB49D0F499FB102A6"]]
+      기대: [["preserve_credential", "01RVD3C36C179AA04208B5C3B9"]]
+      실제: [["preserve_credential", "01RVD3C36C179AA04208B5C3B9"]]
   [PASS] 빌더의 (회수된) 자격으로는 지금 푸시해도 거부된다
       기대: true
       실제: true
@@ -449,8 +449,8 @@
       실제: true
       detail: ["mtime_changed", "open_write_handle", "tree_oid_changed"]
   [PASS] 정지 확인 전: 커밋·푸시 0건(로컬 브랜치 없음, 원격 불변, 수락된 푸시 0)
-      기대: [0, {"refs/heads/main": "568c8f27b748fc1311ae71738d2b27139ec117b6"}, 0]
-      실제: [0, {"refs/heads/main": "568c8f27b748fc1311ae71738d2b27139ec117b6"}, 0]
+      기대: [0, {"refs/heads/main": "8c1f65e4e1c14673e6e921600b8e6e761408dd6a"}, 0]
+      실제: [0, {"refs/heads/main": "8c1f65e4e1c14673e6e921600b8e6e761408dd6a"}, 0]
   [PASS] 새 임대 없음: 세대 1, issue_lease 0건, 두 번째 빌더 inbox 비어 있음
       기대: [1, 0, []]
       실제: [1, 0, []]
@@ -458,8 +458,8 @@
       기대: ["leased", 2, 1]
       실제: ["leased", 2, 1]
   [PASS] 보존 커밋의 tree OID == quiescent_tree_oid
-      기대: "db76e490b773fa2d44e3aed0d1d0f1e8dc40c26e"
-      실제: "db76e490b773fa2d44e3aed0d1d0f1e8dc40c26e"
+      기대: "1df8b717c15a048923ee676b8dc8f8648e0adcc4"
+      실제: "1df8b717c15a048923ee676b8dc8f8648e0adcc4"
   [UNCONFIRMED] [R11 실제 CLI 변형] stop을 무시하고 루프로 파일을 쓰는 실제 벤더 CLI 프로세스
       기대: null
       실제: null
@@ -475,20 +475,20 @@
       기대: [[true, false, false], [["heartbeat", null], ["envelope_duplicate_delivery", null], ["envelope_duplicate_delivery", null]]]
       실제: [[true, false, false], [["heartbeat", null], ["envelope_duplicate_delivery", null], ["envelope_duplicate_delivery", null]]]
   [PASS] 한 번 더 도착해도 상태 저장소(상태·임대·inbox_seen)는 그대로
-      기대: {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}
-      실제: {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}
+      기대: {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}
+      실제: {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}
   [PASS] 처리한 뒤 보관하기 전에 데몬이 죽었다: 파일은 처리 중인 큐에 남고 처리 결과는 저장되어 있다
       기대: true
       실제: true
   [PASS] 재시작 뒤 같은 파일이 다시 전달되면 noop이고 상태는 첫 처리 뒤와 같다
-      기대: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}]
-      실제: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}]
+      기대: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}]
+      실제: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}]
   [PASS] 결과 봉투는 처음 처리되어 building→pr_open
       기대: [["building", "pr_open", "result_pr_opened"]]
       실제: [["building", "pr_open", "result_pr_opened"]]
   [PASS] 임대를 끝낸 결과 봉투의 재전달은 envelope_duplicate_delivery(noop)이고 late가 아니다, 상태 불변
-      기대: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "pr_open", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "completed", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|1392B3DAB88E44098AD69FC225": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}]
-      실제: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "pr_open", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "a72eb69254a9b9f774cb20761a2e89190a0d8d17", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700778, "fencing_token": 1, "issued_at": 1798697177, "last_heartbeat_at": 1798697178, "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "runner": "standin-runner-1", "status": "completed", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697177, "envelope_id": "01RVF7710708A4E345A5A58ACC", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV87510581C32345F48F9F4C", "sent_at": 1798697177, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|1392B3DAB88E44098AD69FC225": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|2EDE4610892744F8AFB806A8B4": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|34AA456701BC47BD994FB46078": {"first_seen_at": 1798697178, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798697178, "lease_generation": 1}}, "lease_generation": 1}]
+      기대: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "pr_open", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "completed", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|1A4A93A25EB5484AB298D0B4BC": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}]
+      실제: [[["envelope_duplicate_delivery", null]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "pr_open", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "90b11e53de5d7ad56e2da618557de2213bd8c6f0", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721288, "fencing_token": 1, "issued_at": 1798717687, "last_heartbeat_at": 1798717688, "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "runner": "standin-runner-1", "status": "completed", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717687, "envelope_id": "01RV35CD5BF4AC3E43C0AF8ABB", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB6A031EF45A6427DA1A892", "sent_at": 1798717687, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|1A4A93A25EB5484AB298D0B4BC": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|B68CDCD1B55B4F249D2FB7A369": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|F94DF11DF94045AD8E8F3278A0": {"first_seen_at": 1798717688, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|R12-HB2": {"first_seen_at": 1798717688, "lease_generation": 1}}, "lease_generation": 1}]
   [PASS] 사용량 기록은 처음 수락한 한 번뿐
       기대: 1
       실제: 1
@@ -500,7 +500,7 @@
       실제: [["heartbeat", "envelope_duplicate_delivery"], 1]
   [증명하지 않은 것] HTTP는 같은 호스트의 로컬 서버다. 네트워크 지연·재정렬·부분 전송은 확인하지 못했다
 
-== R13 retry-new-idempotency-key: 재시도 새 키  [PASS]  (5.2 s)
+== R13 retry-new-idempotency-key: 재시도 새 키  [PASS]  (5.4 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] [시험 실패 뒤 재임대] 상태 저장소의 lease_generation이 바뀐다(1→2)와 지시 봉투 envelope_id가 다르다
@@ -513,8 +513,8 @@
       기대: "retry_failed_tests"
       실제: "retry_failed_tests"
   [PASS] [시험 실패 뒤 재임대] 이전 세대 키의 늦은 봉투는 late_envelope_rejected(R-11)이고 상태 불변
-      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 1, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "6218c22128c67f8d216b9b48ecb2ef8e4b0d0895", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700780, "fencing_token": 2, "issued_at": 1798697180, "last_heartbeat_at": 1798697180, "lease_generation": 2, "lease_id": "01RV4A1467C34A354634B4935C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697180, "envelope_id": "01RVDB5C8DA312644477A201F8", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV2613A9ABAB2D4320870BFD", "sent_at": 1798697180, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697180, "envelope_id": "01RV4B1400F8865B4477834CF3", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV4A1467C34A354634B4935C", "sent_at": 1798697180, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|BC47032A4DC74FD5957D424331": {"first_seen_at": 1798697180, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|398729E0B15343A2A49C8F3046": {"first_seen_at": 1798697180, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|63E3D73996E4467A87736BBA0D": {"first_seen_at": 1798697180, "lease_generation": 2}}, "lease_generation": 2}]
-      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 1, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "6218c22128c67f8d216b9b48ecb2ef8e4b0d0895", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798700780, "fencing_token": 2, "issued_at": 1798697180, "last_heartbeat_at": 1798697180, "lease_generation": 2, "lease_id": "01RV4A1467C34A354634B4935C", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697180, "envelope_id": "01RVDB5C8DA312644477A201F8", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV2613A9ABAB2D4320870BFD", "sent_at": 1798697180, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697180, "envelope_id": "01RV4B1400F8865B4477834CF3", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV4A1467C34A354634B4935C", "sent_at": 1798697180, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|BC47032A4DC74FD5957D424331": {"first_seen_at": 1798697180, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|398729E0B15343A2A49C8F3046": {"first_seen_at": 1798697180, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|63E3D73996E4467A87736BBA0D": {"first_seen_at": 1798697180, "lease_generation": 2}}, "lease_generation": 2}]
+      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 1, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "44714c564266e8f085223b3e91a602fa881a17cc", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721291, "fencing_token": 2, "issued_at": 1798717690, "last_heartbeat_at": 1798717691, "lease_generation": 2, "lease_id": "01RVEFB314D459AA44E08D18B3", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717690, "envelope_id": "01RVC641CB30E65743C4B7C391", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV9F3A9E510FF244AE827B90", "sent_at": 1798717690, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798717690, "envelope_id": "01RVB156E9F63DC746419E591A", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVEFB314D459AA44E08D18B3", "sent_at": 1798717690, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|DE5863E73C4A4D99BBD99D4530": {"first_seen_at": 1798717690, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|21C710915D984275A11992AA54": {"first_seen_at": 1798717690, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|5743211BC893479EB38228C108": {"first_seen_at": 1798717691, "lease_generation": 2}}, "lease_generation": 2}]
+      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 1, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "44714c564266e8f085223b3e91a602fa881a17cc", "branch": "task/T-MOCK-BASIC-a1", "builder": "standin-builder-1", "expires_at": 1798721291, "fencing_token": 2, "issued_at": 1798717690, "last_heartbeat_at": 1798717691, "lease_generation": 2, "lease_id": "01RVEFB314D459AA44E08D18B3", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717690, "envelope_id": "01RVC641CB30E65743C4B7C391", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV9F3A9E510FF244AE827B90", "sent_at": 1798717690, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798717690, "envelope_id": "01RVB156E9F63DC746419E591A", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RVEFB314D459AA44E08D18B3", "sent_at": 1798717690, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|DE5863E73C4A4D99BBD99D4530": {"first_seen_at": 1798717690, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|21C710915D984275A11992AA54": {"first_seen_at": 1798717690, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|5743211BC893479EB38228C108": {"first_seen_at": 1798717691, "lease_generation": 2}}, "lease_generation": 2}]
   [PASS] [시험 실패 뒤 재임대] 멱등 키(task|세대|종류|envelope_id)에 새 세대 키가 생기고 그 이전 세대의 키는 남지 않는다
       기대: [1, 2]
       실제: [1, 2]
@@ -528,8 +528,8 @@
       기대: "from_queue"
       실제: "from_queue"
   [PASS] [반송 뒤 재개] 이전 세대 키의 늦은 봉투는 late_envelope_rejected(R-11)이고 상태 불변
-      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "36953f141ab252495056b30a4b78c39f7555d36f", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798700781, "fencing_token": 2, "issued_at": 1798697181, "last_heartbeat_at": 1798697181, "lease_generation": 2, "lease_id": "01RV4287072926EA407F805B27", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697181, "envelope_id": "01RVD5DCE4E8E94949A19B24AF", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV285E6E2DAF4F4112B5E165", "sent_at": 1798697181, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697181, "envelope_id": "01RV7C0A79241CC648639FC34A", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV4287072926EA407F805B27", "sent_at": 1798697181, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|30C38BFC0DFA4007B3AEEB9A8B": {"first_seen_at": 1798697181, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|263B0163010247EC946DAD1928": {"first_seen_at": 1798697181, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|801A25DDB1714B47A71275B8E4": {"first_seen_at": 1798697181, "lease_generation": 2}}, "lease_generation": 2}]
-      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "36953f141ab252495056b30a4b78c39f7555d36f", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798700781, "fencing_token": 2, "issued_at": 1798697181, "last_heartbeat_at": 1798697181, "lease_generation": 2, "lease_id": "01RV4287072926EA407F805B27", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798697181, "envelope_id": "01RVD5DCE4E8E94949A19B24AF", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV285E6E2DAF4F4112B5E165", "sent_at": 1798697181, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798697181, "envelope_id": "01RV7C0A79241CC648639FC34A", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV4287072926EA407F805B27", "sent_at": 1798697181, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|30C38BFC0DFA4007B3AEEB9A8B": {"first_seen_at": 1798697181, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|263B0163010247EC946DAD1928": {"first_seen_at": 1798697181, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|801A25DDB1714B47A71275B8E4": {"first_seen_at": 1798697181, "lease_generation": 2}}, "lease_generation": 2}]
+      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "631f04f27dfe6ff397b65d44350a20693154bd35", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798721292, "fencing_token": 2, "issued_at": 1798717691, "last_heartbeat_at": 1798717692, "lease_generation": 2, "lease_id": "01RV2F5CA63DD1B84B65B66B9E", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717691, "envelope_id": "01RVFEDA33F024F54580B05BE4", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVE118C02E36A3433180D5C0", "sent_at": 1798717691, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798717691, "envelope_id": "01RVF6CB4864E009465A8B2525", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV2F5CA63DD1B84B65B66B9E", "sent_at": 1798717691, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|FFBC02D9D88A474AA95DF9BBC7": {"first_seen_at": 1798717691, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|3B19966E3AEC4DDCA3EC63D524": {"first_seen_at": 1798717691, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|9B60E83277BB48B49199EAEAB8": {"first_seen_at": 1798717692, "lease_generation": 2}}, "lease_generation": 2}]
+      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 2, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-BASIC"}, "lease_record": {"base_sha": "631f04f27dfe6ff397b65d44350a20693154bd35", "branch": "task/T-MOCK-BASIC-a2", "builder": "standin-builder-1", "expires_at": 1798721292, "fencing_token": 2, "issued_at": 1798717691, "last_heartbeat_at": 1798717692, "lease_generation": 2, "lease_id": "01RV2F5CA63DD1B84B65B66B9E", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-BASIC"}, "outbox": [{"created_at": 1798717691, "envelope_id": "01RVFEDA33F024F54580B05BE4", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVE118C02E36A3433180D5C0", "sent_at": 1798717691, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}, {"created_at": 1798717691, "envelope_id": "01RVF6CB4864E009465A8B2525", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV2F5CA63DD1B84B65B66B9E", "sent_at": 1798717691, "status": "sent", "task_id": "T-MOCK-BASIC", "void_reason": null}], "inbox_seen": {"T-MOCK-BASIC|1|result|FFBC02D9D88A474AA95DF9BBC7": {"first_seen_at": 1798717691, "lease_generation": 1}, "T-MOCK-BASIC|1|signal|3B19966E3AEC4DDCA3EC63D524": {"first_seen_at": 1798717691, "lease_generation": 1}, "T-MOCK-BASIC|2|signal|9B60E83277BB48B49199EAEAB8": {"first_seen_at": 1798717692, "lease_generation": 2}}, "lease_generation": 2}]
   [PASS] [반송 뒤 재개] 멱등 키(task|세대|종류|envelope_id)에 새 세대 키가 생기고 그 이전 세대의 키는 남지 않는다
       기대: [1, 2]
       실제: [1, 2]
@@ -543,8 +543,8 @@
       기대: "handoff"
       실제: "handoff"
   [PASS] [인계] 이전 세대 키의 늦은 봉투는 late_envelope_rejected(R-11)이고 상태 불변
-      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "1933e0516a7fcc8e16dab6b94f90d903d1a5a5b0", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798700788, "fencing_token": 2, "issued_at": 1798697187, "last_heartbeat_at": 1798697188, "lease_generation": 2, "lease_id": "01RV9717B0118D2842B9A47A02", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697182, "envelope_id": "01RVB55649EBF4D044D59CCA3F", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV4A7BA9AA8B434C44A16CA8", "sent_at": 1798697182, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697187, "envelope_id": "01RV3F9AAB5AE0B94C4AB2AE25", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV9717B0118D2842B9A47A02", "sent_at": 1798697187, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|2B69D41AD66F48349A9FCF2C27": {"first_seen_at": 1798697182, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|B436BAB3D21E4AAEA396C7F293": {"first_seen_at": 1798697182, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|18F129B6EEE94046B7F08347C6": {"first_seen_at": 1798697188, "lease_generation": 2}}, "lease_generation": 2}]
-      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "1933e0516a7fcc8e16dab6b94f90d903d1a5a5b0", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798700788, "fencing_token": 2, "issued_at": 1798697187, "last_heartbeat_at": 1798697188, "lease_generation": 2, "lease_id": "01RV9717B0118D2842B9A47A02", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697182, "envelope_id": "01RVB55649EBF4D044D59CCA3F", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV4A7BA9AA8B434C44A16CA8", "sent_at": 1798697182, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697187, "envelope_id": "01RV3F9AAB5AE0B94C4AB2AE25", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV9717B0118D2842B9A47A02", "sent_at": 1798697187, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|2B69D41AD66F48349A9FCF2C27": {"first_seen_at": 1798697182, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|B436BAB3D21E4AAEA396C7F293": {"first_seen_at": 1798697182, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|18F129B6EEE94046B7F08347C6": {"first_seen_at": 1798697188, "lease_generation": 2}}, "lease_generation": 2}]
+      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "e1ec0312b34561c88fce1701fe81f22e3d4ebf1b", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798721298, "fencing_token": 2, "issued_at": 1798717698, "last_heartbeat_at": 1798717698, "lease_generation": 2, "lease_id": "01RV3339AAFF83FA42269E951A", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717692, "envelope_id": "01RV3BA624BB43EB4EAA90DEAA", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB1F9EEA90A484A7C99616C", "sent_at": 1798717692, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717698, "envelope_id": "01RVBA9495A5A06E4A46B74534", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV3339AAFF83FA42269E951A", "sent_at": 1798717698, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|628ABC523FE24A618557432696": {"first_seen_at": 1798717692, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|A539E934152C4B2FA13926DEA1": {"first_seen_at": 1798717692, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|E3536B45B4A6430A9CF1947A60": {"first_seen_at": 1798717698, "lease_generation": 2}}, "lease_generation": 2}]
+      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "e1ec0312b34561c88fce1701fe81f22e3d4ebf1b", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-2", "expires_at": 1798721298, "fencing_token": 2, "issued_at": 1798717698, "last_heartbeat_at": 1798717698, "lease_generation": 2, "lease_id": "01RV3339AAFF83FA42269E951A", "runner": "standin-runner-2", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717692, "envelope_id": "01RV3BA624BB43EB4EAA90DEAA", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVB1F9EEA90A484A7C99616C", "sent_at": 1798717692, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717698, "envelope_id": "01RVBA9495A5A06E4A46B74534", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV3339AAFF83FA42269E951A", "sent_at": 1798717698, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|628ABC523FE24A618557432696": {"first_seen_at": 1798717692, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|A539E934152C4B2FA13926DEA1": {"first_seen_at": 1798717692, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|E3536B45B4A6430A9CF1947A60": {"first_seen_at": 1798717698, "lease_generation": 2}}, "lease_generation": 2}]
   [PASS] [인계] 멱등 키(task|세대|종류|envelope_id)에 새 세대 키가 생기고 그 이전 세대의 키는 남지 않는다
       기대: [1, 2]
       실제: [1, 2]
@@ -561,14 +561,14 @@
       기대: "resume_paused"
       실제: "resume_paused"
   [PASS] [일시중단 뒤 복귀] 이전 세대 키의 늦은 봉투는 late_envelope_rejected(R-11)이고 상태 불변
-      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "0e6ed804e8ab99927df3f77a1696e59324f4c9a8", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-1", "expires_at": 1798700789, "fencing_token": 2, "issued_at": 1798697189, "last_heartbeat_at": 1798697189, "lease_generation": 2, "lease_id": "01RV06535C7083594C1DB3B1B8", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697183, "envelope_id": "01RV08C38608AF514CE1AD166D", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV72A2B0F5764842C2BA78F7", "sent_at": 1798697183, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697189, "envelope_id": "01RV751C4405098E42B29C7FD5", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV06535C7083594C1DB3B1B8", "sent_at": 1798697189, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|3977A71D9E544B668BF9CD8AEF": {"first_seen_at": 1798697183, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|A7EFFB2498514C56B3081E26C5": {"first_seen_at": 1798697184, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|C9362A3408F5496BB124CB82A9": {"first_seen_at": 1798697189, "lease_generation": 2}}, "lease_generation": 2}]
-      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "0e6ed804e8ab99927df3f77a1696e59324f4c9a8", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-1", "expires_at": 1798700789, "fencing_token": 2, "issued_at": 1798697189, "last_heartbeat_at": 1798697189, "lease_generation": 2, "lease_id": "01RV06535C7083594C1DB3B1B8", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798697183, "envelope_id": "01RV08C38608AF514CE1AD166D", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RV72A2B0F5764842C2BA78F7", "sent_at": 1798697183, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798697189, "envelope_id": "01RV751C4405098E42B29C7FD5", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV06535C7083594C1DB3B1B8", "sent_at": 1798697189, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|3977A71D9E544B668BF9CD8AEF": {"first_seen_at": 1798697183, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|A7EFFB2498514C56B3081E26C5": {"first_seen_at": 1798697184, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|C9362A3408F5496BB124CB82A9": {"first_seen_at": 1798697189, "lease_generation": 2}}, "lease_generation": 2}]
+      기대: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "e0adcd119234aeccd573d7731b682968af92ef47", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-1", "expires_at": 1798721300, "fencing_token": 2, "issued_at": 1798717699, "last_heartbeat_at": 1798717700, "lease_generation": 2, "lease_id": "01RV47DBE42ABC8B4BABAED02E", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717694, "envelope_id": "01RV7411FADC048E4D608A614C", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVBE13338123E8431CA2ED49", "sent_at": 1798717694, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717699, "envelope_id": "01RVE7C8A4ABD7CB4CDA9DCD6B", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV47DBE42ABC8B4BABAED02E", "sent_at": 1798717699, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|ABE38D8A229541DD94E78701AB": {"first_seen_at": 1798717694, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|DB2F8FC3874945F0B1D34F0BF0": {"first_seen_at": 1798717694, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|2327ABFAE3D34198A733B11889": {"first_seen_at": 1798717700, "lease_generation": 2}}, "lease_generation": 2}]
+      실제: [[["late_envelope_rejected", "R-11"]], {"task_state": {"attempt": 1, "cancelled": false, "consecutive_failed_tests": 0, "decisions_recorded": [], "return_code": null, "state": "building", "stop_requested_at": null, "task_id": "T-MOCK-HANDOFF"}, "lease_record": {"base_sha": "e0adcd119234aeccd573d7731b682968af92ef47", "branch": "task/T-MOCK-HANDOFF-a1", "builder": "standin-builder-1", "expires_at": 1798721300, "fencing_token": 2, "issued_at": 1798717699, "last_heartbeat_at": 1798717700, "lease_generation": 2, "lease_id": "01RV47DBE42ABC8B4BABAED02E", "runner": "standin-runner-1", "status": "active", "task_id": "T-MOCK-HANDOFF"}, "outbox": [{"created_at": 1798717694, "envelope_id": "01RV7411FADC048E4D608A614C", "envelope_kind": "instruction", "lease_generation": 1, "lease_id": "01RVBE13338123E8431CA2ED49", "sent_at": 1798717694, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}, {"created_at": 1798717699, "envelope_id": "01RVE7C8A4ABD7CB4CDA9DCD6B", "envelope_kind": "instruction", "lease_generation": 2, "lease_id": "01RV47DBE42ABC8B4BABAED02E", "sent_at": 1798717699, "status": "sent", "task_id": "T-MOCK-HANDOFF", "void_reason": null}], "inbox_seen": {"T-MOCK-HANDOFF|1|signal|ABE38D8A229541DD94E78701AB": {"first_seen_at": 1798717694, "lease_generation": 1}, "T-MOCK-HANDOFF|1|signal|DB2F8FC3874945F0B1D34F0BF0": {"first_seen_at": 1798717694, "lease_generation": 1}, "T-MOCK-HANDOFF|2|signal|2327ABFAE3D34198A733B11889": {"first_seen_at": 1798717700, "lease_generation": 2}}, "lease_generation": 2}]
   [PASS] [일시중단 뒤 복귀] 멱등 키(task|세대|종류|envelope_id)에 새 세대 키가 생기고 그 이전 세대의 키는 남지 않는다
       기대: [1, 2]
       실제: [1, 2]
   [증명하지 않은 것] 재임대 경로는 모의 과제의 상태 기계 경로다. CI 실패 뒤 재임대(ci_failed→building)는 관측 계층 입력이 필요해 이 도구에서 시험하지 않았다(R8과 같은 관측 입력 경로)
 
-== R14 preserve-manifest-same-function: 보존 manifest  [PASS]  (2.4 s)
+== R14 preserve-manifest-same-function: 보존 manifest  [PASS]  (2.5 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] 기준: 변경 없는 작업 트리의 tree OID는 기준 커밋의 tree와 같다
@@ -611,14 +611,14 @@
       기대: []
       실제: []
   [PASS] 원격 ref == 보존 커밋
-      기대: "52a100837c1dd2bce83c47e82bc34126b0c254de"
-      실제: "52a100837c1dd2bce83c47e82bc34126b0c254de"
+      기대: "e62b077e212f52ef75638df0e9963a7a1cb2e446"
+      실제: "e62b077e212f52ef75638df0e9963a7a1cb2e446"
   [PASS] 비밀값 모양 파일: handoff → returned(secret_detected, R-10)
       기대: ["returned", ["R-10"]]
       실제: ["returned", ["R-10"]]
   [PASS] 보존 커밋·푸시 0건(로컬 브랜치 없음, 원격 불변, 수락된 푸시 0)
-      기대: [0, {"refs/heads/main": "a05a87f82191df8c1cdb49fe13661bf98b4aae1c"}, 0]
-      실제: [0, {"refs/heads/main": "a05a87f82191df8c1cdb49fe13661bf98b4aae1c"}, 0]
+      기대: [0, {"refs/heads/main": "0dafff203e1c24308b31338063662a0adc8ba1fc"}, 0]
+      실제: [0, {"refs/heads/main": "0dafff203e1c24308b31338063662a0adc8ba1fc"}, 0]
   [PASS] 비밀값 원문은 저장소 기록에 남지 않는다
       기대: false
       실제: false
@@ -627,7 +627,7 @@
       실제: 0
   [증명하지 않은 것] 트리 해시 함수가 하나라는 점(다른 해시 정의 없음)은 정적 검사가 본다. 여기서는 같은 함수의 결과가 실제 git 객체와 같다는 것을 확인했다
 
-== R15 preserve-failure-recoverable-stop: 보존 실패 정리  [PARTIAL]  (9.5 s)
+== R15 preserve-failure-recoverable-stop: 보존 실패 정리  [PARTIAL]  (9.3 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님; 원격 거부는 hook 제어 파일로 만든 것
   [PASS] [index.lock(남은 잠금 파일, 소유 프로세스 없음)] 한도 안 재시도 뒤 handoff_blocked, 시도 횟수
@@ -659,8 +659,8 @@
       기대: [["isolate"], "leased", 2]
       실제: [["isolate"], "leased", 2]
   [PASS] [index.lock(남은 잠금 파일, 소유 프로세스 없음)] 복구 뒤 보존: 커밋 1개, tree == quiescent_tree_oid, 원격 ref == WIP
-      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "fcdad1268de9138134185445484a373390465ed5"]
-      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "fcdad1268de9138134185445484a373390465ed5"]
+      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "b53087b6c37bb45f93a631fb81f1b33b0229cf99"]
+      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "b53087b6c37bb45f93a631fb81f1b33b0229cf99"]
   [PASS] [index.lock(소유 프로세스가 살아 있음)] 한도 안 재시도 뒤 handoff_blocked, 시도 횟수
       기대: ["handoff_blocked", 4]
       실제: ["handoff_blocked", 4]
@@ -690,8 +690,8 @@
       기대: [["isolate"], "leased", 2]
       실제: [["isolate"], "leased", 2]
   [PASS] [index.lock(소유 프로세스가 살아 있음)] 복구 뒤 보존: 커밋 1개, tree == quiescent_tree_oid, 원격 ref == WIP
-      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "1ea4cf6146cb537b49986140d93b9cccf586c1be"]
-      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "1ea4cf6146cb537b49986140d93b9cccf586c1be"]
+      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "d6f50488f8975364980df9efc17083b0d4b5fe51"]
+      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "d6f50488f8975364980df9efc17083b0d4b5fe51"]
   [UNCONFIRMED] [가득 찬 디스크] 제한 마운트(user namespace + tmpfs)
       기대: null
       실제: null
@@ -725,8 +725,8 @@
       기대: [["preserve_remote"], "leased", 2]
       실제: [["preserve_remote"], "leased", 2]
   [PASS] [네트워크 차단(닫힌 포트로 간 원격 주소)] 복구 뒤 보존: 커밋 1개, tree == quiescent_tree_oid, 원격 ref == WIP
-      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "67b6b6abdfb2cd506fcccd25ee4a1f170888e42d"]
-      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "67b6b6abdfb2cd506fcccd25ee4a1f170888e42d"]
+      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "42e3b72761d16dee60cfd31d2491f618fecb3809"]
+      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "42e3b72761d16dee60cfd31d2491f618fecb3809"]
   [PASS] [네트워크 차단(닫힌 포트로 간 원격 주소)] 복구: 푸시만 다시 했다(새 커밋 없음)
       기대: 1
       실제: 1
@@ -759,8 +759,8 @@
       기대: [["preserve_remote"], "leased", 2]
       실제: [["preserve_remote"], "leased", 2]
   [PASS] [권한 거부(원격이 보존 자격의 푸시를 거부)] 복구 뒤 보존: 커밋 1개, tree == quiescent_tree_oid, 원격 ref == WIP
-      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "3d0204f74adc78cce142523101c5f09951c464de"]
-      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "3d0204f74adc78cce142523101c5f09951c464de"]
+      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "fbd2b5f77f74f7b739db8d0d850c5fb06800fad3"]
+      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "fbd2b5f77f74f7b739db8d0d850c5fb06800fad3"]
   [PASS] [권한 거부(원격이 보존 자격의 푸시를 거부)] 복구: 푸시만 다시 했다(새 커밋 없음)
       기대: 1
       실제: 1
@@ -793,15 +793,15 @@
       기대: [["preserve_remote"], "leased", 2]
       실제: [["preserve_remote"], "leased", 2]
   [PASS] [보호 브랜치 거부(원격이 그 브랜치를 보호)] 복구 뒤 보존: 커밋 1개, tree == quiescent_tree_oid, 원격 ref == WIP
-      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "60bdfbd2bb38bc26144b15c20cdb7185cb9bf040"]
-      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "60bdfbd2bb38bc26144b15c20cdb7185cb9bf040"]
+      기대: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "55da537e5222ad8bea50a5ecc446b670f64c6c67"]
+      실제: [1, "920cbc88c3a5da20347ebcc83a64df9422893cd4", "55da537e5222ad8bea50a5ecc446b670f64c6c67"]
   [PASS] [보호 브랜치 거부(원격이 그 브랜치를 보호)] 복구: 푸시만 다시 했다(새 커밋 없음)
       기대: 1
       실제: 1
   [증명하지 않은 것] 원격 푸시 실패 네 가지 중 '네트워크 차단'은 닫힌 로컬 포트로 간 주소이고 '권한·보호 규칙 거부'는 hook의 시험용 제어 파일이 만든 거부다. 실제 호스트의 거부 응답 형식은 확인하지 못했다
   [증명하지 않은 것] '가득 찬 디스크'는 새 git 객체가 쓰이는 디렉터리를 64 KiB tmpfs로 바꾼 것이다(같은 프로세스의 마운트 네임스페이스에서만). 저장소 전체가 찬 경우의 다른 실패 지점은 보지 않았다
 
-== R16 daemon-restart-during-handoff: 인계 도중 데몬 재시작  [PASS]  (13.5 s)
+== R16 daemon-restart-during-handoff: 인계 도중 데몬 재시작  [PASS]  (12.3 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] [stop 단계] 실제 데몬 프로세스가 handoff:stop:start에서 SIGKILL로 죽었다
@@ -818,8 +818,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [stop 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["e885a224bdeaf47eb566839733a9dd9b0ae7c6e9", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["e885a224bdeaf47eb566839733a9dd9b0ae7c6e9", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["51992b16939df15b1295c73c264873589dc2c1ad", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["51992b16939df15b1295c73c264873589dc2c1ad", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [stop 단계] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -837,8 +837,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [isolate 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["b3dae58bc341fa3c63747d672cefda3de5af32d6", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["b3dae58bc341fa3c63747d672cefda3de5af32d6", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["606af25be9577b8d44c9ccac4702e07837b66b0e", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["606af25be9577b8d44c9ccac4702e07837b66b0e", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [isolate 단계] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -856,8 +856,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [confirm_quiescent 단계] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["34d5b8889f181811134d97ce606dfc33e45d0e27", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["34d5b8889f181811134d97ce606dfc33e45d0e27", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["1fee40832a65b5a522dc2cf2e69ccc4b21ee3d08", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["1fee40832a65b5a522dc2cf2e69ccc4b21ee3d08", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [confirm_quiescent 단계] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -875,8 +875,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [preserve 단계(로컬 커밋 전)] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["ccd39ae5d033932ff649d00bc9fc4ec5b2d81ce8", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["ccd39ae5d033932ff649d00bc9fc4ec5b2d81ce8", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["9eee4f2547b176498522f3338fa8936a8ba2ae0e", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["9eee4f2547b176498522f3338fa8936a8ba2ae0e", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [preserve 단계(로컬 커밋 전)] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -894,8 +894,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [로컬 커밋 직후·기록 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["51dab206bcf2e649811e1fde5c770e6565ae2693", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["51dab206bcf2e649811e1fde5c770e6565ae2693", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["11f3daeb5de44764cc9e7fae21231862ef4b8ba2", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["11f3daeb5de44764cc9e7fae21231862ef4b8ba2", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [로컬 커밋 직후·기록 전] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -913,8 +913,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [로컬 커밋 기록 뒤·푸시 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["2fe9b0674563f5fbe95466e9a703c867ab1662e0", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["2fe9b0674563f5fbe95466e9a703c867ab1662e0", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["c0d28d789b8cf67fa1f40ae16a3a7db4b878d8e4", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["c0d28d789b8cf67fa1f40ae16a3a7db4b878d8e4", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [로컬 커밋 기록 뒤·푸시 전] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -932,8 +932,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [푸시 직후·기록 전] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["91a4869dbe7d63c3f7ae97b83f40e682068b2bde", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["91a4869dbe7d63c3f7ae97b83f40e682068b2bde", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["212162530f37b25aeb4066c6cec9025092e3c1e4", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["212162530f37b25aeb4066c6cec9025092e3c1e4", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [푸시 직후·기록 전] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -951,8 +951,8 @@
       기대: [1, 1]
       실제: [1, 1]
   [PASS] [issue_next_lease 단계(토큰 폐기 뒤·다음 발급 전)] 원격 ref == 보존 커밋, 커밋 tree == quiescent_tree_oid
-      기대: ["5e433eb7dc0719b8c72562f4de4198b9be9f46af", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
-      실제: ["5e433eb7dc0719b8c72562f4de4198b9be9f46af", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      기대: ["a2f4be58648f14863e8e353ede752d3e79c49c8a", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
+      실제: ["a2f4be58648f14863e8e353ede752d3e79c49c8a", "920cbc88c3a5da20347ebcc83a64df9422893cd4"]
   [PASS] [issue_next_lease 단계(토큰 폐기 뒤·다음 발급 전)] 쓰기 금지 유지, 보존 자격 회수, preserve_credential 발급 2회 이하(재발급은 1회까지)
       기대: [true, true, true]
       실제: [true, true, true]
@@ -977,7 +977,7 @@
       실제: [[["handoff", "handoff_blocked", "daemon_restart_during_handoff"]], 0, 1]
   [증명하지 않은 것] 재시작 시점은 데몬 코어의 fault 지점(SIGKILL로 죽는 위치)이다. 지점 사이에서 임의 시각에 죽는 경우는 R18의 저장 지점 훑기와 같은 방식으로만 보았다
 
-== R17 envelope-id-distinct-events: 봉투 식별  [PASS]  (1.9 s)
+== R17 envelope-id-distinct-events: 봉투 식별  [PASS]  (2.1 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] 실제 어댑터(스크립트 프로세스)가 보낸 하트비트 둘은 envelope_id가 다르다
@@ -1003,7 +1003,7 @@
       기대: [1, "leased", 2]
       실제: [1, "leased", 2]
 
-== R18 lease-issue-atomic-single-owner: 발급 원자성  [PASS]  (9.2 s)
+== R18 lease-issue-atomic-single-owner: 발급 원자성  [PASS]  (10.4 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: SIGKILL 시험(전원 차단 아님)
   [PASS] [store:torn_write@0] 강제 종료(-9) 뒤 저장 파일이 읽히고 세대·임대·outbox가 모두 있거나 모두 없다(none)
@@ -1165,11 +1165,11 @@
       기대: [1, "expired", 0]
       실제: [1, "expired", 0]
   [PASS] 다음 queued→leased가 새 세대(2)와 새 envelope_id를 낸다
-      기대: [2, true, ["01RVC5AE0702C255464F8623E7"]]
-      실제: [2, true, ["01RVC5AE0702C255464F8623E7"]]
+      기대: [2, true, ["01RVEE355E4CD1004723B0186B"]]
+      실제: [2, true, ["01RVEE355E4CD1004723B0186B"]]
   [PASS] 두 번째 재시작은 새 임대를 그대로 둔다(발송 1건 유지)
-      기대: ["01RVC5AE0702C255464F8623E7"]
-      실제: ["01RVC5AE0702C255464F8623E7"]
+      기대: ["01RVEE355E4CD1004723B0186B"]
+      실제: ["01RVEE355E4CD1004723B0186B"]
 
 == R20 restart-revoked-pending-void: 폐기된 pending  [PASS]  (1.2 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
@@ -1194,8 +1194,8 @@
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님; TTL·grace 경과는 시계 offset으로 만든다(대기 아님)
   [PASS] 유효한 pending: 재시작에서 전이 없음, 같은 envelope_id로 재발송 한 번
-      기대: [[], ["send_envelope"], ["01RV7EA7AE8BD77D4EEC96DA97"]]
-      실제: [[], ["send_envelope"], ["01RV7EA7AE8BD77D4EEC96DA97"]]
+      기대: [[], ["send_envelope"], ["01RV0AAE46585E8144BC82F047"]]
+      실제: [[], ["send_envelope"], ["01RV0AAE46585E8144BC82F047"]]
   [PASS] 실제 빌더 어댑터의 수신 측 검증(receiver_validation)이 통과한다
       기대: true
       실제: true
@@ -1222,7 +1222,7 @@
       실제: null
       reason: "위 수신 측 검증은 이 도구의 빌더 쪽 어댑터(context.py)와 스크립트 프로세스(standin)가 한다. 벤더 CLI를 띄우는 실제 어댑터는 이 저장소에 없어 시험하지 않았다"
 
-== R22 restart-corrupt-record-returned: 손상 기록  [PASS]  (2.3 s)
+== R22 restart-corrupt-record-returned: 손상 기록  [PASS]  (2.2 s)
    실제로 쓴 구성: OS 프로세스·프로세스 그룹(SIGTERM/SIGKILL); 실제 파일 시스템(권한·mtime·/proc 핸들 검사); 실제 git(worktree·임시 인덱스·write-tree·push); 로컬 bare 원격(보호 브랜치·단기 자격 hook); 파일 잠금+원자적 rename 상태 저장소; 공용 전이·검증 코어(tools/daemon/core)
    한계: 빌더 프로세스는 스크립트(standin) — 벤더 CLI 아님
   [PASS] [outbox 없이 lease_record만] 손상 분류: state_corrupted → returned(R-08)

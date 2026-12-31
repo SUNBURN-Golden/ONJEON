@@ -1,0 +1,4 @@
+$ cargo test -p onjeon-knowledge --locked --offline gaps
+test gaps::tests::gaps_unanswered_or_conflicting_claims_remain_open ... ok
+test gaps::inquiry::tests::inquiry_requires_manual_confirmation_for_exact_copy ... ok
+Local state only. No outbound delivery.

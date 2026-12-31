@@ -36,7 +36,7 @@ fn assertion(n: u32, raw: &str) -> Value {
 fn raw_price(n: u32, raw: &str) -> Value {
     json!({"id":id("premium",n),"raw_amount":12000,"price_basis":"illustrative",
         "evidence":[{"ref":raw,"role":"observation"}],"observed_at":"2026-10-23T00:00:00Z",
-        "comparison_eligible":false,"missing_dimensions":["conditions","package_binding","as_of"],
+        "comparison_eligible":false,"missing_dimensions":["conditions","package_binding","as_of","payment_cycle","comparison_basis_id"],
         "value_state":"observed","review_status":"pending","origin":"pipeline"})
 }
 fn db_insert(c: &mut Client, table: &str, v: &Value) -> postgres::Error {
@@ -265,11 +265,33 @@ fn persistence_restart_db_constraints_and_candidate_integration() {
     .unwrap();
     repo.update_task_state(&id("task", 1), "running").unwrap();
     repo.insert_premium(raw_price(1, &raw)).unwrap();
+    let canonical_raw: bool = admin
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM premium_observation_content WHERE id = $1)",
+            &[&id("premium", 1)],
+        )
+        .unwrap()
+        .get(0);
+    assert!(canonical_raw);
+    admin
+        .execute(
+            "INSERT INTO public.premium_comparison_basis VALUES ('basis:test', ARRAY['age'])",
+            &[],
+        )
+        .unwrap();
     let mut eligible = raw_price(2, &raw);
-    eligible["conditions"] = json!({"age":40});
-    eligible["package_binding"] = json!("base");
+    eligible["conditions"] = json!({"age":"40"});
+    eligible["package_binding"] = json!("none");
+    eligible["product_ref"] = json!("product:fixture/example");
+    eligible["sales_config_ref"] = json!(id("sc", 1));
+    eligible["components"] =
+        json!([{"cov_ref":format!("cov:{}/main", id("ted", 1)), "insured_amount_krw":100000}]);
+    eligible["effective_from"] = json!("2026-10-01");
+    eligible["effective_to"] = json!("2026-12-31");
+    eligible["source_revision"] = json!(raw);
     eligible["source_as_of"] = json!("2026-10-23");
     eligible["comparison_basis_id"] = json!("basis:test");
+    eligible["payment_cycle"] = json!("monthly");
     eligible["comparison_eligible"] = json!(true);
     eligible["missing_dimensions"] = json!([]);
     eligible["review_status"] = json!("accepted");

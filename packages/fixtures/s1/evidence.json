@@ -1,0 +1,127 @@
+{
+  "coverage": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+  "assertions": [
+    {
+      "id": "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "subject": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+      "predicate": "benefit_amount",
+      "scope": {
+        "sales_config": "sc:01BX5ZZKBKACTAV9WEVGEMMVRY",
+        "contract_kind": [
+          "main"
+        ]
+      },
+      "time": {
+        "effective_from": "2026-01-01",
+        "recorded_at": "2026-10-01T09:00:00Z",
+        "observed_at": "2026-10-01T09:00:00Z"
+      },
+      "evidence": [
+        {
+          "ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+          "role": "basis"
+        }
+      ],
+      "criticality": "c0",
+      "value_state": "observed",
+      "review_status": "pending",
+      "extractor": {
+        "tool": "docproc-text",
+        "version": "1.0"
+      },
+      "origin": "fixture",
+      "onto_version": "onto-0.2",
+      "created_by_run": "run-fixture-1",
+      "value": {
+        "raw": "5,000,000원",
+        "normalized": 5000000,
+        "unit": "KRW",
+        "value_kind": "fixed",
+        "amount_form": "fixed_krw"
+      }
+    }
+  ],
+  "clause": {
+    "id": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+    "segment_id": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+    "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "clause_path": "제7조",
+    "clause_path_basis": "inferred",
+    "page": 12,
+    "coordinate_system": "pdf-points-top-left-xmin-ymin-xmax-ymax",
+    "bbox": [
+      12.5,
+      24,
+      405.5,
+      35
+    ],
+    "quote": "시험 전용 조항. 사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.",
+    "quote_basis": "synthetic",
+    "parent_headings": [],
+    "footnotes": [],
+    "definition_refs": [],
+    "extraction_edition": "docproc-text@1.0",
+    "extractor": {
+      "tool": "mock-docproc",
+      "version": "1.0"
+    },
+    "review_status": "accepted",
+    "origin": "pipeline",
+    "path_slug": "art7"
+  },
+  "segment": {
+    "id": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+    "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "page_from": 12,
+    "page_to": 14,
+    "doc_role": "terms",
+    "seg_rule_ver": "seg-1.0",
+    "boundary": "confirmed",
+    "fingerprint": {
+      "rule": "fp-0.1",
+      "sha256": "0a1926fbbdb59a5f74dabf3aef1f16b6860fc40cac1fadba2a9e83e22f62f507"
+    },
+    "origin": "pipeline"
+  },
+  "edition": {
+    "id": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY",
+    "edition_status": "identity_unconfirmed",
+    "parts": [
+      {
+        "role": "본문",
+        "fingerprint": {
+          "rule": "fp-0.1",
+          "sha256": "0a1926fbbdb59a5f74dabf3aef1f16b6860fc40cac1fadba2a9e83e22f62f507"
+        }
+      }
+    ]
+  },
+  "raw": {
+    "id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "sha256": "ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "bytes": 1987,
+    "object_key": "objects/sha256/dd/c3/ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "observation_refs": [
+      "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/ddc33e4e35177e88"
+    ]
+  },
+  "observation": {
+    "id": "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/ddc33e4e35177e88",
+    "source_id": "fixture_direct",
+    "observed_at": "2026-10-01T09:00:00Z",
+    "url": "https://example.test/terms.pdf",
+    "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "sha256": "ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+    "bytes": 1987,
+    "content_type": "application/pdf",
+    "doc_role": "terms",
+    "format": "text_pdf"
+  },
+  "nodes": {
+    "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7": {
+      "trigger": "accident",
+      "exclusion": "excluded",
+      "edition": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY"
+    }
+  }
+}

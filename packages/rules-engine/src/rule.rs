@@ -6,13 +6,14 @@ use crate::canonical::{canonicalize, Canon};
 use crate::value::{parse_rate, Value};
 use serde_json::Value as J;
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const SCHEMA_VERSION: &str = "rule-0.1";
 /// rule-0.2 adds the operators listed in GAP_REPORT section 5; everything in 0.1 still loads.
 pub const SCHEMA_VERSION_0_2: &str = "rule-0.2";
-/// Allowed `contract_effect` values (rule-0.2).
+/// Allowed `contract_effect` values (rule-0.2). Checked against the shared vocabulary.
 pub const CONTRACT_EFFECTS: [&str; 3] = ["none", "void_refund_premium", "terminated_pay_reserve"];
 pub const UNKNOWN_POLICY: &str = "use_three_valued_logic_never_default_to_zero";
 /// Allowed `publication_state` values; must match `publication_state` in vocabulary.json.
@@ -311,6 +312,7 @@ pub struct Rule {
     pub(crate) schema_version: String,
     pub(crate) publication_state: String,
     pub(crate) evidence_refs: Vec<String>,
+    pub(crate) trace_evidence_refs: BTreeMap<String, String>,
     pub(crate) inputs: BTreeMap<String, InputType>,
     pub(crate) eligibility: Expr,
     pub(crate) amount: Expr,
@@ -319,7 +321,7 @@ pub struct Rule {
     pub(crate) source: J,
 }
 
-const TOP_LEVEL_KEYS: [&str; 13] = [
+const TOP_LEVEL_KEYS: [&str; 14] = [
     "example_kind",
     "rule_id",
     "rule_version",
@@ -331,6 +333,7 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
     "amount",
     "unknown_policy",
     "evidence_refs",
+    "trace_evidence_refs",
     "publication_state",
     "contract_effect",
 ];
@@ -400,6 +403,15 @@ impl Rule {
         let v = parse_rule_json(s.as_bytes())
             .map_err(|e| RuleError::at("$", format!("invalid JSON: {e}")))?;
         Rule::from_json(&v)
+    }
+
+    /// Load the exact rule-file bytes. Return their SHA-256 and the validated
+    /// rule's canonical content hash, in that order.
+    pub fn file_hashes(bytes: &[u8]) -> Result<(String, String), RuleError> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|e| RuleError::at("$", format!("invalid UTF-8: {e}")))?;
+        let rule = Rule::from_json_str(text)?;
+        Ok((format!("{:x}", Sha256::digest(bytes)), rule.content_hash))
     }
 
     /// Load an already parsed JSON value. Duplicate members cannot be recovered
@@ -543,7 +555,7 @@ impl Rule {
         }
         let mut seen = BTreeSet::new();
         for (i, reference) in evidence_refs.iter().enumerate() {
-            if !seen.insert(reference) {
+            if !seen.insert(reference.as_str()) {
                 return Err(RuleError::at(
                     &format!("evidence_refs[{i}]"),
                     "duplicate evidence reference",
@@ -591,9 +603,31 @@ impl Rule {
             }
             _ => return Err(RuleError::at("inputs", "must be an object of name -> type")),
         }
+        let trace_evidence_refs = match obj.get("trace_evidence_refs") {
+            None => BTreeMap::new(),
+            Some(J::Object(entries)) => entries
+                .iter()
+                .map(|(path, value)| {
+                    let reference = value
+                        .as_str()
+                        .filter(|reference| seen.contains(reference))
+                        .ok_or_else(|| {
+                            RuleError::at(
+                                &format!("trace_evidence_refs.{path}"),
+                                "must reference an entry in evidence_refs",
+                            )
+                        })?;
+                    Ok((path.clone(), reference.to_owned()))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()?,
+            Some(_) => return Err(RuleError::at("trace_evidence_refs", "must be an object")),
+        };
         let scope = Scope {
             inputs: &inputs,
             v02,
+            unvisited_trace_paths: RefCell::new(
+                trace_evidence_refs.keys().map(String::as_str).collect(),
+            ),
         };
         let eligibility = parse_expr(
             obj.get("eligibility")
@@ -609,6 +643,12 @@ impl Rule {
             "amount",
             Ty::Money,
         )?;
+        if let Some(path) = scope.unvisited_trace_paths.borrow().first() {
+            return Err(RuleError::at(
+                &format!("trace_evidence_refs.{path}"),
+                "must name an expression path",
+            ));
+        }
         Ok(Rule {
             rule_id,
             rule_version,
@@ -617,6 +657,7 @@ impl Rule {
             schema_version,
             publication_state,
             evidence_refs,
+            trace_evidence_refs,
             inputs,
             eligibility,
             amount,
@@ -692,6 +733,7 @@ fn content_hash(v: &J) -> String {
 struct Scope<'a> {
     inputs: &'a BTreeMap<String, InputType>,
     v02: bool,
+    unvisited_trace_paths: RefCell<BTreeSet<&'a str>>,
 }
 
 impl Scope<'_> {
@@ -765,6 +807,7 @@ fn parse_expected(
 }
 
 fn parse_typed(v: &J, inputs: &Scope<'_>, path: &str) -> Result<(Expr, Ty), RuleError> {
+    inputs.unvisited_trace_paths.borrow_mut().remove(path);
     match v {
         J::Bool(b) => Ok((Expr::Lit(Value::Bool(*b)), Ty::Bool)),
         J::Number(n) => match n.as_i64() {

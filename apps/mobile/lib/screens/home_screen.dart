@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/routes.dart';
+import '../features/coverage_detail/coverage_panel.dart';
 import '../session/app_session.dart';
 import 'entry_points.dart';
 import 'screen_page.dart';
@@ -10,7 +11,15 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chosen = SessionScope.of(context).entry != null;
+    final session = SessionScope.of(context);
+    final client = session.preview;
+    if (client != null) {
+      return ScreenPage(
+        title: '담보 상세',
+        body: CoveragePanel(client: client, coverage: session.coverageId),
+      );
+    }
+    final chosen = session.entry != null;
     return ScreenPage(
       title: appTabs[0].label,
       subtitle: appTabs[0].question,

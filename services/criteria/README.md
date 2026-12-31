@@ -15,9 +15,11 @@
 - 변경 목록(`diff_releases`·`diff_to_tips`): added/corrected/removed 항목과 옛 판 id.
   `conclusion_dependency.deps.criteria`에서 영향받는 결론을 찾는 입력이다(§1.5 정정 영향).
 
+- [기본 필요액·참고 통계 후보](src/defaults/README.md) 적재(T-KN-13). 모든 판의 공공 통계 원본과 수신 기록을 대조한다.
+
 ## 하지 않는 것
 
-- **기본 필요액·기본값 없음.** 기준 판에 `default`·`defaults`·`default_*` 키가 있으면
+- **일반 기준 판에 기본값을 넣지 않는다.** 기준 판에 `default`·`defaults`·`default_*` 키가 있으면
   적재가 거부된다(`DefaultOutsideGate`). 후보 적재는 T-KN-13(`data/criteria/defaults/`),
   서비스 적용 승인(`criteria_application`, D-08)은 T-KN-14다. 기본값이 없으면 사용자
   직접 가정만 쓴다(O05).
@@ -37,10 +39,10 @@
 cargo test -p onjeon-criteria
 ```
 
-33건: 필수 `need-criteria-versioned`(정정 사슬·출처 없는 판 거부·기본값 키 거부),
+T-KN-12 필수 `need-criteria-versioned`(정정 사슬·출처 없는 판 거부·기본값 키 거부),
 판 규칙, 릴리스 고정·무결성·별도 ID, 변경 목록, 파일 검증(알 수 없는 키·K8·날짜·
 출처 문법), 그리고 `infra/db/criteria` SQL·`vocabulary.json`·`data/criteria`와의 대조.
-실행 기록은 `evidence/cargo_test.log`.
+T-KN-12 시점의 실행 기록은 `evidence/cargo_test.log`.
 
 ## 한계
 
@@ -48,5 +50,5 @@ cargo test -p onjeon-criteria
   적재·쿼리는 후속 과제다.
 - `valid_from`/`valid_to`의 실제 달력 검증은 형식 수준이다. 판 사이의 기간 겹침 규칙은
   없다(계약에도 없다).
-- 출처 `ref`의 존재 여부는 확인하지 않는다 — 문법만 검사한다(실재 확인은 R2 관측
+- 일반 기준의 출처 `ref` 존재 여부는 확인하지 않는다 — 문법만 검사한다(실재 확인은 R2 관측
   목록·적재기의 몫).

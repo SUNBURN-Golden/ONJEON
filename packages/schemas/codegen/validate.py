@@ -2,9 +2,9 @@
 
 Used by the tests: fixtures must validate, deliberately broken documents must not.
 Supports type (including ["x","null"]), properties, required, additionalProperties,
-items, minItems/maxItems, pattern, minLength, minimum, format date/date-time,
-enum, and $ref (same file, other file, file root). Discovery manifests also
-check the cross-field invariants recorded in their schema.
+items, minItems/maxItems, pattern, minLength, minimum/maximum, format date/date-time,
+enum, $ref (same file, other file, file root), and the conditional subset
+declared in schema_model.py.
 """
 from __future__ import annotations
 
@@ -22,6 +22,42 @@ LIFEPLANET_TAB_REQUESTS = {
 }
 
 
+def branch_errors(inst, schema, path: str, resolve=None):
+    if schema is False:
+        yield f"{path}: forbidden in this state"
+        return
+    if "$ref" in schema:
+        schema = resolve(schema["$ref"])
+    if type(inst) in (int, float) and "minimum" in schema and inst < schema["minimum"]:
+        yield f"{path}: below minimum"
+    if isinstance(inst, dict):
+        for name in schema.get("required", []):
+            if name not in inst:
+                yield f"{path}: missing required {name!r}"
+        for name, child in schema.get("properties", {}).items():
+            if name in inst:
+                yield from branch_errors(inst[name], child, f"{path}.{name}", resolve)
+    if isinstance(inst, list):
+        if len(inst) < schema.get("minItems", 0):
+            yield f"{path}: fewer than minItems"
+        if len(inst) > schema.get("maxItems", len(inst)):
+            yield f"{path}: more than maxItems"
+        if schema.get("uniqueItems") and any(item in inst[:index] for index, item in enumerate(inst)):
+            yield f"{path}: duplicate items"
+        if "items" in schema:
+            for index, item in enumerate(inst):
+                yield from branch_errors(item, schema["items"], f"{path}[{index}]", resolve)
+    if isinstance(inst, str) and "pattern" in schema and not re.search(schema["pattern"], inst):
+        yield f"{path}: does not match {schema['pattern']}"
+    if "if" in schema:
+        yield from branch_errors(inst, matching_branch(inst, schema, path, resolve), path, resolve)
+
+
+def matching_branch(inst, conditional, path: str, resolve=None):
+    branch = "else" if next(branch_errors(inst, conditional["if"], path, resolve), None) is not None else "then"
+    return conditional.get(branch, {})
+
+
 class Validator:
     def __init__(self, json_dir: Path = sm.JSON_DIR):
         self.files = sm.read_schema_files(json_dir)
@@ -33,10 +69,13 @@ class Validator:
         raise KeyError(type_name)
 
     def validate(self, instance, type_name: str) -> list:
-        file = self.root_file(type_name)
+        return self.validate_reference(instance, self.root_file(type_name))
+
+    def validate_reference(self, instance, ref: str) -> list:
+        schema, file = self._resolve(ref, "")
         errors: list = []
-        self._check(instance, self.files[file], file, "$", errors)
-        if not errors and type_name == "DiscoveryManifest":
+        self._check(instance, schema, file, "$", errors)
+        if not errors and schema.get("title") == "DiscoveryManifest":
             self._check_discovery_manifest(instance, errors)
         return errors
 
@@ -88,6 +127,8 @@ class Validator:
         if "$ref" in schema:
             target, tfile = self._resolve(schema["$ref"], file)
             self._check(inst, target, tfile, path, errors)
+            if "pattern" in schema and isinstance(inst, str) and not re.search(schema["pattern"], inst):
+                errors.append(f"{path}: value is outside the allowed vocabulary subset")
             return
         if "enum" in schema and inst not in schema["enum"]:
             errors.append(f"{path}: {inst!r} is not one of the vocabulary values")
@@ -116,6 +157,8 @@ class Validator:
                 errors.append(f"{path}: expected integer")
             elif inst < schema.get("minimum", inst):
                 errors.append(f"{path}: below minimum")
+            elif inst > schema.get("maximum", inst):
+                errors.append(f"{path}: above maximum")
         elif kind == "number":
             if isinstance(inst, bool) or not isinstance(inst, (int, float)):
                 errors.append(f"{path}: expected number")
@@ -141,7 +184,8 @@ class Validator:
                 for k, v in inst.items():
                     self._check(v, schema["additionalProperties"], file, f"{path}.{k}", errors)
                 return
-            for r in schema.get("required", []):
+            required = schema.get("required", [])
+            for r in required:
                 if r not in inst:
                     errors.append(f"{path}: missing required {r!r}")
             for k, v in inst.items():
@@ -149,3 +193,8 @@ class Validator:
                     errors.append(f"{path}: unknown field {k!r}")
                 else:
                     self._check(v, props[k], file, f"{path}.{k}", errors)
+            if "if" in schema:
+                def resolve(ref):
+                    return self._resolve(ref, file)[0]
+                branch = matching_branch(inst, schema, path, resolve)
+                errors.extend(branch_errors(inst, branch, path, resolve))

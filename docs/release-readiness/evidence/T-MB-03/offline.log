@@ -1,0 +1,12 @@
+Flutter headless binding on local synthetic examples.
+$ cd apps/mobile && flutter analyze --no-pub
+No issues found.
+$ flutter test --no-pub --reporter expanded
+125 passed, 1 skipped (live network case requires a loopback origin).
+$ bash tools/gate/s1_mock.sh (from repository root)
+The skipped live test ran here. See docs/gates/s1/mock/report.json.
+$ flutter build bundle --no-pub
+PASS flutter_assets/kernel_blob.bin generated, asset bundle only.
+$ flutter build apk --debug --no-pub
+BLOCKED No Android SDK or native platform target on this host.
+No complete screen catalog, device accessibility attestation or platform bundle approval.

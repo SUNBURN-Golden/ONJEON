@@ -19,6 +19,7 @@ import schema_model as sm  # noqa: E402
 import validate  # noqa: E402
 
 API_FIXTURES = HERE / "api_fixtures"
+CONTRACT_FIXTURES = HERE / "fixtures"
 # model-vendor names are assembled from pieces so this file does not itself contain them
 MODEL_ID = re.compile("|".join(["cl" + "aude-", "gp" + "t-", "gem" + "ini-", "anthr" + "opic", "open" + "ai"]), re.I)
 LEAK = re.compile("|".join(["/work" + "space", "/ho" + "me/", "/Users/", "AKIA[0-9A-Z]{12}", "sk-[A-Za-z0-9]{16}", "BEGIN [A-Z ]*PRIVATE KEY"]))
@@ -142,6 +143,120 @@ class Spec(unittest.TestCase):
         for surface, doc in self.docs.items():
             for _, _, o in om.iter_operations(doc):
                 self.assertIn("X-Onjeon-Release-Id", o["responses"]["200"]["headers"], o["operationId"])
+
+    def test_public_result_responses_exclude_personal_dependencies(self):
+        validator = validate.Validator()
+
+        def fixture(name):
+            return json.loads((CONTRACT_FIXTURES / f"{name}.fixture.json").read_text(encoding="utf-8"))
+
+        def validate_response(surface, path, body):
+            operation = self.docs[surface]["paths"][path]["post"]
+            ref = om.ok_schema(operation)["$ref"]
+            self.assertTrue(ref.startswith("../json/"), ref)
+            return validator.validate_reference(body, ref.removeprefix("../json/"))
+
+        personal_scenario = fixture("ScenarioResult.blocked")
+        dependency = dict(personal_scenario["dependency"], excluded_contracts=[fixture("ContractSnapshot")["id"]])
+        self.assertTrue(dependency["excluded_contracts"])
+        scenario_path = "/v1/scenarios"
+        for state in ("blocked", "evaluated"):
+            public_scenario = fixture(f"PublicScenarioResult.{state}")
+            self.assertEqual(validate_response("public", scenario_path, public_scenario), [])
+            self.assertEqual(validate_response("public", scenario_path, dict(public_scenario, dependency=dependency)),
+                             ["$: unknown field 'dependency'"])
+
+        need_path = "/v1/need-assessments"
+        public_need = fixture("PublicNeedResult")
+        self.assertEqual(validate_response("public", need_path, public_need), [])
+        self.assertEqual(validate_response("public", need_path, dict(public_need, dependency=dependency)),
+                         ["$.dependency: unknown field 'excluded_contracts'"])
+        bad_overlap = copy.deepcopy(public_need)
+        bad_overlap["dependency"]["unknown_overlap"][0]["ref"] = dependency["excluded_contracts"][0]
+        self.assertTrue(any("$.dependency.unknown_overlap[0].ref" in error
+                            for error in validate_response("public", need_path, bad_overlap)))
+
+        personal_need = fixture("NeedResult")
+        personal_need["dependency"] = personal_scenario["dependency"]
+        personal_need["reasons"][0]["user_assumption_ref"] = "assume:01ARZ3NDEKTSV4RRFFQ69G5FAV@1"
+        self.assertEqual(validate_response("personal", "/v1/me/need-assessments", personal_need), [])
+        errors = validate_response("public", need_path, personal_need)
+        self.assertIn("$: unknown field 'deps'", errors)
+        self.assertIn("$.reasons[0]: unknown field 'user_assumption_ref'", errors)
+
+    def test_public_calculation_identifiers_exclude_private_namespaces(self):
+        validator = validate.Validator()
+        private_id = "context:CoNtRaCt:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        cases = {
+            ("/v1/scenarios", "PublicScenarioResult.blocked"): [
+                ("blocked_by", 0, "held_conclusions", 0),
+            ],
+            ("/v1/scenarios", "PublicScenarioResult.evaluated"): [
+                ("judgements", 0, "input_name"),
+                ("explain", "template_id"),
+                *(("evaluation", key) for key in ("rule_id", "rule_version", "schema_version", "engine_version")),
+                ("evaluation", "evidence_refs", 0),
+                ("evaluation", "missing_inputs", 0),
+                ("evaluation", "amount_issues", 0, "path"),
+                ("evaluation", "trace", 0, "path"),
+                ("evaluation", "trace", 0, "op"),
+                ("evaluation", "trace", 1, "evidence_ref"),
+                ("evaluation", "trace", 0, "result"),
+            ],
+            ("/v1/need-assessments", "PublicNeedResult"): [
+                ("decisive_inputs", 0, "input"),
+                ("reasons", 1, "request_assumption_key"),
+            ],
+        }
+        for (path, name), fields in cases.items():
+            ref = om.ok_schema(self.docs["public"]["paths"][path]["post"])["$ref"].removeprefix("../json/")
+            fixture = json.loads((CONTRACT_FIXTURES / f"{name}.fixture.json").read_text(encoding="utf-8"))
+            if name == "PublicScenarioResult.evaluated":
+                fixture["evaluation"]["missing_inputs"] = ["payment_count"]
+                fixture["evaluation"]["amount_issues"] = [{"code": "zero_denominator", "path": "amount.then"}]
+            self.assertEqual(validator.validate_reference(fixture, ref), [])
+            for field in fields:
+                with self.subTest(name=name, field=field):
+                    body = copy.deepcopy(fixture)
+                    parent = body
+                    for key in field[:-1]:
+                        parent = parent[key]
+                    parent[field[-1]] = f"amount check\nresult: {private_id}" if field[-1] == "result" else private_id
+                    error_path = "$" + "".join(f"[{key}]" if isinstance(key, int) else f".{key}" for key in field)
+                    errors = validator.validate_reference(body, ref)
+                    canonical = field[-1] == "evidence_ref" or "evidence_refs" in field
+                    self.assertEqual(len(errors), 2 if canonical else 1, errors)
+                    self.assertTrue(all(error.startswith(error_path + ":") for error in errors), errors)
+                    if canonical:
+                        self.assertTrue(validator.validate(body, "ScenarioResult"))
+                    elif name == "PublicScenarioResult.evaluated" and field[0] == "evaluation" and field[1] not in (
+                        "rule_id", "rule_version", "schema_version", "engine_version"
+                    ):
+                        self.assertEqual(validator.validate(body, "ScenarioResult"), [])
+
+    def test_public_need_assumption_reason_requires_a_request_key(self):
+        operation = self.docs["public"]["paths"]["/v1/need-assessments"]["post"]
+        ref = om.ok_schema(operation)["$ref"].removeprefix("../json/")
+        fixture = json.loads((CONTRACT_FIXTURES / "PublicNeedResult.fixture.json").read_text(encoding="utf-8"))
+        validator = validate.Validator()
+        self.assertEqual(validator.validate_reference(fixture, ref), [])
+        del fixture["reasons"][1]["request_assumption_key"]
+        self.assertEqual(validator.validate_reference(fixture, ref),
+                         ["$.reasons[1]: missing required 'request_assumption_key'"])
+
+    def test_client_response_types_and_rust_operation_labels(self):
+        for operation_id, body_type, rust_label in (
+            ("create_scenario", "PublicScenarioResult", "PublicScenarioResult"),
+            ("create_need_assessment", "PublicNeedResult", "PublicNeedResult"),
+            ("create_evaluation", "EvaluationResponse", "EvaluationResponse"),
+            ("create_personal_need_assessment", "NeedResult", "NeedResult"),
+        ):
+            with self.subTest(operation=operation_id):
+                operation = next(op for op in self.am.ops if op.id == operation_id)
+                self.assertEqual(operation.response, body_type)
+                self.assertIn(f'response: "{rust_label}"', emit_api.rust_op(operation))
+                self.assertIn(f'response: "{body_type}"', emit_api.ts_op(operation))
+                self.assertIn(f'response: "{body_type}"', emit_api.dart_op(operation))
 
     def test_personal_and_console_responses_forbid_a_public_cache(self):
         for surface in ("personal", "console"):
@@ -543,6 +658,27 @@ class ApiFixtures(unittest.TestCase):
         plan = self.am.model.structs["PlanCreateRequest"]
         budget = next(f for f in plan.fields if f.name == "budget_krw")
         self.assertEqual(budget.type.kind, "integer")
+
+    def test_standalone_plan_diff_enforces_the_shared_diff_schema(self):
+        doc = self.docs["PlanDiffResponse.fixture.json"]
+        route = next(operation for operation in self.am.ops if operation.id == "diff_plan")
+        self.assertEqual(route.path, "/v1/plans/{id}/diff")
+        self.assertEqual(route.response, "PlanDiffResponse")
+        invalid = copy.deepcopy(doc)
+        invalid["diff"]["groups"][0]["group"] = "added"
+        self.assertTrue(self.check(invalid, route.response))
+        for key, value in (
+            ("coverage_refs", []),
+            ("coverage_refs", ["cov:latest"]),
+            ("refs", []),
+            ("refs", ["unresolved"]),
+            ("amounts", [{"display_status": "confirmed", "krw": 0, "source": "scenario:fixture",
+                          "evidence_kind": "terms", "applicability": "applies"}]),
+        ):
+            with self.subTest(key=key, value=value):
+                invalid = copy.deepcopy(doc)
+                invalid["diff"]["groups"][0]["items"][0][key] = value
+                self.assertTrue(self.check(invalid, route.response))
 
 
 if __name__ == "__main__":

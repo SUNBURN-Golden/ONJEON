@@ -1,0 +1,28 @@
+test public::need::tests::need_four_verdicts_and_single_decisive_question ... ok
+test public::need::tests::need_no_composite_score_or_empty_reasons_in_either_contract ... ok
+test public::need::tests::need_independent_of_paid_fields ... ok
+test public::need::tests::need_rejects_unsourced_defaults_incentives_and_unknown_private_fields ... ok
+test public::need::tests::need_reason_basis_by_kind_rejects_missing_or_foreign_refs ... ok
+test public::need::tests::need_replay_preserves_meaning_and_detects_reused_keys ... ok
+test public::need::tests::need_unavailable_basis_cannot_support_a_conclusion ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.02s
+public need PASS covered keep fact, user_assumption
+public need PASS funded no_add fact, user_assumption
+public need PASS incomplete hold fact, user_assumption, unknown
+public need PASS review review_add fact, user_assumption
+need-result-reasons -> NeedChecks.test_result_reasons
+need-flow-keep-addnone-hold-reviewadd -> NeedChecks.test_loopback_flow
+reason-evidence-by-kind -> NeedChecks.test_basis
+no-composite-score -> NeedChecks.test_no_score
+need-independent-of-paid-fields -> NeedChecks.test_paid_fields
+test_result_reasons (task_coverage_T_AP_09.NeedChecks.test_result_reasons) ... ok
+test_loopback_flow (task_coverage_T_AP_09.NeedChecks.test_loopback_flow) ... ok
+test_basis (task_coverage_T_AP_09.NeedChecks.test_basis) ... ok
+test_no_score (task_coverage_T_AP_09.NeedChecks.test_no_score) ... ok
+test_paid_fields (task_coverage_T_AP_09.NeedChecks.test_paid_fields) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.691s
+
+OK
+T-AP-09: required=5, ran=5, skipped=0, expected_failures=0, coverage=PASS

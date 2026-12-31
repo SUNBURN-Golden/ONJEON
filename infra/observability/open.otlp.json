@@ -1,0 +1,10 @@
+{
+  "resourceMetrics": [{
+    "scopeMetrics": [{
+      "metrics": [{
+        "name": "onjeon.circuit.open",
+        "gauge": {"dataPoints": [{"asInt": "1", "timeUnixNano": "1"}]}
+      }]
+    }]
+  }]
+}

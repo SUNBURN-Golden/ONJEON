@@ -1,0 +1,239 @@
+{
+  "environment": "test",
+  "manifest": {
+    "release_id": "rel:20261001-1",
+    "created_at": "2026-10-01T09:00:00Z",
+    "frozen_at": "2026-10-01T09:00:00Z",
+    "members": {
+      "raw_assets": [
+        "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821"
+      ],
+      "segments": [
+        "seg:ddc33e4e3517:p12-14:terms:seg-1.0"
+      ],
+      "terms_editions": [
+        "ted:01BX5ZZKBKACTAV9WEVGEMMVRY"
+      ],
+      "terms_lineages": [],
+      "clauses": [
+        "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+      ],
+      "nodes": [
+        "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
+      ],
+      "assertions": [
+        "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "a:01H8XGJWBWBAQ4Z4RN3XPQ3BDY"
+      ],
+      "conflicts": [],
+      "gaps": [],
+      "premium_observations": []
+    },
+    "rule_files": {
+      "rules/fixed-accident.json": "cc61b44a697bc82436dc649e6554cdbe3ec42ab09fcaa73246276414dc26fd3d"
+    },
+    "input_stage_edition": "fixed-1",
+    "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
+    "onto_version": "onto-0.2",
+    "vocabulary_version": "1.12.0",
+    "label_dictionary_version": "test-only",
+    "schema_version": "0.2.0",
+    "extractor_versions": [
+      "docproc-text@1.0"
+    ],
+    "model_versions": [
+      {
+        "provider_family_label": "mock-a",
+        "model_ref_hash": "c3d6f7864d23c4d75cb404558a81d69369e303cbe12c4fbdf337a586a2ce7a04",
+        "prompt_version": "ai-review-1"
+      },
+      {
+        "provider_family_label": "mock-b",
+        "model_ref_hash": "29c44a2d514e3859c1c4da7c8471d0dfd46600539e9596d20b62d0a715d51f28",
+        "prompt_version": "ai-review-1"
+      }
+    ],
+    "engine_version": "0.2.2+snapshot-json-1",
+    "rule_schema_versions": [
+      "rule-0.2"
+    ],
+    "capability_table_hash": "780462e00abc83662ac20b4060b78560de0e135f1561cb886c9cadb2380b2781",
+    "explain_template_hash": "366755530af59ef7e8c0cfc1f1c418934059734a7638bec1cccd3d619b05e415",
+    "constraint_report_id": "test-fixed-benefit-1"
+  },
+  "evidence": {
+    "coverage": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+    "assertions": [
+      {
+        "id": "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "subject": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+        "predicate": "benefit_amount",
+        "value": {
+          "raw": "5,000,000원",
+          "normalized": 5000000,
+          "unit": "KRW",
+          "value_kind": "fixed",
+          "amount_form": "fixed_krw"
+        },
+        "scope": {
+          "document": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+          "sales_config": "sc:01BX5ZZKBKACTAV9WEVGEMMVRY"
+        },
+        "time": {
+          "recorded_at": "2026-10-01T09:00:00Z",
+          "observed_at": "2026-10-01T09:00:00Z"
+        },
+        "evidence": [
+          {
+            "ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+            "role": "basis"
+          }
+        ],
+        "criticality": "c0",
+        "value_state": "observed",
+        "review_status": "accepted",
+        "review_decision_id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "extractor": {
+          "tool": "ai-review",
+          "version": "ai-review-1",
+          "prompt_version": "extract"
+        },
+        "origin": "pipeline",
+        "onto_version": "onto-0.2",
+        "created_by_run": "mock-extract-amount"
+      },
+      {
+        "id": "a:01H8XGJWBWBAQ4Z4RN3XPQ3BDY",
+        "subject": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+        "predicate": "realizes",
+        "object": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY",
+        "scope": {
+          "document": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+          "sales_config": "sc:01BX5ZZKBKACTAV9WEVGEMMVRY"
+        },
+        "time": {
+          "recorded_at": "2026-10-01T09:00:00Z",
+          "observed_at": "2026-10-01T09:00:00Z"
+        },
+        "evidence": [
+          {
+            "ref": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+            "role": "observation"
+          }
+        ],
+        "criticality": "c0",
+        "value_state": "observed",
+        "review_status": "accepted",
+        "review_decision_id": "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY",
+        "extractor": {
+          "tool": "ai-review",
+          "version": "ai-review-1",
+          "prompt_version": "extract"
+        },
+        "origin": "pipeline",
+        "onto_version": "onto-0.2",
+        "created_by_run": "mock-extract-realization"
+      }
+    ],
+    "clause": {
+      "id": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+      "segment_id": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+      "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "clause_path": "제7조",
+      "clause_path_basis": "inferred",
+      "page": 12,
+      "coordinate_system": "pdf-points-top-left-xmin-ymin-xmax-ymax",
+      "bbox": [
+        12.5,
+        24.0,
+        405.5,
+        35.0
+      ],
+      "quote": "시험 전용 조항. 사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.",
+      "quote_basis": "synthetic",
+      "parent_headings": [],
+      "footnotes": [],
+      "definition_refs": [],
+      "extraction_edition": "docproc-text@1.0",
+      "extractor": {
+        "tool": "mock-docproc",
+        "version": "1.0"
+      },
+      "review_status": "accepted",
+      "origin": "pipeline",
+      "path_slug": "art7"
+    },
+    "segment": {
+      "id": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+      "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "page_from": 12,
+      "page_to": 14,
+      "doc_role": "terms",
+      "seg_rule_ver": "seg-1.0",
+      "boundary": "confirmed",
+      "fingerprint": {
+        "rule": "fp-0.1",
+        "sha256": "0a1926fbbdb59a5f74dabf3aef1f16b6860fc40cac1fadba2a9e83e22f62f507"
+      },
+      "origin": "pipeline"
+    },
+    "edition": {
+      "id": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY",
+      "edition_status": "confirmed",
+      "parts": [
+        {
+          "role": "본문",
+          "fingerprint": {
+            "rule": "fp-0.1",
+            "sha256": "0a1926fbbdb59a5f74dabf3aef1f16b6860fc40cac1fadba2a9e83e22f62f507"
+          }
+        }
+      ]
+    },
+    "raw": {
+      "id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "sha256": "ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "bytes": 1987,
+      "object_key": "objects/sha256/dd/c3/ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "observation_refs": [
+        "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/ddc33e4e35177e88"
+      ]
+    },
+    "observation": {
+      "id": "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/ddc33e4e35177e88",
+      "source_id": "fixture_direct",
+      "observed_at": "2026-10-01T09:00:00Z",
+      "url": "https://example.test/terms.pdf",
+      "raw_asset_id": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "sha256": "ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821",
+      "bytes": 1987,
+      "content_type": "application/pdf",
+      "doc_role": "terms",
+      "format": "text_pdf"
+    },
+    "nodes": {
+      "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7": {
+        "edition": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY",
+        "exclusion": "excluded",
+        "trigger": "accident"
+      }
+    }
+  },
+  "rule_file": "{\"rule_id\":\"fixed-accident\",\"rule_version\":\"1\",\"release_id\":\"rel:20261001-1\",\"schema_version\":\"rule-0.2\",\"inputs\":{\"accident\":\"bool\",\"excluded\":\"bool\"},\"eligibility\":{\"all\":[\"accident\",{\"eq\":[\"excluded\",false]}]},\"amount\":{\"krw\":5000000},\"unknown_policy\":\"use_three_valued_logic_never_default_to_zero\",\"publication_state\":\"released\",\"evidence_refs\":[\"assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0\"],\"trace_evidence_refs\":{\"amount\":\"clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0\",\"eligibility\":\"assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV\"}}",
+  "template": {
+    "trigger": "accident",
+    "exclusion": "excluded",
+    "amount_assertion": "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "amount_krw": 5000000,
+    "source": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+  },
+  "capabilities": {
+    "compare_price": false,
+    "explain": true,
+    "scenario": true
+  },
+  "decision_hashes": {
+    "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV": "f89fac302aa2ecaa953b354d95f760e2b38cdb1b8cd1291f8b27d204c01c145f",
+    "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY": "9e47d643137086988389eef7681f2943ceb8ce6fdf5716af357cf918074adeca"
+  }
+}

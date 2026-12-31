@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 use serde::{Deserialize, Serialize};
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-pub const VOCABULARY_VERSION: &str = "1.10.1";
+pub const VOCABULARY_VERSION: &str = "1.12.0";
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
 /// Axis `acquisition_status`. Unknown values fail to deserialize (never a default).
@@ -1229,6 +1229,112 @@ impl Payout {
     /// Historical spellings for reference. Wire decoding accepts canonical codes only.
     pub const fn deprecated_aliases(self) -> &'static [&'static str] {
         &[]
+    }
+}
+
+/// 계약 효과: 지급 판정과 별도로 규칙이 계약 자체에 미치는 효과. rule-0.2의 규칙 선언에서 생략하면 none
+///
+/// Axis `contract_effect`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub enum ContractEffect {
+    /// 규칙에 선언된 계약 효과 없음
+    #[serde(rename = "none")]
+    None,
+    /// 계약 무효 및 보험료 반환
+    #[serde(rename = "void_refund_premium")]
+    VoidRefundPremium,
+    /// 보험기간 중 피보험자가 사망하면 보험회사가 사망 당시의 계약자적립액을 지급하고 계약은 소멸함
+    #[serde(rename = "terminated_pay_reserve")]
+    TerminatedPayReserve,
+}
+
+impl ContractEffect {
+    pub const AXIS: &'static str = "contract_effect";
+    pub const ALL: &'static [ContractEffect] = &[
+        ContractEffect::None,
+        ContractEffect::VoidRefundPremium,
+        ContractEffect::TerminatedPayReserve,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContractEffect::None => "none",
+            ContractEffect::VoidRefundPremium => "void_refund_premium",
+            ContractEffect::TerminatedPayReserve => "terminated_pay_reserve",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        None
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+impl TryFrom<String> for ContractEffect {
+    type Error = String;
+
+    fn try_from(code: String) -> Result<Self, Self::Error> {
+        Self::ALL.iter().copied().find(|v| v.as_str() == code)
+            .ok_or_else(|| format!("unknown contract_effect: {code}"))
+    }
+}
+
+/// 계약 효과 판정: 규칙 평가 결과에서 계약 효과가 적용되는지 나타내는 구분
+///
+/// Axis `contract_effect_kind`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub enum ContractEffectKind {
+    /// 계약 효과 선언이 없거나 지급 자격이 성립하지 않아 적용되는 효과가 없음
+    #[serde(rename = "none")]
+    None,
+    /// 지급 자격이 성립해 effect에 담긴 계약 효과가 적용됨
+    #[serde(rename = "applies")]
+    Applies,
+    /// 지급 자격이 미정이며 성립하면 적용될 계약 효과를 conditional_effect에 보존함
+    #[serde(rename = "undetermined")]
+    Undetermined,
+}
+
+impl ContractEffectKind {
+    pub const AXIS: &'static str = "contract_effect_kind";
+    pub const ALL: &'static [ContractEffectKind] = &[
+        ContractEffectKind::None,
+        ContractEffectKind::Applies,
+        ContractEffectKind::Undetermined,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContractEffectKind::None => "none",
+            ContractEffectKind::Applies => "applies",
+            ContractEffectKind::Undetermined => "undetermined",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        None
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+impl TryFrom<String> for ContractEffectKind {
+    type Error = String;
+
+    fn try_from(code: String) -> Result<Self, Self::Error> {
+        Self::ALL.iter().copied().find(|v| v.as_str() == code)
+            .ok_or_else(|| format!("unknown contract_effect_kind: {code}"))
     }
 }
 
@@ -3097,6 +3203,106 @@ impl RuleOperator {
     }
 }
 
+/// 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+///
+/// Axis `evidence_kind`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EvidenceKind {
+    /// 보험 약관의 조항에 근거함
+    #[serde(rename = "terms")]
+    Terms,
+    /// 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음
+    #[serde(rename = "summary")]
+    Summary,
+    /// 보험사가 공시한 자료에 근거함
+    #[serde(rename = "disclosure")]
+    Disclosure,
+    /// 사용자가 입력한 내용에 근거함
+    #[serde(rename = "user_input")]
+    UserInput,
+}
+
+impl EvidenceKind {
+    pub const AXIS: &'static str = "evidence_kind";
+    pub const ALL: &'static [EvidenceKind] = &[
+        EvidenceKind::Terms,
+        EvidenceKind::Summary,
+        EvidenceKind::Disclosure,
+        EvidenceKind::UserInput,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EvidenceKind::Terms => "terms",
+            EvidenceKind::Summary => "summary",
+            EvidenceKind::Disclosure => "disclosure",
+            EvidenceKind::UserInput => "user_input",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Terms => Some("약관 근거"),
+            Self::Summary => Some("요약서 근거"),
+            Self::Disclosure => Some("공시 자료 근거"),
+            Self::UserInput => Some("직접 입력한 내용"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+///
+/// Axis `applicability`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Applicability {
+    /// 이 상황에 적용된다고 확인함
+    #[serde(rename = "applies")]
+    Applies,
+    /// 이 상황에 적용되지 않는다고 확인함
+    #[serde(rename = "not_applies")]
+    NotApplies,
+    /// 이 상황에 적용되는지 확인하지 못함
+    #[serde(rename = "unverified")]
+    Unverified,
+}
+
+impl Applicability {
+    pub const AXIS: &'static str = "applicability";
+    pub const ALL: &'static [Applicability] = &[
+        Applicability::Applies,
+        Applicability::NotApplies,
+        Applicability::Unverified,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Applicability::Applies => "applies",
+            Applicability::NotApplies => "not_applies",
+            Applicability::Unverified => "unverified",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Applies => Some("적용돼요"),
+            Self::NotApplies => Some("적용되지 않아요"),
+            Self::Unverified => Some("적용 여부 확인 필요"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
 /// 민감도: 저장·권한·로그 경계. 파생물로 상속된다
 ///
 /// Axis `contract_snapshot_sensitivity`. Unknown values fail to deserialize (never a default).
@@ -3135,6 +3341,50 @@ impl ContractSnapshotSensitivity {
     }
 }
 
+/// 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+///
+/// Axis `public_price_basis`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PublicPriceBasis {
+    /// 공시된 명시 조건의 예시 보험료
+    #[serde(rename = "illustrative")]
+    Illustrative,
+    /// 공개 요율·산식을 모두 확보해 재현
+    #[serde(rename = "table_derived")]
+    TableDerived,
+}
+
+impl PublicPriceBasis {
+    pub const AXIS: &'static str = "public_price_basis";
+    pub const ALL: &'static [PublicPriceBasis] = &[
+        PublicPriceBasis::Illustrative,
+        PublicPriceBasis::TableDerived,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PublicPriceBasis::Illustrative => "illustrative",
+            PublicPriceBasis::TableDerived => "table_derived",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Illustrative => Some("공시 예시"),
+            Self::TableDerived => Some("요율표 재현"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::Illustrative => &["public_disclosed"],
+            _ => &[],
+        }
+    }
+}
+
 /// Every axis with its codes, in vocabulary order. Used by tests to compare with vocabulary.json.
 pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
@@ -3158,6 +3408,8 @@ pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
         (RowLabel::AXIS, RowLabel::ALL.iter().map(|v| v.as_str()).collect()),
         (Tri::AXIS, Tri::ALL.iter().map(|v| v.as_str()).collect()),
         (Payout::AXIS, Payout::ALL.iter().map(|v| v.as_str()).collect()),
+        (ContractEffect::AXIS, ContractEffect::ALL.iter().map(|v| v.as_str()).collect()),
+        (ContractEffectKind::AXIS, ContractEffectKind::ALL.iter().map(|v| v.as_str()).collect()),
         (AmountKind::AXIS, AmountKind::ALL.iter().map(|v| v.as_str()).collect()),
         (CalculationIssueCode::AXIS, CalculationIssueCode::ALL.iter().map(|v| v.as_str()).collect()),
         (PriceBasis::AXIS, PriceBasis::ALL.iter().map(|v| v.as_str()).collect()),
@@ -3189,5 +3441,7 @@ pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
         (Rounding::AXIS, Rounding::ALL.iter().map(|v| v.as_str()).collect()),
         (DurationUnit::AXIS, DurationUnit::ALL.iter().map(|v| v.as_str()).collect()),
         (RuleOperator::AXIS, RuleOperator::ALL.iter().map(|v| v.as_str()).collect()),
+        (EvidenceKind::AXIS, EvidenceKind::ALL.iter().map(|v| v.as_str()).collect()),
+        (Applicability::AXIS, Applicability::ALL.iter().map(|v| v.as_str()).collect()),
     ]
 }

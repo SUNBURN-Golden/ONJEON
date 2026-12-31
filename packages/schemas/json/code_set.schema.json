@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "code_set.schema.json",
+  "title": "CodeSet",
+  "description": "코드 체계의 판과 그 판을 선택하는 약관 규칙. 같은 코드라도 판이 다르면 별개다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "code_system": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "edition": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "notice": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notice_date": {
+      "$ref": "common.schema.json#/$defs/IsoDate"
+    },
+    "effective": {
+      "$ref": "common.schema.json#/$defs/IsoDate"
+    },
+    "judged_as_of": {
+      "$ref": "common.schema.json#/$defs/Identifier",
+      "description": "원문이 정한 판정 시점 필드(예: diagnosis_date)"
+    },
+    "reassess_after_revision": {
+      "type": "boolean"
+    },
+    "include_future_additions": {
+      "type": "boolean"
+    },
+    "ranges": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/Identifier"
+      },
+      "minItems": 1
+    },
+    "raw_asset_id": {
+      "$ref": "common.schema.json#/$defs/RawRef"
+    },
+    "origin": {
+      "$ref": "vocabulary.schema.json#/$defs/assertion_origin"
+    }
+  },
+  "required": [
+    "id",
+    "code_system",
+    "edition",
+    "notice",
+    "notice_date",
+    "effective",
+    "judged_as_of",
+    "reassess_after_revision",
+    "include_future_additions",
+    "ranges",
+    "raw_asset_id",
+    "origin"
+  ],
+  "additionalProperties": false
+}

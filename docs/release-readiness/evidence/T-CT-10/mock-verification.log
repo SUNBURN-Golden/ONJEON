@@ -1,0 +1,10 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-CT-10
+test_raw_asset (task_coverage_T_CT_10.M1Contracts.test_raw_asset) ... ok
+test_source_observation (task_coverage_T_CT_10.M1Contracts.test_source_observation) ... ok
+test_clause_occurrence (task_coverage_T_CT_10.M1Contracts.test_clause_occurrence) ... ok
+test_code_set (task_coverage_T_CT_10.M1Contracts.test_code_set) ... ok
+test_parameter_table (task_coverage_T_CT_10.M1Contracts.test_parameter_table) ... ok
+Ran 5 tests in 7.310s
+OK
+T-CT-10: required=5, ran=5, skipped=0, expected_failures=0, coverage=PASS

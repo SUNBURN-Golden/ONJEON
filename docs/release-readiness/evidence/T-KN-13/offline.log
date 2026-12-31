@@ -1,0 +1,4 @@
+$ cargo test --locked --offline -p onjeon-criteria
+Local validation covers the defaults loader, transport safety, source hashes and scope.
+$ cargo run --locked --offline -p onjeon-criteria --bin verify_defaults
+BLOCKED Official raw files and their receipts are absent. No synthetic data has replaced the required source.

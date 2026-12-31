@@ -80,7 +80,7 @@
     },
     "CompareCell": {
       "type": "object",
-      "description": "축 하나의 한 열 값",
+      "description": "축 하나의 한 열 값 요약서 근거의 적용 여부는 unverified다.",
       "properties": {
         "sc_id": {
           "$ref": "common.schema.json#/$defs/SalesConfigId"
@@ -90,16 +90,10 @@
           "description": "화면에 보이는 값. 큰 금액 자리는 scenario: 출처만"
         },
         "evidence_kind": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "evidence_kind",
-          "description": "terms, summary, disclosure, user_input. 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/evidence_kind"
         },
         "applicability": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "applicability",
-          "description": "applies, not_applies, unverified. 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/applicability"
         },
         "display_status": {
           "$ref": "vocabulary.schema.json#/$defs/display_status"
@@ -126,7 +120,65 @@
         "applicability",
         "display_status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "display_status": {
+            "pattern": "^data_missing$"
+          }
+        },
+        "required": [
+          "display_status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "amounts": {
+            "items": {
+              "properties": {
+                "krw": false,
+                "source": false
+              }
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "evidence_kind": {
+              "pattern": "^summary$"
+            }
+          },
+          "required": [
+            "evidence_kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "applicability": {
+              "pattern": "^unverified$"
+            }
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "properties": {
+            "evidence_kind": {
+              "pattern": "^summary$"
+            }
+          },
+          "required": [
+            "evidence_kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "applicability": {
+              "pattern": "^unverified$"
+            }
+          }
+        }
+      }
     },
     "CompareAxis": {
       "type": "object",

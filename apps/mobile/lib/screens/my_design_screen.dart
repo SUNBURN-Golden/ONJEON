@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'package:onjeon_api/public_client.dart';
+import '../features/my_design/need_panel.dart';
+import '../session/app_session.dart';
 import '../app/routes.dart';
 import 'screen_page.dart';
 
@@ -8,6 +11,13 @@ class MyDesignScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final session = SessionScope.of(context);
+    if (session.preview case final NeedReader reader) {
+      return ScreenPage(
+        title: '내 설계',
+        body: NeedPanel(client: reader, coverage: session.coverageId),
+      );
+    }
     return ScreenPage(
       title: '나에게 필요한 만큼',
       subtitle: appTabs[2].question,

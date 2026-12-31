@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-const String vocabularyVersion = '1.10.1';
+const String vocabularyVersion = '1.12.0';
 
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
@@ -720,6 +720,68 @@ enum Payout {
       if (v.code == code) return v;
     }
     throw FormatException('unknown payout: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 계약 효과: 지급 판정과 별도로 규칙이 계약 자체에 미치는 효과. rule-0.2의 규칙 선언에서 생략하면 none
+///
+/// Axis `contract_effect`. Unknown values throw (never a default).
+enum ContractEffect {
+  /// 규칙에 선언된 계약 효과 없음
+  none('none', screenKo: null, deprecatedAliases: []),
+  /// 계약 무효 및 보험료 반환
+  voidRefundPremium('void_refund_premium', screenKo: null, deprecatedAliases: []),
+  /// 보험기간 중 피보험자가 사망하면 보험회사가 사망 당시의 계약자적립액을 지급하고 계약은 소멸함
+  terminatedPayReserve('terminated_pay_reserve', screenKo: null, deprecatedAliases: []);
+
+  const ContractEffect(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static ContractEffect fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown contract_effect: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 계약 효과 판정: 규칙 평가 결과에서 계약 효과가 적용되는지 나타내는 구분
+///
+/// Axis `contract_effect_kind`. Unknown values throw (never a default).
+enum ContractEffectKind {
+  /// 계약 효과 선언이 없거나 지급 자격이 성립하지 않아 적용되는 효과가 없음
+  none('none', screenKo: null, deprecatedAliases: []),
+  /// 지급 자격이 성립해 effect에 담긴 계약 효과가 적용됨
+  applies('applies', screenKo: null, deprecatedAliases: []),
+  /// 지급 자격이 미정이며 성립하면 적용될 계약 효과를 conditional_effect에 보존함
+  undetermined('undetermined', screenKo: null, deprecatedAliases: []);
+
+  const ContractEffectKind(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static ContractEffectKind fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown contract_effect_kind: $code');
   }
 
   String toJson() => code;
@@ -1835,6 +1897,70 @@ enum RuleOperator {
   String toJson() => code;
 }
 
+/// 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+///
+/// Axis `evidence_kind`. Unknown values throw (never a default).
+enum EvidenceKind {
+  /// 보험 약관의 조항에 근거함
+  terms('terms', screenKo: "약관 근거", deprecatedAliases: []),
+  /// 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음
+  summary('summary', screenKo: "요약서 근거", deprecatedAliases: []),
+  /// 보험사가 공시한 자료에 근거함
+  disclosure('disclosure', screenKo: "공시 자료 근거", deprecatedAliases: []),
+  /// 사용자가 입력한 내용에 근거함
+  userInput('user_input', screenKo: "직접 입력한 내용", deprecatedAliases: []);
+
+  const EvidenceKind(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static EvidenceKind fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown evidence_kind: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+///
+/// Axis `applicability`. Unknown values throw (never a default).
+enum Applicability {
+  /// 이 상황에 적용된다고 확인함
+  applies('applies', screenKo: "적용돼요", deprecatedAliases: []),
+  /// 이 상황에 적용되지 않는다고 확인함
+  notApplies('not_applies', screenKo: "적용되지 않아요", deprecatedAliases: []),
+  /// 이 상황에 적용되는지 확인하지 못함
+  unverified('unverified', screenKo: "적용 여부 확인 필요", deprecatedAliases: []);
+
+  const Applicability(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static Applicability fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown applicability: $code');
+  }
+
+  String toJson() => code;
+}
+
 /// 민감도: 저장·권한·로그 경계. 파생물로 상속된다
 ///
 /// Axis `contract_snapshot_sensitivity`. Unknown values throw (never a default).
@@ -1859,6 +1985,35 @@ enum ContractSnapshotSensitivity {
       if (v.code == code) return v;
     }
     throw FormatException('unknown contract_snapshot_sensitivity: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+///
+/// Axis `public_price_basis`. Unknown values throw (never a default).
+enum PublicPriceBasis {
+  /// 공시된 명시 조건의 예시 보험료
+  illustrative('illustrative', screenKo: "공시 예시", deprecatedAliases: ["public_disclosed"]),
+  /// 공개 요율·산식을 모두 확보해 재현
+  tableDerived('table_derived', screenKo: "요율표 재현", deprecatedAliases: []);
+
+  const PublicPriceBasis(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static PublicPriceBasis fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown public_price_basis: $code');
   }
 
   String toJson() => code;

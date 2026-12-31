@@ -1,6 +1,11 @@
 //! Append-only knowledge APIs. Use `KnowledgeRepository::connect` for durable service
 //! storage; `new` is an isolated in-memory repository for tests and offline checks.
+#[path = "../gaps/mod.rs"]
+pub mod gaps;
+#[path = "../isolation/mod.rs"]
+pub mod isolation;
 mod postgres_store;
+pub mod release;
 use onjeon_ontology::{
     candidate_view, check_constraints, Abox, CheckProfile, CodeUniverse, Violation, SECTIONS,
 };
@@ -10,6 +15,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::path::{Component, Path};
+
+pub mod structures;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnowledgeError {
@@ -251,8 +258,9 @@ impl KnowledgeRepository {
     }
     pub fn insert_premium(&mut self, premium: Value) -> Result<(), KnowledgeError> {
         self.refresh()?;
-        validate_premium(&premium)?;
+        let parsed = parse_premium(&premium)?;
         validate_acceptance(&premium, &self.decisions)?;
+        validate_premium(&parsed)?;
         self.check_raw_hashes(&premium, &self.allowlist)?;
         self.insert_section("premium_observations", premium)
     }
@@ -616,27 +624,7 @@ fn reject_fixture_path(path: &Path) -> Result<(), KnowledgeError> {
         Ok(())
     }
 }
-fn empty(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::Object(v)) => v.is_empty(),
-        Some(Value::Array(v)) => v.is_empty(),
-        Some(Value::String(v)) => v.is_empty(),
-        _ => false,
-    }
-}
-fn validate_premium(p: &Value) -> Result<(), KnowledgeError> {
-    if p.get("raw_amount")
-        .and_then(Value::as_i64)
-        .is_none_or(|v| v <= 0)
-        || empty(p.get("observed_at"))
-        || empty(p.get("evidence"))
-        || p.get("comparison_eligible")
-            .and_then(Value::as_bool)
-            .is_none()
-    {
-        return Err(KnowledgeError::InvalidPremium("required raw fields".into()));
-    }
+fn parse_premium(p: &Value) -> Result<onjeon_contracts::PremiumObservation, KnowledgeError> {
     if p.get("as_of")
         .is_some_and(|v| p.get("source_as_of") != Some(v))
     {
@@ -644,33 +632,20 @@ fn validate_premium(p: &Value) -> Result<(), KnowledgeError> {
             "use canonical source_as_of".into(),
         ));
     }
-    let missing = p
-        .get("missing_dimensions")
-        .and_then(Value::as_array)
-        .ok_or_else(|| KnowledgeError::InvalidPremium("missing_dimensions".into()))?;
-    let expected: BTreeSet<_> = [
-        ("conditions", "conditions"),
-        ("package_binding", "package_binding"),
-        ("source_as_of", "as_of"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| empty(p.get(*key)))
-    .map(|(_, name)| name)
-    .collect();
-    let actual: BTreeSet<_> = missing.iter().filter_map(Value::as_str).collect();
-    if actual != expected || actual.len() != missing.len() {
-        return Err(KnowledgeError::InvalidPremium(
-            "inaccurate missing_dimensions".into(),
-        ));
-    }
-    if p["comparison_eligible"] == true
-        && (!expected.is_empty()
-            || empty(p.get("comparison_basis_id"))
-            || p["review_status"] != "accepted")
+    serde_json::from_value(p.clone())
+        .map_err(|_| KnowledgeError::InvalidPremium("required raw fields".into()))
+}
+
+fn validate_premium(p: &onjeon_contracts::PremiumObservation) -> Result<(), KnowledgeError> {
+    if p.raw_amount.is_some_and(|v| v < 0)
+        || !onjeon_contracts::evidence_ref::is_rfc3339(&p.observed_at)
+        || p.evidence.is_empty()
+        || p.missing_dimensions.iter().collect::<BTreeSet<_>>().len() != p.missing_dimensions.len()
     {
-        return Err(KnowledgeError::InvalidPremium(
-            "ineligible comparison".into(),
-        ));
+        return Err(KnowledgeError::InvalidPremium("invalid raw fields".into()));
+    }
+    if let Some(issue) = onjeon_contracts::checks::check_premium_observation(p).first() {
+        return Err(KnowledgeError::InvalidPremium(issue.rule.into()));
     }
     Ok(())
 }
@@ -794,7 +769,7 @@ fn check_service_candidate(
                 violations.push(Violation::new("B4", id, e.to_string()));
             }
             if section == "premium_observations" {
-                if let Err(e) = validate_premium(row) {
+                if let Err(e) = parse_premium(row).and_then(|price| validate_premium(&price)) {
                     violations.push(Violation::new("K13", id, e.to_string()));
                 }
             }

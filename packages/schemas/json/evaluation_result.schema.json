@@ -6,10 +6,10 @@
   "description": "규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)",
   "properties": {
     "rule_id": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "rule_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "publication_state": {
       "$ref": "vocabulary.schema.json#/$defs/publication_state",
@@ -29,17 +29,16 @@
     "evidence_refs": {
       "type": "array",
       "items": {
-        "type": "string",
-        "minLength": 1
+        "$ref": "common.schema.json#/$defs/EvidenceRef"
       },
       "description": "규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다"
     },
     "schema_version": {
-      "$ref": "common.schema.json#/$defs/Identifier",
+      "$ref": "common.schema.json#/$defs/PublicIdentifier",
       "description": "규칙 DSL 판"
     },
     "engine_version": {
-      "$ref": "common.schema.json#/$defs/Identifier"
+      "$ref": "common.schema.json#/$defs/PublicIdentifier"
     },
     "eligibility": {
       "$ref": "vocabulary.schema.json#/$defs/tri"
@@ -165,6 +164,10 @@
         },
         "result": {
           "type": "string"
+        },
+        "evidence_ref": {
+          "$ref": "common.schema.json#/$defs/EvidenceRef",
+          "description": "규칙이 이 경로에 명시한 근거. 생략되면 규칙 수준 근거만 사용한다."
         }
       },
       "required": [
@@ -179,22 +182,16 @@
       "description": "계약 효과 결과. kind에 따라 effect(applies) 또는 conditional_effect(undetermined). 엔진 ContractEffectOut과 같은 형태",
       "properties": {
         "kind": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "contract_effect_kind",
-          "description": "none(효과 없음 또는 지급 사유 불성립), applies(성립), undetermined(판정 불가). 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/contract_effect_kind",
+          "description": "계약 효과 적용 여부"
         },
         "effect": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "contract_effect",
-          "description": "kind=applies일 때. none, void_refund_premium(무효·보험료 반환), terminated_pay_reserve(해지·책임준비금 지급). 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/contract_effect",
+          "description": "kind=applies일 때 적용되는 계약 효과"
         },
         "conditional_effect": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "contract_effect",
-          "description": "kind=undetermined일 때, 지급 사유가 성립하면 적용될 효과. 값은 effect와 같은 축"
+          "$ref": "vocabulary.schema.json#/$defs/contract_effect",
+          "description": "kind=undetermined일 때, 지급 자격이 성립하면 적용될 계약 효과"
         }
       },
       "required": [
@@ -212,6 +209,7 @@
     "AmountOut.kind=exact ⇒ krw만, range ⇒ min_krw·max_krw(min ≤ max)만, unknown ⇒ 금액 없음",
     "amount_issues가 있으면 amount 또는 conditional_amount의 kind는 unknown",
     "contract_effect.kind=applies ⇒ effect만, undetermined ⇒ conditional_effect만, none ⇒ 둘 다 없음",
-    "eligibility=false ⇒ contract_effect.kind=none, true ⇒ none|applies, unknown ⇒ none|undetermined"
+    "eligibility=false ⇒ contract_effect.kind=none, true ⇒ none|applies, unknown ⇒ none|undetermined",
+    "trace.evidence_ref는 동일 경로의 Rule.trace_evidence_refs에 일치하고 evaluation.evidence_refs에 포함된다"
   ]
 }

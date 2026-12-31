@@ -1,0 +1,18 @@
+$ python3 -I tools/task_test_coverage.py --task T-AP-04
+coverage-status-counts-acquired-only -> Acceptance.test_coverage_status_counts_acquired_only
+coverage-copy-requires-denominator -> Acceptance.test_coverage_copy_requires_denominator
+coverage-denominator-basis-independent -> Acceptance.test_coverage_denominator_basis_independent
+test_coverage_status_counts_acquired_only (task_coverage_T_AP_04.Acceptance.test_coverage_status_counts_acquired_only) ... ok
+test_coverage_copy_requires_denominator (task_coverage_T_AP_04.Acceptance.test_coverage_copy_requires_denominator) ... ok
+test_coverage_denominator_basis_independent (task_coverage_T_AP_04.Acceptance.test_coverage_denominator_basis_independent) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 1.731s
+
+OK
+T-AP-04: required=3, ran=3, skipped=0, expected_failures=0, coverage=PASS
+$ python3 -I tools/ci/check_i17.py
+I17 PASS public copy contains no static market-wide claims
+$ npm test -- status-api
+status-api PASS · loopback aggregate · matched denominator and 5 layers
+Test cohort only. Denominator is synthetic. No approved market counts.

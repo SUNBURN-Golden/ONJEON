@@ -15,6 +15,7 @@ import copy
 import importlib.util
 import json
 import re
+import tempfile
 import unittest
 import warnings
 from pathlib import Path
@@ -157,6 +158,24 @@ class G12PurposeTestIds(unittest.TestCase):
 
 
 class G17SharedManifests(unittest.TestCase):
+    def test_build_outputs_do_not_change_the_manifest_set(self):
+        declared = {"web": {"allowed_paths": ["apps/web/package-lock.json"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            web = repo / "apps/web"
+            web.mkdir(parents=True)
+            (web / "package.json").touch()
+            clean = sc.shared_manifest_paths(repo, declared)
+            self.assertEqual(clean, ["apps/web/package-lock.json", "apps/web/package.json"])
+
+            for path in ("apps/web/.next/package.json", "apps/web/dist/package.json",
+                         "apps/mobile/.dart_tool/pubspec.yaml", "apps/mobile/build/pubspec.lock",
+                         ".venv/lib/pyproject.toml"):
+                output = repo / path
+                output.parent.mkdir(parents=True)
+                output.touch()
+            self.assertEqual(sc.shared_manifest_paths(repo, declared), clean)
+
     def test_non_cargo_manifests_are_locked(self):
         data = tasks()
         by_id = {t["id"]: t for t in data["tasks"]}

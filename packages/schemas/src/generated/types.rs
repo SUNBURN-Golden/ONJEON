@@ -3,6 +3,112 @@
 use super::vocabulary::*;
 use serde::{Deserialize, Serialize};
 
+/// Largest whole-won amount that all wire clients can represent exactly.
+pub const MAX_KRW: i64 = 9_007_199_254_740_991;
+
+
+/// Public identifier checked against the K8 private namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PublicIdentifier(String);
+
+impl PublicIdentifier {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for PublicIdentifier {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl TryFrom<String> for PublicIdentifier {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if has_private_namespace(&value)
+            || value.is_empty()
+            || value.chars().any(|ch| ch.is_whitespace() || matches!(ch, '\u{1c}'..='\u{1f}' | '\u{feff}'))
+        {
+            return Err("expected a public identifier");
+        }
+        Ok(Self(value))
+    }
+}
+
+fn has_private_namespace(value: &str) -> bool {
+    const PRIVATE_NAMESPACES: [&str; 6] = ["contract", "person", "upload", "del", "consent", "assume"];
+    value.match_indices(':').any(|(end, _)| {
+        let namespace = value[..end]
+            .rsplit(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .next()
+            .unwrap_or("");
+        PRIVATE_NAMESPACES.iter().any(|prefix| namespace.eq_ignore_ascii_case(prefix))
+    })
+}
+
+
+/// Evaluation trace text checked against the K8 private namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct PublicText(String);
+
+impl PublicText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PublicText {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if has_private_namespace(&value) {
+            return Err("private identifier in public text");
+        }
+        Ok(Self(value))
+    }
+}
+
+
+/// Checked criteria release reference in a manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct CriteriaReleaseId(String);
+
+impl CriteriaReleaseId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CriteriaReleaseId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let (date, sequence) = value.strip_prefix("crel:")
+            .and_then(|suffix| suffix.split_once('-'))
+            .ok_or("expected a criteria release ID")?;
+        if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())
+            && !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Ok(Self(value));
+        }
+        Err("expected a criteria release ID")
+    }
+}
+
+fn deserialize_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 /// 속성 값 주장의 값 (02 §1.2)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssertionValue {
@@ -95,6 +201,77 @@ pub struct Assertion {
     pub created_by_run: String,
 }
 
+/// ClauseWord
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseWord {
+    pub text: String,
+    /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+    pub bbox: Vec<f64>,
+}
+
+/// ClauseExtractor
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseExtractor {
+    pub tool: String,
+    pub version: String,
+}
+
+/// 조항이 나타난 위치와 정확 인용. ID에는 좌표 접미어를 넣지 않는다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClauseOccurrence {
+    pub id: String,
+    pub segment_id: String,
+    pub raw_asset_id: String,
+    pub clause_path: String,
+    pub clause_path_basis: String,
+    pub page: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed_page: Option<String>,
+    pub coordinate_system: String,
+    /// 물리 쪽의 좌상단 원점 PDF 포인트. xmin, ymin, xmax, ymax 순서.
+    pub bbox: Vec<f64>,
+    pub quote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<ClauseWord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_headings: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_cell: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footnotes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_refs: Option<Vec<String>>,
+    pub extraction_edition: String,
+    pub extractor: ClauseExtractor,
+    pub review_status: ReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<HoldReason>,
+    pub origin: AssertionOrigin,
+    /// 인쇄된 조항 제목과 다른 식별 경로. 미지정 시 clause_path 자체를 사용한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_slug: Option<String>,
+}
+
+/// 코드 체계의 판과 그 판을 선택하는 약관 규칙. 같은 코드라도 판이 다르면 별개다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CodeSet {
+    pub id: String,
+    pub code_system: String,
+    pub edition: String,
+    pub notice: String,
+    pub notice_date: String,
+    pub effective: String,
+    /// 원문이 정한 판정 시점 필드(예: diagnosis_date)
+    pub judged_as_of: String,
+    pub reassess_after_revision: bool,
+    pub include_future_additions: bool,
+    pub ranges: Vec<String>,
+    pub raw_asset_id: String,
+    pub origin: AssertionOrigin,
+}
+
 /// 본문 지문. 지문은 근거 중 하나일 뿐 판 동일성을 승인하지 않는다(K14)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fingerprint {
@@ -114,17 +291,45 @@ pub struct RuleIdentity {
     pub release_id: Option<String>,
 }
 
-/// 금액과 출처. 화면의 금액은 금액마다 출처를 선언한다(화면 설계서 §11, 02 §2.4)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다. 요약서 근거의 적용 여부는 unverified다.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Amount {
-    pub krw: i64,
-    pub source: String,
-    /// 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence_kind: Option<String>,
-    /// 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub applicability: Option<String>,
+    pub display_status: DisplayStatus,
+    pub krw: Option<i64>,
+    pub source: Option<String>,
+    pub evidence_kind: EvidenceKind,
+    pub applicability: Applicability,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Amount")]
+struct AmountWire {
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    krw: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    source: Option<String>,
+    evidence_kind: EvidenceKind,
+    applicability: Applicability,
+}
+
+impl Serialize for Amount {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_amount(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        AmountWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = AmountWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_amount(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 결과 상태 네 축 (02 §1.4). 입력 최신성·지식 최신성·사용 제한·재현 가능
@@ -186,25 +391,57 @@ pub struct ViewValue {
     pub unit_path: Option<String>,
 }
 
-/// 뷰모델의 한 줄. 모든 줄은 근거를 가리키고 금액이 있으면 금액마다 출처를 선언한다(I6)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 공개 담보 상세의 한 줄. 근거를 가리키고 금액마다 출처를 선언한다(I6)
+#[derive(Debug, Clone, PartialEq)]
 pub struct ViewLine {
     /// 화면 문구
     pub line: String,
     pub display_status: DisplayStatus,
     /// 줄의 종류(예: 면책, 감액, 정의상 제외). 어휘 축 승격 대기
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// 근거 참조. 근거 사슬이 끊긴 줄은 사실로 표시하지 않는다(display_status=data_missing)
     pub refs: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amounts: Option<Vec<Amount>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<ViewValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gaps: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency: Option<DependencyStatus>,
+    pub dependency: Option<PublicNeedDependency>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ViewLine")]
+struct ViewLineWire {
+    line: String,
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    kind: Option<String>,
+    refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    amounts: Option<Vec<Amount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    values: Option<Vec<ViewValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    gaps: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    dependency: Option<PublicNeedDependency>,
+}
+
+impl Serialize for ViewLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_view_line(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        ViewLineWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ViewLine {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = ViewLineWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_view_line(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 결론이 의존하는 집합 (02 §1.6)
@@ -236,22 +473,51 @@ pub struct CompareColumn {
     pub display_status: DisplayStatus,
 }
 
-/// 축 하나의 한 열 값
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 축 하나의 한 열 값 요약서 근거의 적용 여부는 unverified다.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompareCell {
     pub sc_id: String,
     /// 화면에 보이는 값. 큰 금액 자리는 scenario: 출처만
     pub value: String,
-    /// terms, summary, disclosure, user_input. 어휘 축 승격 대기
-    pub evidence_kind: String,
-    /// applies, not_applies, unverified. 어휘 축 승격 대기
-    pub applicability: String,
+    pub evidence_kind: EvidenceKind,
+    pub applicability: Applicability,
     pub display_status: DisplayStatus,
     /// 근거 참조. 확인된 값·적용 여부·금액을 표시하는 셀에는 필수(check_compare_view)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amounts: Option<Vec<Amount>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "CompareCell")]
+struct CompareCellWire {
+    sc_id: String,
+    value: String,
+    evidence_kind: EvidenceKind,
+    applicability: Applicability,
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    amounts: Option<Vec<Amount>>,
+}
+
+impl Serialize for CompareCell {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_compare_cell(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        CompareCellWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompareCell {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = CompareCellWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_compare_cell(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 비교축 하나
@@ -311,6 +577,29 @@ pub struct CompareView {
     pub result_state: ResultState,
 }
 
+/// 계약에 적용된 조건의 분류 코드와 확인 근거
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotSpecialCondition {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cov_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_evidence: Option<String>,
+}
+
+/// 계약 사용 횟수. 계산에 쓰려면 기준일·기간 산정 기준·근거를 함께 확인해야 한다(DEC-O12 S2)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotUsageCounter {
+    pub kind: String,
+    pub count: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis_evidence: Option<String>,
+}
+
 /// 판매 구성 연결과 버전 일치 상태
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SalesConfigRef {
@@ -359,10 +648,10 @@ pub struct ContractSnapshot {
     pub sales_config_ref: SalesConfigRef,
     pub applied_editions: Vec<AppliedEdition>,
     pub components: Vec<SnapshotComponent>,
-    /// 특약 조건. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-    pub special_conditions: Vec<serde_json::Value>,
-    /// 사용 횟수. 항목 형식은 02 §1.4에 아직 없다(개인 영역 과제가 확정)
-    pub usage_counters: Vec<serde_json::Value>,
+    /// 보험 계약에 적용되는 개별 조건
+    pub special_conditions: Vec<SnapshotSpecialCondition>,
+    /// 계약에서 확인한 사용 횟수. 빈 목록은 확인된 사용 이력이 없음을 뜻한다
+    pub usage_counters: Vec<SnapshotUsageCounter>,
     /// 계약 스냅샷에 허용하는 개인 계약·건강 민감도 (02 §1.4)
     pub sensitivity: ContractSnapshotSensitivity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,7 +673,7 @@ pub struct DetailLayer {
     pub lines: Vec<ViewLine>,
 }
 
-/// 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
+/// 공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoverageDetail {
     pub release_id: String,
@@ -476,6 +765,21 @@ pub struct DiscoveryManifest {
     pub listings: Vec<DiscoveryListing>,
 }
 
+/// 원본의 물리 쪽 구획. 약관 판 연결은 accepted realizes 주장에 둔다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentSegment {
+    pub id: String,
+    pub raw_asset_id: String,
+    pub page_from: i64,
+    pub page_to: i64,
+    pub doc_role: DocRole,
+    pub seg_rule_ver: String,
+    pub boundary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<Fingerprint>,
+    pub origin: AssertionOrigin,
+}
+
 /// 오류 응답 (02_구현계약 §4). 미확인·보류는 오류가 아니라 HTTP 200의 정상 결과다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ErrorResponse {
@@ -526,26 +830,29 @@ pub struct TraceEntry {
     pub path: String,
     pub op: String,
     pub result: String,
+    /// 규칙이 이 경로에 명시한 근거. 생략되면 규칙 수준 근거만 사용한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
 }
 
 /// 계약 효과 결과. kind에 따라 effect(applies) 또는 conditional_effect(undetermined). 엔진 ContractEffectOut과 같은 형태
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContractEffectResult {
-    /// none(효과 없음 또는 지급 사유 불성립), applies(성립), undetermined(판정 불가). 어휘 축 승격 대기
-    pub kind: String,
-    /// kind=applies일 때. none, void_refund_premium(무효·보험료 반환), terminated_pay_reserve(해지·책임준비금 지급). 어휘 축 승격 대기
+    /// 계약 효과 적용 여부
+    pub kind: ContractEffectKind,
+    /// kind=applies일 때 적용되는 계약 효과
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<String>,
-    /// kind=undetermined일 때, 지급 사유가 성립하면 적용될 효과. 값은 effect와 같은 축
+    pub effect: Option<ContractEffect>,
+    /// kind=undetermined일 때, 지급 자격이 성립하면 적용될 계약 효과
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conditional_effect: Option<String>,
+    pub conditional_effect: Option<ContractEffect>,
 }
 
 /// 규칙 엔진 평가 결과. packages/rules-engine의 직렬화와 같은 형태다(시험이 엔진 출력으로 확인한다)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvaluationResult {
-    pub rule_id: String,
-    pub rule_version: String,
+    pub rule_id: PublicIdentifier,
+    pub rule_version: PublicIdentifier,
     /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication_state: Option<PublicationState>,
@@ -556,8 +863,8 @@ pub struct EvaluationResult {
     /// 규칙이 인코딩한 근거 조항(불변 원칙 5). 릴리스에 속한(release_id가 있거나 candidate·released인) 규칙은 한 개 이상이고, fixture_only 규칙만 빈 목록을 허용한다
     pub evidence_refs: Vec<String>,
     /// 규칙 DSL 판
-    pub schema_version: String,
-    pub engine_version: String,
+    pub schema_version: PublicIdentifier,
+    pub engine_version: PublicIdentifier,
     pub eligibility: Tri,
     pub payout: PayoutResult,
     /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
@@ -675,24 +982,53 @@ pub struct NeedResult {
     pub result_state: ResultState,
 }
 
-/// 내 계약 납입액(현재 유지 기준선)
+/// ParameterRow
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParameterRow {
+    pub date_from: String,
+    pub date_from_inclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_to: Option<String>,
+    pub date_to_inclusive: bool,
+    pub elapsed_from: i64,
+    pub elapsed_from_inclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_to: Option<i64>,
+    pub elapsed_to_inclusive: bool,
+    pub value: i64,
+}
+
+/// 공시 표. 약관 필드의 parameter_from 관계 대상은 이 표의 id다. 열린 상한에는 관측 시각이 필요하다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParameterTable {
+    pub id: String,
+    pub raw_asset_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    pub date_key: String,
+    pub elapsed_unit: DurationUnit,
+    pub value_unit: String,
+    pub rows: Vec<ParameterRow>,
+    pub origin: AssertionOrigin,
+}
+
+/// 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurrentPaid {
-    /// 만원, 보기용
-    pub man: f64,
+    pub krw: i64,
     pub basis: PriceBasis,
     pub as_of: String,
 }
 
-/// 월 예산 슬라이더. 단위는 만원이며 판정과 정렬은 원 단위 정확값으로 한다
+/// 월 예산 슬라이더. 판정과 정렬에는 정수 원을 쓰고 만원 표시는 정수 원에서 계산한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
-    pub value_man: f64,
+    pub value_krw: i64,
     pub set_by_user: bool,
-    pub min_man: f64,
-    pub max_man: f64,
-    pub step_man: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_krw: i64,
+    pub max_krw: i64,
+    pub step_krw: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub current_paid: Option<CurrentPaid>,
 }
 
@@ -711,24 +1047,61 @@ pub struct ConditionMatch {
     pub not_in_source: Vec<String>,
 }
 
-/// 가격 줄. 후보 범위의 두 값은 서로 다른 후보 상품의 확인된 가격이며 보간 값이 아니다
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 가격 줄. 확인된 가격은 정수 원, 끝점별 관측 참조, 가격 기준, 기준일과 후보 수를 제공한다. 그 밖의 상태에는 가격 미확인 사유를 제공한다.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PriceLine {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_status: DisplayStatus,
     pub basis: Option<PriceBasis>,
-    /// 만원, 보기용. 후보 범위면 두 값(최저·최고)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub man: Option<Vec<f64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidates: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpriced: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price_unavailable_reason: Option<PriceUnavailableReason>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition_match: Option<ConditionMatch>,
+    /// 원 단위 후보 가격. 하나는 단일 가격, 둘은 순서에 관계없이 다른 후보의 최저·최고 가격이다. 관측 참조와 배열의 같은 위치에서 대응한다.
+    pub krw: Option<Vec<i64>>,
+    /// 각 krw 값과 같은 배열 위치에 해당 후보의 가격 관측 ID를 둔다.
+    pub premium_observation_ids: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "PriceLine")]
+struct PriceLineWire {
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    basis: Option<PriceBasis>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    candidates: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    as_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    unpriced: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    price_unavailable_reason: Option<PriceUnavailableReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    condition_match: Option<ConditionMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    krw: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    premium_observation_ids: Option<Vec<String>>,
+}
+
+impl Serialize for PriceLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_price_line(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        PriceLineWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PriceLine {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = PriceLineWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_price_line(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 해소되지 않은 항목. 행의 hold_count·data_missing_count는 이 목록에서 센다
@@ -750,7 +1123,6 @@ pub struct PlanGroup {
     pub row_label: RowLabel,
     pub price_line: PriceLine,
     pub coverage_occurrence_ids: Vec<String>,
-    pub premium_observation_ids: Vec<String>,
     pub unresolved_items: Vec<UnresolvedItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub need: Option<NeedSummary>,
@@ -764,14 +1136,18 @@ pub struct NeedSummary {
     pub reasons: Vec<NeedReason>,
 }
 
-/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9)
+/// 차이 항목 하나. 줄어드는 것도 항상 계산한다(I9). 자료를 확인하지 못했거나 가격 기준이 다르면 금액을 확정할 수 없다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffItem {
     pub diff_type: DiffType,
     pub amounts: Vec<Amount>,
+    /// 비교 항목이 영향을 주는 현재 안 또는 보완안의 담보 판 참조.
+    pub coverage_refs: Vec<String>,
+    /// 차이 판단의 증거 사슬 진입점. 수치가 없는 차이도 근거를 제공한다(I6).
+    pub refs: Vec<String>,
 }
 
-/// 차이 묶음
+/// 차이 묶음. 각 차이 유형의 묶음은 어휘 정본을 따르며 모든 대응을 회귀 시험에서 대조한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanDiffGroup {
     pub group: DiffGroup,
@@ -781,6 +1157,7 @@ pub struct PlanDiffGroup {
 /// 두 안의 차이
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanDiff {
+    #[serde(with = "crate::checks::plan_diff_groups")]
     pub groups: Vec<PlanDiffGroup>,
 }
 
@@ -851,13 +1228,13 @@ pub struct PremiumDerivation {
     pub reproduction_record_ref: Option<String>,
 }
 
-/// 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
+/// 공개 가격 관측치. 원시 관측은 공백이 있어도 보존하고 비교 자격은 따로 둔다 (02_구현계약 §1.2, PREMIUM_DATA_CONTRACT)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PremiumObservation {
     pub id: String,
     /// 공시 가격이 적용되는 상품의 식별자. 상품명과 구분한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub product_ref: Option<String>,
+    pub product_ref: Option<PublicIdentifier>,
     /// 가격이 적용되는 판매 구성 판(개정판·판매 채널 포함)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sales_config_ref: Option<String>,
@@ -875,7 +1252,7 @@ pub struct PremiumObservation {
     /// 관측하거나 산출한 금액(정수 원). value_state가 observed 또는 derived이면 필수, 다른 상태에서는 생략하거나 null
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_amount: Option<i64>,
-    pub price_basis: PriceBasis,
+    pub price_basis: PublicPriceBasis,
     /// 가격 근거와 별개인 파생 방식. value_state=derived이면 none이 아니어야 하고, 그 외에는 none이거나 생략한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derivation_kind: Option<DerivationKind>,
@@ -905,15 +1282,15 @@ pub struct PremiumObservation {
     pub conditions: Option<std::collections::BTreeMap<String, String>>,
     /// 조건마다 어디서 왔는지(차원 -> 출처)
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub condition_sources: Option<std::collections::BTreeMap<String, String>>,
+    pub condition_sources: Option<std::collections::BTreeMap<String, PublicIdentifier>>,
     /// none, requires_main, source_bundle, requires_base_contract (PREMIUM_DATA_CONTRACT). 어휘 축 승격 대기
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_binding: Option<String>,
-    /// 원문에 없는 조건 차원
+    /// 누락된 최상위 비교 필드는 이름 그대로 기록한다(conditions, package_binding, source_as_of, payment_cycle, comparison_basis_id). 공개 DB의 기존 as_of 표기는 source_as_of의 별칭이다. 개별 조건은 conditions.<키>로 지정한다. 필드나 별칭과 겹치지 않고 conditions.로 시작하지 않는 조건 키는 키만 적어도 된다. 이름에는 유니코드 White_Space 이외의 문자가 있어야 한다
     pub missing_dimensions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comparison_basis_id: Option<String>,
-    /// 금액, 가격 대상과 구성, 조건, 기준일을 덮는 적용 기간과 원문 판을 확인하고 accepted일 때만 true (K13)
+    pub comparison_basis_id: Option<PublicIdentifier>,
+    /// 금액을 관측하거나 산출했고 조건·구성·기준일·납입주기·비교 기준 ID와 가격 대상·적용 기간·원문 판이 확인되며 accepted일 때만 true (K13)
     pub comparison_eligible: bool,
     pub value_state: ValueState,
     /// 금액을 알 수 없는 이유. value_state가 observed 또는 derived이면 금지, 다른 상태에서는 필수
@@ -926,22 +1303,195 @@ pub struct PremiumObservation {
     pub origin: AssertionOrigin,
 }
 
+/// 필요성 결론의 이유 한 건. 종류에 맞는 근거가 없는 이유는 결과에 실리지 않는다 (02 §1.5)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedReason {
+    /// fact, criteria_eval, user_assumption, calc_result, unknown. 어휘 축 승격 대기
+    pub statement_kind: String,
+    pub text_template_id: PublicIdentifier,
+    /// criteria_eval 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub criterion_version_ref: Option<String>,
+    pub evidence: Vec<String>,
+    /// fact 이유의 근거(릴리스 안 accepted 주장)
+    pub assertion_refs: Vec<String>,
+    /// calc_result 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub eval_ref: Option<String>,
+    /// unknown 이유의 근거
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub unknown_overlap: Option<Vec<PublicUnknownOverlap>>,
+    /// user_assumption 이유의 근거. 같은 요청의 explicit_assumptions 객체 키를 정확히 가리킨다
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub request_assumption_key: Option<PublicIdentifier>,
+}
+
+/// 결론이 기대는 미확인 항목 (02 §1.6)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicUnknownOverlap {
+    #[serde(rename = "ref")]
+    pub ref_: PublicIdentifier,
+    /// not_found, hold, conflicting, ambiguous, input_missing. 어휘 축 승격 대기
+    pub state: String,
+}
+
+/// 공개 필요성 판단의 보류 상태와 미확인 근거
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedDependency {
+    /// kept, held, partial. 어휘 축 승격 대기
+    pub dependency_state: String,
+    pub unknown_overlap: Vec<PublicUnknownOverlap>,
+}
+
+/// 결론을 바꾸는 입력. 판단 기능이 정한다(AI는 질문만 다듬는다)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicDecisiveInput {
+    pub input: PublicIdentifier,
+    pub why_it_changes_verdict: String,
+}
+
+/// 공개 필요성 판단 결과: 명시 가정과 공개 근거에 따른 네 가지 결론
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicNeedResult {
+    /// need_result id. 형식이 02 §1.1에 아직 없다
+    pub id: PublicIdentifier,
+    pub release_id: String,
+    /// 적용 승인된 기준 릴리스가 있을 때만
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criteria_release_id: Option<String>,
+    pub input_hash: String,
+    /// keep, no_add, hold, review_add. 종합 점수·순위는 없다
+    pub verdict: NeedVerdict,
+    pub reasons: Vec<PublicNeedReason>,
+    pub decisive_inputs: Vec<PublicDecisiveInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency: Option<PublicNeedDependency>,
+    pub result_state: ResultState,
+}
+
+/// 공개 시나리오의 엔진 결과. 근거, 입력명, 계산 사유, trace에서 개인 네임스페이스를 금지한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicEvaluationResult {
+    pub rule_id: PublicIdentifier,
+    pub rule_version: PublicIdentifier,
+    /// 규칙이 속한 릴리스. fixture 규칙만 null
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub release_id: Option<String>,
+    pub rule_content_hash: String,
+    /// 규칙이 인코딩한 근거 조항(불변 원칙 5)
+    pub evidence_refs: Vec<PublicIdentifier>,
+    /// 규칙 DSL 판
+    pub schema_version: PublicIdentifier,
+    pub engine_version: PublicIdentifier,
+    pub eligibility: Tri,
+    pub payout: PayoutResult,
+    /// 규칙이 계약 자체에 미치는 효과(rule-0.2, G23). 엔진이 rule-0.2를 지원한 뒤(PR #105)로는 항상 실린다. 그 전 엔진 빌드의 결과에는 없으므로 선택 필드다. 없음은 '효과 없음'이 아니라 '엔진이 보고하지 않음'이다
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub contract_effect: Option<ContractEffectResult>,
+    pub missing_inputs: Vec<PublicIdentifier>,
+    /// 금액이 미확인일 때의 연산 사유. 실제로 누락된 입력은 missing_inputs에 별도로 담는다
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub amount_issues: Option<Vec<PublicCalculationIssue>>,
+    pub trace: Vec<PublicTraceEntry>,
+    pub input_snapshot_hash: String,
+    /// 평가한 규칙의 공개 상태. 이전 엔진 빌드의 결과를 읽을 수 있도록 생략을 허용한다
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub publication_state: Option<PublicationState>,
+}
+
+/// 평가 trace 한 노드
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicTraceEntry {
+    pub path: PublicIdentifier,
+    pub op: PublicIdentifier,
+    pub result: PublicText,
+    /// 규칙이 명시한 공개 근거. evaluation.evidence_refs에 있어야 한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<PublicIdentifier>,
+}
+
+/// 금액을 결정할 수 없는 연산의 구조화된 사유
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicCalculationIssue {
+    pub code: CalculationIssueCode,
+    /// 원인이 발생한 연산의 평가 trace 경로
+    pub path: PublicIdentifier,
+}
+
+/// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicInputJudgement {
+    pub input_name: PublicIdentifier,
+    pub value: Tri,
+    /// 판정 주체. 02 §2.4에 값 집합이 없다. 어휘 축 승격 대기
+    pub judged_by: String,
+    pub evidence_assertion_ids: Vec<String>,
+}
+
+/// 입력 단계가 계산을 막은 이유 (02 §1.7 resolve_chain Blocked)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicBlockedBy {
+    /// no_uses_edition, multiple_candidates, scope_unknown, application_scope_unverified, applies_from_other_edition_unmodeled, competing_editions, link_unapproved, edition_identity_unconfirmed, cov_not_in_edition, no_rule. 어휘 축 승격 대기
+    pub reason: String,
+    pub held_conclusions: Vec<PublicIdentifier>,
+}
+
+/// 설명 문장. 금액은 금액마다 출처를 선언한다
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicExplain {
+    pub template_id: PublicIdentifier,
+    pub text: String,
+    pub amounts: Vec<Amount>,
+}
+
+/// 공개 시나리오 결과: 엔진 결과, 입력 판정, 설명, 보류
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PublicScenarioResult {
+    /// 모든 응답은 release_id를 echo한다
+    pub release_id: String,
+    pub cov_id: String,
+    /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub evaluation: Option<PublicEvaluationResult>,
+    pub judgements: Vec<PublicInputJudgement>,
+    pub blocked_by: Vec<PublicBlockedBy>,
+    pub remaining_gaps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub explain: Option<PublicExplain>,
+    /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing
+    pub display_status: DisplayStatus,
+    pub result_state: ResultState,
+    /// 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    pub result_code: Option<String>,
+}
+
+/// 내용 주소로 보관한 원본 바이트. URL과 시각은 관측 레코드에 둔다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawAsset {
+    pub id: String,
+    pub sha256: String,
+    pub bytes: i64,
+    pub object_key: String,
+    pub observation_refs: Vec<String>,
+}
+
 /// 릴리스가 읽는 구성원 ID 목록(정렬). 이 목록뿐이다 (02 §1.3)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReleaseMembers {
-    pub raw_assets: Vec<String>,
-    pub segments: Vec<String>,
-    pub terms_editions: Vec<String>,
-    pub terms_lineages: Vec<String>,
-    pub clauses: Vec<String>,
-    pub nodes: Vec<String>,
-    pub assertions: Vec<String>,
-    pub conflicts: Vec<String>,
-    pub gaps: Vec<String>,
-    pub premium_observations: Vec<String>,
+    pub raw_assets: Vec<PublicIdentifier>,
+    pub segments: Vec<PublicIdentifier>,
+    pub terms_editions: Vec<PublicIdentifier>,
+    pub terms_lineages: Vec<PublicIdentifier>,
+    pub clauses: Vec<PublicIdentifier>,
+    pub nodes: Vec<PublicIdentifier>,
+    pub assertions: Vec<PublicIdentifier>,
+    pub conflicts: Vec<PublicIdentifier>,
+    pub gaps: Vec<PublicIdentifier>,
+    pub premium_observations: Vec<PublicIdentifier>,
     /// 판단 기준 릴리스는 별도 ID로 고정하고 참조만 한다
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub criteria_release_ref: Option<String>,
+    pub criteria_release_ref: Option<CriteriaReleaseId>,
 }
 
 /// 사용한 모델. 식별자 원문은 싣지 않고 해시만 싣는다
@@ -990,6 +1540,31 @@ pub struct ReleaseManifest {
     pub withdrawal_reason: Option<String>,
 }
 
+/// 정식 근거를 쓰는 규칙 DSL 전송 형식. 표현식과 내용 해시는 엔진이 검증한다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    pub rule_id: String,
+    pub rule_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_id: Option<String>,
+    pub schema_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<String>,
+    pub inputs: std::collections::BTreeMap<String, InputType>,
+    pub eligibility: serde_json::Value,
+    pub amount: serde_json::Value,
+    pub unknown_policy: String,
+    pub publication_state: PublicationState,
+    pub evidence_refs: Vec<String>,
+    /// 평가 trace 경로를 규칙 근거 한 건에 연결한다. 키 존재와 소속은 엔진이 검증한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_evidence_refs: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_effect: Option<ContractEffect>,
+}
+
 /// 입력 단계 판정. 규칙 근거와 분리한다 (02 §2.4)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputJudgement {
@@ -1023,19 +1598,53 @@ pub struct ScenarioResult {
     pub release_id: String,
     pub cov_id: String,
     /// 엔진 결과. 막혔으면(blocked_by) 엔진 호출 0건이라 없다
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub evaluation: Option<EvaluationResult>,
     /// 필수 날짜 계산이 지원 범위를 벗어나면 ONJ-TW-U-011. HTTP 200 판단 불가로 display_status=hold, evaluation 생략, blocked_by는 빈 배열
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub result_code: Option<String>,
     pub judgements: Vec<InputJudgement>,
     pub blocked_by: Vec<BlockedBy>,
     pub remaining_gaps: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub explain: Option<Explain>,
     /// 금액 계산 사유(evaluation.amount_issues)가 있으면 hold, 필요한 입력만 누락되면 input_missing. confirmed는 결정된 payout과 알려진 금액을 요구한다
     pub display_status: DisplayStatus,
     pub result_state: ResultState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub dependency: Option<DependencyStatus>,
+}
+
+/// 보관된 원본을 받은 한 번의 관측. source_id는 원장의 src: 식별자다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceObservation {
+    pub id: String,
+    /// 수집기 보관 키와 출처 원장이 공유하는 평면 source_id. 관측 참조에는 src:registry/<source_id>/1로 넣는다.
+    pub source_id: String,
+    pub observed_at: String,
+    pub url: String,
+    pub raw_asset_id: String,
+    pub sha256: String,
+    pub bytes: i64,
+    pub content_type: String,
+    pub doc_role: DocRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_change: Option<SourceChange>,
+}
+
+/// TermsEditionPart
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TermsEditionPart {
+    pub role: String,
+    pub fingerprint: Fingerprint,
+}
+
+/// 보통약관 또는 특약 본문 판. 구성의 실현 관계는 accepted realizes 주장이다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TermsEdition {
+    pub id: String,
+    pub edition_status: String,
+    pub parts: Vec<TermsEditionPart>,
 }

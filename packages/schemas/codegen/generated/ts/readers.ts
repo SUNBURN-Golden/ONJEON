@@ -55,6 +55,16 @@ export function readNumber(value: unknown, path: string): number {
   return value;
 }
 
+export function boundedInteger(maximum: number, minimum = -Infinity): Reader<number> {
+  return (value, path) => {
+    const integer = readInteger(value, path);
+    if (integer < minimum || integer > maximum) {
+      throw new TypeError(`${path}: integer outside the allowed range`);
+    }
+    return integer;
+  };
+}
+
 export function readBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new TypeError(`${path}: expected a boolean`);
   return value;
@@ -62,17 +72,30 @@ export function readBoolean(value: unknown, path: string): boolean {
 
 export const readAny: Reader<unknown> = (value) => value;
 
-export function arrayOf<T>(read: Reader<T>): Reader<T[]> {
+export function arrayOf<T>(read: Reader<T>, minItems = 0, maxItems = Infinity): Reader<T[]> {
   return (value, path) => {
     if (!Array.isArray(value)) throw new TypeError(`${path}: expected an array`);
+    if (value.length < minItems || value.length > maxItems) {
+      throw new TypeError(`${path}: invalid array length`);
+    }
     return Array.from(value, (item, index) => read(item, `${path}[${index}]`));
   };
+}
+
+export function frozenArrayOf<T>(read: Reader<T>, minItems = 0, maxItems = Infinity): Reader<readonly T[]> {
+  const readArray = arrayOf(read, minItems, maxItems);
+  return (value, path) => Object.freeze(readArray(value, path));
 }
 
 export function mapOf<T>(read: Reader<T>): Reader<Record<string, T>> {
   return (value, path) => Object.fromEntries(
     Object.entries(readObject(value, path)).map(([key, item]) => [key, read(item, `${path}[${JSON.stringify(key)}]`)]),
   );
+}
+
+export function frozenMapOf<T>(read: Reader<T>): Reader<Readonly<Record<string, T>>> {
+  const readMap = mapOf(read);
+  return (value, path) => Object.freeze(readMap(value, path));
 }
 
 export function nullable<T>(read: Reader<T>): Reader<T | null> {
@@ -87,4 +110,65 @@ export function vocabulary<T>(parse: (value: unknown) => T): Reader<T> {
       throw new TypeError(`${path}: unknown vocabulary value`);
     }
   };
+}
+
+type Branch = false | {
+  properties?: Record<string, Branch>;
+  required?: readonly string[];
+  items?: Branch;
+  pattern?: string;
+  minimum?: number;
+  minItems?: number;
+  maxItems?: number;
+  uniqueItems?: boolean;
+  if?: Branch;
+  then?: Branch;
+  else?: Branch;
+};
+
+function branchError(value: unknown, path: string, branch: Branch): string | undefined {
+  if (branch === false) return `${path}: forbidden in this state`;
+  if (typeof value === "number" && branch.minimum !== undefined && value < branch.minimum) {
+    return `${path}: below minimum`;
+  }
+  if (Array.isArray(value)) {
+    if (value.length < (branch.minItems ?? 0) || value.length > (branch.maxItems ?? Infinity)) {
+      return `${path}: invalid array length`;
+    }
+    if (branch.uniqueItems && new Set(value).size !== value.length) {
+      return `${path}: duplicate items`;
+    }
+  }
+  if (typeof value === "string" && branch.pattern !== undefined &&
+      !new RegExp(branch.pattern).test(value)) {
+    return `${path}: invalid format`;
+  }
+  if (Array.isArray(value) && branch.items !== undefined) {
+    for (const [index, item] of value.entries()) {
+      const error = branchError(item, `${path}[${index}]`, branch.items);
+      if (error) return error;
+    }
+  } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const fields = value as Record<string, unknown>;
+    for (const key of branch.required ?? []) {
+      if (!hasField(fields, key)) return `${path}.${key}: missing required field`;
+    }
+    for (const [key, child] of Object.entries(branch.properties ?? {})) {
+      if (hasField(fields, key)) {
+        const error = branchError(fields[key], `${path}.${key}`, child);
+        if (error) return error;
+      }
+    }
+  }
+  if (branch.if !== undefined) {
+    const matched = branchError(value, path, branch.if) ? branch.else : branch.then;
+    if (matched !== undefined) return branchError(value, path, matched);
+  }
+}
+
+export function checkConditional(fields: Record<string, unknown>, path: string,
+                          condition: Branch, whenTrue: Branch, whenFalse: Branch = {}): void {
+  const branch = branchError(fields, path, condition) ? whenFalse : whenTrue;
+  const error = branchError(fields, path, branch);
+  if (error) throw new TypeError(error);
 }

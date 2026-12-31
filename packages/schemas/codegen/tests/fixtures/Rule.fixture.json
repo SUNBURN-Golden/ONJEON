@@ -1,0 +1,23 @@
+{
+  "example_kind": "synthetic_not_a_real_product",
+  "rule_id": "fixture-rule-001",
+  "rule_version": "1",
+  "schema_version": "rule-0.2",
+  "inputs": {
+    "pay": "bool"
+  },
+  "eligibility": "pay",
+  "amount": {
+    "krw": 5000000
+  },
+  "unknown_policy": "use_three_valued_logic_never_default_to_zero",
+  "publication_state": "fixture_only",
+  "evidence_refs": [
+    "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+  ],
+  "trace_evidence_refs": {
+    "eligibility": "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "amount": "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+  }
+}

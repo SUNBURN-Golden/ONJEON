@@ -25,11 +25,20 @@ done
 export PATH="$pgbin:$PATH"
 cluster="$(mktemp -d /tmp/onjeon-kn04.XXXXXXXXXX)"
 started=0
+# A successful initdb reports a random data path, and pg_ctl prints a timing-
+# dependent progress bar. Keep both on failure without polluting replay logs.
+fixture_step() {
+    local status
+    "$@" >"$cluster/step.log" && return 0
+    status=$?
+    cat "$cluster/step.log" >&2
+    return "$status"
+}
 cleanup() {
     rc=$?
     trap - EXIT
     if [[ "$started" == 1 || -e "$cluster/data/postmaster.pid" ]]; then
-        if ! "$pgbin/pg_ctl" -D "$cluster/data" -m immediate -w -t 45 stop >&2; then
+        if ! fixture_step "$pgbin/pg_ctl" -D "$cluster/data" -m immediate -w -t 45 stop >&2; then
             echo "Fixture shutdown failed. Preserving its directory." >&2
             exit 1
         fi
@@ -39,15 +48,15 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-"$pgbin/initdb" -D "$cluster/data" -A trust -U postgres >&2
-"$pgbin/pg_ctl" -D "$cluster/data" -o "-c listen_addresses='' -k $cluster -p 5432 -c fsync=off" \
+fixture_step "$pgbin/initdb" -D "$cluster/data" -A trust -U postgres >&2
+fixture_step "$pgbin/pg_ctl" -D "$cluster/data" -o "-c listen_addresses='' -k $cluster -p 5432 -c fsync=off" \
     -l "$cluster/server.log" -w -t 45 start >&2
 started=1
 export PGHOST="$cluster" PGPORT=5432 PGUSER=postgres PGDATABASE=knowledge_fixture_only
 "$pgbin/createdb" "$PGDATABASE" >&2
 bash infra/db/public/apply.sh >&2
 "$pgbin/psql" -X -q -v ON_ERROR_STOP=1 --single-transaction -f services/knowledge/migrations/001_repository.sql >&2
-"$pgbin/postgres" --version >&2
+fixture_step "$pgbin/postgres" --version
 printf '%s\n' "$cluster"
 # EOF from the test releases this fixture, including on a test panic.
 rc=0

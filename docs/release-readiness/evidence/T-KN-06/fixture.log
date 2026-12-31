@@ -1,0 +1,19 @@
+environment=test, synthetic input, scripted providers
+$ cargo test --locked --offline -p onjeon-ai-review review
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+
+running 3 tests
+test review_single_family_stays_pending_and_production_is_disabled ... ok
+test review_uses_two_families_and_links_immutable_decisions ... ok
+test review_disagreement_holds_and_never_counts_as_an_approval ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s

@@ -1,0 +1,9 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-AP-03
+T-AP-03: required_test_ids=[] (no required-ID tests declared)
+$ cargo test --all --locked --offline -- --skip python_codegen_suite_passes (selected results)
+test tests::scenarios_idempotency_and_held ... ok
+$ bash tools/gate/s1_mock.sh
+screen-evidence-chain PASS · coverage and scenario · 5,000,000원 · 제7조 12쪽 · 12.5,24,405.5,35 · one tap
+T-OP-10 PASS environment=test held_engine_calls=0 shadow_reports=1 service_rejected=true
+docs/gates/s1/mock/report.json

@@ -1,0 +1,41 @@
+$ python3 tools/vocab_check.py
+compatible with 1.9.0 (9220fa02e20c0209052840d58a707ae3a27a5d16): +5 axes, +17 values
+vocabulary ok: 55 axes, 288 values
+$ python3 -I packages/schemas/codegen/gen.py --check
+ok: 33 generated files are up to date
+$ python3 -I -m unittest discover -s packages/schemas/codegen/tests -p test_schemas.py -k Fixtures.test_amount_evidence_axes_required -v
+test_amount_evidence_axes_required (test_schemas.Fixtures.test_amount_evidence_axes_required) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.008s
+
+OK
+$ python3 -I tools/task_test_coverage.py --task T-CT-08
+amount-evidence-axes-required -> AmountEvidence.test_required_axes
+test_required_axes (task_coverage_T_CT_08.AmountEvidence.test_required_axes) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.155s
+
+OK
+T-CT-08: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS
+$ cargo test --offline --locked -p onjeon-contracts --lib --tests -- --skip python_codegen_suite_passes
+test tests::view_model_tests::amount_evidence_axes_required ... ok
+test tests::view_model_tests::headline_amount_requires_valid_confirmed_scenario_and_terms ... ok
+test result: ok. 125 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 8.14s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+$ ONJ_REQUIRE_TOOLCHAINS=1 bash packages/schemas/codegen/build_check.sh
+Rust: built
+TypeScript: built, fixtures type-check (Version 5.9.3)
+✔ amount and comparison evidence axes are required and summary stays unverified (0.424314ms)
+Dart: analyzed, round-tripped and checked vocabulary (Dart SDK version: 3.13.5 (stable) (Tue Sep 29 01:00:52 2026 -0700) on "linux_x64")
+RESULT: all three languages build
+$ ONJ_REQUIRE_BASELINE=1 bash packages/schemas/codegen/check_compat.sh contracts-0.1.0
+BREAKING   field type changed: Amount.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field became required: Amount.evidence_kind
+BREAKING   field type changed: Amount.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
+BREAKING   field became required: Amount.applicability
+BREAKING   field type changed: CompareCell.evidence_kind: string pattern=^[a-z][a-z0-9_]*$ -> enum evidence_kind
+BREAKING   field type changed: CompareCell.applicability: string pattern=^[a-z][a-z0-9_]*$ -> enum applicability
+version 0.1.0 -> 0.2.0: 76 breaking, 33 compatible change(s)
+compatible with contracts-0.1.0 (breaking, major bumped)

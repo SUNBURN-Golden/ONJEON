@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:onjeon_api/public_client.dart';
 import 'package:onjeon_contracts/onjeon_contracts.dart';
 
 /// The three ways into the app (Part 3 section 43.4). None of them asks for a PDF,
@@ -15,6 +16,22 @@ enum EntryPoint {
 
 /// What the user chose on the way in. Nothing here is sent anywhere.
 class AppSession extends ChangeNotifier {
+  AppSession({
+    PublicReader? preview,
+    this.coverageId = const String.fromEnvironment('ONJEON_COVERAGE_ID'),
+  }) : _preview = preview;
+
+  final String coverageId;
+  final PublicReader? _preview;
+  static const _origin = String.fromEnvironment('ONJEON_API_URL');
+  late final PublicReader? _configured = _origin.isEmpty
+      ? null
+      : PublicClient(Uri.parse(_origin));
+
+  /// S1 is a test release. Never show it outside the labelled example session.
+  PublicReader? get preview =>
+      synthetic && coverageId.isNotEmpty ? _preview ?? _configured : null;
+
   EntryPoint? _entry;
   final PolicyHoldingsStatus _holdings = PolicyHoldingsStatus.skipped;
 

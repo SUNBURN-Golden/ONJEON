@@ -57,12 +57,17 @@ def collect(root, listing):
     if len(versions) != 1:
         raise ValueError(f"expected one ENGINE_VERSION literal in {ENGINE_SOURCE}")
     axes = json.loads((root / "packages/schemas/vocabulary.json").read_text(encoding="utf-8"))["axes"]
-    rules = []
+    rules = set()
+    rule_versions = set()
     for path, rule in validation_check.current_rules(root, load_rules(root)).items():
         if not rule.get("rule_id") or rule.get("publication_state") != "fixture_only":
             raise ValueError(f"invalid real-clause fixture: {Path(path).name}")
-        rules.append(rule["rule_id"])
-    if not rules or len(set(rules)) != len(rules) or not axes:
+        key = (rule["rule_id"], rule.get("rule_version"))
+        if key in rule_versions or Path(path).stem != key[0]:
+            raise ValueError(f"duplicate or misnamed rule: {key}")
+        rule_versions.add(key)
+        rules.add(key[0])
+    if not rules or not axes:
         raise ValueError("missing vocabulary/rules or duplicate rule IDs")
     counts.update(engine_version=versions[0], real_clause_rules=len(rules), vocabulary_axes=len(axes),
                   tamper_tests=len(validation_check.mutations()))

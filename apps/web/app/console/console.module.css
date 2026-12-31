@@ -1,0 +1,4 @@
+.navigation { padding-block:1.25rem; border-block:1px solid var(--line); margin:1.5rem 0; }
+.navigation a[aria-current] { text-decoration:underline; color:var(--accent); }
+.review { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:2rem; padding:1rem 0; border-bottom:1px solid var(--line); }
+.review svg { display:block; width:100%; }

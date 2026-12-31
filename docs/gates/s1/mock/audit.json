@@ -1,0 +1,251 @@
+{
+  "decisions": [
+    {
+      "audit_log_sha256": "f89fac302aa2ecaa953b354d95f760e2b38cdb1b8cd1291f8b27d204c01c145f",
+      "code_checks_passed": true,
+      "cross_doc_conflict_free": true,
+      "decided_at": "2026-10-01T09:00:00Z",
+      "environment": "test",
+      "families_count": 2,
+      "id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "outcome": "accepted",
+      "prompt_version": "ai-review-1",
+      "provider_family_labels": [
+        "mock-a",
+        "mock-b"
+      ],
+      "redteam_counterexamples": 0
+    },
+    {
+      "audit_log_sha256": "9e47d643137086988389eef7681f2943ceb8ce6fdf5716af357cf918074adeca",
+      "code_checks_passed": true,
+      "cross_doc_conflict_free": true,
+      "decided_at": "2026-10-01T09:00:00Z",
+      "environment": "test",
+      "families_count": 2,
+      "id": "rd:01H8XGJWBWBAQ4Z4RN3XPQ3BDY",
+      "outcome": "accepted",
+      "prompt_version": "ai-review-1",
+      "provider_family_labels": [
+        "mock-a",
+        "mock-b"
+      ],
+      "redteam_counterexamples": 0
+    }
+  ],
+  "environment": "test",
+  "held_assertion": {
+    "created_by_run": "mock-extract-disagreement",
+    "criticality": "c0",
+    "evidence": [
+      {
+        "ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+        "role": "basis"
+      }
+    ],
+    "extractor": {
+      "prompt_version": "extract",
+      "tool": "ai-review",
+      "version": "ai-review-1"
+    },
+    "hold_reason": "agent_disagreement",
+    "id": "a:01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+    "onto_version": "onto-0.2",
+    "origin": "pipeline",
+    "predicate": "benefit_amount",
+    "review_decision_id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+    "review_status": "hold",
+    "scope": {
+      "document": "seg:ddc33e4e3517:p12-14:terms:seg-1.0",
+      "sales_config": "sc:01BX5ZZKBKACTAV9WEVGEMMVRY"
+    },
+    "subject": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+    "time": {
+      "observed_at": "2026-10-01T09:00:00Z",
+      "recorded_at": "2026-10-01T09:00:00Z"
+    },
+    "value": {
+      "amount_form": "fixed_krw",
+      "normalized": 5000000,
+      "raw": "5,000,000원",
+      "unit": "KRW",
+      "value_kind": "fixed"
+    },
+    "value_state": "observed"
+  },
+  "held_decision": {
+    "audit_log_sha256": "18e4a6f8574aebb54f43711e8beda6c23dc6cce2ba058a74dab8eb229b1fafc0",
+    "code_checks_passed": false,
+    "cross_doc_conflict_free": true,
+    "decided_at": "2026-10-01T09:00:00Z",
+    "environment": "test",
+    "families_count": 2,
+    "id": "rd:01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+    "outcome": "hold",
+    "prompt_version": "ai-review-1",
+    "provider_family_labels": [
+      "mock-a",
+      "mock-b"
+    ],
+    "redteam_counterexamples": 0
+  },
+  "review_records": [
+    {
+      "approval_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
+      "assertion_sha256": "bc90363d655a0d11b8e0df9db35954656d3429b43fda2f2351040f456159be7f",
+      "calls": [
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "extract",
+            "provider_family_label": "mock-a"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "approve",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "red-team",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-amount",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        }
+      ],
+      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "code_checks_passed": true,
+      "counterexamples": 0,
+      "cross_doc_conflict": false,
+      "degraded": true,
+      "proposal_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
+      "source_sha256": "36e45c3a3e8e312e353776ba5e19319b67dd57acf671c7806a4af95cf203bb9e"
+    },
+    {
+      "approval_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
+      "assertion_sha256": "7a3769178593c6dfac3f5cab42c8af988475306923c9af1e48d2fe9e7747897b",
+      "calls": [
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "extract",
+            "provider_family_label": "mock-a"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "approve",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "red-team",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-realization",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        }
+      ],
+      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "code_checks_passed": true,
+      "counterexamples": 0,
+      "cross_doc_conflict": false,
+      "degraded": true,
+      "proposal_sha256": "ee8111969509d649c1be3a59a7cb5c4b3502824b40fa6dd607fd34723c8868fb",
+      "source_sha256": "93ac3155630ac24096777b1a586fc5e6bd32771d40a729b1d7c563b5b78b4940"
+    },
+    {
+      "approval_sha256": "55cfe19453ae5e988d7d692bc2e69fc5ead72bcb099e51b78a95d2b6986ae987",
+      "assertion_sha256": "31ee749ef6b031c8435815ee46ea32f2124f798c4f3697731b85553983797ae5",
+      "calls": [
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "extract",
+            "provider_family_label": "mock-a"
+          },
+          "run_id": "mock-extract-disagreement",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "approve",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-disagreement",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        },
+        {
+          "attempt": 0,
+          "cost_micro_units": 0,
+          "latency_ms": 0,
+          "model": {
+            "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+            "prompt_version": "red-team",
+            "provider_family_label": "mock-b"
+          },
+          "run_id": "mock-extract-disagreement",
+          "schema_version": "ai-review-1",
+          "status": "ok"
+        }
+      ],
+      "clause_sha256": "3d453413c1d6026f372af1b7fe573a8df9026c587f6ff4794ffadc471421649b",
+      "code_checks_passed": false,
+      "counterexamples": 0,
+      "cross_doc_conflict": false,
+      "degraded": true,
+      "proposal_sha256": "1601f234cfed21bcad8bd4d17dd909d047a5d8403e10fb37286ba704cb1ce269",
+      "source_sha256": "877cd9d57f804045aa76f979925f3b2f1597c9530631433a2f54e208f4628f00"
+    }
+  ],
+  "service_rejected": true
+}

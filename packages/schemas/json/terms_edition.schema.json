@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "terms_edition.schema.json",
+  "title": "TermsEdition",
+  "description": "보통약관 또는 특약 본문 판. 구성의 실현 관계는 accepted realizes 주장이다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/TermsEditionId"
+    },
+    "edition_status": {
+      "type": "string",
+      "pattern": "^(confirmed|identity_unconfirmed)$"
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TermsEditionPart"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "id",
+    "edition_status",
+    "parts"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "TermsEditionPart": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "pattern": "^(본문|참조 별표|참조 정의)$"
+        },
+        "fingerprint": {
+          "$ref": "common.schema.json#/$defs/Fingerprint"
+        }
+      },
+      "required": [
+        "role",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

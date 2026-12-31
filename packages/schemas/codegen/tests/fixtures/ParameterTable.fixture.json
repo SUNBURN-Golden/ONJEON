@@ -1,0 +1,31 @@
+{
+  "id": "f_care_cost_param",
+  "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "observed_at": "2026-10-01T09:00:00Z",
+  "date_key": "enrollment_date",
+  "elapsed_unit": "calendar_month",
+  "value_unit": "KRW",
+  "rows": [
+    {
+      "date_from": "2025-01-01",
+      "date_from_inclusive": true,
+      "date_to": "2026-01-01",
+      "date_to_inclusive": false,
+      "elapsed_from": 0,
+      "elapsed_from_inclusive": true,
+      "elapsed_to": 12,
+      "elapsed_to_inclusive": false,
+      "value": 10000
+    },
+    {
+      "date_from": "2026-01-01",
+      "date_from_inclusive": true,
+      "date_to_inclusive": false,
+      "elapsed_from": 0,
+      "elapsed_from_inclusive": true,
+      "elapsed_to_inclusive": false,
+      "value": 12000
+    }
+  ],
+  "origin": "fixture"
+}

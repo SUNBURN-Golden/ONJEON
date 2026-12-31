@@ -14,4 +14,8 @@ psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --single-transaction "${target[@]}" 
   -f "$here/../criteria/02_grants.sql" \
   -f "$here/03_engine_version.sql" \
   -f "$here/04_premium_derivation.sql" \
-  -f "$here/05_premium_unknown_amount.sql"
+  -f "$here/05_premium_unknown_amount.sql" \
+  -f "$here/06_premium_eligibility_state.sql" \
+  -f "$here/07_premium_raw_conditions.sql" \
+  -f "$here/08_premium_components.sql" \
+  -f "$here/09_premium_comparison_basis.sql"

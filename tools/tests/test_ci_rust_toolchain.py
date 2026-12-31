@@ -44,11 +44,12 @@ class CiRustToolchain(unittest.TestCase):
     def test_ci_build_lint_and_test_commands_use_the_lockfile(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         commands = re.findall(r'(?m)^\s+run: (cargo (?:build|clippy|test)\b[^\n]*)', workflow)
-        # Two runner builds, runner test, workspace lint/test, and two standalone test manifests.
-        self.assertEqual(len(commands), 7)
+        # Two runner builds, runner test, workspace lint/test, and three standalone test manifests.
+        self.assertEqual(len(commands), 8)
         for manifest in (
             "packages/rules-engine/order-tests/Cargo.toml",
             "services/scenario-api/Cargo.toml",
+            "services/knowledge/premium/Cargo.toml",
         ):
             with self.subTest(manifest=manifest):
                 self.assertTrue(any(
@@ -68,7 +69,8 @@ class CiRustToolchain(unittest.TestCase):
                 self.assertEqual(expected, channel)
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
-        self.assertIn(f"rustup toolchain install {expected} --profile minimal", readme)
+        self.assertIn(f"rustup toolchain install {expected} --profile minimal --component rustfmt --component clippy",
+                      readme)
         self.assertIn(f'rustup override set --path "$PWD" {expected}', readme)
 
     @unittest.skipUnless(shutil.which("rustup") and shutil.which("cargo"), "Rust tools not installed")

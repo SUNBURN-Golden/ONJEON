@@ -38,6 +38,7 @@
   원문의 ID 집합이 정적 목록과 같은지 확인한다. G17은 Cargo뿐 아니라 npm·Flutter·Python
   manifest·lockfile을 잠그는지, G20은 증거가 관찰 가능한 산출물을 가리키며 픽스처·미확보
   사유만으로 완료를 주장하지 않는지 검사한다.
+  G12d는 과제별 필수 ID와 시험 설명, 실행 명령, 개별 완료 기준과 시험 등록 경로를 대조한다.
   동작 통과는 별도 unittest와 dry_run.py --scenario all --require-all로 검증한다.
   07_수정대응표.md: 지적마다 변경 위치·시험 종류·증명 범위·미검증
 """
@@ -123,6 +124,56 @@ def check(fid, name, ok, detail, kind="기계"):
 
 
 # ---------- 공통 도구 ----------
+def product_test_contract_problems(tasks):
+    """Check obligations only; unimplemented task suites are checked at task completion."""
+    problems = []
+    products = [t for t in tasks.values() if t["id"] not in DAEMON_RECORD_TASKS]
+    if not products:
+        return ["no product tasks"]
+    test_id = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][a-z0-9]+)+")
+    for t in products:
+        tid = t["id"]
+        command = f"python3 -I tools/task_test_coverage.py --task {tid}"
+        scope = f"tools/task_tests/{tid}/**"
+        ids, tests = t.get("required_test_ids"), t.get("tests")
+        valid_ids = isinstance(ids, list) and all(isinstance(i, str) and test_id.fullmatch(i) for i in ids)
+        if not valid_ids or len(ids) != len(set(ids)):
+            problems.append(f"{tid}: invalid/duplicate required_test_ids")
+            continue
+        if not isinstance(tests, list) or not all(isinstance(c, str) for c in tests):
+            problems.append(f"{tid}: invalid tests")
+            continue
+        if tests.count(command) != 1:
+            problems.append(f"{tid}: must run exactly once: {command}")
+        criteria = t.get("done_criteria")
+        if not isinstance(criteria, list) or not all(isinstance(c, str) for c in criteria):
+            problems.append(f"{tid}: invalid done_criteria")
+            continue
+        if criteria.count(command) != 1:
+            problems.append(f"{tid}: expected one required-ID completion criterion")
+        # Inline references in completion criteria do not replace the single
+        # description required in tests. Each must belong to this task.
+        for criterion in criteria:
+            for ref in re.findall(rf"\b시험\s+({test_id.pattern})(?![A-Za-z0-9_-])", criterion):
+                if ref not in ids:
+                    problems.append(f"{tid}: unregistered prose test in done_criteria: {ref}")
+        if any(not isinstance(t.get(field), list) or scope not in t[field]
+               for field in ("allowed_paths", "conflict_paths")):
+            problems.append(f"{tid}: coverage suite needs allowed/conflict path {scope}")
+        described = []
+        for description in tests:
+            if not description.lstrip().startswith("시험 "):
+                continue
+            match = re.match(rf"시험 ({test_id.pattern})(?=[:(\s])", description)
+            if not match or match[1] not in ids:
+                problems.append(f"{tid}: prose test has no required ID: {description}")
+            else:
+                described.append(match[1])
+        if set(ids) != set(described) or len(described) != len(set(described)):
+            problems.append(f"{tid}: required IDs and prose descriptions must match exactly once")
+    return problems
+
+
 def daemon_test_inventory(repo):
     """Read the two literal scenario registries without importing/executing their code.
 
@@ -356,13 +407,17 @@ SHARED_MANIFEST_NAMES = frozenset({
     "yarn.lock", "pubspec.yaml", "pubspec.lock", "pyproject.toml", "poetry.lock",
     "go.mod", "go.sum",
 })
+# 로컬 빌드 산출물과 설치된 의존성의 manifest는 저장소 공용 파일이 아니다.
+MANIFEST_SKIP_DIRS = frozenset({
+    ".dart_tool", ".git", ".next", ".venv", "build", "dist", "node_modules", "target",
+})
 
 
 def shared_manifest_paths(repo, tasks):
     """저장소의 공용 manifest·lockfile 경로(상대·슬래시)와 과제가 명시한 미생성 경로."""
     out = set()
     for root, dirs, files in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in (".git", "target", "node_modules")]
+        dirs[:] = [d for d in dirs if d not in MANIFEST_SKIP_DIRS]
         for name in files:
             if name in SHARED_MANIFEST_NAMES:
                 out.add(os.path.relpath(os.path.join(root, name), repo).replace(os.sep, "/"))
@@ -687,6 +742,10 @@ def run(repo, T=None, D=None):
     ok = cov["required_count"] > 0 and cov["fixture_matches"] and not any(
         cov[k] for k in ("missing", "unlisted", "repeated", "repeated_required", "repeated_scenarios", "errors"))
     check("latewrite", "G12b T-OP-00 필수 시험 ID마다 등록된 시나리오 함수가 있고 모의 목록과 일치", ok, cov)
+    # G12d checks the contract. Suites run separately at task completion.
+    product_problems = product_test_contract_problems(tasks)
+    check("ci", "G12d 과제별 필수 시험 ID와 설명·실행 명령·완료 기준·등록 경로 일치",
+          not product_problems, product_problems)
     # G14 실제 실행기 검증 과제가 모의 검증(dry-run)과 분리되어 있다(추가 기준 5)
     real = [t for t in tasks.values() if t.get("verification_kind") == "real_executor"]
     mock = [t for t in tasks.values() if t.get("verification_kind") == "dry_run"]

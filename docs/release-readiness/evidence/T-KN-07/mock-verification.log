@@ -1,0 +1,16 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-KN-07
+test_release_frozen_members (task_coverage_T_KN_07.Acceptance.test_release_frozen_members) ... ok
+test_release_referenced_nodes_frozen (task_coverage_T_KN_07.Acceptance.test_release_referenced_nodes_frozen) ... ok
+test_release_usage_restriction_separate (task_coverage_T_KN_07.Acceptance.test_release_usage_restriction_separate) ... ok
+test_release_future_supersedes_frozen (task_coverage_T_KN_07.Acceptance.test_release_future_supersedes_frozen) ... ok
+Ran 4 tests in 2.442s
+OK
+T-KN-07: required=4, ran=4, skipped=0, expected_failures=0, coverage=PASS
+$ cargo test --all --locked --offline -- --skip python_codegen_suite_passes (selected results)
+test release::tests::release_explain_must_match_amount_and_exclusion ... ok
+test release::tests::release_frozen_members ... ok
+test release::tests::release_future_supersedes_frozen ... ok
+test release::tests::release_usage_restriction_separate ... ok
+test release::tests::release_referenced_nodes_frozen ... ok
+test shadow::tests::shadow_detects_amount_changes ... ok

@@ -3,7 +3,7 @@
   "$id": "coverage_detail.schema.json",
   "title": "CoverageDetail",
   "type": "object",
-  "description": "담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)",
+  "description": "공개 담보 상세 뷰모델 (02_구현계약 §2.4, 화면 설계서 §11)",
   "properties": {
     "release_id": {
       "$ref": "common.schema.json#/$defs/ReleaseId"

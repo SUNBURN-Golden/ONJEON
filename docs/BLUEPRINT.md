@@ -1,6 +1,6 @@
 # 온전 설계도 (Blueprint) v1.0
 
-2026-10-09 최초 작성·채택(ADR-0011) | 2026-12-08 현황 갱신(Audit 9, §7·§9·§11·§13) | 이 문서가 구현의 단일 기준이다.
+2026-10-09 최초 작성·채택(ADR-0011) | 2026-12-31 현황 갱신(§7·§8·§9·§11 원시 가격 보존 및 비교 자격) | 이 문서가 구현의 단일 기준이다.
 
 ## 0. 이 문서의 역할
 
@@ -146,7 +146,12 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 검사한다. 거부된 응답은 `fetch_failed`로 기록하고
 현재 해시 비교·다운로드 캐시·원본 보관·성공 관측에서 제외한다. [Audit 9 검증 증거](blueprint/audits/2026-12-01_detect_soft_block_saved_as_changed.md).
 
-동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 버전 표기에는 이 기준을 적용한다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. 표본 기준값 갱신과 실측 상태는 [V1 검증 자료](blueprint/validation/README.md#html-본문-해시)를 따르며, 갱신에 필요한 원본 사본 제공은 [위임 결정](decisions/audit7-pipeline-contract-hash-rule.md)으로 기록했다.
+동적 HTML의 현재 본문 해시 규칙은 `html-visible-text-v3`이다. §0.1에 따라 `DATA_PIPELINE_CONTRACT` §3·§3.1의 규칙 표기는 아래 적용 규칙으로 읽는다. 본문 해시는 같은 규칙으로 계산한 기준값과 비교하는 보조 지표다. 바이트 SHA-256이 다르고 본문 해시가 같으면 `bytes_changed_content_same`으로 기록하고, 수집한 바이트와 그 SHA-256은 별도로 보존한다. HTML 표본 3건의 v3 기준값은 R2 원본의 바이트 SHA-256을 대조해 갱신했다. [V1 검증 자료](blueprint/validation/README.md#html-본문-해시) · [원본 사본 제공 결정](decisions/audit7-pipeline-contract-hash-rule.md).
+
+| 데이터 파이프라인 계약 | 기존 표기 | 적용 규칙 |
+|---|---|---|
+| [§3](data/DATA_PIPELINE_CONTRACT.md#3-문서-복원과-조항-단위) | `html-visible-text-v1` | `html-visible-text-v3` |
+| [§3.1](data/DATA_PIPELINE_CONTRACT.md#31-원본-보관과-두-검사-adr-0015-제공자-adr-0016) | `html-visible-text-v1` | `html-visible-text-v3` |
 
 출처 하나의 연결·리다이렉트·본문 읽기·재시도에는 120초를 함께 적용한다. 보관본 재현은
 추출·OCR 명령당 120초, 도구 버전 조회당 10초를 적용하고 임시 원본과 OCR 이미지를 정리한다.
@@ -164,22 +169,30 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 |---|---|---|---|
 | SourceRegistry / DiscoveryManifest | 소스, 조회 조합, 종료 증거, 차단 구간 | L0 | DATA_PIPELINE_CONTRACT §1 |
 | ExpectedDocument / ExpectedPrice | 기대 문서·가격 지점, 발견 상태, 누락 사유 | L0 | 위와 가격 수집 명세 §4.4 |
-| RawAsset | 바이트 해시(=보관 키), URL, 관측 시각, 응답 증거. R2 원본 버킷, 덮어쓰기 없음 | L1 | 제2부 §24, DATA_PIPELINE_CONTRACT §3.1, [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) |
-| SourceObservation | 한 번의 수집: URL, 시각, 받은 바이트의 해시·크기·형식, 변경 감지 결과 | L0~L1 | DATA_PIPELINE_CONTRACT §3.1 |
+| RawAsset | 바이트 해시·크기, 불변 보관 키, 관측 참조. R2 원본 버킷, 덮어쓰기 없음 | L1 | DATA_PIPELINE_CONTRACT §3.1, [공유 계약](../packages/schemas/json/raw_asset.schema.json), [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md) |
+| SourceObservation | 한 번의 수집 URL·관측 시각, 출처 ID, 받은 바이트의 해시·크기·형식 | L0~L1 | DATA_PIPELINE_CONTRACT §3.1, [공유 계약](../packages/schemas/json/source_observation.schema.json) |
 | DerivedOutput | 원본 해시별 추출·OCR 결과와 도구·버전. 원본과 다른 버킷 | L2 | DATA_PIPELINE_CONTRACT §3.1 |
-| ClauseOccurrence | 문서 버전, 조항 경로, 페이지, 좌표, 정확 인용 | L2 | DATA_PIPELINE_CONTRACT §3 |
+| DocumentSegment | 원본 참조, 물리 쪽 범위, 문서 역할, 구획 경계, 본문 지문 | L2 | [공유 계약](../packages/schemas/json/document_segment.schema.json) |
+| ClauseOccurrence | 구획·원본, 조항 경로, 페이지, 좌표, 정확 인용, 추출 판 | L2 | DATA_PIPELINE_CONTRACT §3, [공유 계약](../packages/schemas/json/clause_occurrence.schema.json) |
 | FieldAssertion | raw·정규화 값, 단위, value_state, 근거, 적용 범위, 추출·검증 이력 | L3~L4 | 제2부 §29 |
 | PremiumObservation | `value_state`와 금액 또는 미확인 사유, 상품·판매 구성 판·담보 참조, 가입금액을 포함한 주계약·특약 구성과 묶음, 조건·조건 출처, 기준일·적용 기간, 가격 근거·원문 판, 비교 기준 | L3~L5 | PREMIUM_DATA_CONTRACT, 가격 수집 명세 |
 | CodeSet | 코드 체계, 개정차수, 고시·시행일, 판정 시점 규칙 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
 | ParameterTable | 약관이 밖으로 위임한 값의 공시 표: 키 구간, 열린 구간 관측 시각, 원문 해시 | L3~L5 | DATA_PIPELINE_CONTRACT §4 |
+| TermsEdition | 약관 본문 판 ID, 참조 별표·정의까지의 구성, 판 동일성 상태 | L5 | [공유 계약](../packages/schemas/json/terms_edition.schema.json) |
 | ProductVersion / CoverageOccurrence | 회사, 채널, 판매 기간, 문서 묶음, 담보 발생본 | L5 | 제2부 §27 |
-| Rule | rule_id, rule_version, publication_state, release_id, 내용 해시, 근거, DSL | L6 | 엔진 README, 제3부 §49 |
+| Rule | rule_id, rule_version, publication_state, release_id, 근거·trace 경로별 근거, DSL. 내용 해시는 엔진이 계산 | L6 | [공유 계약](../packages/schemas/json/rule.schema.json), 엔진 README, 제3부 §49 |
 | EvaluationResult | 지급 판정, 금액, 누락 입력, trace, 규칙 식별 정보 | L6 | 엔진 코드 |
 | ReleaseManifest | 원문 해시, 스키마·사전·모델·프롬프트·엔진·규칙 버전 | L7 | DATA_PIPELINE_CONTRACT §7 |
 | PersonalPolicy / Profile / Consent | 가입내역 상태, 확인 여부, 민감도 | 개인 영역 | 제3부 §46~47 |
-| PlanView 등 뷰모델 | plan_id, input_hash, release_id, plan_action, unresolved_items | L8 | 화면 설계서 §11 |
+| PlanView 등 뷰모델 | `plan_id`, `input_hash`, `release_id`, `plan_action`, `unresolved_items`, 정수 원 예산·가격, 차이별 담보·근거 참조 | L8 | [공유 스키마](../packages/schemas/README.md), 화면 설계서 §11 |
 
-M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공유 스키마와 생성 타입은 S0의 T-CT-10이 맡는다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
+M1의 RawAsset·SourceObservation·ClauseOccurrence 공유 스키마와 생성 타입은 Audit 9에서 구현했다. T-CT-10에서 CodeSet·ParameterTable과 해당 계약 시험을 추가했다. T-CT-08은 금액마다 근거 종류와 적용 여부를 요구한다. 독립 검토와 서비스 승인은 별도다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
+
+뷰모델의 `Amount`가 `confirmed`이면 정수 원 `krw`와 `source`를 함께 보낸다. 그 밖의 상태는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다. `ViewLine.refs`는 근거를 하나 이상 담고, 두 안 비교의 각 `DiffItem`은 영향받는 담보 판 `coverage_refs`와 증거 사슬의 진입점 `refs`를 각각 하나 이상 담는다.
+
+`unknown`과 `price_basis_diff` 차이 항목에는 확정 금액을 둘 수 없다. JSON Schema와 생성 클라이언트는 담보·근거 참조 형식 및 어휘 정본의 차이 유형과 묶음 대응을 검사한다. 내장 차이와 `POST /v1/plans/{id}/diff`의 독립 응답은 같은 공유 차이 계약을 사용한다.
+
+`PlanView`의 예산 판정·정렬은 `Budget.*_krw`, `CurrentPaid.krw`, `PriceLine.krw`를 사용한다. 전송 금액은 0원부터 9,007,199,254,740,991원까지의 정수다. 화면은 원 값을 10,000으로 나눠 만원 표시를 계산한다. 가격 줄이 `confirmed`이면 원 단위 후보 가격 한 개 또는 두 개, 가격 기준(`basis`), 기준일과 후보 수를 제공한다. 각 `PriceLine.krw` 값은 같은 배열 위치의 `PriceLine.premium_observation_ids`에 대응한다. 범위에는 서로 다른 관측 ID와 후보 두 개 이상이 필요하다. 생성자는 각 관측의 대상 후보와 금액을 대조한다. 소비자는 후보의 최솟값과 최댓값에 같은 단위 변환과 반올림을 적용한다. 그 밖의 가격 상태는 미확인 사유를 제공하며 가격 값과 끝점 관측 ID는 생략한다. 시나리오 API는 반환 전에 공유 계약을 검사하고 범위 밖 지급액은 계약 오류로 처리한다. [Audit 9 계약 검증](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md).
 
 ### 5.2 근거 사슬
 
@@ -188,15 +201,20 @@ M1의 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable 공
 ```text
 화면의 숫자·문장
  → 뷰모델 (release_id, input_hash)
- → EvaluationResult (rule_id, rule_version, publication_state, release_id, rule_content_hash, evidence_refs, trace)
- → Rule (DSL, evidence_refs)
- → FieldAssertion (값, 상태, 검수 결정)
- → ClauseOccurrence (페이지, 좌표, 정확 인용)
- → RawAsset (바이트 해시)
- → SourceRegistry (URL, 관측 시각)
+ → EvaluationResult (release_id, rule_id, rule_version, publication_state, rule_content_hash, evidence_refs, trace)
+ → Rule (DSL, evidence_refs, trace_evidence_refs)
+ → FieldAssertion (Assertion.id, 값, 상태, 검수 결정)
+ → ClauseOccurrence (페이지, 좌표, 정확 인용, 추출 판)
+ → DocumentSegment
+   ├─ accepted realizes → TermsEdition
+   └→ RawAsset (바이트 해시, 보관 키)
+     → SourceObservation (원본 해시, URL, 관측 시각)
+     → SourceRegistry (출처 ID)
 ```
 
-가격은 PremiumObservation → RawAsset 경로로 같은 방식이다. 사슬이 한 칸이라도 끊긴 정보는 화면에 사실로 나가지 않는다(I6).
+규칙 파일은 릴리스가 고정한 경로별 바이트 SHA-256으로 검증한다. 규칙과 평가는 릴리스 ID, 규칙 ID·판·정규화 내용 SHA-256으로 잇는다. 근거 참조 `assertion:<ulid>`는 접두어만 바꿔 같은 ULID의 `Assertion.id = a:<ulid>`를 찾는다. 규칙이 조항을 직접 인용하면 해당 담보의 현행 승인 C0 주장에 같은 `basis` 참조가 있어야 한다. 조항의 좌표 접미어가 있으면 저장된 좌표와 대조한다. 구획은 해당 릴리스의 현행 승인 `realizes`와 `confirmed` 본문 판으로, 원본은 전체 해시와 관측 참조로 잇는다. 관측의 `source_id`는 수집기·출처 원장과 같은 평면 ID이고, 관측 참조에서는 `src:registry/<source_id>/1`로 표기한다.
+
+`trace[].evidence_ref`에는 규칙이 해당 경로에 명시한 근거만 싣는다. 경로 근거가 없으면 규칙 수준 근거를 쓰고 화면에 ‘조항별 설명 없음’을 표시한다. 가격은 PremiumObservation → RawAsset 경로를 사용한다. 사슬이 한 칸이라도 끊긴 정보는 화면에 사실로 나가지 않는다(I6). [조인 규칙](../packages/schemas/evidence_ref.md)
 
 설명·조건 비교·가격 비교·계산 자격은 별도 capability다. 아래 이용 등급이 높다는 이유로 다른 기능을 자동 활성화하지 않는다(ADR-0012). 검증된 설명은 계산 불가 상품에도 제공한다.
 
@@ -269,6 +287,7 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | 스택 | Rust(API·엔진·워커), Python(문서 복원·OCR 격리), Flutter, Next.js, PostgreSQL | ADR-0001 |
 | 로컬 객체 저장소 | Compose의 S3 호환 SeaweedFS. 공개·개인 영역별 독립 서버, 합성 픽스처용 | [ADR-0001](decisions/ADR-0001-기술-스택.md), [로컬 Compose](../infra/compose/README.md) |
 | 원본·파생 보관소 | Cloudflare R2 비공개 버킷, 원본·파생 분리. 접근·잠금·대량 수집 관문은 §12 | [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md), 비용 제한 [ADR-0017](decisions/ADR-0017-R2-비용-제한.md) |
+| 공개 가격 | 근거·관측 시각이 있는 원시 금액을 보존한다. 조건·구성·기준일의 공백은 기록하고 비교 자격을 보류한다 | [ADR-0024](decisions/ADR-0024-원시-가격-보존과-비교-자격.md) |
 | 개발·검증 자료 | 엔진·앱·관제 검증은 합성 픽스처로 시작하고 실제 공시 수집·검수는 병행한다. 실데이터 관문과 제품 완료 증거는 §9를 따른다 | [ADR-0002](decisions/ADR-0002-합성-픽스처-우선.md) |
 | 계산 | 서버의 규칙 엔진 하나 | [ADR-0003](decisions/ADR-0003-규칙-엔진-단일-구현.md) |
 | 접근성 | 첫 출시 소비자 앱·공개 웹의 최소 접근성 개발·검증 기준. 위임 결정·가역·사용자 확정 아님(§12.1) | [ADR-0021](decisions/ADR-0021-첫-출시-최소-접근성.md) |
@@ -295,6 +314,8 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 
 [Audit 8 ADR 상태·저장소 대조 증거](blueprint/audits/2026-12-01_adr_status_sweep.md).
 
+- [가격 수집 명세](masterplan/가격_수집_명세.md#1-결정과-원칙) §1 항목 1("조건 없는 가격은 저장하지 않는다")과 [§15 항목 2(15.2)](masterplan/가격_수집_명세.md#15-테스트-시나리오-수락-기준)("가입금액 조건이 없는 가격은 `observed`가 되지 않는다")는 §0.1·§10 규칙 5에 따라 I7로 대체하며 부록의 구 문구는 적용하지 않는다(부록 파일은 허용 경로 밖이라 원문 미수정). 공시 금액과 원문 근거·관측 시각을 보존하고 공백을 기록한다. 가입금액을 모르면 공시 금액은 `observed`로 저장하고 비교 자격은 보류한다. [시스템 계약 §8.1](blueprint/SYSTEM_CONTRACT.md#81-가격-수집-명세-정정) · [결정 원장 §2](blueprint/DECISIONS.md#2-충돌-해소표) · [ADR-0024](decisions/ADR-0024-원시-가격-보존과-비교-자격.md).
+
 ## 8. 설계 불변식
 
 검사 가능한 약속이다. 테스트나 정적 검사로 강제될 때만 "구현"으로 표시한다.
@@ -306,15 +327,15 @@ V0 기관 분모는 `data/registry/insurers.csv`와 `data/registry/cooperatives_
 | I1 | 미확인은 0원·없음·거짓이 되지 않는다 | 엔진 골든·건전성 테스트(실제 조항 7개, `null`·키 누락, [Audit 3 증거](blueprint/audits/2026-10-28_engine_invariant_tests_strengthen.md))·온톨로지 금액 표시·비교 자체 시험([Audit 4 증거](blueprint/audits/2026-10-30_ontology_check_unknown_as_zero.md))·공유 보험료 관측 계약 시험([Audit 8 증거](blueprint/audits/2026-11-25_premium_unknown_as_zero.md))·계약 스냅샷·가격 관측 금액의 nullable/value_state 시험([Audit 10 증거](../tools/evidence/audit10-unknown-money-required-int/README.md))·일부 수익자 고의 시 교보 검증 규칙의 지급 판정 보류([Audit 8 G11 증거](blueprint/audits/2026-11-27_beneficiary_partial_harm_unknown.md)) | 구현(엔진·공유 가격 계약) |
 | I2 | 계산 결과는 규칙 버전·릴리스·내용 해시·근거를 갖는다 | 엔진 `review_fixes`·키 삽입 순서를 보존하는 JSON 맵의 규칙 내용 해시 회귀 시험([Audit 8 증거](../tools/evidence/audit8-hash-canonicalization-test/README.md)) | 구현(엔진) |
 | I3 | 로드된 규칙은 바뀌지 않고, 바꾸려면 재검증·재해시 | `compile_fail,E0616` 문서 테스트·`immutable_rule_doctests`의 실제 진단 코드 검사([Audit 6 재검증](blueprint/audits/2026-11-14_engine_loader_tightening.md)) | 구현(엔진) |
-| I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더 | 구현(엔진) |
+| I4 | 금액은 정수 원, 반올림은 명시 | 엔진 로더·공유 뷰모델 시험 | 엔진과 내 설계 뷰모델의 정수 원 필드를 검증한다. [Audit 9 증거](blueprint/audits/2026-12-05_viewmodel_contract_gaps.md) |
 | I5 | 허용 목록 밖 연산과 타입이 맞지 않는 식은 로드되지 않는다 | 엔진 로더·`static_types`(#40: 로드 단계 타입 검사)·`range_comparisons`(범위 가능 금액 비교의 로드 거부, [Audit 4 재검증](blueprint/audits/2026-12-04_engine_range_compare_load_check.md)) | 구현(엔진) |
-| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 근거 참조와 응답 내부 연결을 검사한다. 실제 화면에서 원문 좌표까지의 추적은 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
-| I7 | 가격은 조건·특약 구성·기준일·근거 없이 저장되지 않는다 | DB 제약, 테스트 | 공유 계약에서 비교 자격 검증. DB 제약은 조건·구성·기준일과 금액↔value_state(NULL 허용)를 검증하며, 서비스 적재·운영 연결은 미완료 |
-| I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | 뷰모델 테스트 | 공유 계약에서 가격 대상·적용 기간·원문 판 구분. 뷰모델 합산 검증은 미완료 |
+| I6 | 화면의 숫자·사실 문장은 근거 사슬(§5.2)을 끝까지 따라간다 | 공유 뷰모델·스키마 시험, API 계약 테스트 | 부분 구현. 공유 계약에서 규칙·평가·trace 근거부터 원문 관측까지 조인을 검증하고 시나리오 어댑터에서 참조와 trace 소속을 검사한다. 실제 릴리스 레코드 연결과 소비자 화면의 좌표 추적은 미완료다. [Audit 8 뷰모델 증거](blueprint/audits/2026-11-25_view_model_checks.md) · [Audit 9 조인 증거](blueprint/audits/2026-12-06_chain_links_no_schema.md) |
+| I7 | 원문 근거와 관측 시각이 있는 가격은 원시 관측으로 보존한다. 조건·특약 구성·기준일 중 하나라도 빠지면 `missing_dimensions`에 기록하고 `comparison_eligible=false`로 저장한다. 선택한 기준의 필수 조건과 가격 대상·구성·원문 판·적용 기간을 확인하고 검수를 통과한 적격 가격만 비교·정렬·합산·예산 필터에 쓴다 | [DB 저장·거부·이력 재현 시험](../infra/db/public/test.sh), [서비스 비교 시험](../services/knowledge/premium/tests/premium.rs) | 공개 DB와 서비스 함수에서 합성 자료 검증. 실제 릴리스·화면 연결은 미완료 |
+| I8 | 다른 비교 기준·버전·묶음의 가격을 합산하지 않는다 | 공유 계약·DB 제약, 뷰모델 테스트 | 공유 계약·DB에서 비교 자격에 `value_state=observed\|derived`·`payment_cycle`·`comparison_basis_id`를 요구하고 가격 대상·적용 기간·원문 판을 구분한다([Audit 10 증거](../tools/evidence/audit10-premium-eligibility-check/README.md)). [지식 서비스 시험](../services/knowledge/premium/tests/premium.rs)은 같은 판매 구성의 중복 관측과 원문 판·담보 대상·금액 충돌을 검사한다. 뷰모델 합산 검증은 미완료 |
 | I9 | 보완안 비교는 줄어드는 것(면책·감액·제외 포함)을 항상 계산·표시 | 뷰모델 테스트 | 부분 구현. 모든 차이 유형의 묶음을 어휘 정본과 대조한다. 실제 보완안 차이 계산·표시는 미완료다. [Audit 8 증거](blueprint/audits/2026-11-25_view_model_checks.md) |
 | I10 | 광고비·수수료 필드는 정렬·추천 코드의 입력이 아니다 | T-CT-06 정적 검사, T-AP-07·T-AP-09 비교·판단 입력 변이 시험 | 부분 구현. 정적 검사와 위반 변이는 CI에서 실행한다. 실제 비교·판단 경로의 입력 독립성 검증은 미완료다 |
 | I11 | private_health·genetic_private는 로그·분석에 나가지 않는다. 외부 AI는 별도 동의·최소화·처리 조건 게이트, DNA의 보험사·설계사 전달은 금지 | 누출 테스트 | 미구현 |
-| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크, 공개 응답 참조 그래프([Audit 8 계약 검증](blueprint/audits/2026-11-25_snapshot_sensitivity_enum.md)) | 부분 구현. 계약 스냅샷은 개인 계약·건강 민감도만 허용한다. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |
+| I12 | 공개 데이터와 개인 데이터는 저장·권한이 분리된다 | DB 스키마·역할, 로컬 Compose 스모크, [공개 전용 자료형](blueprint/audits/2026-12-05_public_private_type_leaks.md), 공개 응답 참조 그래프([Audit 8 계약 검증](blueprint/audits/2026-11-25_snapshot_sensitivity_enum.md)) | 부분 구현. 계약 스냅샷은 개인 계약·건강 민감도만 허용한다. 로컬 Compose에서 DB·객체 저장소와 권한·네트워크를 영역별로 분리한다. 서비스 적재·운영 권한 연결은 미완료다. [Audit 8 Compose 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md#로컬-실행-결과) |
 | I13 | 원문 속 지시문은 실행되지 않는다(추출 워커에 권한 없음) | 워커 권한 설정, 테스트 | 미구현 |
 | I14 | 에이전트 불일치는 다수결이 아니라 보류다 | 검수 정책 테스트 | 미구현 |
 | I15 | 출시 문구에 "전문가 검수"가 없다 | 웹·모바일·표시용 API 공통 문구 린트, T-OP-07 출시 문구 확인 | 부분 구현. 소스 린트와 위반 변이는 CI에서 실행한다. 실제 출시 경로의 화면·동적 문구·배포 문구 확인은 미완료다 |
@@ -343,10 +364,10 @@ ADR-0020의 한정 예외: 이미 존재하는 T-TW-02 rule-0.2 구현은 로컬
 | M0 | 초기 규칙 엔진과 합성 규칙 | 기반 | 완료. I1~I5, I18 | 완료(엔진 범위). 현재 빌드 식별자·시험 등록 수·재실행 증거는 §11을 따른다. 실제 상품 트윈·소비자 화면 완료 판정은 별도다 |
 | V0 | 전체 수집 대상 목록(분모 최상위): 보험사·우체국보험과 공시 진입점, 접근 결과, 미확보 사유 | 전체 | `data/registry/`에 증거와 함께 존재. 하위 상품·특약의 관측과 공백도 추적 | 기관 분모 완료. `data/registry/`의 공시 진입점·접근 결과를 기록했으며 상품·특약·판매본 전체 분모는 아직 미열거다. 출처별 초기 관측과 전체 분모 판정은 M3에서 추적한다. V0 완료가 전 상품 확보 완료는 아니다 |
 | V1 | 설계 확정: (a) 상태 어휘 정본 (b) 실제 조항·별표·가격표로 표현력 검증 (c) 소비자 화면 연결 검증 | A1, A2, A4 | (a) `vocabulary.json`과 검사기 (b) 표본별 매핑과 부족분 목록, 부족분의 설계 반영 (c) 같은 자료로 "무엇을 보장하나·언제 못 받나·왜 이 가격인가"가 선택 화면에 나타남. **설계 탐색 완료(2026-10-09), 관문 미통과**: [validation/](blueprint/validation/README.md), 부족분 G01~G26. 보관소는 [ADR-0016](decisions/ADR-0016-원본-보관소-R2.md)에 따라 Cloudflare R2로 확정(ADR-0015의 S3 결정을 대체), 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치(2026-10-09, 원본 해시·인용 14/14, 파생 결과까지 완전 재현 8/14, 나머지 6건은 재생성 도구 없음으로 미검증). 남은 조건: 파생 6건의 재생성 도구와 재현 검증, 다른 계열 AI 검수, 화면 열린 항목(S1·S6). 담당·순서·필수 증거는 [V1 종료 결정](decisions/audit2-v1-gate-closure.md)을 따른다 | 설계 탐색 완료·관문 미통과. 2026-10-09 보존·대조는 역사 기록이며 전체 14/14 재현·실제 이종 계열 검수·S1·S6 해결 증거가 남아 있다 |
-| M1 | 데이터 척추: `packages/schemas`의 §6 어휘와 §5.1 T-CT-10 공유 스키마로 Rust·Dart·TS 타입 생성, 공개/개인 분리 DB 스키마 초안 | 기반 | 어휘와 공유 스키마의 타입 생성, T-CT-10의 스키마·왕복·호환 검증, I7·I12 스키마 제약 | 부분 구현·관문 미통과. `packages/schemas/src/generated/`와 `packages/schemas/codegen/generated/`에 Rust·Dart·TS 생성 타입, `infra/db/`에 공개·개인 분리 스키마·제약 시험 기록, `infra/compose/`에 로컬 영역 격리가 있다. 공유 스키마 5종은 T-CT-10 구현 대기다. DB는 검토본이며 I7의 원시 가격 보존·저장 조건과 I12의 서비스 권한 연결은 미완료다. §8 I7·I12의 전체 구현 판정은 미승격 |
+| M1 | 데이터 척추: `packages/schemas`의 §6 어휘와 §5.1 T-CT-10 공유 스키마로 Rust·Dart·TS 타입 생성, 공개/개인 분리 DB 스키마 초안 | 기반 | 어휘와 공유 스키마의 타입 생성, T-CT-10의 스키마·왕복·호환 검증, I7·I12 스키마 제약 | 부분 구현·관문 미통과. `packages/schemas/src/generated/`와 `packages/schemas/codegen/generated/`에 Rust·Dart·TS 생성 타입, `infra/db/`에 공개·개인 분리 스키마·제약 시험 기록, `infra/compose/`에 로컬 영역 격리가 있다. 공유 스키마 5종은 T-CT-10 구현 대기다. 검토본 DB에서 I7의 원시 가격 보존·비교 자격 제약을 검증했다. I12의 서비스 권한 연결은 미완료다. §8 I7·I12의 전체 구현 판정은 미승격 |
 | M2 | 걸어가는 뼈대: V1 표본 문서들을 L1~L9까지 관통 | A1, A2, A4 | 화면 숫자 하나에서 원문 좌표까지 따라감(I6), 보류 경로가 실제로 작동, 그림자 비교 1회 | 부분 구현·관문 미통과. `services/collect/`·`services/docproc/`·`packages/ontology/`·`packages/twin-runtime/`·`services/scenario-api/`와 앱 프레임이 있다. 실제 표본 L1~L9 연결·I6 근거 사슬 화면·hold 경로·그림자 비교는 미완료다. 컴포넌트 픽스처 시험을 관문 통과로 세지 않는다 |
 | M3 | 분모와 수집 확장: AI 분모 조사, 어댑터 표준, 일일 스케줄, `/coverage` | A1~A3의 범위 | 분모 공개, 일일 확인 달성률 측정, I17 | 부분 구현·관문 미통과. `tools/enumerate_products.py`의 초기 실행 후 재조회에서 접근 가능한 목록 13개를 끝까지 읽어 4곳에서 상품·특약 관측행 11,222개와 ExpectedDocument 후보 29,469개를 만들었다. 협회 비교공시는 robots에서 보류됐고, 우체국보험을 포함한 상품·특약·판매본 전체 분모는 미열거이며 국내 IP 실행 환경 O19가 남아 있다. 일일 확인 달성률 측정은 T-DT-05·T-AP-04 계획이며, 전 대상 일일 확인·실제 `/coverage` 공개 응답·I17 증거는 미완료다 |
-| M4 | 같은 담보 비교와 공개 가격 | A3, A4 | I7, I8, 비교 기준 동작 | 관문 미통과. 가격·비교 계약과 DB 초안은 있으나 실제 비교 뷰모델·화면 연결 및 I7·I8 통합 증거는 미완료다. 가격 열 대외 표시는 D-18(O10) 뒤이며 수집·저장·내부 개발은 범위 안이다 |
+| M4 | 같은 담보 비교와 공개 가격 | A3, A4 | I7, I8, 비교 기준 동작 | 관문 미통과. I7은 DB와 지식 서비스 비교 함수에서 합성 자료로 검증했다. 실제 릴리스·뷰모델·화면을 잇는 I7·I8 통합 증거는 미완료다. 가격 열 대외 표시는 D-18(O10) 뒤이며 수집·저장·내부 개발은 범위 안이다 |
 | M5 | 계약 트윈과 내 설계: PDF 가져오기, 두 안 비교, 만약에 | A5, A6 | I9, I11 | 부분 구현·관문 미통과. `packages/twin-runtime/`의 판매 구성 선택·입력 연결과 `apps/mobile/` 프레임은 픽스처·골격 범위다. 개인 가입내역 PDF→계약 트윈→내 설계·두 안 비교·만약에 실제 흐름과 I9·I11 증거는 미완료다 |
 | M6 | 상품군 확장(W1~W6), 실손 상환형 연산, 출시 게이트 | 전체 | 출시 게이트 전 항목, I10·I13~I16 | 관문 미통과. 엔진·온톨로지의 픽스처 검증과 출시 증거 판정기는 있으나 실제 상품군 확장·릴리스·운영·화면·이해도 시험은 미완료다. `docs/release-readiness/evidence/` 등록부의 P01~P20·기능은 모두 열려 있으며 T-OP-08 완료·출시 승인 증거가 아니다 |
 
@@ -445,7 +466,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 
 <a id="11-현재-위치"></a>
 
-## 11. 현재 위치 (2026-12-08)
+## 11. 현재 위치 (2026-12-31)
 
 저장소 코드·결정 기록을 대조한 현황이다. 원본 보존과 시험 수의 과거 관측일은 각 항목에 따로 표시한다. 아래 도구·픽스처 구현과 결정 기록의 존재는 실제 데이터 접근·데몬 가동 승인이나 첫 출시 완료를 뜻하지 않는다. 첫 출시 완료는 [09_제품목적_대응표](blueprint/proposals/설계검토_결과/09_제품목적_대응표.md)의 P01~P20 완료 증거와 T-OP-08 관문으로 판정한다.
 
@@ -455,7 +476,7 @@ CI의 [제품 목적 진척 보고서](../tools/release_readiness/README.md#prod
 | 계약 문서 | 데이터 파이프라인, 공개 가격, 소비자 흐름, 화면 부록, 가격 부록 |
 | 코드 | L6 규칙 엔진(`packages/rules-engine/`), 계약 스키마·OpenAPI에서 Rust·TypeScript·Dart 타입을 만드는 codegen(`packages/schemas/codegen/`, `packages/api-types/`), 온톨로지·트윈 실행(`packages/ontology/`, `packages/twin-runtime/`), 수집 원본 보존 클라이언트(`services/collect/`), AI 게이트웨이(`services/ai-gateway/`, 실제 제공자 어댑터 없음), 판단 기준 관리(`services/criteria/`), 문서 복원 코드(`services/docproc/`)가 있다. 구현·픽스처 시험 범위이며 전 상품 서비스 연결 완료는 아니다. 엔진은 rule-0.1과 rule-0.2를 지원하며 합성 규칙과 실제 조항 규칙을 `fixture_only`로 검증한다. 로드 단계 타입 검사(#40, `packages/rules-engine/tests/static_types.rs`)는 비교·조건·금액 식의 타입 불일치를 오류 경로와 함께 거부한다. 역사적 엔진 검증: Rust 단위·통합 테스트 39개 + 문서 시험(doctest) 3개(2026-10-09 당시 합계 42건, 재실행 근거는 [REVERIFY_87a19c5 §2](blueprint/validation/REVERIFY_87a19c5.md#2-실제-실행-범위)). 현재 등록 수는 아래 자동 생성 표에서 대조한다. 2026-10-26 당시의 저장소 전체 시험은 [이전 갱신 검증 증거](blueprint/audits/2026-10-26_blueprint_s11_refresh.md)에 기록한다 |
 | 수집·검증 도구 | `tools/registry_normalize.py`(기관 목록의 정본 어휘 정규화·원문 접근 결과 보존), `tools/enumerate_products.py`(공개 목록 탐색 및 ExpectedDocument 후보 생성), `tools/crawler/`(수집 골격: 어댑터·robots/호스트 제한·변경 감지·표 추출·스풀·업로더), 어휘·검증 자료 내부 일관성·본문 해시 검사, `tools/source_archive.py`·`tools/verify_sources.py`(보존·재현·출처 변경 감지), `tools/r2_budget.py`(실행별 제한·원장·체크포인트·잠금 제안 오프라인 검사), `infra/r2/`(작업 명세·비용 정책·체크포인트·버킷 잠금 초안, 적용 승인 별도)가 있다. 비용 장치는 저장소 도구의 폭주 완화이며 계정 전체 과금 상한은 아니다(ADR-0017). R2 접근에는 HTTPS 엔드포인트와 `--job`이 필요하다. 미배포 AWS 템플릿과 Python 기본 AWS 분기를 제거했다. [Audit 7 검증 기록](blueprint/audits/2026-11-20_s3_path_superseded.md) |
-| DB·실행 환경 | `infra/db/`에 공개·개인 분리 SQL·역할·제약과 시험 기록, `infra/compose/`에 공개·개인 DB·객체 저장소를 분리하는 로컬 실행 환경이 있다. DB는 검토본 구현이며 전체 서비스 적재·권한 연결·운영 적용 완료 증거가 아니다. I7은 특약 구성·기준일이 빈 원시 관측을 비교 불가로 저장할 수 있어 §8의 저장 불변식 전체와 차이가 있다([DB 제약·한계](../infra/db/README.md)). I7·I12 전체 구현 판정은 미승격 |
+| DB·실행 환경 | `infra/db/`에 공개·개인 분리 SQL·역할·제약과 시험 기록, `infra/compose/`에 공개·개인 DB·객체 저장소를 분리하는 로컬 실행 환경이 있다. DB는 검토본 구현이며 전체 서비스 적재·권한 연결·운영 적용 완료 증거가 아니다. 마이그레이션 07~09에서 I7의 원시 관측 보존과 등록된 기준의 필수 조건 검사를 검증했다. 비교에 쓸 묶음에는 담보별 참조와 가입금액이 필요하다. 지식 서비스의 합성 시험에서 비교·정렬·합산·예산 필터 제외를 확인했다([DB 제약·한계](../infra/db/README.md), [서비스 시험](../services/knowledge/premium/tests/premium.rs)). I7·I12 전체 구현 판정은 미승격 |
 | 개발 도구 | `tools/daemon/`의 T-OP-00 모의 전이·검증 코어와 `tools/daemon/runner_verify/`의 T-OP-09 실제 실행기 검증 도구가 있다. 개발 도구이며 출시 완성품의 일부가 아니다(09 §5). 모의 시험·격리 실행기 검증은 상주 데몬 가동 승인이 아니다. [각 도구의 범위·한계](../tools/daemon/README.md)와 [실행기 검증 한계](../tools/daemon/runner_verify/README.md)를 따른다. [Audit 4 정적 검사 허용 목록·회귀 증거](blueprint/audits/2026-11-03_daemon_static_check_bypass.md) |
 | S0 선행 병합 | T-CT-01(`#102`)과 T-OP-01(`#101`)은 이미 병합됐다. 연결된 T-CT-03·04·05·06, T-KN-01·03, T-DT-01도 선행 병합 이후 기준 이력에 들어왔다. T-OP-09(`#98`)는 먼저 병합된 개발 도구다. 병합 순서와 계약·Compose 재검증은 [Audit 7 S0 선행 경로](blueprint/audits/2026-11-18_s0_critical_path_merge.md)에 기록한다. V1·M1과 첫 출시 판정은 §9.2·§9.5의 증거를 따른다 |
 | 데이터 | 전체 수집 대상 목록 V0: 보험사 53, 공제 등 16(공제는 범위 제외, 우체국보험 포함, ADR-0018), 제외·과거 49, 근거 75(2026-10-09 1차 조사 66건 + 2026-11-10 감독당국 재조회 9건, `data/registry/sources.csv`). 2026-11-10 FISIS·파인 대조에 따라 보험사 53/53곳의 원장에 FISIS 출처를 연결했다. 금융감독원을 한 출처 기관으로 반영한 결과 KNIA 단일 출처였던 10곳을 포함해 53곳 모두 `two_or_more_sources`다 ([Audit 8 원장 반영 증거](blueprint/audits/2026-12-03_registry_fisis_recheck.md)). ADR-0018 기관 분모는 보험사 53곳과 우체국보험 1곳이다. 공시 진입점 8곳과 두 협회의 초기 조회를 [Audit 7 목록 관측](blueprint/audits/2026-11-18_enumerate_products_first_source.md)에 기록했다. 보험사 4곳에서 상품·특약 관측행 11,222개와 ExpectedDocument 후보 29,469개를 얻었다. 54곳 모두 상품·특약 전체 목록은 미확정이라 전 상품 목록은 아직 없다. 보험사 공시 진입점은 8곳을 확보했고 45곳은 미확보다. 우체국보험 공시 진입점도 미확보이며, 전 대상 실데이터 열거는 국내 IP 수집 실행 환경(O19, 미준비) 뒤다(T-DT-04 `real_data`: O19, D-04는 해결). 설계 검증 표본 14개 파일(교보생명·KB손해보험·생명보험협회·법제처)의 인코딩. 원본 58키·파생 v2 61키를 R2에 보존하고 다시 받아 전부 바이트 일치한 것은 **2026-10-09 관측 기록**이며 이번 갱신에서 R2에 접근하지 않았다. 서비스용 전 상품 데이터는 아직 없다 |
@@ -493,11 +514,11 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | 항목 | 현재 값 | 대조 원천 |
 |---|---:|---|
 | 엔진 빌드 식별자 | `0.2.2+snapshot-json-1` | `packages/rules-engine/src/lib.rs`의 `ENGINE_VERSION` |
-| Rust 단위·통합 시험 | 297 | `cargo test -p onjeon-rules-engine -- --list` |
+| Rust 단위·통합 시험 | 304 | `cargo test -p onjeon-rules-engine -- --list` |
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
-| 실제 조항 규칙(fixture_only) | 7 | `tools/validation_check.py`의 `current_rules()`와 `tools/rule_fixture_catalog.py` |
+| 실제 조항 규칙(fixture_only) | 11 | `tools/validation_check.py`의 `current_rules()`와 `tools/rule_fixture_catalog.py` |
 | 검증 자료 변조 시험 | 56 | `tools/validation_check.py`의 `mutations()` |
-| 공유 어휘 축 | 51 | `packages/schemas/vocabulary.json`의 `axes` |
+| 공유 어휘 축 | 55 | `packages/schemas/vocabulary.json`의 `axes` |
 <!-- blueprint-counts:end -->
 
 [Audit 8 현황 대조와 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md)에 현재 등록 수, 실행 결과와 결정 근거를 기록했다. 이전 결과는 [Audit 7 현황 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 있다.
@@ -507,12 +528,12 @@ L6 Audit 2의 [초기 검증 기록](blueprint/audits/2026-10-26_engine_duplicat
 §11 갱신 절차: ADR·DEC 변경마다 위 상태·관문을 검토한 후 `python3 -I tools/blueprint_status.py --write`를 실행하고 diff를 확인한다. 아래 색인은 자동 생성하며 직접 수정하지 않는다. 내용 해시는 같은 날짜 안의 기록 수정과 삭제·개명도 검출한다. 확인 명령은 `python3 -I tools/blueprint_status.py`이며 기존 Python CI 전체 시험에도 포함된다.
 
 <!-- blueprint-decisions:start -->
-결정 기록 대조일: 2026-12-08 | SHA-256(파일명·내용): `005f1bf01b4876d7ecc8e6b55211cb79acbf11db5dc28cd752c766e1d9851e85`
+결정 기록 대조일: 2026-12-31 | SHA-256(파일명·내용): `6474bcfca9cb4b41bee8072089dd8fbed7af9bea306a019e480083846cb0fb23`
 
 | 기록 | 전체 파일 색인(상태·조건은 각 원문 참조) |
 |---|---|
-| ADR (23) | [ADR-0001-기술-스택](decisions/ADR-0001-기술-스택.md), [ADR-0002-합성-픽스처-우선](decisions/ADR-0002-합성-픽스처-우선.md), [ADR-0003-규칙-엔진-단일-구현](decisions/ADR-0003-규칙-엔진-단일-구현.md), [ADR-0004-대상-범위-전-보험사-전-상품](decisions/ADR-0004-대상-범위-전-보험사-전-상품.md), [ADR-0005-계약-가져오기-PDF-단일-경로](decisions/ADR-0005-계약-가져오기-PDF-단일-경로.md), [ADR-0006-AI-검수와-AI-분모-조사](decisions/ADR-0006-AI-검수와-AI-분모-조사.md), [ADR-0007-단일-완성-출시](decisions/ADR-0007-단일-완성-출시.md), [ADR-0008-첫-출시-범위-담보-파악-집중](decisions/ADR-0008-첫-출시-범위-담보-파악-집중.md), [ADR-0009-원구상-복원과-화면-데이터-계약](decisions/ADR-0009-원구상-복원과-화면-데이터-계약.md), [ADR-0010-선택화면과-공개가격-비교](decisions/ADR-0010-선택화면과-공개가격-비교.md), [ADR-0011-설계도-채택과-문서-위계](decisions/ADR-0011-설계도-채택과-문서-위계.md), [ADR-0012-설계도-실행계약과-구현-추적](decisions/ADR-0012-설계도-실행계약과-구현-추적.md), [ADR-0013-전체-대상-목록-우선과-설계-확정](decisions/ADR-0013-전체-대상-목록-우선과-설계-확정.md), [ADR-0014-V1-검증-결과의-설계-반영](decisions/ADR-0014-V1-검증-결과의-설계-반영.md), [ADR-0015-원본-보관소-S3](decisions/ADR-0015-원본-보관소-S3.md), [ADR-0016-원본-보관소-R2](decisions/ADR-0016-원본-보관소-R2.md), [ADR-0017-R2-비용-제한](decisions/ADR-0017-R2-비용-제한.md), [ADR-0018-보험-데이터-지식-기반의-정체성과-범위](decisions/ADR-0018-보험-데이터-지식-기반의-정체성과-범위.md), [ADR-0019-제품-완료와-작업-계약-한정-채택](decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md), [ADR-0020-작업-단계와-V1-관문-정합화](decisions/ADR-0020-작업-단계와-V1-관문-정합화.md), [ADR-0021-첫-출시-최소-접근성](decisions/ADR-0021-첫-출시-최소-접근성.md), [ADR-0022-제품-완료-범위-P20-확장](decisions/ADR-0022-제품-완료-범위-P20-확장.md), [ADR-0023-제품-완료-증거의-출처](decisions/ADR-0023-제품-완료-증거의-출처.md) |
-| DEC (22) | [DEC-BUNDLE-STATUS](decisions/DEC-BUNDLE-STATUS.md), [DEC-CANON-T-CT-02](decisions/DEC-CANON-T-CT-02.md), [DEC-D-02](decisions/DEC-D-02.md), [DEC-D-03](decisions/DEC-D-03.md), [DEC-D-04](decisions/DEC-D-04.md), [DEC-D-06](decisions/DEC-D-06.md), [DEC-D-07](decisions/DEC-D-07.md), [DEC-D-08](decisions/DEC-D-08.md), [DEC-D-09](decisions/DEC-D-09.md), [DEC-D-10](decisions/DEC-D-10.md), [DEC-D-12](decisions/DEC-D-12.md), [DEC-D-14](decisions/DEC-D-14.md), [DEC-D-15](decisions/DEC-D-15.md), [DEC-D-16](decisions/DEC-D-16.md), [DEC-D-17](decisions/DEC-D-17.md), [DEC-D-18](decisions/DEC-D-18.md), [DEC-O02](decisions/DEC-O02.md), [DEC-O03](decisions/DEC-O03.md), [DEC-O04](decisions/DEC-O04.md), [DEC-O12](decisions/DEC-O12.md), [DEC-O14](decisions/DEC-O14.md), [DEC-O17](decisions/DEC-O17.md) |
+| ADR (24) | [ADR-0001-기술-스택](decisions/ADR-0001-기술-스택.md), [ADR-0002-합성-픽스처-우선](decisions/ADR-0002-합성-픽스처-우선.md), [ADR-0003-규칙-엔진-단일-구현](decisions/ADR-0003-규칙-엔진-단일-구현.md), [ADR-0004-대상-범위-전-보험사-전-상품](decisions/ADR-0004-대상-범위-전-보험사-전-상품.md), [ADR-0005-계약-가져오기-PDF-단일-경로](decisions/ADR-0005-계약-가져오기-PDF-단일-경로.md), [ADR-0006-AI-검수와-AI-분모-조사](decisions/ADR-0006-AI-검수와-AI-분모-조사.md), [ADR-0007-단일-완성-출시](decisions/ADR-0007-단일-완성-출시.md), [ADR-0008-첫-출시-범위-담보-파악-집중](decisions/ADR-0008-첫-출시-범위-담보-파악-집중.md), [ADR-0009-원구상-복원과-화면-데이터-계약](decisions/ADR-0009-원구상-복원과-화면-데이터-계약.md), [ADR-0010-선택화면과-공개가격-비교](decisions/ADR-0010-선택화면과-공개가격-비교.md), [ADR-0011-설계도-채택과-문서-위계](decisions/ADR-0011-설계도-채택과-문서-위계.md), [ADR-0012-설계도-실행계약과-구현-추적](decisions/ADR-0012-설계도-실행계약과-구현-추적.md), [ADR-0013-전체-대상-목록-우선과-설계-확정](decisions/ADR-0013-전체-대상-목록-우선과-설계-확정.md), [ADR-0014-V1-검증-결과의-설계-반영](decisions/ADR-0014-V1-검증-결과의-설계-반영.md), [ADR-0015-원본-보관소-S3](decisions/ADR-0015-원본-보관소-S3.md), [ADR-0016-원본-보관소-R2](decisions/ADR-0016-원본-보관소-R2.md), [ADR-0017-R2-비용-제한](decisions/ADR-0017-R2-비용-제한.md), [ADR-0018-보험-데이터-지식-기반의-정체성과-범위](decisions/ADR-0018-보험-데이터-지식-기반의-정체성과-범위.md), [ADR-0019-제품-완료와-작업-계약-한정-채택](decisions/ADR-0019-제품-완료와-작업-계약-한정-채택.md), [ADR-0020-작업-단계와-V1-관문-정합화](decisions/ADR-0020-작업-단계와-V1-관문-정합화.md), [ADR-0021-첫-출시-최소-접근성](decisions/ADR-0021-첫-출시-최소-접근성.md), [ADR-0022-제품-완료-범위-P20-확장](decisions/ADR-0022-제품-완료-범위-P20-확장.md), [ADR-0023-제품-완료-증거의-출처](decisions/ADR-0023-제품-완료-증거의-출처.md), [ADR-0024-원시-가격-보존과-비교-자격](decisions/ADR-0024-원시-가격-보존과-비교-자격.md) |
+| DEC (23) | [DEC-BUNDLE-STATUS](decisions/DEC-BUNDLE-STATUS.md), [DEC-CANON-AUDIT7-CONTRACT-EFFECT](decisions/DEC-CANON-AUDIT7-CONTRACT-EFFECT.md), [DEC-CANON-T-CT-02](decisions/DEC-CANON-T-CT-02.md), [DEC-D-02](decisions/DEC-D-02.md), [DEC-D-03](decisions/DEC-D-03.md), [DEC-D-04](decisions/DEC-D-04.md), [DEC-D-06](decisions/DEC-D-06.md), [DEC-D-07](decisions/DEC-D-07.md), [DEC-D-08](decisions/DEC-D-08.md), [DEC-D-09](decisions/DEC-D-09.md), [DEC-D-10](decisions/DEC-D-10.md), [DEC-D-12](decisions/DEC-D-12.md), [DEC-D-14](decisions/DEC-D-14.md), [DEC-D-15](decisions/DEC-D-15.md), [DEC-D-16](decisions/DEC-D-16.md), [DEC-D-17](decisions/DEC-D-17.md), [DEC-D-18](decisions/DEC-D-18.md), [DEC-O02](decisions/DEC-O02.md), [DEC-O03](decisions/DEC-O03.md), [DEC-O04](decisions/DEC-O04.md), [DEC-O12](decisions/DEC-O12.md), [DEC-O14](decisions/DEC-O14.md), [DEC-O17](decisions/DEC-O17.md) |
 <!-- blueprint-decisions:end -->
 
 온톨로지 제안 원본 규칙 2개도 엔진 Cargo 시험에서 직접 로드하고 내용 해시·경계·미확인·결정성을 고정한다. runner 식별 정보와 잠금 파일 사용 검증은 [Audit 4 증거](blueprint/audits/2026-11-03_ontology_rules_in_cargo.md)에 기록한다. `fixture_only` 회귀 검증이며 실제 릴리스·소비자 화면·첫 출시 완료 판정을 바꾸지 않는다.
@@ -595,3 +616,9 @@ A·Q·L·I·M을 대체하지 않는다. PR에는 관련 체계와 R 요구 ID, 
 [ADR-0022](decisions/ADR-0022-제품-완료-범위-P20-확장.md)는 09의 완료 범위를 P01~P20으로 확장하고 P20의 개인정보·복구 요구(R19·R20·R22·R23)와 담당 과제를 연결한다. ADR-0019·ADR-0020과 결정 원장 BP-D-23의 완료 행 수 문구를 같은 범위로 맞추며, 행 전체 제외는 승인된 범위 근거 없이는 허용하지 않는다.
 
 [ADR-0023](decisions/ADR-0023-제품-완료-증거의-출처.md)은 P04·P06·P07·P08·P10을 닫는 데 필요한 행별 원문·검수·표본·관찰 기록을 정한다. 결정 원장 BP-D-24, 09의 완료 증거 열과 작업 계약 T-KN-08·T-OP-08에 반영한다.
+
+제품 과제의 `시험 …` 설명은 실행 증거가 아니다. 각 과제의 `tests`·개별 완료 기준에
+필수 ID 검사 명령을 두고, 과제별 등록과 실제 시험 실행을 함께 검사한다.
+등록·함수 누락, 중복·미등록 ID, skip·예상 실패·빈 시험은 실패다.
+[Audit 6 필수 ID 실행 검사](blueprint/audits/2026-11-17_prose_test_coverage_guard.md)는
+검사 방법을 설명하며 미구현 과제·P행·첫 출시 완료를 뜻하지 않는다.

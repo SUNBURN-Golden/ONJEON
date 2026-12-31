@@ -53,11 +53,5 @@ pub fn unacquired_key(source_id: &str, observed_at: &str, record_sha256: &str) -
     )
 }
 
-/// The Python `SAFE_ID` rule: a store source id is `^[a-z0-9_]+$` (the `src:<org>/<channel>/<n>`
-/// shape of the domain events is a different namespace; see `events`).
-pub fn valid_source_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
+/// The same flat source ID used by Python store keys and registry rows.
+pub use onjeon_contracts::evidence_ref::is_registry_source_id as valid_source_id;

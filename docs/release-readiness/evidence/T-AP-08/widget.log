@@ -1,0 +1,15 @@
+$ (cd apps/mobile && flutter test --no-pub -r expanded test/actual_event)
+00:00 +0: actual_event decisive conditions precede a gated undetermined result
+00:00 +1: actual_event mutation hides each decisive condition and fails review
+00:01 +2: All tests passed!
+$ (cd apps/mobile && flutter analyze --no-pub lib/features/actual_event lib/screens/me_screen.dart test/actual_event)
+No issues found! (ran in 7.1s)
+$ python3 -I tools/task_test_coverage.py --task T-AP-08
+decisive-conditions-not-hidden -> ActualEvent.test_decisive_conditions
+test_decisive_conditions (task_coverage_T_AP_08.ActualEvent.test_decisive_conditions) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 2.861s
+
+OK
+T-AP-08: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

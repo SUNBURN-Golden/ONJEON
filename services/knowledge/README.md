@@ -24,7 +24,7 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction -f services/knowledge/migrations
 
 가격 API의 기준일은 `source_as_of` 하나다. `missing_dimensions`의 기준일 이름은 DB 계약대로 `as_of`이며 누락 목록은 실제 공백과 일치해야 한다. `comparison_eligible=true`에는 비어 있지 않은 조건·구성·기준일·비교 기준과 유효한 accepted 검수 결정이 필요하다.
 
-기존 `public.premium_observation`은 조건 없는 행을 거부한다. 조건이 없는 원시 관측은 보조 표 `knowledge.raw_premium_observation`에 저장한다. 이 표는 기존 가격 표의 제약을 복제하고 조건 필수 제약만 원시 보존 전용 제약으로 바꾼다. 항상 비교 불가이며 `conditions` 공백을 기록해야 한다. 근거·금액·관측 시각, fixture/accepted, 검수 결정, 개인정보 및 추가 전용 제약은 유지한다. 재접속 후 두 경로를 함께 조회한다. 비교 자격 변경은 새 ID의 가격 관측이다.
+공개 DB 09까지 적용한다. [ADR-0024](../../docs/decisions/ADR-0024-원시-가격-보존과-비교-자격.md)에 따라 조건 공백이 있는 새 관측도 `public.premium_observation`에 저장하고 비교 자격을 보류한다. 재접속 시 이전 보조 표 `knowledge.raw_premium_observation`의 관측도 조회한다. 비교 자격 변경은 새 ID의 관측으로 기록한다. `premium` 크레이트는 등록된 기준과 검수된 근거를 확인하고, 같은 조건·판·구성의 가격을 비교한다.
 
 후보 저장은 내부 제약 검사 결과이며 공개 ReleaseManifest 발행이 아니다. production 릴리스의 B5/B10·그림자 비교·공개 API는 T-KN-07 등 후속 과제다. 이 크레이트는 비교·정렬·예산 API를 제공하지 않는다.
 

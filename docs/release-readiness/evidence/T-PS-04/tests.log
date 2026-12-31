@@ -1,0 +1,23 @@
+$ cargo test --locked -p onjeon-personal leak
+test leak_analytics_rejects_sensitive_replies ... ok
+test leak_console_has_no_identifiers_or_sensitive_fields ... ok
+test leak_cross_account_errors_are_indistinguishable_and_uncacheable ... ok
+test leak_crash_reports_exclude_body_and_free_text ... ok
+test leak_external_ai_and_third_parties_stay_disabled_even_with_consent ... ok
+test leak_logs_expose_status_only ... ok
+test leak_search_and_public_destinations_reject_policy_data ... ok
+test leak_denominator_signal_is_never_queued ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ python3 -I tools/ci/check_leak.py
+check_leak: no leak patterns (I10, I11, 52.3)
+$ python3 -I tools/ci/check_deps.py
+check_deps: no zone dependency violations
+$ python3 -I tools/task_test_coverage.py --task T-PS-04
+private-data-does-not-leak -> PersonalBoundary.test_no_leak
+test_no_leak (task_coverage_T_PS_04.PersonalBoundary.test_no_leak) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.050s
+
+OK
+T-PS-04: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

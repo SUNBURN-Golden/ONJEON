@@ -1,6 +1,6 @@
 # 상태 어휘 (생성 문서)
 
-버전 1.10.1 | 2026-12-23 | 정본: `packages/schemas/vocabulary.json`
+버전 1.12.0 | 2026-12-31 | 정본: `packages/schemas/vocabulary.json`
 
 > 이 문서는 `python3 tools/vocab_check.py --write`로 생성한다. 직접 고치지 않는다.
 
@@ -14,7 +14,7 @@
 
 ## 축 목록
 
-전체 51개 축.
+전체 55개 축.
 
 | 축 | 이름 | 적용 대상 | 계층 |
 |---|---|---|---|
@@ -38,6 +38,8 @@
 | `row_label` | 행 라벨 | 내 설계 담보 행의 우측 라벨(파생) | L8-L9 |
 | `tri` | 3값 | 규칙 엔진의 조건 | L6 |
 | `payout` | 지급 판정 | EvaluationResult | L6-L8 |
+| `contract_effect` | 계약 효과 | Rule.contract_effect, EvaluationResult.contract_effect의 effect·conditional_effect | L6-L8 |
+| `contract_effect_kind` | 계약 효과 판정 | EvaluationResult.contract_effect.kind | L6-L8 |
 | `amount_kind` | 금액 형태 | EvaluationResult의 금액 | L6-L8 |
 | `calculation_issue_code` | 금액 계산 보류 사유 | EvaluationResult.amount_issues | L6-L9 |
 | `price_basis` | 가격 근거 | PremiumObservation | L3-L9 |
@@ -69,6 +71,8 @@
 | `rounding` | 규칙 금액 반올림 | Rule DSL rounding parameters (Rounding) | L6 |
 | `duration_unit` | 규칙 날짜 기간 단위 | Rule DSL date_add.unit (DurUnit) | L6 |
 | `rule_operator` | 규칙 DSL 연산자 | Rule.eligibility, Rule.amount expression objects | L6 |
+| `evidence_kind` | 근거 종류 | Amount, CompareCell | L8-L9 |
+| `applicability` | 적용 여부 | Amount, CompareCell | L8-L9 |
 
 ## `acquisition_status` 수집 상태
 
@@ -320,6 +324,26 @@ Kleene 3값 논리
 | `not_payable` | 확인된 조건상 지급 대상 아님 | 이 조건에서는 지급 대상이 아니에요 | - |
 | `payable` | 지급 조건 충족(금액은 amount_kind) | 이 조건에서 지급 대상이에요 | - |
 | `undetermined` | 필요한 사실이 없어 판단 불가 | 판단에 필요한 정보가 부족해요 | - |
+
+## `contract_effect` 계약 효과
+
+지급 판정과 별도로 규칙이 계약 자체에 미치는 효과. rule-0.2의 규칙 선언에서 생략하면 none
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `none` | 규칙에 선언된 계약 효과 없음 | (화면에 직접 표시 안 함) | - |
+| `void_refund_premium` | 계약 무효 및 보험료 반환 | (화면에 직접 표시 안 함) | - |
+| `terminated_pay_reserve` | 보험기간 중 피보험자가 사망하면 보험회사가 사망 당시의 계약자적립액을 지급하고 계약은 소멸함 | (화면에 직접 표시 안 함) | - |
+
+## `contract_effect_kind` 계약 효과 판정
+
+규칙 평가 결과에서 계약 효과가 적용되는지 나타내는 구분
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `none` | 계약 효과 선언이 없거나 지급 자격이 성립하지 않아 적용되는 효과가 없음 | (화면에 직접 표시 안 함) | - |
+| `applies` | 지급 자격이 성립해 effect에 담긴 계약 효과가 적용됨 | (화면에 직접 표시 안 함) | - |
+| `undetermined` | 지급 자격이 미정이며 성립하면 적용될 계약 효과를 conditional_effect에 보존함 | (화면에 직접 표시 안 함) | - |
 
 ## `amount_kind` 금액 형태
 
@@ -705,6 +729,27 @@ date_add의 달력 기간 단위. rule-0.1과 rule-0.2에서 같은 값을 쓴�
 | `divide_count` | rule-0.2: 금액을 정수 횟수로 균등 배분. 반올림·원 단위를 명시 | (화면에 직접 표시 안 함) | - |
 | `anniversary_band` | rule-0.2: 두 날짜의 경과 만 연수와 명시적 경계 규칙으로 구간 요율 선택 | (화면에 직접 표시 안 함) | - |
 | `max_over` | rule-0.2: class_money_list에서 같은 class의 최고 금액을 고른 뒤 class 간 합산 | (화면에 직접 표시 안 함) | - |
+
+## `evidence_kind` 근거 종류
+
+금액이나 비교 항목의 근거가 어디에서 왔는가
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `terms` | 보험 약관의 조항에 근거함 | 약관 근거 | - |
+| `summary` | 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음 | 요약서 근거 | - |
+| `disclosure` | 보험사가 공시한 자료에 근거함 | 공시 자료 근거 | - |
+| `user_input` | 사용자가 입력한 내용에 근거함 | 직접 입력한 내용 | - |
+
+## `applicability` 적용 여부
+
+해당 조건이 이 상황에 적용되는지 확인했는가
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `applies` | 이 상황에 적용된다고 확인함 | 적용돼요 | - |
+| `not_applies` | 이 상황에 적용되지 않는다고 확인함 | 적용되지 않아요 | - |
+| `unverified` | 이 상황에 적용되는지 확인하지 못함 | 적용 여부 확인 필요 | - |
 
 ## 시각 필드
 

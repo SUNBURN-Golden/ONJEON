@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /** Version of packages/schemas/vocabulary.json these unions were generated from. */
-export const VOCABULARY_VERSION = "1.10.1";
+export const VOCABULARY_VERSION = "1.12.0";
 
 export interface VocabularyValueMetadata {
   /** Canonical Korean screen text. Null means no direct display. */
@@ -459,6 +459,46 @@ export function parsePayout(value: unknown): Payout {
     return value as Payout;
   }
   throw new Error(`unknown payout: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 계약 효과: 지급 판정과 별도로 규칙이 계약 자체에 미치는 효과. rule-0.2의 규칙 선언에서 생략하면 none
+ *
+ * Axis `contract_effect`.
+ */
+export const ContractEffect = ["none", "void_refund_premium", "terminated_pay_reserve"] as const;
+export type ContractEffect = (typeof ContractEffect)[number];
+export const ContractEffectMetadata = {
+  "none": { screenKo: null, deprecatedAliases: [] },
+  "void_refund_premium": { screenKo: null, deprecatedAliases: [] },
+  "terminated_pay_reserve": { screenKo: null, deprecatedAliases: [] },
+} as const satisfies Readonly<Record<ContractEffect, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseContractEffect(value: unknown): ContractEffect {
+  if (typeof value === "string" && (ContractEffect as readonly string[]).includes(value)) {
+    return value as ContractEffect;
+  }
+  throw new Error(`unknown contract_effect: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 계약 효과 판정: 규칙 평가 결과에서 계약 효과가 적용되는지 나타내는 구분
+ *
+ * Axis `contract_effect_kind`.
+ */
+export const ContractEffectKind = ["none", "applies", "undetermined"] as const;
+export type ContractEffectKind = (typeof ContractEffectKind)[number];
+export const ContractEffectKindMetadata = {
+  "none": { screenKo: null, deprecatedAliases: [] },
+  "applies": { screenKo: null, deprecatedAliases: [] },
+  "undetermined": { screenKo: null, deprecatedAliases: [] },
+} as const satisfies Readonly<Record<ContractEffectKind, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseContractEffectKind(value: unknown): ContractEffectKind {
+  if (typeof value === "string" && (ContractEffectKind as readonly string[]).includes(value)) {
+    return value as ContractEffectKind;
+  }
+  throw new Error(`unknown contract_effect_kind: ${JSON.stringify(value)}`);
 }
 
 /**
@@ -1155,6 +1195,47 @@ export function parseRuleOperator(value: unknown): RuleOperator {
 }
 
 /**
+ * 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+ *
+ * Axis `evidence_kind`.
+ */
+export const EvidenceKind = ["terms", "summary", "disclosure", "user_input"] as const;
+export type EvidenceKind = (typeof EvidenceKind)[number];
+export const EvidenceKindMetadata = {
+  "terms": { screenKo: "약관 근거", deprecatedAliases: [] },
+  "summary": { screenKo: "요약서 근거", deprecatedAliases: [] },
+  "disclosure": { screenKo: "공시 자료 근거", deprecatedAliases: [] },
+  "user_input": { screenKo: "직접 입력한 내용", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<EvidenceKind, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseEvidenceKind(value: unknown): EvidenceKind {
+  if (typeof value === "string" && (EvidenceKind as readonly string[]).includes(value)) {
+    return value as EvidenceKind;
+  }
+  throw new Error(`unknown evidence_kind: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+ *
+ * Axis `applicability`.
+ */
+export const Applicability = ["applies", "not_applies", "unverified"] as const;
+export type Applicability = (typeof Applicability)[number];
+export const ApplicabilityMetadata = {
+  "applies": { screenKo: "적용돼요", deprecatedAliases: [] },
+  "not_applies": { screenKo: "적용되지 않아요", deprecatedAliases: [] },
+  "unverified": { screenKo: "적용 여부 확인 필요", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<Applicability, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseApplicability(value: unknown): Applicability {
+  if (typeof value === "string" && (Applicability as readonly string[]).includes(value)) {
+    return value as Applicability;
+  }
+  throw new Error(`unknown applicability: ${JSON.stringify(value)}`);
+}
+
+/**
  * 민감도: 저장·권한·로그 경계. 파생물로 상속된다
  *
  * Axis `contract_snapshot_sensitivity`.
@@ -1171,4 +1252,23 @@ export function parseContractSnapshotSensitivity(value: unknown): ContractSnapsh
     return value as ContractSnapshotSensitivity;
   }
   throw new Error(`unknown contract_snapshot_sensitivity: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 가격 근거: 이 가격이 어떤 종류의 근거인가. 신뢰 순위가 아니다
+ *
+ * Axis `public_price_basis`.
+ */
+export const PublicPriceBasis = ["illustrative", "table_derived"] as const;
+export type PublicPriceBasis = (typeof PublicPriceBasis)[number];
+export const PublicPriceBasisMetadata = {
+  "illustrative": { screenKo: "공시 예시", deprecatedAliases: ["public_disclosed"] },
+  "table_derived": { screenKo: "요율표 재현", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<PublicPriceBasis, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parsePublicPriceBasis(value: unknown): PublicPriceBasis {
+  if (typeof value === "string" && (PublicPriceBasis as readonly string[]).includes(value)) {
+    return value as PublicPriceBasis;
+  }
+  throw new Error(`unknown public_price_basis: ${JSON.stringify(value)}`);
 }

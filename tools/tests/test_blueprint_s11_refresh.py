@@ -100,7 +100,7 @@ class S11Refresh(unittest.TestCase):
         rules = validation_check.real_clause_rule_paths(ROOT)
         vocabulary = json.loads((ROOT / "packages/schemas/vocabulary.json").read_text(encoding="utf-8"))
         for label, expected in (
-            ("실제 조항 규칙(fixture_only)", len(rules)),
+            ("실제 조항 규칙(fixture_only)", len({p.stem for p in rules})),
             ("검증 자료 변조 시험", len(validation_check.mutations())),
             ("공유 어휘 축", len(vocabulary["axes"])),
         ):

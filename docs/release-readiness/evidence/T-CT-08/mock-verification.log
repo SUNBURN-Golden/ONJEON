@@ -1,0 +1,6 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-CT-08
+test_required_axes (task_coverage_T_CT_08.AmountEvidence.test_required_axes) ... ok
+Ran 1 test in 0.176s
+OK
+T-CT-08: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

@@ -1,0 +1,13 @@
+$ cargo test --locked -p onjeon-personal consent
+test tests::consent_family_history_own_profile_only_no_numeric_output ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test leak_external_ai_and_third_parties_stay_disabled_even_with_consent ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+$ cargo test --locked -p onjeon-personal deletion
+test tests::deletion_drops_every_late_write_even_after_restore ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+$ cargo test --locked -p onjeon-personal export
+test tests::export_json_pdf_are_scoped_to_the_account ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+$ python3 -I tools/task_test_coverage.py --task T-PS-03
+T-PS-03: required_test_ids=[] (no required-ID tests declared)

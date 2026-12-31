@@ -1,0 +1,14 @@
+environment=test, offline fixtures only
+$ cargo test --locked --offline --manifest-path services/knowledge/premium/Cargo.toml
+test premium_basis_not_mixed ... ok
+test premium_claimed_eligibility_needs_evidence_time_review_and_all_dimensions ... ok
+test premium_distinguishes_an_evidenced_zero_from_an_unpriced_selection ... ok
+test premium_compares_whole_bundles_by_reviewed_kinds_amounts_and_multiplicity ... ok
+test premium_operations_reject_equal_unknown_or_incomplete_conditions ... ok
+test premium_operations_require_the_selected_basis_date_cycle_and_composition ... ok
+test premium_raw_is_excluded_from_comparison_sort_subtotal_and_budget ... ok
+test subtotal_holds_a_selected_configuration_with_a_different_insured_amount ... ok
+test subtotal_counts_each_priced_subject_once_and_holds_competing_revisions ... ok
+test subtotal_holds_conflicting_whole_product_coverage_targets ... ok
+$ python3 -I tools/task_test_coverage.py --task T-KN-09
+T-KN-09: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

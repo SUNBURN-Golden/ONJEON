@@ -87,7 +87,10 @@ class DecisionMatchesRepo(unittest.TestCase):
         # the record must still list what the scaffold lacks
         for gap in ("no API integration", "capture catalog", "docs/ux-tests/"):
             self.assertIn(gap, self.text)
-        self.assertFalse((ROOT / "apps/web").exists(), "record says apps/web does not exist")
+        self.assertIn("T-WB-01 loopback", self.text)
+        self.assertTrue((ROOT / "apps/web/app/(public)/coverage/page.tsx").is_file())
+        web_log = ROOT / "docs/release-readiness/evidence/T-WB-01/run.log"
+        self.assertIn("public-web-accessibility PASS · 9 routes", web_log.read_text(encoding="utf-8"))
         self.assertFalse((ROOT / "docs/ux-tests").exists(), "record says there is no docs/ux-tests/")
 
     def test_d16_is_recorded(self):
@@ -191,9 +194,14 @@ class PurposeRowsFollow09(unittest.TestCase):
         self.assertIn("**`condition-labels-factual`**", decision_paragraph(self.text, "P18"))
 
     def test_no_row_claims_evidence_that_does_not_exist(self):
-        # "None of the five rows has its completion evidence yet": no feature screens, no study
+        # A working mock screen does not establish real-product completion.
         self.assertIn("None of the five rows has its completion evidence yet", self.text)
-        self.assertFalse((ROOT / "apps/mobile/lib/features").exists())
+        import json
+        report = json.loads((ROOT / "docs/gates/s1/mock/report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["environment"], "test")
+        self.assertTrue(report["service_rejected"])
+        self.assertIn("screen-evidence-chain PASS", report["screen_trace"])
+        self.assertTrue((ROOT / "apps/mobile/lib/features/coverage_detail/reading.dart").is_file())
         self.assertFalse((ROOT / "docs/ux-tests").exists())
 
     def test_no_composite_score_field_in_view_model_schemas(self):
@@ -268,7 +276,7 @@ class AmountContractState(unittest.TestCase):
 
     def setUp(self):
         self.amount = amount_def()
-        self.base = {"krw": 1, "source": "x"}
+        self.base = {"display_status": "confirmed", "krw": 1, "source": "scenario:fixture"}
 
     def test_state_matches_record(self):
         missing = dict(self.base)
@@ -288,7 +296,7 @@ class AmountContractState(unittest.TestCase):
 
     def test_helper_rejects_against_a_completed_contract(self):
         # self-test: a schema shaped like T-CT-08's target rejects both documents
-        done = {"required": ["krw", "source", *AXES],
+        done = {"required": ["display_status", *AXES],
                 "properties": {a: {"$ref": f"vocabulary.schema.json#/$defs/{a}"} for a in AXES}}
         self.assertTrue(contract_complete(done))
         self.assertFalse(accepts_amount_fields(done, dict(self.base)))

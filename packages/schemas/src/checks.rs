@@ -5,25 +5,26 @@
 //! checked here, against the typed vocabulary enums. Each violation carries the
 //! name of the database constraint or contract rule it mirrors.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::evidence_ref::{
     is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
 };
 use crate::{
-    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractSnapshot, CoverageDetail, DerivationKind, DiscoveryManifest, DisplayStatus, DocRole,
-    ErrorClass, ErrorResponse, EvaluationResult, EvidenceView, FactSource, NeedReason, NeedResult,
-    Payout, PlanView, PremiumDerivationRounding, PremiumObservation, PriceBasis, PublicationState,
-    ReleaseManifest, ReviewStatus, Rounding, SaleStatus, ScenarioResult, Tri, ValueState,
+    Amount, AmountKind, AmountOut, Applicability, Assertion, AssertionOrigin, CompareCell,
+    CompareView, ConfirmParty, ContractEffectKind, ContractSnapshot, CoverageDetail,
+    DerivationKind, DiffType, DiscoveryManifest, DisplayStatus, DocRole, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceKind, EvidenceView, FactSource, NeedReason, NeedResult, Payout,
+    PlanDiff, PlanDiffGroup, PlanView, PremiumDerivationRounding, PremiumObservation, PriceLine,
+    PublicNeedResult, PublicPriceBasis, PublicScenarioResult, PublicationState, ReleaseManifest,
+    ReviewStatus, Rounding, SaleStatus, ScenarioResult, Tri, ValueState, ViewLine, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
 /// `assertion_origin` (1.6.0). A fixture row is never accepted and never comparison-eligible.
 pub const ORIGIN_FIXTURE: AssertionOrigin = AssertionOrigin::Fixture;
 
-/// `contract_effect.kind` values (02_구현계약 G23, rule-0.2): the engine's `ContractEffectOut`
-/// tag. Strings until the `contract_effect_kind` axis enters the vocabulary.
+/// Wire spellings retained for callers that compare serialized results.
 pub const CONTRACT_EFFECT_NONE: &str = "none";
 pub const CONTRACT_EFFECT_APPLIES: &str = "applies";
 pub const CONTRACT_EFFECT_UNDETERMINED: &str = "undetermined";
@@ -208,7 +209,7 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
             ));
         }
         // table_derived is the evidence type of a reproduced amount, never of an observed one.
-        if p.price_basis == PriceBasis::TableDerived {
+        if p.price_basis == PublicPriceBasis::TableDerived {
             out.push(v(
                 "chk_premium_table_derived_requires_derivation",
                 "price_basis=table_derived needs value_state=derived",
@@ -250,7 +251,7 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
             .is_some_and(|id| !id.trim().is_empty());
     // table_derived is the evidence type of the reproduced source amount: a rate-table
     // reproduction, or an annual amount that is itself a reproduction divided by 12.
-    if p.price_basis == PriceBasis::TableDerived
+    if p.price_basis == PublicPriceBasis::TableDerived
         && !matches!(
             kind,
             DerivationKind::RateTableReproduction | DerivationKind::AnnualOver12
@@ -264,7 +265,7 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
     let requirements = match kind {
         DerivationKind::None => Some("derivation_kind=none cannot produce a derived amount"),
         DerivationKind::RateTableReproduction => {
-            (!(p.price_basis == PriceBasis::TableDerived && artifacts)).then_some(
+            (!(p.price_basis == PublicPriceBasis::TableDerived && artifacts)).then_some(
                 "rate_table_reproduction needs price_basis=table_derived and both artifact refs",
             )
         }
@@ -295,7 +296,7 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
                     == Some(derivation.result_krw);
             // 연납 금액 자체가 요율표 재현이면 price_basis=table_derived를 유지하되
             // 그 재현 산출물 근거가 있어야 한다.
-            let evidence_type_ok = p.price_basis != PriceBasis::TableDerived || artifacts;
+            let evidence_type_ok = p.price_basis != PublicPriceBasis::TableDerived || artifacts;
             (!(annual_cycle && reproduced && !p.comparison_eligible && evidence_type_ok)).then_some(
                 "annual_over_12 needs count=12, payment_cycle=annual, a reproducible amount, comparison_eligible=false, and rate artifacts when price_basis=table_derived",
             )
@@ -306,6 +307,82 @@ fn check_premium_derivation(p: &PremiumObservation, out: &mut Vec<Violation>) {
     }
 }
 
+/// The selected basis's required dimensions come from the applicable label dictionary.
+/// The caller supplies the registered definition independently of the observations.
+pub struct PremiumComparisonBasis<'a> {
+    pub id: &'a str,
+    pub required_condition_dimensions: &'a [&'a str],
+}
+
+/// Validate the observation against a selected basis as well as the standalone contract.
+pub fn check_premium_observation_for_basis(
+    p: &PremiumObservation,
+    basis: &PremiumComparisonBasis<'_>,
+) -> Vec<Violation> {
+    let mut out = check_premium_observation(p);
+    let dimensions = basis.required_condition_dimensions;
+    let mut unique = HashSet::new();
+    let matches_basis = p.comparison_basis_id.as_deref() == Some(basis.id);
+    let absent = |name: &&str| p.conditions.as_ref().is_none_or(|c| !c.contains_key(*name));
+    if p.comparison_eligible
+        && (!matches_basis
+            || dimensions.is_empty()
+            || !dimensions
+                .iter()
+                .all(|name| !name.trim().is_empty() && unique.insert(*name))
+            || dimensions.iter().any(absent))
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "comparison_eligible needs the selected basis and all its required condition dimensions",
+        ));
+    }
+    if !p.comparison_eligible
+        && matches_basis
+        && dimensions.iter().filter(|name| absent(name)).any(|name| {
+            !p.missing_dimensions
+                .iter()
+                .any(|marker| marker == "conditions" || condition_key(marker) == Some(*name))
+        })
+    {
+        out.push(v(
+            "chk_premium_basis_conditions",
+            "missing required basis conditions need a declared gap",
+        ));
+    }
+    out
+}
+
+// An unqualified fixed field (including the legacy as_of spelling) refers to
+// the observation. Prefix once to address a condition with a colliding key.
+fn condition_key(marker: &str) -> Option<&str> {
+    match marker {
+        "conditions"
+        | "package_binding"
+        | "source_as_of"
+        | "as_of"
+        | "payment_cycle"
+        | "comparison_basis_id"
+        | "components" => None,
+        _ => Some(marker.strip_prefix("conditions.").unwrap_or(marker)),
+    }
+}
+
+fn known_condition_value(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && ![
+            "unknown",
+            "not_found",
+            "unreadable",
+            "conflicting",
+            "not_disclosed",
+        ]
+        .iter()
+        .any(|unknown| value.eq_ignore_ascii_case(unknown))
+}
+
+/// Validate the stored fields. Comparison also requires the selected basis definition.
 pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
     let mut out = Vec::new();
     let amount_known = match p.value_state {
@@ -320,6 +397,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
         out.push(v(
             "chk_premium_amount_matches_value_state",
             "raw_amount is required for observed or derived and forbidden for other value states",
+        ));
+    }
+    if p.raw_amount.is_some_and(|amount| !valid_krw(amount)) {
+        out.push(v(
+            "chk_premium_amount_range",
+            "raw_amount must be within the whole-won wire range",
         ));
     }
     let reason_valid = match &p.unknown_reason {
@@ -345,12 +428,86 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "origin=fixture can never be accepted (ONJ-KN-S-050)",
         ));
     }
+    let has_value = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
+    let fixed_dimensions = [
+        (
+            "conditions",
+            p.conditions.as_ref().is_some_and(|c| !c.is_empty()),
+        ),
+        ("package_binding", has_value(p.package_binding.as_deref())),
+        ("source_as_of", has_value(p.source_as_of.as_deref())),
+        ("payment_cycle", has_value(p.payment_cycle.as_deref())),
+        (
+            "comparison_basis_id",
+            has_value(p.comparison_basis_id.as_deref()),
+        ),
+    ];
+    let mut missing_fields = HashSet::new();
+    let mut missing_conditions = HashSet::new();
+    for name in &p.missing_dimensions {
+        match condition_key(name) {
+            Some(key) if key.trim().is_empty() => out.push(v(
+                "chk_premium_missing_dimensions",
+                "missing_dimensions entries must name a non-blank field or condition key",
+            )),
+            Some(key) => {
+                missing_conditions.insert(key);
+            }
+            None => {
+                missing_fields.insert(if name == "as_of" {
+                    "source_as_of"
+                } else {
+                    name.as_str()
+                });
+            }
+        }
+    }
+
+    let mut dimensions_complete = true;
+    let mut check_dimension = |dimension: &str, present, marked_missing| {
+        dimensions_complete &= present;
+        if marked_missing == present {
+            let message = if present {
+                format!("{dimension} has a value and must be removed from missing_dimensions")
+            } else {
+                format!("{dimension} is absent and must be listed in missing_dimensions")
+            };
+            out.push(v("chk_premium_missing_dimensions", &message));
+        }
+    };
+    let conditions_gap = missing_fields.contains("conditions");
+    for (field, present) in fixed_dimensions {
+        // A nonempty map may be partial. A group-level marker must be backed
+        // by at least one unknown value or a declared omitted condition.
+        if field == "conditions"
+            && present
+            && conditions_gap
+            && (!missing_conditions.is_empty()
+                || p.conditions
+                    .iter()
+                    .flatten()
+                    .any(|(_, value)| !known_condition_value(value)))
+        {
+            continue;
+        }
+        check_dimension(field, present, missing_fields.contains(field));
+    }
+    // The label dictionary defines the open set of condition keys. The record
+    // can report additional missing keys that are not in its conditions map.
+    for (key, value) in p.conditions.iter().flatten() {
+        check_dimension(
+            &format!("conditions.{key}"),
+            !key.trim().is_empty() && known_condition_value(value),
+            missing_conditions.contains(key.as_str())
+                || (conditions_gap && (!known_condition_value(value) || key.trim().is_empty())),
+        );
+    }
+
     let components = p.components.as_deref().unwrap_or_default();
     let mut component_refs = HashSet::new();
-    if p.product_ref.as_deref().is_some_and(|id| !no_ws(id))
-        || p.sales_config_ref
-            .as_deref()
-            .is_some_and(|id| !id.strip_prefix("sc:").is_some_and(is_ulid))
+    if p.sales_config_ref
+        .as_deref()
+        .is_some_and(|id| !id.strip_prefix("sc:").is_some_and(is_ulid))
         || p.coverage_ref
             .as_deref()
             .is_some_and(|id| !is_coverage_ref(id))
@@ -360,12 +517,12 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 || !component_refs.insert(&component.cov_ref)
                 || component
                     .insured_amount_krw
-                    .is_some_and(|amount| amount < 0)
+                    .is_some_and(|amount| !valid_krw(amount))
         })
     {
         out.push(v(
             "chk_premium_priced_subject",
-            "priced subject references must be valid and component coverage references must be unique with non-negative amounts",
+            "priced subject references must be valid and component coverage references must be unique with amounts within the whole-won wire range",
         ));
     }
     if p.source_revision
@@ -390,30 +547,33 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
             "the effective period must use valid dates in order and cannot have both an end date and an open end",
         ));
     }
+    let composition_complete = !components.is_empty()
+        && components.iter().all(|c| c.insured_amount_krw.is_some())
+        && p.coverage_ref
+            .as_ref()
+            .is_none_or(|id| components.len() == 1 && components[0].cov_ref == *id)
+        && (p.package_binding.as_deref() != Some("source_bundle") || components.len() >= 2);
     if p.comparison_eligible {
-        if !amount_known || p.raw_amount.is_none() {
+        // A `conflicting`, `not_found`, `unreadable`, `not_applicable` or `not_disclosed`
+        // observation has no comparable amount even when raw_amount is present by mistake.
+        // Tie the state to eligibility explicitly instead of relying on the amount rule.
+        let comparable_state = matches!(p.value_state, ValueState::Observed | ValueState::Derived);
+        if !comparable_state || p.raw_amount.is_none() {
             out.push(v(
                 "chk_premium_raw_vs_eligible",
-                "comparison_eligible needs an observed or derived amount",
+                "comparison_eligible needs value_state=observed|derived and an amount",
             ));
         }
-        let conditions_missing = p.conditions.as_ref().is_none_or(|c| c.is_empty());
-        let composition_complete = !components.is_empty()
-            && components.iter().all(|c| c.insured_amount_krw.is_some())
-            && p.coverage_ref
-                .as_ref()
-                .is_none_or(|id| components.len() == 1 && components[0].cov_ref == *id)
-            && (p.package_binding.as_deref() != Some("source_bundle") || components.len() >= 2);
         let covers_basis_date = period_valid
             && p.source_as_of.as_deref().is_some_and(|as_of| {
                 is_iso_date(as_of)
                     && start.is_some_and(|from| from <= as_of)
                     && (open_ended || end.is_some_and(|to| as_of <= to))
             });
-        if conditions_missing
+        if !dimensions_complete
             || p.evidence.is_empty()
             || p.payment_cycle.as_deref().is_none_or(|id| !no_ws(id))
-            || p.comparison_basis_id.as_deref().is_none_or(|id| !no_ws(id))
+            || p.comparison_basis_id.is_none()
             || p.package_binding.is_none()
             || p.product_ref.is_none()
             || p.sales_config_ref.is_none()
@@ -424,7 +584,7 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
         {
             out.push(v(
                 "chk_premium_raw_vs_eligible",
-                "comparison_eligible needs evidenced conditions, a comparison basis, a complete priced subject, a source revision and a period covering source_as_of (K13)",
+                "comparison_eligible needs an observed or derived state, an evidenced payment cycle and comparison basis, a complete priced subject, a source revision and a period covering source_as_of (K13, I8)",
             ));
         }
         if p.review_status != ReviewStatus::Accepted {
@@ -433,6 +593,16 @@ pub fn check_premium_observation(p: &PremiumObservation) -> Vec<Violation> {
                 "comparison_eligible needs review_status=accepted",
             ));
         }
+    }
+    // Match public.chk_premium_missing_components for inserts of raw observations too.
+    if p.package_binding.is_some()
+        && !composition_complete
+        && !missing_fields.contains("components")
+    {
+        out.push(v(
+            "chk_premium_missing_components",
+            "a known binding with an incomplete priced subject needs a components gap",
+        ));
     }
     out
 }
@@ -447,16 +617,164 @@ fn valid_refs(refs: &[String]) -> bool {
     refs.iter().all(|reference| validate(reference).is_ok())
 }
 
-fn valid_amount(amount: &Amount) -> bool {
-    amount.krw >= 0
-        && amount.source.split_once(':').is_some_and(|(kind, id)| {
-            matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
-        })
+/// DEC-D-15. A summary can be shown as evidence, never as an applicability finding.
+fn valid_evidence_pair(kind: EvidenceKind, applicability: Applicability) -> bool {
+    kind != EvidenceKind::Summary || applicability == Applicability::Unverified
 }
 
-/// Checks the two-plan diff classification and the evidence for display rows.
+/// Eligibility for the large amount slot only. Other sources remain available in evidence.
+pub fn headline_amount_krw(amount: &Amount) -> Option<i64> {
+    if valid_amount(amount)
+        && amount.evidence_kind == EvidenceKind::Terms
+        && amount
+            .source
+            .as_deref()
+            .is_some_and(|s| s.starts_with("scenario:"))
+    {
+        amount.krw
+    } else {
+        None
+    }
+}
+
+fn valid_amount(amount: &Amount) -> bool {
+    if !valid_evidence_pair(amount.evidence_kind, amount.applicability) {
+        return false;
+    }
+    match (amount.display_status, amount.krw, amount.source.as_deref()) {
+        (DisplayStatus::Confirmed, Some(krw), Some(source)) => {
+            valid_krw(krw)
+                && source.split_once(':').is_some_and(|(kind, id)| {
+                    matches!(kind, "scenario" | "premium" | "candidate" | "clause") && no_ws(id)
+                })
+        }
+        (status, None, None) => status != DisplayStatus::Confirmed,
+        _ => false,
+    }
+}
+
+pub(crate) fn check_amount(amount: &Amount) -> Vec<Violation> {
+    if valid_amount(amount) {
+        return Vec::new();
+    }
+    vec![v(
+        "amount_matches_display_status",
+        "confirmed requires whole won and a source, other states omit both, summary must be unverified",
+    )]
+}
+
+fn valid_display_amounts(amounts: &[Amount], status: DisplayStatus) -> bool {
+    amounts.iter().all(|amount| {
+        valid_amount(amount) && (status != DisplayStatus::DataMissing || amount.krw.is_none())
+    })
+}
+
+fn valid_krw(krw: i64) -> bool {
+    (0..=MAX_KRW).contains(&krw)
+}
+
+/// Checks the classification, amounts and references for either form of two-plan comparison.
+pub fn check_plan_diff(diff: &PlanDiff) -> Vec<Violation> {
+    check_diff_groups(&diff.groups)
+}
+
+fn check_diff_groups(diff_groups: &[PlanDiffGroup]) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let mut groups = HashSet::new();
+    for group in diff_groups {
+        if !groups.insert(group.group) {
+            out.push(v(
+                "plan_diff_group_unique",
+                "a diff group appears more than once",
+            ));
+        }
+        for item in &group.items {
+            if item.coverage_refs.is_empty()
+                || !item.coverage_refs.iter().all(|id| is_coverage_ref(id))
+                || item.refs.is_empty()
+                || !valid_refs(&item.refs)
+            {
+                out.push(v(
+                    "plan_diff_item_has_coverage_and_evidence",
+                    "each diff item needs valid coverage and evidence references",
+                ));
+            }
+            let expected = item.diff_type.group();
+            if group.group != expected {
+                out.push(v(
+                    "plan_diff_type_matches_group",
+                    &format!(
+                        "{} belongs to {}, found {}",
+                        item.diff_type.as_str(),
+                        expected.as_str(),
+                        group.group.as_str()
+                    ),
+                ));
+            }
+            if !item.amounts.iter().all(valid_amount) {
+                out.push(v(
+                    "plan_diff_amount_has_source",
+                    "diff amounts must match their display state and have a source when known",
+                ));
+            }
+            if matches!(item.diff_type, DiffType::Unknown | DiffType::PriceBasisDiff)
+                && item.amounts.iter().any(|amount| amount.krw.is_some())
+            {
+                out.push(v(
+                    "plan_diff_amount_unavailable",
+                    "unknown differences and mismatched price bases cannot carry a whole-won difference",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Serde boundary for the shared PlanDiff used in PlanView and PlanDiffResponse.
+pub(crate) mod plan_diff_groups {
+    use super::{check_diff_groups, PlanDiffGroup};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<PlanDiffGroup>, D::Error> {
+        let groups = Vec::<PlanDiffGroup>::deserialize(deserializer)?;
+        if let Some(violation) = check_diff_groups(&groups).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(groups)
+    }
+
+    pub(crate) fn serialize<S: Serializer>(
+        groups: &[PlanDiffGroup],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = check_diff_groups(groups).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        groups.serialize(serializer)
+    }
+}
+
+/// Checks plan amounts, price evidence and the optional embedded diff.
 pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
     let mut out = Vec::new();
+    let budget = &plan.budget;
+    if ![
+        budget.value_krw,
+        budget.min_krw,
+        budget.max_krw,
+        budget.step_krw,
+    ]
+    .into_iter()
+    .chain(budget.current_paid.iter().map(|paid| paid.krw))
+    .all(valid_krw)
+    {
+        out.push(v(
+            "plan_budget_uses_exact_krw",
+            "budget and current payments need whole-won values within the wire range",
+        ));
+    }
     if let Some(diff) = &plan.diff {
         if !plan.diff_available {
             out.push(v(
@@ -464,55 +782,10 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
                 "a diff payload requires diff_available",
             ));
         }
-        let mut groups = HashSet::new();
-        for group in &diff.groups {
-            if !groups.insert(group.group) {
-                out.push(v(
-                    "plan_diff_group_unique",
-                    "a diff group appears more than once",
-                ));
-            }
-            for item in &group.items {
-                let expected = item.diff_type.group();
-                if group.group != expected {
-                    out.push(v(
-                        "plan_diff_type_matches_group",
-                        &format!(
-                            "{} belongs to {}, found {}",
-                            item.diff_type.as_str(),
-                            expected.as_str(),
-                            group.group.as_str()
-                        ),
-                    ));
-                }
-                if !item.amounts.iter().all(valid_amount) {
-                    out.push(v(
-                        "plan_diff_amount_has_source",
-                        "diff amounts need valid sources",
-                    ));
-                }
-            }
-        }
+        out.extend(check_plan_diff(diff));
     }
     for group in &plan.groups {
-        let price = &group.price_line;
-        let valid_price = match &price.man {
-            None => price.price_unavailable_reason.is_some(),
-            Some(values) => {
-                price.price_unavailable_reason.is_none()
-                    && price.basis.is_some()
-                    && price.as_of.as_deref().is_some_and(is_iso_date)
-                    && (1..=2).contains(&values.len())
-                    && values.iter().all(|n| n.is_finite() && *n >= 0.0)
-                    && values.windows(2).all(|pair| pair[0] <= pair[1])
-            }
-        };
-        if !valid_price {
-            out.push(v(
-                "plan_price_has_basis_or_unavailable_reason",
-                "a displayed price needs its basis and date, or an unavailable price needs its reason",
-            ));
-        }
+        out.extend(check_price_line(&group.price_line));
         for item in &group.unresolved_items {
             if !valid_refs(&item.refs) {
                 out.push(v(
@@ -522,8 +795,88 @@ pub fn check_plan_view(plan: &PlanView) -> Vec<Violation> {
             }
         }
         if let Some(need) = &group.need {
-            check_need_reasons(&need.reasons, &mut out);
+            check_need_reasons(need.reasons.iter().map(NeedReasonBasis::from), &mut out);
         }
+    }
+    out
+}
+
+pub(crate) fn check_price_line(price: &PriceLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let confirmed = price.display_status == DisplayStatus::Confirmed;
+    let krw = price.krw.as_deref().unwrap_or_default();
+    let valid_price = if confirmed {
+        price.price_unavailable_reason.is_none()
+            && price.basis.is_some()
+            && price.as_of.as_deref().is_some_and(is_iso_date)
+            && (1..=2).contains(&krw.len())
+            && krw.iter().copied().all(valid_krw)
+    } else {
+        price.krw.is_none() && price.price_unavailable_reason.is_some()
+    };
+    if !valid_price {
+        out.push(v(
+            "plan_price_has_basis_or_unavailable_reason",
+            "a confirmed price needs one or two whole-won amounts within the wire range, basis and date. An unavailable price needs a reason and omits amounts",
+        ));
+    }
+
+    let min_candidates = if !confirmed {
+        0
+    } else if krw.len() == 2 {
+        2
+    } else {
+        1
+    };
+    if price.candidates.unwrap_or_default() < min_candidates {
+        out.push(v(
+            "plan_price_candidate_count",
+            "candidate count must be nonnegative and cover each confirmed price",
+        ));
+    }
+
+    let valid_refs = if confirmed {
+        match price.premium_observation_ids.as_deref() {
+            Some(refs) => {
+                refs.len() == krw.len()
+                    && refs.iter().all(|id| kind_of(id) == Some(RefKind::Premium))
+                    && refs.iter().collect::<HashSet<_>>().len() == refs.len()
+            }
+            None => false,
+        }
+    } else {
+        price.premium_observation_ids.is_none()
+    };
+    if !valid_refs {
+        out.push(v(
+            "plan_price_observation_refs",
+            "each confirmed price needs its own premium observation ID at the corresponding position",
+        ));
+    }
+    out
+}
+
+pub(crate) fn check_view_line(line: &ViewLine) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if line.refs.is_empty() || !valid_refs(&line.refs) {
+        out.push(v(
+            "coverage_line_has_evidence",
+            "each view line needs valid evidence",
+        ));
+    }
+    if !valid_display_amounts(
+        line.amounts.as_deref().unwrap_or_default(),
+        line.display_status,
+    ) || !line
+        .values
+        .iter()
+        .flatten()
+        .all(|value| no_ws(&value.source))
+    {
+        out.push(v(
+            "coverage_line_values_have_sources",
+            "values need sources and amounts must match their display state",
+        ));
     }
     out
 }
@@ -541,27 +894,20 @@ pub fn check_coverage_detail(detail: &CoverageDetail) -> Vec<Violation> {
             ));
         }
         for line in &layer.lines {
-            if line.refs.is_empty() || !valid_refs(&line.refs) {
-                out.push(v(
-                    "coverage_line_has_evidence",
-                    "each view line needs valid evidence",
-                ));
-            }
-            if !line.amounts.iter().flatten().all(valid_amount)
-                || !line
-                    .values
-                    .iter()
-                    .flatten()
-                    .all(|value| no_ws(&value.source))
-            {
-                out.push(v(
-                    "coverage_line_values_have_sources",
-                    "each amount or value needs its source",
-                ));
-            }
+            out.extend(check_view_line(line));
         }
     }
     out
+}
+
+pub(crate) fn check_compare_cell(cell: &CompareCell) -> Vec<Violation> {
+    if valid_evidence_pair(cell.evidence_kind, cell.applicability) {
+        return Vec::new();
+    }
+    vec![v(
+        "summary_is_unverified",
+        "summary evidence must be unverified",
+    )]
 }
 
 /// Checks the alignment of comparison columns, cells and price availability.
@@ -591,16 +937,18 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
             ));
         }
         for cell in &axis.per_column {
-            let has_amounts = cell
-                .amounts
-                .as_ref()
-                .is_some_and(|amounts| !amounts.is_empty());
+            out.extend(check_compare_cell(cell));
+            let amounts = cell.amounts.as_deref().unwrap_or_default();
+            let has_amounts = amounts.iter().any(|amount| amount.krw.is_some());
             let needs_refs = has_amounts
                 || matches!(
                     cell.display_status,
                     DisplayStatus::Confirmed | DisplayStatus::NotApplicable
                 )
-                || matches!(cell.applicability.as_str(), "applies" | "not_applies");
+                || matches!(
+                    cell.applicability,
+                    Applicability::Applies | Applicability::NotApplies
+                );
             let refs_ok = cell
                 .refs
                 .as_ref()
@@ -611,10 +959,10 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
                     "a factual cell or amount needs valid evidence",
                 ));
             }
-            if !cell.amounts.iter().flatten().all(valid_amount) {
+            if !valid_display_amounts(amounts, cell.display_status) {
                 out.push(v(
                     "compare_cell_amount_has_source",
-                    "comparison amounts require a valid source",
+                    "comparison amounts must match their display state and have a source when known",
                 ));
             }
         }
@@ -725,27 +1073,25 @@ pub fn check_evidence_view(view: &EvidenceView) -> Vec<Violation> {
     out
 }
 
-fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
-    if reasons.is_empty() {
-        out.push(v(
-            "need_has_reasons",
-            "a need verdict requires at least one reason",
-        ));
-    }
-    for reason in reasons {
-        let has_basis = match reason.statement_kind.as_str() {
-            "fact" => {
-                !reason.assertion_refs.is_empty()
-                    && reason
-                        .assertion_refs
-                        .iter()
-                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
-            }
-            "criteria_eval" => {
-                reason.criterion_version_ref.as_deref().and_then(kind_of)
-                    == Some(RefKind::Criterion)
-            }
-            "user_assumption" => reason
+struct NeedReasonBasis<'a> {
+    kind: &'a str,
+    evidence: &'a [String],
+    assertions: &'a [String],
+    criterion: Option<&'a str>,
+    evaluation: Option<&'a str>,
+    assumption_valid: bool,
+    unknown_overlap_valid: bool,
+}
+
+impl<'a> From<&'a NeedReason> for NeedReasonBasis<'a> {
+    fn from(reason: &'a NeedReason) -> Self {
+        Self {
+            kind: &reason.statement_kind,
+            evidence: &reason.evidence,
+            assertions: &reason.assertion_refs,
+            criterion: reason.criterion_version_ref.as_deref(),
+            evaluation: reason.eval_ref.as_deref(),
+            assumption_valid: reason
                 .user_assumption_ref
                 .as_deref()
                 .and_then(|id| id.strip_prefix("assume:"))
@@ -755,15 +1101,39 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
                         && !version.is_empty()
                         && version.bytes().all(|byte| byte.is_ascii_digit())
                 }),
-            "calc_result" => {
-                reason.eval_ref.as_deref().and_then(kind_of) == Some(RefKind::Evaluation)
-            }
-            "unknown" => reason.unknown_overlap.as_ref().is_some_and(|items| {
+            unknown_overlap_valid: reason.unknown_overlap.as_ref().is_some_and(|items| {
                 !items.is_empty() && items.iter().all(|item| no_ws(&item.ref_))
             }),
+        }
+    }
+}
+
+fn check_need_reasons<'a>(
+    reasons: impl ExactSizeIterator<Item = NeedReasonBasis<'a>>,
+    out: &mut Vec<Violation>,
+) {
+    if reasons.len() == 0 {
+        out.push(v(
+            "need_has_reasons",
+            "a need verdict requires at least one reason",
+        ));
+    }
+    for reason in reasons {
+        let has_basis = match reason.kind {
+            "fact" => {
+                !reason.assertions.is_empty()
+                    && reason
+                        .assertions
+                        .iter()
+                        .all(|id| id.strip_prefix("a:").is_some_and(is_ulid))
+            }
+            "criteria_eval" => reason.criterion.and_then(kind_of) == Some(RefKind::Criterion),
+            "user_assumption" => reason.assumption_valid,
+            "calc_result" => reason.evaluation.and_then(kind_of) == Some(RefKind::Evaluation),
+            "unknown" => reason.unknown_overlap_valid,
             _ => false,
         };
-        if !has_basis || !valid_refs(&reason.evidence) {
+        if !has_basis || !valid_refs(reason.evidence) {
             out.push(v(
                 "need_reason_has_basis_by_kind",
                 "each need reason requires evidence for its statement kind",
@@ -772,24 +1142,64 @@ fn check_need_reasons(reasons: &[NeedReason], out: &mut Vec<Violation>) {
     }
 }
 
-/// Checks the reason payload and the presence of the criteria release reference when used.
-pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
-    let mut out = Vec::new();
-    check_need_reasons(&result.reasons, &mut out);
-    if result
-        .criteria_release_id
-        .as_deref()
-        .is_none_or(|id| !no_ws(id))
-        && result
-            .reasons
-            .iter()
-            .any(|reason| reason.statement_kind == "criteria_eval")
-    {
+fn check_need_criteria_release(
+    release_id: Option<&str>,
+    needs_criteria: bool,
+    out: &mut Vec<Violation>,
+) {
+    if needs_criteria && release_id.is_none_or(|id| !no_ws(id)) {
         out.push(v(
             "need_criteria_has_release",
             "a criteria evaluation requires a criteria release",
         ));
     }
+}
+
+/// Checks the reason payload and the presence of the criteria release reference when used.
+pub fn check_need_result(result: &NeedResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_need_reasons(result.reasons.iter().map(NeedReasonBasis::from), &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
+    out
+}
+
+/// Checks public reasons against their evidence and the explicit assumptions of the same request.
+pub fn check_public_need_result(
+    result: &PublicNeedResult,
+    explicit_assumptions: &BTreeMap<String, serde_json::Value>,
+) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let reasons = result.reasons.iter().map(|reason| NeedReasonBasis {
+        kind: &reason.statement_kind,
+        evidence: &reason.evidence,
+        assertions: &reason.assertion_refs,
+        criterion: reason.criterion_version_ref.as_deref(),
+        evaluation: reason.eval_ref.as_deref(),
+        assumption_valid: reason
+            .request_assumption_key
+            .as_ref()
+            .is_some_and(|key| explicit_assumptions.contains_key(key.as_str())),
+        unknown_overlap_valid: reason
+            .unknown_overlap
+            .as_ref()
+            .is_some_and(|items| !items.is_empty()),
+    });
+    check_need_reasons(reasons, &mut out);
+    check_need_criteria_release(
+        result.criteria_release_id.as_deref(),
+        result
+            .reasons
+            .iter()
+            .any(|reason| reason.statement_kind == "criteria_eval"),
+        &mut out,
+    );
     out
 }
 
@@ -809,7 +1219,7 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
         ("gaps", &members.gaps),
         ("premium_observations", &members.premium_observations),
     ] {
-        if !ids.iter().all(|id| no_ws(id)) || !ids.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !ids.windows(2).all(|pair| pair[0] < pair[1]) {
             out.push(v(
                 "release_members_sorted_unique",
                 &format!("{name} must contain sorted, unique IDs"),
@@ -864,7 +1274,13 @@ pub fn check_release_manifest(manifest: &ReleaseManifest) -> Vec<Violation> {
     out
 }
 
-/// Checks the private snapshot's edition evidence and component confirmation metadata.
+fn is_kind_code(kind: &str) -> bool {
+    let mut bytes = kind.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Checks the private snapshot's evidence, conditions, usage counters and confirmation metadata.
 pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
     let mut out = Vec::new();
     for edition in &snapshot.applied_editions {
@@ -894,12 +1310,12 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
         if !is_coverage_ref(&component.cov_ref)
             || component
                 .insured_amount_krw
-                .is_some_and(|amount| amount < 0)
+                .is_some_and(|amount| !valid_krw(amount))
             || !is_iso_date(&component.as_of)
         {
             out.push(v(
                 "contract_component_valid",
-                "a component needs a coverage reference, a non-negative amount when present and a valid date",
+                "a component needs a coverage reference, a whole-won amount within the wire range when present and a valid date",
             ));
         }
         if component.insured_amount_krw.is_some() != amount_known {
@@ -927,6 +1343,45 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
             ));
         }
     }
+    for condition in &snapshot.special_conditions {
+        if !is_kind_code(&condition.kind)
+            || condition
+                .cov_ref
+                .as_deref()
+                .is_some_and(|id| !is_coverage_ref(id))
+            || condition
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_special_condition_valid",
+                "a special condition needs a kind code and valid coverage and evidence references when supplied",
+            ));
+        }
+    }
+    for counter in &snapshot.usage_counters {
+        if !is_kind_code(&counter.kind)
+            || counter.count < 0
+            || counter
+                .as_of
+                .as_deref()
+                .is_some_and(|date| !is_iso_date(date))
+            || counter
+                .period_basis
+                .as_deref()
+                .is_some_and(|basis| !no_ws(basis))
+            || counter
+                .basis_evidence
+                .as_deref()
+                .is_some_and(|reference| validate(reference).is_err())
+        {
+            out.push(v(
+                "contract_usage_counter_valid",
+                "a usage counter needs a kind code, a non-negative count and valid period and evidence metadata when supplied",
+            ));
+        }
+    }
     if snapshot
         .user_confirmed_at
         .as_deref()
@@ -938,6 +1393,15 @@ pub fn check_contract_snapshot(snapshot: &ContractSnapshot) -> Vec<Violation> {
         ));
     }
     out
+}
+
+/// A public scenario carries a strict subset of the personal evaluation fields.
+/// Apply the same release, publication, display and payout rules to its wire representation.
+pub fn check_public_scenario_result(s: &PublicScenarioResult) -> Vec<Violation> {
+    match serde_json::to_value(s).and_then(serde_json::from_value::<ScenarioResult>) {
+        Ok(scenario) => check_scenario_result(&scenario),
+        Err(_) => vec![v("public_scenario_shape", "invalid public scenario shape")],
+    }
 }
 
 /// A blocked scenario makes no engine call, so it carries no evaluation or explanation (02 §1.7).
@@ -977,6 +1441,15 @@ pub fn check_scenario_result(s: &ScenarioResult) -> Vec<Violation> {
                 "each explanation amount needs a valid source",
             ));
         }
+    }
+    if s.explain
+        .as_ref()
+        .is_some_and(|explain| !valid_display_amounts(&explain.amounts, s.display_status))
+    {
+        out.push(v(
+            "scenario_explain_amount_matches_state",
+            "scenario explanation amounts must match their display state and have a source when known",
+        ));
     }
     if let Some(e) = &s.evaluation {
         out.extend(check_evaluation_result(e));
@@ -1045,28 +1518,8 @@ fn check_scenario_display_status(s: &ScenarioResult, out: &mut Vec<Violation>) {
 /// Engine result shape (packages/rules-engine `Rule::evaluate`): payout and contract effect follow
 /// eligibility, and every `kind` carries exactly the fields of that kind.
 pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
-    let mut out = Vec::new();
-    if e.publication_state
-        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
-    {
-        out.push(v(
-            "release_matches_publication_state",
-            "fixture_only requires a null release_id; candidate and released require a release_id",
-        ));
-    }
-    // The rule loader already refuses a publishable rule without evidence (principle 5) and
-    // permits an empty list only for fixture-only rules. A release id also marks a publishable
-    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
-    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
-    let publishable = e.release_id.is_some()
-        || e.publication_state
-            .is_some_and(|state| state != PublicationState::FixtureOnly);
-    if publishable && e.evidence_refs.is_empty() {
-        out.push(v(
-            "evidence_refs_required_for_publishable_rule",
-            "a rule that belongs to a release needs at least one evidence reference",
-        ));
-    }
+    let mut out = check_evaluation_evidence(e);
+
     let expected = match e.eligibility {
         Tri::True => Payout::Payable,
         Tri::False => Payout::NotPayable,
@@ -1118,48 +1571,76 @@ pub fn check_evaluation_result(e: &EvaluationResult) -> Vec<Violation> {
         ));
     }
     if let Some(ce) = &e.contract_effect {
-        let fields = match ce.kind.as_str() {
-            CONTRACT_EFFECT_NONE => Some((false, false)),
-            CONTRACT_EFFECT_APPLIES => Some((true, false)),
-            CONTRACT_EFFECT_UNDETERMINED => Some((false, true)),
-            _ => None,
+        let (want_effect, want_conditional, allowed) = match ce.kind {
+            ContractEffectKind::None => (false, false, true),
+            ContractEffectKind::Applies => (true, false, e.eligibility == Tri::True),
+            ContractEffectKind::Undetermined => (false, true, e.eligibility == Tri::Unknown),
         };
-        match fields {
-            None => out.push(v(
-                "contract_effect_kind_known",
+        if ce.effect.is_some() != want_effect || ce.conditional_effect.is_some() != want_conditional
+        {
+            out.push(v(
+                "contract_effect_fields_match_kind",
+                "applies carries effect only, undetermined conditional_effect only, none neither",
+            ));
+        }
+        if !allowed {
+            out.push(v(
+                "contract_effect_matches_eligibility",
                 &format!(
-                    "contract_effect.kind {:?} is not none, applies or undetermined",
-                    ce.kind
+                    "eligibility={} cannot have contract_effect.kind={}",
+                    e.eligibility.as_str(),
+                    ce.kind.as_str()
                 ),
-            )),
-            Some((want_effect, want_conditional)) => {
-                if ce.effect.is_some() != want_effect
-                    || ce.conditional_effect.is_some() != want_conditional
-                {
-                    out.push(v(
-                        "contract_effect_fields_match_kind",
-                        "applies carries effect only, undetermined conditional_effect only, none neither",
-                    ));
-                }
-                let allowed = match e.eligibility {
-                    Tri::False => ce.kind == CONTRACT_EFFECT_NONE,
-                    Tri::True => {
-                        ce.kind == CONTRACT_EFFECT_NONE || ce.kind == CONTRACT_EFFECT_APPLIES
-                    }
-                    Tri::Unknown => {
-                        ce.kind == CONTRACT_EFFECT_NONE || ce.kind == CONTRACT_EFFECT_UNDETERMINED
-                    }
-                };
-                if !allowed {
-                    out.push(v(
-                        "contract_effect_matches_eligibility",
-                        &format!(
-                            "eligibility={} cannot have contract_effect.kind={}",
-                            e.eligibility.as_str(),
-                            ce.kind
-                        ),
-                    ));
-                }
+            ));
+        }
+    }
+    out
+}
+
+/// Local evidence checks. Historic engine fixtures have no release binding and
+/// may still contain local IDs. A trace annotation always uses a canonical ref.
+pub fn check_evaluation_evidence(e: &EvaluationResult) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if e.publication_state
+        .is_some_and(|state| (state == PublicationState::FixtureOnly) != e.release_id.is_none())
+    {
+        out.push(v(
+            "release_matches_publication_state",
+            "fixture_only requires a null release_id; candidate and released require a release_id",
+        ));
+    }
+    // The rule loader already refuses a publishable rule without evidence (principle 5) and
+    // permits an empty list only for fixture-only rules. A release id also marks a publishable
+    // rule, so the legacy shape without publication_state cannot bypass the evidence check.
+    // An unconditional JSON Schema `minItems` would reject legitimate fixture-only engine output.
+    let publishable = e.release_id.is_some()
+        || e.publication_state
+            .is_some_and(|state| state != PublicationState::FixtureOnly);
+    if publishable && e.evidence_refs.is_empty() {
+        out.push(v(
+            "evidence_refs_required_for_publishable_rule",
+            "a rule that belongs to a release needs at least one evidence reference",
+        ));
+    }
+    let mut refs = HashSet::new();
+    for reference in &e.evidence_refs {
+        if reference.trim().is_empty()
+            || !refs.insert(reference)
+            || (e.release_id.is_some() && validate(reference).is_err())
+        {
+            out.push(v(
+                "evaluation_evidence_ref",
+                "invalid or duplicate rule evidence",
+            ));
+        }
+    }
+    for entry in &e.trace {
+        if let Some(reference) = &entry.evidence_ref {
+            if validate(reference).is_err() || !refs.contains(reference) {
+                out.push(v(
+                    "trace_evidence_ref",
+                    &format!("{} needs a valid reference in evidence_refs", entry.path),
+                ));
             }
         }
     }
@@ -1173,14 +1654,24 @@ fn check_amount_out(a: &AmountOut) -> Vec<Violation> {
         AmountKind::Range => !krw && min && max && a.min_krw <= a.max_krw,
         AmountKind::Unknown => !krw && !min && !max,
     };
-    if ok {
-        Vec::new()
-    } else {
-        vec![v(
+    let mut violations = Vec::new();
+    if !ok {
+        violations.push(v(
             "amount_fields_match_kind",
             "exact carries krw only, range min_krw <= max_krw only, unknown no amount",
-        )]
+        ));
     }
+    if [a.krw, a.min_krw, a.max_krw]
+        .into_iter()
+        .flatten()
+        .any(|amount| !valid_krw(amount))
+    {
+        violations.push(v(
+            "amount_out_krw_range",
+            "payout amounts must be within the whole-won wire range",
+        ));
+    }
+    violations
 }
 
 /// The class letter that an `error_class` value carries inside `code`
@@ -1217,4 +1708,194 @@ pub fn check_error_response(e: &ErrorResponse) -> Vec<Violation> {
         )];
     }
     Vec::new()
+}
+
+/// Check a content-addressed archive record without requiring a release manifest.
+/// The archive writer still verifies the bytes themselves before linking this key.
+pub fn check_raw_asset(raw: &crate::RawAsset) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let sha = &raw.sha256;
+    if !is_hex(sha, 64, 64)
+        || raw.id != format!("raw:sha256:{sha}")
+        || raw.object_key != format!("objects/sha256/{}/{}/{sha}", &sha[..2], &sha[2..4])
+        || raw.bytes <= 0
+    {
+        out.push(v(
+            "raw_asset_content_address",
+            "expected one full digest for the ID and archive key, and positive bytes",
+        ));
+    }
+    let mut seen = HashSet::new();
+    if raw.observation_refs.is_empty()
+        || raw.observation_refs.iter().any(|id| {
+            !seen.insert(id)
+                || !matches!(validate(id), Ok(ParsedRef::Observation(obs))
+            if obs.registry_source_id().is_some() && sha.starts_with(&obs.sha16))
+        })
+    {
+        out.push(v(
+            "raw_asset_observations",
+            "expected distinct registry observations for this digest",
+        ));
+    }
+    out
+}
+
+/// Reproduce the archive observation ID from its independent source, time and bytes.
+pub fn check_source_observation(obs: &crate::SourceObservation) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let expected = crate::evidence_ref::registry_observation_ref(
+        &obs.source_id,
+        &obs.observed_at,
+        &obs.sha256,
+    );
+    if expected.as_ref() != Ok(&obs.id) || obs.raw_asset_id != format!("raw:sha256:{}", obs.sha256)
+    {
+        out.push(v(
+            "source_observation_identity",
+            "observation ID or raw reference disagrees with source, time or digest",
+        ));
+    }
+    let http_url = obs
+        .url
+        .strip_prefix("https://")
+        .or_else(|| obs.url.strip_prefix("http://"));
+    if !http_url.is_some_and(|s| no_ws(s) && !s.starts_with('/'))
+        || obs.content_type.trim().is_empty()
+        || obs.bytes <= 0
+        || obs.source_change == Some(crate::SourceChange::FetchFailed)
+    {
+        out.push(v(
+            "source_observation_archive",
+            "an archived observation requires a successful fetch with URL, content type and bytes",
+        ));
+    }
+    out
+}
+
+fn valid_pdf_box(coords: &[f64]) -> bool {
+    matches!(coords, [x0, y0, x1, y1] if x0 < x1 && y0 < y1)
+        && coords.iter().all(|&v| v.is_finite() && v >= 0.0)
+}
+
+/// A record ID names a physical occurrence. A reference to part of the
+/// occurrence may add coordinates, but the coordinates never enter this ID.
+pub fn check_clause_occurrence(clause: &crate::ClauseOccurrence) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let path = clause.path_slug.as_ref().unwrap_or(&clause.clause_path);
+    let expected = format!(
+        "clause:{}/{}#p{}:{}",
+        clause.segment_id, path, clause.page, clause.extraction_edition
+    );
+    if expected != clause.id
+        || !matches!((validate(&clause.id), validate(&clause.raw_asset_id)),
+        (Ok(ParsedRef::Clause(c)), Ok(ParsedRef::Raw(sha))) if c.bbox.is_none()
+            && sha.starts_with(&c.segment.raw_sha) && c.segment.to_string() == clause.segment_id
+            && c.path_slug == *path && i64::from(c.page) == clause.page)
+    {
+        out.push(v("clause_occurrence_identity", "clause ID must reproduce the segment, source, path, physical page and extraction edition"));
+    }
+    if clause.clause_path.trim().is_empty()
+        || clause.quote.trim().is_empty()
+        || !valid_pdf_box(&clause.bbox)
+        || clause
+            .words
+            .iter()
+            .flatten()
+            .any(|word| !valid_pdf_box(&word.bbox))
+    {
+        out.push(v(
+            "clause_occurrence_provenance",
+            "expected path, exact quote and ordered PDF coordinates",
+        ));
+    }
+    out
+}
+
+pub fn check_code_set(codes: &crate::CodeSet) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if !no_ws(&codes.id)
+        || !no_ws(&codes.code_system)
+        || !no_ws(&codes.edition)
+        || !no_ws(&codes.judged_as_of)
+        || codes.ranges.is_empty()
+        || codes.ranges.iter().any(|range| !no_ws(range))
+    {
+        out.push(v(
+            "code_set_edition",
+            "code ranges require a code system, edition and judgment time",
+        ));
+    }
+    if codes.notice.trim().is_empty()
+        || !is_iso_date(&codes.notice_date)
+        || !is_iso_date(&codes.effective)
+        || !matches!(validate(&codes.raw_asset_id), Ok(ParsedRef::Raw(_)))
+    {
+        out.push(v(
+            "code_set_source",
+            "expected a source digest, notice, notice date and effective date",
+        ));
+    }
+    out
+}
+
+/// An omitted upper endpoint is never inclusive. Equal endpoints must both be included.
+fn nonempty_interval<T: Ord>(
+    from: &T,
+    include_from: bool,
+    to: Option<&T>,
+    include_to: bool,
+) -> bool {
+    match to {
+        None => !include_to,
+        Some(end) => from < end || (from == end && include_from && include_to),
+    }
+}
+
+pub fn check_parameter_table(table: &crate::ParameterTable) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if !no_ws(&table.id)
+        || !matches!(validate(&table.raw_asset_id), Ok(ParsedRef::Raw(_)))
+        || !matches!(table.date_key.as_str(), "enrollment_date" | "renewal_date")
+        || !no_ws(&table.value_unit)
+        || table.rows.is_empty()
+    {
+        out.push(v(
+            "parameter_table_source",
+            "expected an addressable source, date key, value unit and rows",
+        ));
+    }
+    let open = table
+        .rows
+        .iter()
+        .any(|r| r.date_to.is_none() || r.elapsed_to.is_none());
+    if !table.observed_at.as_deref().map_or(!open, is_rfc3339) {
+        out.push(v(
+            "parameter_table_observed",
+            "an open range requires an RFC3339 observation time",
+        ));
+    }
+    for row in &table.rows {
+        if !is_iso_date(&row.date_from)
+            || row.date_to.as_deref().is_some_and(|d| !is_iso_date(d))
+            || !nonempty_interval(
+                &row.date_from,
+                row.date_from_inclusive,
+                row.date_to.as_ref(),
+                row.date_to_inclusive,
+            )
+            || row.elapsed_from < 0
+            || row.value < 0
+            || (table.value_unit == "KRW" && !valid_krw(row.value))
+            || !nonempty_interval(
+                &row.elapsed_from,
+                row.elapsed_from_inclusive,
+                row.elapsed_to.as_ref(),
+                row.elapsed_to_inclusive,
+            )
+        {
+            out.push(v("parameter_table_row", "expected ordered date and elapsed ranges, exclusive open bounds and a nonnegative value"));
+        }
+    }
+    out
 }

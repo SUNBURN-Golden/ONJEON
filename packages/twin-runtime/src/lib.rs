@@ -22,6 +22,7 @@
 //! file system — the A-box directory and legacy rule files a job names.
 
 pub mod config_select;
+pub mod contract_twin;
 pub mod harness;
 pub mod input_stage;
 pub mod resolve;
@@ -38,3 +39,10 @@ pub use resolve::{
     RequestOutcome,
 };
 pub use snapshot::Snapshot;
+
+pub mod benefits;
+pub mod compiler;
+pub mod dependency;
+pub mod multi_contract;
+pub mod plan_diff;
+pub mod shadow;

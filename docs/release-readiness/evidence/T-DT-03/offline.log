@@ -1,0 +1,9 @@
+Scope: synthetic fixtures and local parser. No network collection.
+$ cd services/docproc && python3 -m pytest -q
+27 passed, 15 skipped, 3 subtests passed
+$ DOCPROC_REQUIRE_RUST_PARSER=1 python3 -B -m unittest discover -s services/docproc/tests -v
+28 tests, OK (skipped=2)
+$ DOCPROC_SANDBOX_REQUIRE_LIVE=1 bash services/docproc/test_sandbox.sh
+Static checks pass. Live sandbox failed because Docker Compose is absent.
+$ python3 -B services/docproc/tests/container_network.py
+Failed because docker is absent. I13 live isolation, pinned extraction and real OCR remain open.

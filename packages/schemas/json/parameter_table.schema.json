@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "parameter_table.schema.json",
+  "title": "ParameterTable",
+  "description": "공시 표. 약관 필드의 parameter_from 관계 대상은 이 표의 id다. 열린 상한에는 관측 시각이 필요하다.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "raw_asset_id": {
+      "$ref": "common.schema.json#/$defs/RawRef"
+    },
+    "observed_at": {
+      "$ref": "common.schema.json#/$defs/Timestamp"
+    },
+    "date_key": {
+      "type": "string",
+      "pattern": "^(enrollment_date|renewal_date)$"
+    },
+    "elapsed_unit": {
+      "$ref": "vocabulary.schema.json#/$defs/duration_unit"
+    },
+    "value_unit": {
+      "$ref": "common.schema.json#/$defs/Identifier"
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ParameterRow"
+      },
+      "minItems": 1
+    },
+    "origin": {
+      "$ref": "vocabulary.schema.json#/$defs/assertion_origin"
+    }
+  },
+  "required": [
+    "id",
+    "raw_asset_id",
+    "date_key",
+    "elapsed_unit",
+    "value_unit",
+    "rows",
+    "origin"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "ParameterRow": {
+      "type": "object",
+      "properties": {
+        "date_from": {
+          "$ref": "common.schema.json#/$defs/IsoDate"
+        },
+        "date_from_inclusive": {
+          "type": "boolean"
+        },
+        "date_to": {
+          "$ref": "common.schema.json#/$defs/IsoDate"
+        },
+        "date_to_inclusive": {
+          "type": "boolean"
+        },
+        "elapsed_from": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_from_inclusive": {
+          "type": "boolean"
+        },
+        "elapsed_to": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "elapsed_to_inclusive": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "date_from",
+        "date_from_inclusive",
+        "date_to_inclusive",
+        "elapsed_from",
+        "elapsed_from_inclusive",
+        "elapsed_to_inclusive",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

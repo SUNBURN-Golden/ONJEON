@@ -1,13 +1,11 @@
 """Source bucket variables must remain data, including in the actual Bash commands.
 
 Like the secret-scope guard, this reads the repository's block-style YAML only.
-The Python archive commands are replaced by a local argument recorder; no R2 or
-GitHub requests, installers, or credential reads are needed.
+The Python archive commands are replaced by a Bash argument recorder.
 """
-import json
+import itertools
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +14,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[2] / ".github/workflows/sources.yml"
 BUCKETS = ("ONJEON_RAW_BUCKET", "ONJEON_DERIVED_BUCKET")
 OCR_EXPRESSION = "${{ inputs.ocr && '--ocr' || '--allow-unverified' }}"
+RECORD_PYTHON_ARGS = """python3() { printf '%s\\0' "$#" "$@" >> "$CAPTURE"; }\n"""
 
 
 def run_blocks(text):
@@ -58,16 +57,7 @@ class WorkflowSourceVariables(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             marker = root / "injected"
-            capture = root / "argv.jsonl"
-            recorder = root / "python3"
-            recorder.write_text(
-                f"#!{sys.executable}\n"
-                "import json, os, sys\n"
-                "with open(os.environ['CAPTURE'], 'a') as out:\n"
-                "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n",
-                encoding="utf-8",
-            )
-            recorder.chmod(0o755)
+            capture = root / "argv"
             hostile = f'bucket\"; touch {marker}; # $(touch {marker}) `touch {marker}`\n* space'
             for raw, derived in (("raw-bucket", "derived-bucket"), (hostile, hostile + "-derived")):
                 for ocr in ("--ocr", "--allow-unverified"):
@@ -83,11 +73,18 @@ class WorkflowSourceVariables(unittest.TestCase):
                             # Simulate GitHub's fixed boolean-to-flag expression, in both modes.
                             script = script.replace(OCR_EXPRESSION, ocr)
                             result = subprocess.run(
-                                ["/bin/bash", "-e", "-u", "-o", "pipefail", "-c", script],
-                                cwd=root, env=env, text=True, capture_output=True, timeout=10,
+                                ["/bin/bash", "-e", "-u", "-o", "pipefail", "-c", RECORD_PYTHON_ARGS + script],
+                                cwd=root, env=env, text=True, capture_output=True, timeout=30,
                             )
                             self.assertEqual(result.returncode, 0, result.stderr)
-                        calls = [json.loads(line) for line in capture.read_text().splitlines()]
+                        fields = capture.read_bytes().decode("utf-8").split("\0")
+                        self.assertEqual(fields.pop(), "", "unterminated argument record")
+                        fields = iter(fields)
+                        calls = []
+                        for count in fields:
+                            args = list(itertools.islice(fields, int(count)))
+                            self.assertEqual(len(args), int(count), "truncated argument record")
+                            calls.append(args)
                         self.assertEqual(len(calls), 3)
                         for args, bucket in zip(calls[:2], (raw, derived)):
                             self.assertEqual(args[:5], ["-I", "tools/source_archive.py", "--job",

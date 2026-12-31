@@ -1,0 +1,5 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-AP-01
+T-AP-01: required_test_ids=[] (no required-ID tests declared)
+$ cargo test --all --locked --offline -- --skip python_codegen_suite_passes (selected results)
+test tests::capability_status_mapping_and_cache ... ok

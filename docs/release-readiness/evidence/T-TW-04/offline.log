@@ -1,0 +1,4 @@
+$ cargo test --offline --locked -p onjeon-twin-runtime benefits
+test benefits::tests::benefits_reject_foreign_duplicate_and_invented_units ... ok
+test benefits::tests::benefits_preserve_unknown_history_and_apply_period_cap ... ok
+Synthetic ledgers only. O12 and real cases remain prerequisites for service activation.

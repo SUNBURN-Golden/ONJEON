@@ -1,0 +1,247 @@
+{
+  "get_console_cost": {
+    "lines": [
+      {
+        "amount_krw": 0,
+        "calls": 9,
+        "category": "mock_review"
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  },
+  "get_console_denominator": {
+    "denominator_version": "s1-members-only",
+    "layers": [
+      {
+        "acquired_count": 1,
+        "denominator_count": 1,
+        "layer": "source_document"
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  },
+  "get_console_policy": {
+    "circuit_breaker_open": false,
+    "release_id": "rel:20261001-1",
+    "thresholds": [
+      {
+        "name": "fixture_failures",
+        "value": 3
+      }
+    ]
+  },
+  "get_console_release": {
+    "manifest": {
+      "capability_table_hash": "780462e00abc83662ac20b4060b78560de0e135f1561cb886c9cadb2380b2781",
+      "constraint_report_id": "test-fixed-benefit-1",
+      "content_sha256": "82bb3a35ee13203357759b35a34bd3d2b71ff26203182036cef7d6ad8e9f0a5f",
+      "created_at": "2026-10-01T09:00:00Z",
+      "engine_version": "0.2.2+snapshot-json-1",
+      "explain_template_hash": "366755530af59ef7e8c0cfc1f1c418934059734a7638bec1cccd3d619b05e415",
+      "extractor_versions": [
+        "docproc-text@1.0"
+      ],
+      "frozen_at": "2026-10-01T09:00:00Z",
+      "input_stage_edition": "fixed-1",
+      "label_dictionary_version": "test-only",
+      "members": {
+        "assertions": [
+          "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "a:01H8XGJWBWBAQ4Z4RN3XPQ3BDY"
+        ],
+        "clauses": [
+          "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+        ],
+        "conflicts": [],
+        "gaps": [],
+        "nodes": [
+          "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7"
+        ],
+        "premium_observations": [],
+        "raw_assets": [
+          "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821"
+        ],
+        "segments": [
+          "seg:ddc33e4e3517:p12-14:terms:seg-1.0"
+        ],
+        "terms_editions": [
+          "ted:01BX5ZZKBKACTAV9WEVGEMMVRY"
+        ],
+        "terms_lineages": []
+      },
+      "model_versions": [
+        {
+          "model_ref_hash": "c3d6f7864d23c4d75cb404558a81d69369e303cbe12c4fbdf337a586a2ce7a04",
+          "prompt_version": "ai-review-1",
+          "provider_family_label": "mock-a"
+        },
+        {
+          "model_ref_hash": "29c44a2d514e3859c1c4da7c8471d0dfd46600539e9596d20b62d0a715d51f28",
+          "prompt_version": "ai-review-1",
+          "provider_family_label": "mock-b"
+        }
+      ],
+      "onto_version": "onto-0.2",
+      "release_id": "rel:20261001-1",
+      "rule_files": {
+        "rules/fixed-accident.json": "cc61b44a697bc82436dc649e6554cdbe3ec42ab09fcaa73246276414dc26fd3d"
+      },
+      "rule_schema_versions": [
+        "rule-0.2"
+      ],
+      "schema_version": "0.2.0",
+      "vocabulary_version": "1.12.0"
+    },
+    "release": {
+      "created_at": "2026-10-01T09:00:00Z",
+      "publication_state": "released",
+      "release_id": "rel:20261001-1",
+      "withdrawn": false
+    },
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_acquisition_tasks": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_audit_log": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_changes": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_deletion_jobs": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_gaps": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_impact": {
+    "items": [],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_quality": {
+    "items": [
+      {
+        "denominator": 3,
+        "metric": "accepted",
+        "numerator": 2
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_releases": {
+    "items": [
+      {
+        "created_at": "2026-10-01T09:00:00Z",
+        "publication_state": "released",
+        "release_id": "rel:20261001-1",
+        "withdrawn": false
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_review_queue": {
+    "items": [
+      {
+        "assertion_id": "a:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "code_checks_passed": true,
+        "criticality": "c0",
+        "red_team_found_counterexample": false,
+        "review_status": "accepted",
+        "source_region": {
+          "page": 12,
+          "x0": 12.5,
+          "x1": 405.5,
+          "y0": 24.0,
+          "y1": 35.0
+        },
+        "verdicts": [
+          {
+            "agent_role": "approval",
+            "evidence_refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ],
+            "verdict": "accepted"
+          },
+          {
+            "agent_role": "red_team",
+            "evidence_refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ],
+            "verdict": "accepted"
+          }
+        ]
+      },
+      {
+        "assertion_id": "a:01H8XGJWBWBAQ4Z4RN3XPQ3BDY",
+        "code_checks_passed": true,
+        "criticality": "c0",
+        "red_team_found_counterexample": false,
+        "review_status": "accepted",
+        "verdicts": [
+          {
+            "agent_role": "approval",
+            "evidence_refs": [
+              "seg:ddc33e4e3517:p12-14:terms:seg-1.0"
+            ],
+            "verdict": "accepted"
+          },
+          {
+            "agent_role": "red_team",
+            "evidence_refs": [
+              "seg:ddc33e4e3517:p12-14:terms:seg-1.0"
+            ],
+            "verdict": "accepted"
+          }
+        ]
+      },
+      {
+        "assertion_id": "a:01ARZ3NDEKTSV4RRFFQ69G5FAZ",
+        "code_checks_passed": false,
+        "criticality": "c0",
+        "hold_reason": "agent_disagreement",
+        "red_team_found_counterexample": false,
+        "review_status": "hold",
+        "source_region": {
+          "page": 12,
+          "x0": 12.5,
+          "x1": 405.5,
+          "y0": 24.0,
+          "y1": 35.0
+        },
+        "verdicts": [
+          {
+            "agent_role": "approval",
+            "evidence_refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ],
+            "verdict": "hold"
+          },
+          {
+            "agent_role": "red_team",
+            "evidence_refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ],
+            "verdict": "accepted"
+          }
+        ]
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  },
+  "list_console_sources": {
+    "items": [
+      {
+        "host_access": "not_checked",
+        "last_observed_at": "2026-10-01T09:00:00Z",
+        "source_id": "fixture_direct"
+      }
+    ],
+    "release_id": "rel:20261001-1"
+  }
+}

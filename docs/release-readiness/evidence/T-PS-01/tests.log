@@ -1,0 +1,14 @@
+$ cargo test --locked -p onjeon-personal import
+test tests::import_pdf_only_disposes_password_on_failure_success_and_replay ... ok
+test tests::import_requires_explicit_confirmations_and_edit_flags ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.04s
+$ bash services/personal/test_isolation.sh
+PASS isolated personal worker definition
+PASS  I12 personal cannot insert into a public table
+PASS  I12 personal cannot update a public table
+PASS  I12 personal cannot delete from a public table
+PASS  I12 data_writer cannot read personal data
+PASS private/public role and deletion trigger regression suite
+PASS synthetic PDF, isolated session, persisted snapshot, deletion ledger, late-write rejection
+$ python3 -I tools/task_test_coverage.py --task T-PS-01
+T-PS-01: required_test_ids=[] (no required-ID tests declared)

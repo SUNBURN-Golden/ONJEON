@@ -6,7 +6,7 @@
 
 Breaking (needs a new major; 0.x counts the minor as major):
   type removed, field removed, field type/constraint changed, field becomes required,
-  required field becomes optional, enum value removed, enum axis removed, enum value
+  required field becomes optional, conditional constraints changed, enum value removed, enum axis removed, enum value
   added to an axis the previous model's fields already decode (the generated Rust,
   Dart and TypeScript clients reject unknown enum values). "Fields" includes the v1
   OpenAPI component and query types, which are generated into those same clients.
@@ -33,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import openapi_model as om  # noqa: E402
 import schema_model as sm  # noqa: E402
+from ts_fixtures import ts_value  # noqa: E402
+from validate import matching_branch  # noqa: E402
 
 
 PROBE_VERSION = "0.0.0"
@@ -102,8 +104,10 @@ def referenced_axes(model: sm.Model) -> set[str]:
 def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
     breaking, compatible = [], []
     prev_referenced = referenced_axes(prev)
-    for axis_id, pa in prev.axes.items():
-        na = new.axes.get(axis_id)
+    prev_enums = prev.enums()
+    new_enums = new.enums()
+    for axis_id, pa in prev_enums.items():
+        na = new_enums.get(axis_id)
         if na is None:
             breaking.append(f"vocabulary axis removed: {axis_id}")
             continue
@@ -118,14 +122,16 @@ def diff(prev: sm.Model, new: sm.Model) -> tuple[list, list]:
                     breaking.append(f"enum value added to a referenced axis: {axis_id}.{code}")
                 else:
                     compatible.append(f"enum value added: {axis_id}.{code}")
-    for axis_id in new.axes:
-        if axis_id not in prev.axes:
+    for axis_id in new_enums:
+        if axis_id not in prev_enums:
             compatible.append(f"vocabulary axis added: {axis_id}")
     for name, ps in prev.structs.items():
         ns = new.structs.get(name)
         if ns is None:
             breaking.append(f"type removed: {name}")
             continue
+        if ps.conditional != ns.conditional:
+            breaking.append(f"conditional constraints changed: {name}")
         pf = {f.name: f for f in ps.fields}
         nf = {f.name: f for f in ns.fields}
         for fname, f in pf.items():
@@ -171,9 +177,27 @@ def required_bump_ok(prev_v: str, new_v: str, breaking: bool, changed: bool) -> 
 
 # ---- probe crate -------------------------------------------------------------
 
-def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev: sm.Model | None = None):
-    """Smallest valid value for a type, all optional fields filled once so every field is read.
+def omit_forbidden(value, branch):
+    if branch is False:
+        raise RuntimeError("probe sampled a state that forbids the whole object")
+    if isinstance(value, dict):
+        for key, child in branch.get("properties", {}).items():
+            if child is False:
+                value.pop(key, None)
+            elif key in value:
+                omit_forbidden(value[key], child)
+    if isinstance(value, list) and "items" in branch:
+        if branch["items"] is False:
+            value.clear()
+        else:
+            for item in value:
+                omit_forbidden(item, branch["items"])
+    if "if" in branch:
+        omit_forbidden(value, matching_branch(value, branch, "probe"))
 
+
+def minimal_value(model: sm.Model, t: sm.Type, depth: int = 0, prev: sm.Model | None = None):
+    """Sample a type, filling optional fields allowed in the sampled state.
     `prev` is the model the probe documents will be READ with (the previous client). Enum values are
     then chosen from the codes both versions share (see `enum_sample`) so a new value on a field the
     previous client ignores cannot make the probe fail for the wrong reason; without `prev` the first
@@ -192,14 +216,21 @@ def minimal_value(model: sm.Model, t: sm.Type, files: dict, depth: int = 0, prev
     if t.kind == "enum":
         return enum_sample(model, prev, t.name)
     if t.kind == "array":
-        return [minimal_value(model, t.item, files, depth + 1, prev)]
+        bounds = dict(t.constraints)
+        count = max(1, bounds.get("minItems", 0))
+        count = min(count, bounds.get("maxItems", count))
+        return [minimal_value(model, t.item, depth + 1, prev) for _ in range(count)]
     if t.kind == "map":
-        return {"k": minimal_value(model, t.item, files, depth + 1, prev)}
+        return {"k": minimal_value(model, t.item, depth + 1, prev)}
     if t.kind == "ref":
         if depth > 12:
             raise RuntimeError(f"recursive type {t.name}")
         st = model.structs[t.name]
-        return {f.name: minimal_value(model, f.type, files, depth + 1, prev) for f in st.fields}
+        value = {f.name: minimal_value(model, f.type, depth + 1, prev) for f in st.fields}
+        if st.conditional:
+            branch = matching_branch(value, st.conditional, st.name)
+            omit_forbidden(value, branch)
+        return value
     raise AssertionError(t.kind)
 
 
@@ -218,9 +249,9 @@ def enum_sample(new: sm.Model, prev: sm.Model | None, axis_id: str) -> str:
     (only reachable through a field the previous client ignores), uses the first code of the new
     axis; an axis whose every previous value was removed also falls back to the first new code,
     because that removal is a breaking change the structural diff reports before any probe runs."""
-    new_codes = [v["code"] for v in new.axes[axis_id].values]
-    if prev is not None and axis_id in prev.axes:
-        old_codes = {v["code"] for v in prev.axes[axis_id].values}
+    new_codes = [v["code"] for v in new.enums()[axis_id].values]
+    if prev is not None and axis_id in prev.enums():
+        old_codes = {v["code"] for v in prev.enums()[axis_id].values}
         for code in new_codes:
             if code in old_codes:
                 return code
@@ -232,6 +263,9 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
     import re
 
     ulid = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    if fmt == sm.PUBLIC_ID_FORMAT:
+        # Valid also where the public identifier must be a canonical evidence ref.
+        return f"assertion:{ulid}"
     cands = [
         "x", "0" * 64, "rel:20260101-1", "crel:20260101-1", "2026-01-01", "2026-01-01T00:00:00Z", "0.1.0",
         f"a:{ulid}", f"rd:{ulid}", f"premium:{ulid}", f"plan:{ulid}", f"contract:{ulid}", f"person:{ulid}",
@@ -240,7 +274,13 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
         "seg:0123456789ab:p1-2:terms:v1", "clause:seg:0123456789ab:p1-2:terms:v1/art1#p1:docproc@1.0",
         f"rule:r1@1#{'0' * 12}", "obs:src:org/web/1/2026-01-01T00:00:00Z/" + "0" * 16, "fact:f1",
         "scenario:s1", "ONJ-AP-V-001", "ONJ-TW-U-011", "V", "my_design", "snake_case", "0",
-        "https://example.invalid/disclosure", "GET",    ]
+        "https://example.invalid/disclosure", "GET",
+        "objects/sha256/00/00/" + "0" * 64, "src:org/web/1", "https://example.test/terms.pdf",
+        "enrollment_date",
+        "confirmed", "printed", "pdf-points-top-left-xmin-ymin-xmax-ymax", "docproc@1.0", "본문",
+        "rule-0.2", "Asia/Seoul", "use_three_valued_logic_never_default_to_zero",
+        "synthetic_not_a_real_product", "none",
+    ]
     if pattern is None:
         return "x"
     for c in cands:
@@ -319,19 +359,28 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
     if lock is not None:
         write_probe_lock(out / "Cargo.lock", lock, crate_name)
     shutil.copytree(prev_dir / "src" / "generated", out / "src" / "generated")
+    modules = ""
+    tagged_checks = [prev_dir / "src" / f"{name}.rs" for name in ("checks", "evidence_ref", "errors")]
+    if all(path.is_file() for path in tagged_checks):
+        for path in tagged_checks:
+            shutil.copyfile(path, out / "src" / path.name)
+        shutil.copyfile(prev_dir / "errors.json", out / "errors.json")
+        modules = ("mod checks;\nmod evidence_ref;\nmod errors;\n"
+                   "pub use generated::{types::*, vocabulary::*, CONTRACTS_VERSION};\n")
     roots = [s for s in new.structs.values() if s.root]
     arms = []
     for st in roots:
         if st.name not in prev.structs:
             continue  # new in this version: no previous client exists
-        doc = minimal_value(new, sm.Type("ref", name=st.name), None, prev=prev)
+        doc = minimal_value(new, sm.Type("ref", name=st.name), prev=prev)
         (out / "docs" / f"{st.name}.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
         arms.append(st.name)
     body = "\n".join(
         f'    check::<types::{n}>("{n}", include_str!("../docs/{n}.json"), &mut failed);' for n in arms
     )
     (out / "src" / "main.rs").write_text(
-        "#![allow(dead_code)]\nmod generated;\nuse generated::types;\n\n"
+        "#![allow(dead_code)]\nmod generated;\nuse generated::types;\n"
+        f"{modules}\n"
         "fn check<T: serde::de::DeserializeOwned>(name: &str, src: &str, failed: &mut Vec<String>) {\n"
         "    match serde_json::from_str::<T>(src) {\n"
         '        Ok(_) => println!("ok   {name}"),\n'
@@ -342,22 +391,42 @@ def write_probe(out: Path, prev_dir: Path, new_dir: Path, lock: Path | None = No
         encoding="utf-8",
     )
     if all_clients:
-        write_ts_probe(out, prev_dir, arms)
+        write_ts_probe(out, prev_dir, prev, arms)
         write_dart_probe(out, prev_dir, arms)
     return arms
 
 
-def write_ts_probe(out: Path, prev_dir: Path, names: list[str]) -> None:
+def write_ts_probe(out: Path, prev_dir: Path, prev: sm.Model, names: list[str]) -> None:
     dest = out / "ts"
     shutil.copytree(prev_dir / "codegen" / "generated" / "ts", dest)
     lines = [
-        'import type * as client from "./index";',
+        'import * as client from "./index";',
         # Use inferred variables to permit new optional properties. Preserve string
         # literals for enum checks while allowing assignment to the client's arrays.
-        "type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
+        "type Mutable<T> = T extends string ? T : T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;",
     ]
+    parser_source = dest / "parsers.ts"
+    exports = parser_source.read_text(encoding="utf-8") if parser_source.exists() else ""
+    parsers = {name: f"client.parse{name}" for name in prev.identifier_patterns
+               if f"export function parse{name}(" in exports}
+    types = (dest / "types.ts").read_text(encoding="utf-8")
+    # A public type can contain a branded child without being branded itself.
+    # Construct those children with the tagged parser and preserve their private
+    # marker when removing readonly from the surrounding literal arrays.
+    branded = [name for name in prev.structs
+               if f"export interface {name} extends Parsed{name}" in types
+               and f"export function parse{name}(" in exports]
+    parsers.update({name: f"client.parse{name}" for name in branded})
+    if branded:
+        keep = " | ".join("client." + name for name in sorted(branded))
+        lines[-1] = lines[-1].replace("extends string ?", f"extends string | {keep} ?")
     for name in names:
-        doc = (out / "docs" / f"{name}.json").read_text(encoding="utf-8")
+        value = json.loads((out / "docs" / f"{name}.json").read_text(encoding="utf-8"))
+        doc = ts_value(value, sm.Type("ref", name=name), prev, parsers)
+        if name in branded:
+            # Parser-only branded documents must use the tagged client's constructor.
+            lines.append(f"export const check{name}: client.{name} = {doc};")
+            continue
         lines.extend([
             f"const sample{name} = {doc} as const;",
             f"declare const doc{name}: Mutable<typeof sample{name}>;",

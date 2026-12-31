@@ -1,0 +1,6 @@
+environment=test, offline fixtures only
+$ cargo test --locked --offline -p onjeon-collect --lib --test adapters
+test schedule::tests::daily_check_achievement_rate ... ok
+test schedule::tests::html_v3_and_bidirectional_impact_preserve_the_verified_version ... ok
+$ python3 -I tools/task_test_coverage.py --task T-DT-05
+T-DT-05: required=1, ran=1, skipped=0, expected_failures=0, coverage=PASS

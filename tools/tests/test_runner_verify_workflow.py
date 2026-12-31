@@ -37,9 +37,17 @@ class RunnerVerifyWorkflow(unittest.TestCase):
 
     def test_runner_job_uses_full_discovery_and_blocks_on_failures(self):
         job = block(block(self.lines, "jobs:"), "  runner-verify:")
-        self.assertIn("    runs-on: ubuntu-latest", job)
-        self.assertEqual([line.strip() for line in job if line.lstrip().startswith("run:")],
-                         [f"run: {RUN_SUITE}"])
+        self.assertIn("    runs-on: ubuntu-24.04", job)
+        step = block(job, "      - name: Runner verification suite and static checks")
+        self.assertIn(f"        run: {RUN_SUITE}", step)
+        self.assertIn("          python-version-file: tools/ci/evidence-python-version.txt", job)
+        self.assertEqual(block(block(job, "      - name: Python evidence environment"), "        run: |"), [
+            "          python3 -m venv target/test-venv",
+            "          source target/test-venv/bin/activate",
+            "          python3 -m pip install --quiet -r tools/ci/requirements-evidence.txt",
+        ])
+        self.assertTrue(any("cargo fetch --manifest-path" in line and "--locked" in line
+                            for line in job))
         self.assertNotRegex("\n".join(job), r"(?m)^ +(?:- )?(?:if|continue-on-error|needs|working-directory):")
 
 

@@ -101,6 +101,11 @@
     },
     "origin": {
       "$ref": "vocabulary.schema.json#/$defs/assertion_origin"
+    },
+    "path_slug": {
+      "type": "string",
+      "pattern": "^[^\\s#]+$",
+      "description": "인쇄된 조항 제목과 다른 식별 경로. 미지정 시 clause_path 자체를 사용한다."
     }
   },
   "required": [

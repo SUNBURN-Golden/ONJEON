@@ -40,6 +40,10 @@ Map<String, dynamic> Function(Map<String, dynamic>) codec(String type) {
       return (j) => ContractSnapshot.fromJson(j).toJson();
     case 'ErrorResponse':
       return (j) => ErrorResponse.fromJson(j).toJson();
+    case 'CodeSet':
+      return (j) => CodeSet.fromJson(j).toJson();
+    case 'ParameterTable':
+      return (j) => ParameterTable.fromJson(j).toJson();
     case 'RawAsset':
       return (j) => RawAsset.fromJson(j).toJson();
     case 'SourceObservation':
@@ -275,15 +279,17 @@ void checkViewModels(String fixtures) {
       jsonDecode(File('$fixtures/$name.fixture.json').readAsStringSync())
           as Map<String, dynamic>;
 
-  const zero = {'display_status': 'confirmed', 'krw': 0, 'source': 'scenario:fixture'};
-  const unknown = {'display_status': 'data_missing'};
+  const zero = {'display_status': 'confirmed', 'krw': 0, 'source': 'scenario:fixture',
+    'evidence_kind': 'terms', 'applicability': 'applies'};
+  const unknown = {'display_status': 'data_missing',
+    'evidence_kind': 'summary', 'applicability': 'unverified'};
   if (!same(Amount.fromJson(zero).toJson(), zero) ||
       !same(Amount.fromJson(unknown).toJson(), unknown)) {
     throw StateError('Amount changed a confirmed zero or an unknown value');
   }
   rejects(() => Amount.fromJson({...zero, ...unknown}),
       'Amount.krw: forbidden in this state');
-  rejects(() => Amount.fromJson({'display_status': 'confirmed'}),
+  rejects(() => Amount.fromJson({...unknown, 'display_status': 'confirmed'}),
       'Amount.krw: missing required field');
 
   final coverage = read('CoverageDetail');
@@ -295,6 +301,23 @@ void checkViewModels(String fixtures) {
 
   final comparison = read('CompareView');
   final cell = comparison['axes'][0]['per_column'][0] as Map<String, dynamic>;
+  for (final (label, parse, valid) in [
+    ('Amount', Amount.fromJson, zero),
+    ('CompareCell', CompareCell.fromJson, cell),
+  ]) {
+    for (final axis in ['evidence_kind', 'applicability']) {
+      final missing = <String, dynamic>{...valid}..remove(axis);
+      try {
+        parse(missing);
+        throw StateError('$label accepted missing $axis');
+      } on TypeError {
+        // Missing non-nullable enum fails at the generated string cast.
+      }
+      rejects(() => parse({...valid, axis: 'invented'}), 'unknown $axis: invented');
+    }
+    rejects(() => parse({...valid, 'evidence_kind': 'summary'}),
+        '$label.applicability: invalid format');
+  }
   final scenario = read('ScenarioResult.evaluated');
   for (final (parent, owner, parse, path) in [
     (line, line, () => CoverageDetail.fromJson(coverage), 'ViewLine'),

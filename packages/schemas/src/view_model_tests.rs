@@ -29,8 +29,80 @@ fn view_and_snapshot_fixtures_pass_the_contract_checks() {
 }
 
 #[test]
+fn amount_evidence_axes_required() {
+    fn exercise<T: DeserializeOwned>(wire: &Value) {
+        assert!(serde_json::from_value::<T>(wire.clone()).is_ok());
+        for key in ["evidence_kind", "applicability"] {
+            let mut missing = wire.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(
+                serde_json::from_value::<T>(missing).is_err(),
+                "missing {key}"
+            );
+            for value in [json!("invented"), Value::Null] {
+                let mut invalid = wire.clone();
+                invalid[key] = value;
+                assert!(
+                    serde_json::from_value::<T>(invalid).is_err(),
+                    "invalid {key}"
+                );
+            }
+        }
+        for status in ["applies", "not_applies", "unverified"] {
+            let mut summary = wire.clone();
+            summary["evidence_kind"] = json!("summary");
+            summary["applicability"] = json!(status);
+            assert_eq!(
+                serde_json::from_value::<T>(summary).is_ok(),
+                status == "unverified"
+            );
+        }
+    }
+
+    let detail: Value = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    for amount in detail["layers"][1]["lines"][0]["amounts"]
+        .as_array()
+        .unwrap()
+    {
+        exercise::<Amount>(amount);
+    }
+    let comparison: Value = serde_json::from_str(fixture!("CompareView")).unwrap();
+    for cell in comparison["axes"][0]["per_column"].as_array().unwrap() {
+        exercise::<CompareCell>(cell);
+    }
+}
+
+#[test]
+fn headline_amount_requires_valid_confirmed_scenario_and_terms() {
+    let detail: CoverageDetail = serde_json::from_str(fixture!("CoverageDetail")).unwrap();
+    let amounts = detail.layers[1].lines[0].amounts.as_ref().unwrap();
+    assert_eq!(headline_amount_krw(&amounts[1]), None);
+    let mut amount = amounts[0].clone();
+    for &kind in EvidenceKind::ALL {
+        amount.evidence_kind = kind;
+        amount.applicability = if kind == EvidenceKind::Summary {
+            Applicability::Unverified
+        } else {
+            Applicability::Applies
+        };
+        for prefix in ["scenario", "premium", "candidate", "clause"] {
+            amount.source = Some(format!("{prefix}:fixture"));
+            assert!(check_amount(&amount).is_empty());
+            let eligible = prefix == "scenario" && kind == EvidenceKind::Terms;
+            assert_eq!(headline_amount_krw(&amount), eligible.then_some(0));
+        }
+    }
+    amount.evidence_kind = EvidenceKind::Terms;
+    amount.source = Some("scenario:".into());
+    assert_eq!(headline_amount_krw(&amount), None);
+    amount.source = Some("scenario:fixture".into());
+    amount.display_status = DisplayStatus::DataMissing;
+    assert_eq!(headline_amount_krw(&amount), None);
+}
+
+#[test]
 fn absent_view_money_and_explicit_null_have_distinct_wire_shapes() {
-    let missing = serde_json::json!({"display_status": "data_missing"});
+    let missing = serde_json::json!({"display_status": "data_missing", "evidence_kind":"terms", "applicability":"unverified"});
     assert!(serde_json::from_value::<Amount>(missing.clone()).is_ok());
     for key in ["krw", "source"] {
         let mut null_field = missing.clone();
@@ -51,11 +123,11 @@ fn absent_view_money_and_explicit_null_have_distinct_wire_shapes() {
 #[test]
 fn serde_rejects_invalid_amount_view_line_and_price_line() {
     let mut amount: Amount =
-        serde_json::from_value(json!({"display_status": "data_missing"})).unwrap();
+        serde_json::from_value(json!({"display_status": "data_missing", "evidence_kind":"terms", "applicability":"unverified"})).unwrap();
     amount.krw = Some(0);
     assert!(serde_json::to_value(&amount).is_err());
     assert!(serde_json::from_value::<Amount>(json!({
-        "display_status": "data_missing",
+        "display_status": "data_missing", "evidence_kind":"terms", "applicability":"unverified",
         "krw": 0
     }))
     .is_err());
@@ -483,8 +555,8 @@ fn missing_display_data_rejects_zero_at_each_amount_boundary() {
         display_status: DisplayStatus::Confirmed,
         krw: Some(0),
         source: Some("scenario:fixture".into()),
-        evidence_kind: None,
-        applicability: None,
+        evidence_kind: EvidenceKind::Terms,
+        applicability: Applicability::Applies,
     };
     let missing = Amount {
         display_status: DisplayStatus::DataMissing,
@@ -573,23 +645,24 @@ fn compare_cells_need_evidence_for_facts_applicability_and_amounts() {
             let mut view = view.clone();
             let cell = &mut view.axes[0].per_column[0];
             cell.display_status = status;
-            cell.applicability = "unverified".into();
+            cell.applicability = Applicability::Unverified;
             cell.refs = refs;
             assert_violation(check_compare_view(&view), "compare_cell_has_evidence");
         }
     }
     let mut view = view;
-    for applicability in ["applies", "not_applies"] {
-        view.axes[0].per_column[1].applicability = applicability.into();
+    view.axes[0].per_column[1].evidence_kind = EvidenceKind::Terms;
+    for applicability in [Applicability::Applies, Applicability::NotApplies] {
+        view.axes[0].per_column[1].applicability = applicability;
         assert_violation(check_compare_view(&view), "compare_cell_has_evidence");
     }
-    view.axes[0].per_column[1].applicability = "unverified".into();
+    view.axes[0].per_column[1].applicability = Applicability::Unverified;
     view.axes[0].per_column[1].amounts = Some(vec![Amount {
         display_status: DisplayStatus::DataMissing,
         krw: None,
         source: None,
-        evidence_kind: None,
-        applicability: None,
+        evidence_kind: EvidenceKind::Summary,
+        applicability: Applicability::Unverified,
     }]);
     assert!(check_compare_view(&view).is_empty());
 
@@ -598,8 +671,8 @@ fn compare_cells_need_evidence_for_facts_applicability_and_amounts() {
         display_status: DisplayStatus::Confirmed,
         krw: Some(0),
         source: Some("scenario:fixture".into()),
-        evidence_kind: None,
-        applicability: None,
+        evidence_kind: EvidenceKind::Terms,
+        applicability: Applicability::Applies,
     };
     view.axes[0].per_column[1].amounts = Some(vec![amount.clone()]);
     assert_violation(check_compare_view(&view), "compare_cell_has_evidence");

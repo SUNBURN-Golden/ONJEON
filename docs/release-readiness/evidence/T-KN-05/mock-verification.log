@@ -1,0 +1,7 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-KN-05
+test_source_instructions_are_data (task_coverage_T_KN_05.Acceptance.test_source_instructions_are_data) ... ok
+test_o03_label_promotion (task_coverage_T_KN_05.Acceptance.test_o03_label_promotion) ... ok
+Ran 2 tests in 1.640s
+OK
+T-KN-05: required=2, ran=2, skipped=0, expected_failures=0, coverage=PASS

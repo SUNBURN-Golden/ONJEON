@@ -180,7 +180,8 @@
       "@onjeon/contracts",
       "onjeon_contracts",
       "@onjeon/api-types",
-      "onjeon_api_types"
+      "onjeon_api_types",
+      "onjeon_api"
     ],
     "forbidden_import_paths": [
       "services/",

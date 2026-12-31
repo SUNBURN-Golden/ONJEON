@@ -1,0 +1,239 @@
+{
+  "blocked": {
+    "blocked_by": [
+      {
+        "held_conclusions": [
+          "accident"
+        ],
+        "reason": "link_unapproved"
+      }
+    ],
+    "cov_id": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+    "display_status": "hold",
+    "judgements": [],
+    "release_id": "rel:20261001-1",
+    "remaining_gaps": [
+      "gap:01J0000000000000000000000A"
+    ],
+    "result_state": {
+      "input_freshness": "fresh",
+      "knowledge_freshness": "fresh",
+      "reproducible": true,
+      "usage_restriction": "none"
+    }
+  },
+  "coverage": {
+    "capabilities": [
+      {
+        "capability": "explain",
+        "state": "enabled"
+      }
+    ],
+    "cov_id": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+    "data_as_of": "2026-10-01",
+    "display_status": "confirmed",
+    "layers": [
+      {
+        "layer": "what_is_covered",
+        "lines": [
+          {
+            "amounts": [
+              {
+                "applicability": "applies",
+                "display_status": "confirmed",
+                "evidence_kind": "terms",
+                "krw": 5000000,
+                "source": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+              }
+            ],
+            "display_status": "confirmed",
+            "line": "사고 발생 시 정액 지급",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          }
+        ]
+      },
+      {
+        "layer": "when_not_paid",
+        "lines": [
+          {
+            "display_status": "confirmed",
+            "kind": "waiting",
+            "line": "면책 기간 · 추가 확인 필요",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          },
+          {
+            "display_status": "confirmed",
+            "kind": "exclusion",
+            "line": "제외 조건 · 제외 사유가 있으면 지급 대상에서 제외",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          },
+          {
+            "display_status": "confirmed",
+            "kind": "reduction",
+            "line": "감액 · 추가 확인 필요",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          },
+          {
+            "display_status": "confirmed",
+            "kind": "limit",
+            "line": "한도 · 정액 지급",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          },
+          {
+            "display_status": "confirmed",
+            "kind": "missing_inputs",
+            "line": "확인할 조건 · 사고 발생 여부와 제외 사유는 사용자가 확인",
+            "refs": [
+              "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+            ]
+          }
+        ]
+      }
+    ],
+    "release_id": "rel:20261001-1",
+    "result_state": {
+      "input_freshness": "fresh",
+      "knowledge_freshness": "fresh",
+      "reproducible": true,
+      "usage_restriction": "none"
+    },
+    "title": "모의 사고 정액 담보"
+  },
+  "evidence": {
+    "chain": [
+      {
+        "display": "제7조 · 12쪽 · [12.5,24,405.5,35] 시험 전용 조항. 사고가 발생하고 제외 조건이 없으면 5,000,000원을 지급한다.",
+        "level": "clause",
+        "ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+      },
+      {
+        "display": "보통약관 구획",
+        "level": "segment",
+        "ref": "seg:ddc33e4e3517:p12-14:terms:seg-1.0"
+      },
+      {
+        "display": "확인된 약관 판",
+        "level": "edition",
+        "ref": "ted:01BX5ZZKBKACTAV9WEVGEMMVRY"
+      },
+      {
+        "display": "합성 문서",
+        "level": "raw",
+        "ref": "raw:sha256:ddc33e4e35177e88a98f761fea1a540f08880f92ea12d923e000b60ed28bc821"
+      },
+      {
+        "display": "시험 출처",
+        "level": "source",
+        "observed_at": "2026-10-01T09:00:00Z",
+        "ref": "obs:src:registry/fixture_direct/1/2026-10-01T09:00:00Z/ddc33e4e35177e88",
+        "source_url": "https://example.test/terms.pdf"
+      }
+    ],
+    "quote_shown": true,
+    "ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+    "release_id": "rel:20261001-1",
+    "result_state": {
+      "input_freshness": "fresh",
+      "knowledge_freshness": "fresh",
+      "reproducible": true,
+      "usage_restriction": "none"
+    }
+  },
+  "scenario": {
+    "blocked_by": [],
+    "cov_id": "cov:ted:01BX5ZZKBKACTAV9WEVGEMMVRY/art7",
+    "display_status": "confirmed",
+    "evaluation": {
+      "contract_effect": {
+        "kind": "none"
+      },
+      "eligibility": "true",
+      "engine_version": "0.2.2+snapshot-json-1",
+      "evidence_refs": [
+        "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0"
+      ],
+      "input_snapshot_hash": "167f7cc960c007f734cf0ec1c05e665f443e3d2dbd0bdf53d16914404a3358d9",
+      "missing_inputs": [],
+      "payout": {
+        "amount": {
+          "kind": "exact",
+          "krw": 5000000
+        },
+        "kind": "payable"
+      },
+      "publication_state": "released",
+      "release_id": "rel:20261001-1",
+      "rule_content_hash": "3d1652b909e103890b34073e8692f1988cc4a1ef9a713b166257f681d0900425",
+      "rule_id": "fixed-accident",
+      "rule_version": "1",
+      "schema_version": "rule-0.2",
+      "trace": [
+        {
+          "op": "input",
+          "path": "eligibility.all[0]",
+          "result": "true"
+        },
+        {
+          "op": "input",
+          "path": "eligibility.all[1].eq[0]",
+          "result": "false"
+        },
+        {
+          "op": "lit",
+          "path": "eligibility.all[1].eq[1]",
+          "result": "false"
+        },
+        {
+          "op": "eq",
+          "path": "eligibility.all[1]",
+          "result": "true"
+        },
+        {
+          "evidence_ref": "assertion:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "op": "all",
+          "path": "eligibility",
+          "result": "true"
+        },
+        {
+          "evidence_ref": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+          "op": "lit",
+          "path": "amount",
+          "result": "5000000 KRW"
+        }
+      ]
+    },
+    "explain": {
+      "amounts": [
+        {
+          "applicability": "applies",
+          "display_status": "confirmed",
+          "evidence_kind": "terms",
+          "krw": 5000000,
+          "source": "scenario:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        }
+      ],
+      "template_id": "fixed-accident",
+      "text": "지급 조건에 해당합니다."
+    },
+    "judgements": [],
+    "release_id": "rel:20261001-1",
+    "remaining_gaps": [],
+    "result_state": {
+      "input_freshness": "fresh",
+      "knowledge_freshness": "fresh",
+      "reproducible": true,
+      "usage_restriction": "none"
+    }
+  }
+}

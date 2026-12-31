@@ -175,6 +175,14 @@ impl EvidenceChain<'_> {
             }
         }
 
+        self.verify_basis(&rule)
+    }
+
+    /// Check the same release joins before displaying a coverage fact without an evaluation.
+    pub fn verify_basis(&self, rule: &Rule) -> Result<(), BrokenEvidence> {
+        if rule.evidence_refs.is_empty() {
+            return Err(broken("rule → basis", &rule.rule_id));
+        }
         let approvals = self.current_approvals();
         let claims = || {
             approvals

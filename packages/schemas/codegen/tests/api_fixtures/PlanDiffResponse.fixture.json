@@ -11,7 +11,9 @@
             "diff_type": "price_basis_diff",
             "amounts": [
               {
-                "display_status": "data_missing"
+                "display_status": "data_missing",
+                "evidence_kind": "summary",
+                "applicability": "unverified"
               }
             ],
             "coverage_refs": [

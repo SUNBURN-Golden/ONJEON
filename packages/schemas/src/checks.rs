@@ -11,13 +11,13 @@ use crate::evidence_ref::{
     is_hex, is_iso_date, is_rfc3339, is_ulid, kind_of, no_ws, validate, ParsedRef, RefKind,
 };
 use crate::{
-    Amount, AmountKind, AmountOut, Assertion, AssertionOrigin, CompareView, ConfirmParty,
-    ContractEffectKind, ContractSnapshot, CoverageDetail, DerivationKind, DiffType,
-    DiscoveryManifest, DisplayStatus, DocRole, ErrorClass, ErrorResponse, EvaluationResult,
-    EvidenceView, FactSource, NeedReason, NeedResult, Payout, PlanDiff, PlanDiffGroup, PlanView,
-    PremiumDerivationRounding, PremiumObservation, PriceLine, PublicNeedResult, PublicPriceBasis,
-    PublicScenarioResult, PublicationState, ReleaseManifest, ReviewStatus, Rounding, SaleStatus,
-    ScenarioResult, Tri, ValueState, ViewLine, MAX_KRW,
+    Amount, AmountKind, AmountOut, Applicability, Assertion, AssertionOrigin, CompareCell,
+    CompareView, ConfirmParty, ContractEffectKind, ContractSnapshot, CoverageDetail,
+    DerivationKind, DiffType, DiscoveryManifest, DisplayStatus, DocRole, ErrorClass, ErrorResponse,
+    EvaluationResult, EvidenceKind, EvidenceView, FactSource, NeedReason, NeedResult, Payout,
+    PlanDiff, PlanDiffGroup, PlanView, PremiumDerivationRounding, PremiumObservation, PriceLine,
+    PublicNeedResult, PublicPriceBasis, PublicScenarioResult, PublicationState, ReleaseManifest,
+    ReviewStatus, Rounding, SaleStatus, ScenarioResult, Tri, ValueState, ViewLine, MAX_KRW,
 };
 
 /// `origin` value of rows that exist only for tests (02_구현계약 §1.2, §8): vocabulary axis
@@ -607,7 +607,30 @@ fn valid_refs(refs: &[String]) -> bool {
     refs.iter().all(|reference| validate(reference).is_ok())
 }
 
+/// DEC-D-15. A summary can be shown as evidence, never as an applicability finding.
+fn valid_evidence_pair(kind: EvidenceKind, applicability: Applicability) -> bool {
+    kind != EvidenceKind::Summary || applicability == Applicability::Unverified
+}
+
+/// Eligibility for the large amount slot only. Other sources remain available in evidence.
+pub fn headline_amount_krw(amount: &Amount) -> Option<i64> {
+    if valid_amount(amount)
+        && amount.evidence_kind == EvidenceKind::Terms
+        && amount
+            .source
+            .as_deref()
+            .is_some_and(|s| s.starts_with("scenario:"))
+    {
+        amount.krw
+    } else {
+        None
+    }
+}
+
 fn valid_amount(amount: &Amount) -> bool {
+    if !valid_evidence_pair(amount.evidence_kind, amount.applicability) {
+        return false;
+    }
     match (amount.display_status, amount.krw, amount.source.as_deref()) {
         (DisplayStatus::Confirmed, Some(krw), Some(source)) => {
             valid_krw(krw)
@@ -626,7 +649,7 @@ pub(crate) fn check_amount(amount: &Amount) -> Vec<Violation> {
     }
     vec![v(
         "amount_matches_display_status",
-        "a confirmed amount needs whole won and a source; other states omit both",
+        "confirmed requires whole won and a source, other states omit both, summary must be unverified",
     )]
 }
 
@@ -867,6 +890,16 @@ pub fn check_coverage_detail(detail: &CoverageDetail) -> Vec<Violation> {
     out
 }
 
+pub(crate) fn check_compare_cell(cell: &CompareCell) -> Vec<Violation> {
+    if valid_evidence_pair(cell.evidence_kind, cell.applicability) {
+        return Vec::new();
+    }
+    vec![v(
+        "summary_is_unverified",
+        "summary evidence must be unverified",
+    )]
+}
+
 /// Checks the alignment of comparison columns, cells and price availability.
 pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
     let mut out = Vec::new();
@@ -894,6 +927,7 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
             ));
         }
         for cell in &axis.per_column {
+            out.extend(check_compare_cell(cell));
             let amounts = cell.amounts.as_deref().unwrap_or_default();
             let has_amounts = amounts.iter().any(|amount| amount.krw.is_some());
             let needs_refs = has_amounts
@@ -901,7 +935,10 @@ pub fn check_compare_view(view: &CompareView) -> Vec<Violation> {
                     cell.display_status,
                     DisplayStatus::Confirmed | DisplayStatus::NotApplicable
                 )
-                || matches!(cell.applicability.as_str(), "applies" | "not_applies");
+                || matches!(
+                    cell.applicability,
+                    Applicability::Applies | Applicability::NotApplies
+                );
             let refs_ok = cell
                 .refs
                 .as_ref()
@@ -1661,4 +1698,194 @@ pub fn check_error_response(e: &ErrorResponse) -> Vec<Violation> {
         )];
     }
     Vec::new()
+}
+
+/// Check a content-addressed archive record without requiring a release manifest.
+/// The archive writer still verifies the bytes themselves before linking this key.
+pub fn check_raw_asset(raw: &crate::RawAsset) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let sha = &raw.sha256;
+    if !is_hex(sha, 64, 64)
+        || raw.id != format!("raw:sha256:{sha}")
+        || raw.object_key != format!("objects/sha256/{}/{}/{sha}", &sha[..2], &sha[2..4])
+        || raw.bytes <= 0
+    {
+        out.push(v(
+            "raw_asset_content_address",
+            "expected one full digest for the ID and archive key, and positive bytes",
+        ));
+    }
+    let mut seen = HashSet::new();
+    if raw.observation_refs.is_empty()
+        || raw.observation_refs.iter().any(|id| {
+            !seen.insert(id)
+                || !matches!(validate(id), Ok(ParsedRef::Observation(obs))
+            if obs.registry_source_id().is_some() && sha.starts_with(&obs.sha16))
+        })
+    {
+        out.push(v(
+            "raw_asset_observations",
+            "expected distinct registry observations for this digest",
+        ));
+    }
+    out
+}
+
+/// Reproduce the archive observation ID from its independent source, time and bytes.
+pub fn check_source_observation(obs: &crate::SourceObservation) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let expected = crate::evidence_ref::registry_observation_ref(
+        &obs.source_id,
+        &obs.observed_at,
+        &obs.sha256,
+    );
+    if expected.as_ref() != Ok(&obs.id) || obs.raw_asset_id != format!("raw:sha256:{}", obs.sha256)
+    {
+        out.push(v(
+            "source_observation_identity",
+            "observation ID or raw reference disagrees with source, time or digest",
+        ));
+    }
+    let http_url = obs
+        .url
+        .strip_prefix("https://")
+        .or_else(|| obs.url.strip_prefix("http://"));
+    if !http_url.is_some_and(|s| no_ws(s) && !s.starts_with('/'))
+        || obs.content_type.trim().is_empty()
+        || obs.bytes <= 0
+        || obs.source_change == Some(crate::SourceChange::FetchFailed)
+    {
+        out.push(v(
+            "source_observation_archive",
+            "an archived observation requires a successful fetch with URL, content type and bytes",
+        ));
+    }
+    out
+}
+
+fn valid_pdf_box(coords: &[f64]) -> bool {
+    matches!(coords, [x0, y0, x1, y1] if x0 < x1 && y0 < y1)
+        && coords.iter().all(|&v| v.is_finite() && v >= 0.0)
+}
+
+/// A record ID names a physical occurrence. A reference to part of the
+/// occurrence may add coordinates, but the coordinates never enter this ID.
+pub fn check_clause_occurrence(clause: &crate::ClauseOccurrence) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let path = clause.path_slug.as_ref().unwrap_or(&clause.clause_path);
+    let expected = format!(
+        "clause:{}/{}#p{}:{}",
+        clause.segment_id, path, clause.page, clause.extraction_edition
+    );
+    if expected != clause.id
+        || !matches!((validate(&clause.id), validate(&clause.raw_asset_id)),
+        (Ok(ParsedRef::Clause(c)), Ok(ParsedRef::Raw(sha))) if c.bbox.is_none()
+            && sha.starts_with(&c.segment.raw_sha) && c.segment.to_string() == clause.segment_id
+            && c.path_slug == *path && i64::from(c.page) == clause.page)
+    {
+        out.push(v("clause_occurrence_identity", "clause ID must reproduce the segment, source, path, physical page and extraction edition"));
+    }
+    if clause.clause_path.trim().is_empty()
+        || clause.quote.trim().is_empty()
+        || !valid_pdf_box(&clause.bbox)
+        || clause
+            .words
+            .iter()
+            .flatten()
+            .any(|word| !valid_pdf_box(&word.bbox))
+    {
+        out.push(v(
+            "clause_occurrence_provenance",
+            "expected path, exact quote and ordered PDF coordinates",
+        ));
+    }
+    out
+}
+
+pub fn check_code_set(codes: &crate::CodeSet) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if !no_ws(&codes.id)
+        || !no_ws(&codes.code_system)
+        || !no_ws(&codes.edition)
+        || !no_ws(&codes.judged_as_of)
+        || codes.ranges.is_empty()
+        || codes.ranges.iter().any(|range| !no_ws(range))
+    {
+        out.push(v(
+            "code_set_edition",
+            "code ranges require a code system, edition and judgment time",
+        ));
+    }
+    if codes.notice.trim().is_empty()
+        || !is_iso_date(&codes.notice_date)
+        || !is_iso_date(&codes.effective)
+        || !matches!(validate(&codes.raw_asset_id), Ok(ParsedRef::Raw(_)))
+    {
+        out.push(v(
+            "code_set_source",
+            "expected a source digest, notice, notice date and effective date",
+        ));
+    }
+    out
+}
+
+/// An omitted upper endpoint is never inclusive. Equal endpoints must both be included.
+fn nonempty_interval<T: Ord>(
+    from: &T,
+    include_from: bool,
+    to: Option<&T>,
+    include_to: bool,
+) -> bool {
+    match to {
+        None => !include_to,
+        Some(end) => from < end || (from == end && include_from && include_to),
+    }
+}
+
+pub fn check_parameter_table(table: &crate::ParameterTable) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if !no_ws(&table.id)
+        || !matches!(validate(&table.raw_asset_id), Ok(ParsedRef::Raw(_)))
+        || !matches!(table.date_key.as_str(), "enrollment_date" | "renewal_date")
+        || !no_ws(&table.value_unit)
+        || table.rows.is_empty()
+    {
+        out.push(v(
+            "parameter_table_source",
+            "expected an addressable source, date key, value unit and rows",
+        ));
+    }
+    let open = table
+        .rows
+        .iter()
+        .any(|r| r.date_to.is_none() || r.elapsed_to.is_none());
+    if !table.observed_at.as_deref().map_or(!open, is_rfc3339) {
+        out.push(v(
+            "parameter_table_observed",
+            "an open range requires an RFC3339 observation time",
+        ));
+    }
+    for row in &table.rows {
+        if !is_iso_date(&row.date_from)
+            || row.date_to.as_deref().is_some_and(|d| !is_iso_date(d))
+            || !nonempty_interval(
+                &row.date_from,
+                row.date_from_inclusive,
+                row.date_to.as_ref(),
+                row.date_to_inclusive,
+            )
+            || row.elapsed_from < 0
+            || row.value < 0
+            || (table.value_unit == "KRW" && !valid_krw(row.value))
+            || !nonempty_interval(
+                &row.elapsed_from,
+                row.elapsed_from_inclusive,
+                row.elapsed_to.as_ref(),
+                row.elapsed_to_inclusive,
+            )
+        {
+            out.push(v("parameter_table_row", "expected ordered date and elapsed ranges, exclusive open bounds and a nonnegative value"));
+        }
+    }
+    out
 }

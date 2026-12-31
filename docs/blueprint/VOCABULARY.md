@@ -1,6 +1,6 @@
 # 상태 어휘 (생성 문서)
 
-버전 1.11.0 | 2026-12-31 | 정본: `packages/schemas/vocabulary.json`
+버전 1.12.0 | 2026-12-31 | 정본: `packages/schemas/vocabulary.json`
 
 > 이 문서는 `python3 tools/vocab_check.py --write`로 생성한다. 직접 고치지 않는다.
 
@@ -14,7 +14,7 @@
 
 ## 축 목록
 
-전체 53개 축.
+전체 55개 축.
 
 | 축 | 이름 | 적용 대상 | 계층 |
 |---|---|---|---|
@@ -71,6 +71,8 @@
 | `rounding` | 규칙 금액 반올림 | Rule DSL rounding parameters (Rounding) | L6 |
 | `duration_unit` | 규칙 날짜 기간 단위 | Rule DSL date_add.unit (DurUnit) | L6 |
 | `rule_operator` | 규칙 DSL 연산자 | Rule.eligibility, Rule.amount expression objects | L6 |
+| `evidence_kind` | 근거 종류 | Amount, CompareCell | L8-L9 |
+| `applicability` | 적용 여부 | Amount, CompareCell | L8-L9 |
 
 ## `acquisition_status` 수집 상태
 
@@ -727,6 +729,27 @@ date_add의 달력 기간 단위. rule-0.1과 rule-0.2에서 같은 값을 쓴�
 | `divide_count` | rule-0.2: 금액을 정수 횟수로 균등 배분. 반올림·원 단위를 명시 | (화면에 직접 표시 안 함) | - |
 | `anniversary_band` | rule-0.2: 두 날짜의 경과 만 연수와 명시적 경계 규칙으로 구간 요율 선택 | (화면에 직접 표시 안 함) | - |
 | `max_over` | rule-0.2: class_money_list에서 같은 class의 최고 금액을 고른 뒤 class 간 합산 | (화면에 직접 표시 안 함) | - |
+
+## `evidence_kind` 근거 종류
+
+금액이나 비교 항목의 근거가 어디에서 왔는가
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `terms` | 보험 약관의 조항에 근거함 | 약관 근거 | - |
+| `summary` | 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음 | 요약서 근거 | - |
+| `disclosure` | 보험사가 공시한 자료에 근거함 | 공시 자료 근거 | - |
+| `user_input` | 사용자가 입력한 내용에 근거함 | 직접 입력한 내용 | - |
+
+## `applicability` 적용 여부
+
+해당 조건이 이 상황에 적용되는지 확인했는가
+
+| 저장값 | 개념 | 화면 문구 | 폐기된 표기 |
+|---|---|---|---|
+| `applies` | 이 상황에 적용된다고 확인함 | 적용돼요 | - |
+| `not_applies` | 이 상황에 적용되지 않는다고 확인함 | 적용되지 않아요 | - |
+| `unverified` | 이 상황에 적용되는지 확인하지 못함 | 적용 여부 확인 필요 | - |
 
 ## 시각 필드
 

@@ -672,7 +672,8 @@ class ApiFixtures(unittest.TestCase):
             ("coverage_refs", ["cov:latest"]),
             ("refs", []),
             ("refs", ["unresolved"]),
-            ("amounts", [{"display_status": "confirmed", "krw": 0, "source": "scenario:fixture"}]),
+            ("amounts", [{"display_status": "confirmed", "krw": 0, "source": "scenario:fixture",
+                          "evidence_kind": "terms", "applicability": "applies"}]),
         ):
             with self.subTest(key=key, value=value):
                 invalid = copy.deepcopy(doc)

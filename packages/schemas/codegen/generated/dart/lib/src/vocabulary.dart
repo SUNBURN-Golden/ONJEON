@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-const String vocabularyVersion = '1.11.0';
+const String vocabularyVersion = '1.12.0';
 
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
@@ -1892,6 +1892,70 @@ enum RuleOperator {
       if (v.code == code) return v;
     }
     throw FormatException('unknown rule_operator: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+///
+/// Axis `evidence_kind`. Unknown values throw (never a default).
+enum EvidenceKind {
+  /// 보험 약관의 조항에 근거함
+  terms('terms', screenKo: "약관 근거", deprecatedAliases: []),
+  /// 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음
+  summary('summary', screenKo: "요약서 근거", deprecatedAliases: []),
+  /// 보험사가 공시한 자료에 근거함
+  disclosure('disclosure', screenKo: "공시 자료 근거", deprecatedAliases: []),
+  /// 사용자가 입력한 내용에 근거함
+  userInput('user_input', screenKo: "직접 입력한 내용", deprecatedAliases: []);
+
+  const EvidenceKind(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static EvidenceKind fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown evidence_kind: $code');
+  }
+
+  String toJson() => code;
+}
+
+/// 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+///
+/// Axis `applicability`. Unknown values throw (never a default).
+enum Applicability {
+  /// 이 상황에 적용된다고 확인함
+  applies('applies', screenKo: "적용돼요", deprecatedAliases: []),
+  /// 이 상황에 적용되지 않는다고 확인함
+  notApplies('not_applies', screenKo: "적용되지 않아요", deprecatedAliases: []),
+  /// 이 상황에 적용되는지 확인하지 못함
+  unverified('unverified', screenKo: "적용 여부 확인 필요", deprecatedAliases: []);
+
+  const Applicability(this.code, {required this.screenKo, required this.deprecatedAliases});
+
+  final String code;
+
+  /// Canonical Korean screen text. Null means no direct display.
+  final String? screenKo;
+
+  /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+  final List<String> deprecatedAliases;
+
+  static Applicability fromJson(String code) {
+    for (final v in values) {
+      if (v.code == code) return v;
+    }
+    throw FormatException('unknown applicability: $code');
   }
 
   String toJson() => code;

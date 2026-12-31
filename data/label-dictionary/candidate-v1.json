@@ -1,0 +1,23 @@
+{
+  "version": "v1-candidate.1",
+  "status": "candidate",
+  "change": "최초 제안. 서로 다른 문서와 코드 판의 불일치는 보류하고 원문별 주장을 유지한다.",
+  "kinds": [
+    {"kind":"보장 대상","definition":"보장이 적용되는 사람이나 물건","include":"피보험자 본인","exclude":"보험료 납입자","basis":"보장 대상 정의와 그 적용 조항"},
+    {"kind":"지급 사유","definition":"급부를 발생시키는 사건과 판단 요건","include":"조직 검사에 의한 진단 확정","exclude":"청구 서류 제출","basis":"지급 사유 조항과 인용한 진단 정의"},
+    {"kind":"제외","definition":"보장 범위에서 명시적으로 빠지는 사건","include":"미용 목적 수술 제외","exclude":"지급 한도 소진","basis":"부정어가 있는 범위 조항과 예외 단서"},
+    {"kind":"면책","definition":"특정 기간 또는 사유로 보험금 지급 의무가 없는 조건","include":"계약일 포함 90일 면책","exclude":"최초 1년간 절반 지급","basis":"면책 조건과 기산점 및 복원 규정"},
+    {"kind":"감액","definition":"요건을 충족해도 급부 일부만 지급하는 규정","include":"첫해 가입금액의 절반 지급","exclude":"가입금액 상한","basis":"감액률과 기간 경계 및 지급표 각주"},
+    {"kind":"한도","definition":"지급액이나 지급 횟수의 상한","include":"연간 두 차례까지 지급","exclude":"두 번째 지급부터 비율 감액","basis":"한도 단위와 합산 범위 및 재설정 주기"},
+    {"kind":"갱신","definition":"보장 기간을 연장하거나 다시 정하는 규정","include":"10년마다 갱신","exclude":"보험료 매월 납부","basis":"갱신 주기와 갱신 종료 조건"},
+    {"kind":"가입 제약","definition":"신규 가입 시 충족해야 하는 조건","include":"가입 나이 30세 이상","exclude":"계약 후 발생한 질병","basis":"가입 자격 조항을 사용하고 요약서는 대조용으로만 사용"},
+    {"kind":"담보 간 관계","definition":"두 담보 간 합산 또는 배타 규정","include":"같은 수술은 높은 급부 하나만 지급","exclude":"동일 광고에 나란히 표시","basis":"대상 담보 둘과 중복 지급 제한 조항"},
+    {"kind":"특약 종속","definition":"특약 효력이 다른 계약에 의존하는 관계","include":"주계약 해지 시 특약 소멸","exclude":"무관한 특약 할인","basis":"주계약 식별과 특약의 소멸 조건 조항"}
+  ],
+  "editions": [
+    {"system":"KCD","revision":8,"effective_from":"2021-01-01","official_notice":"통계청 고시 제2020-175호","raw_asset":null},
+    {"system":"KCD","revision":9,"effective_from":"2026-01-01","official_notice":"통계청 고시 제2025-299호","raw_asset":null}
+  ],
+  "mappings": [],
+  "gaps": ["KCD 8차·9차 공식 원본 검증과 코드별 개정 대응표 미확보. 매핑을 추정하지 않는다."]
+}

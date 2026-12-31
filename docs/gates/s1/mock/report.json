@@ -1,0 +1,30 @@
+{
+  "clause": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
+  "command": "bash tools/gate/s1_mock.sh",
+  "content_sha256": "bea42a24f87357a947c2f6da8967b26814fff4df90c47998106839fdc9078c5e",
+  "environment": "test",
+  "held_engine_calls": 0,
+  "provider_families": [
+    "mock-a",
+    "mock-b"
+  ],
+  "release_id": "rel:20261001-1",
+  "screen_trace": "screen-evidence-chain PASS · coverage and scenario · 5,000,000원 · 제7조 12쪽 · 12.5,24,405.5,35 · one tap",
+  "service_rejected": true,
+  "sha256": {
+    "api.json": "6c15b796c4e5f4f80cbf3c2a535c381de64b5aa32e65f24c12323a745927dba9",
+    "audit.json": "418be8868705d8312e7fb4e9b5179e32a5602878214d23cb642de2d151ae9415",
+    "conditions.png": "8d5b896197540e4e7ebebeb1c0baed64319d5033bac92c041ed78c8c2a1372d1",
+    "coverage.png": "f0eb402931d405ada9d6b2db7ed6a2a69a1709cb6fe055d217c65c7f5c155dbc",
+    "evidence.png": "23df45f03d029e9ab903cf25bb26e18525b2e0d191324e96894307bf4b356d31",
+    "release.json": "f80a6702f4e02d38bc5200f82d15dc0e1f63d88f676d343faa62d1b3079b4282",
+    "scenario.png": "3a4617319c0d467f4b69f9b9c38516cb0f8a35906c68a3cbce0776ceac72ed23",
+    "screen.log": "c69460ab729a2a6b8f739eddfa65599d29cc9f945c7553973f9252fb768fe206",
+    "shadow.json": "943158cd7f4ced173afc080e3cef7263aae155ce081ec51672f3f4e4719c9363"
+  },
+  "shadow_basis": "first test release: candidate vs serialized rule",
+  "shadow_reports": 1,
+  "status": "pass",
+  "task": "T-OP-10",
+  "words_in_box": 10
+}

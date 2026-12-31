@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 use serde::{Deserialize, Serialize};
 /// Version of packages/schemas/vocabulary.json these enums were generated from.
-pub const VOCABULARY_VERSION: &str = "1.11.0";
+pub const VOCABULARY_VERSION: &str = "1.12.0";
 /// 수집 상태: 분모의 한 항목을 확보했는가, 못 했다면 왜인가
 ///
 /// Axis `acquisition_status`. Unknown values fail to deserialize (never a default).
@@ -3203,6 +3203,106 @@ impl RuleOperator {
     }
 }
 
+/// 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+///
+/// Axis `evidence_kind`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EvidenceKind {
+    /// 보험 약관의 조항에 근거함
+    #[serde(rename = "terms")]
+    Terms,
+    /// 상품 요약서에 근거함. 해당 상황에 적용되는지는 확인되지 않음
+    #[serde(rename = "summary")]
+    Summary,
+    /// 보험사가 공시한 자료에 근거함
+    #[serde(rename = "disclosure")]
+    Disclosure,
+    /// 사용자가 입력한 내용에 근거함
+    #[serde(rename = "user_input")]
+    UserInput,
+}
+
+impl EvidenceKind {
+    pub const AXIS: &'static str = "evidence_kind";
+    pub const ALL: &'static [EvidenceKind] = &[
+        EvidenceKind::Terms,
+        EvidenceKind::Summary,
+        EvidenceKind::Disclosure,
+        EvidenceKind::UserInput,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EvidenceKind::Terms => "terms",
+            EvidenceKind::Summary => "summary",
+            EvidenceKind::Disclosure => "disclosure",
+            EvidenceKind::UserInput => "user_input",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Terms => Some("약관 근거"),
+            Self::Summary => Some("요약서 근거"),
+            Self::Disclosure => Some("공시 자료 근거"),
+            Self::UserInput => Some("직접 입력한 내용"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+///
+/// Axis `applicability`. Unknown values fail to deserialize (never a default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Applicability {
+    /// 이 상황에 적용된다고 확인함
+    #[serde(rename = "applies")]
+    Applies,
+    /// 이 상황에 적용되지 않는다고 확인함
+    #[serde(rename = "not_applies")]
+    NotApplies,
+    /// 이 상황에 적용되는지 확인하지 못함
+    #[serde(rename = "unverified")]
+    Unverified,
+}
+
+impl Applicability {
+    pub const AXIS: &'static str = "applicability";
+    pub const ALL: &'static [Applicability] = &[
+        Applicability::Applies,
+        Applicability::NotApplies,
+        Applicability::Unverified,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Applicability::Applies => "applies",
+            Applicability::NotApplies => "not_applies",
+            Applicability::Unverified => "unverified",
+        }
+    }
+
+    /// Canonical Korean screen text. None means no direct display.
+    pub const fn screen_ko(self) -> Option<&'static str> {
+        match self {
+            Self::Applies => Some("적용돼요"),
+            Self::NotApplies => Some("적용되지 않아요"),
+            Self::Unverified => Some("적용 여부 확인 필요"),
+        }
+    }
+
+    /// Historical spellings for reference. Wire decoding accepts canonical codes only.
+    pub const fn deprecated_aliases(self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
 /// 민감도: 저장·권한·로그 경계. 파생물로 상속된다
 ///
 /// Axis `contract_snapshot_sensitivity`. Unknown values fail to deserialize (never a default).
@@ -3341,5 +3441,7 @@ pub fn axes() -> Vec<(&'static str, Vec<&'static str>)> {
         (Rounding::AXIS, Rounding::ALL.iter().map(|v| v.as_str()).collect()),
         (DurationUnit::AXIS, DurationUnit::ALL.iter().map(|v| v.as_str()).collect()),
         (RuleOperator::AXIS, RuleOperator::ALL.iter().map(|v| v.as_str()).collect()),
+        (EvidenceKind::AXIS, EvidenceKind::ALL.iter().map(|v| v.as_str()).collect()),
+        (Applicability::AXIS, Applicability::ALL.iter().map(|v| v.as_str()).collect()),
     ]
 }

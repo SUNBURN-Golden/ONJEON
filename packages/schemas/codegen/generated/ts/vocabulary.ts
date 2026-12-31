@@ -2,7 +2,7 @@
 // packages/schemas/json/*.schema.json. Do not edit; run `bash packages/schemas/codegen/gen.sh`.
 
 /** Version of packages/schemas/vocabulary.json these unions were generated from. */
-export const VOCABULARY_VERSION = "1.11.0";
+export const VOCABULARY_VERSION = "1.12.0";
 
 export interface VocabularyValueMetadata {
   /** Canonical Korean screen text. Null means no direct display. */
@@ -1192,6 +1192,47 @@ export function parseRuleOperator(value: unknown): RuleOperator {
     return value as RuleOperator;
   }
   throw new Error(`unknown rule_operator: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 근거 종류: 금액이나 비교 항목의 근거가 어디에서 왔는가
+ *
+ * Axis `evidence_kind`.
+ */
+export const EvidenceKind = ["terms", "summary", "disclosure", "user_input"] as const;
+export type EvidenceKind = (typeof EvidenceKind)[number];
+export const EvidenceKindMetadata = {
+  "terms": { screenKo: "약관 근거", deprecatedAliases: [] },
+  "summary": { screenKo: "요약서 근거", deprecatedAliases: [] },
+  "disclosure": { screenKo: "공시 자료 근거", deprecatedAliases: [] },
+  "user_input": { screenKo: "직접 입력한 내용", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<EvidenceKind, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseEvidenceKind(value: unknown): EvidenceKind {
+  if (typeof value === "string" && (EvidenceKind as readonly string[]).includes(value)) {
+    return value as EvidenceKind;
+  }
+  throw new Error(`unknown evidence_kind: ${JSON.stringify(value)}`);
+}
+
+/**
+ * 적용 여부: 해당 조건이 이 상황에 적용되는지 확인했는가
+ *
+ * Axis `applicability`.
+ */
+export const Applicability = ["applies", "not_applies", "unverified"] as const;
+export type Applicability = (typeof Applicability)[number];
+export const ApplicabilityMetadata = {
+  "applies": { screenKo: "적용돼요", deprecatedAliases: [] },
+  "not_applies": { screenKo: "적용되지 않아요", deprecatedAliases: [] },
+  "unverified": { screenKo: "적용 여부 확인 필요", deprecatedAliases: [] },
+} as const satisfies Readonly<Record<Applicability, VocabularyValueMetadata>>;
+/** Throws on an unknown value: unknown states are never treated as a success. */
+export function parseApplicability(value: unknown): Applicability {
+  if (typeof value === "string" && (Applicability as readonly string[]).includes(value)) {
+    return value as Applicability;
+  }
+  throw new Error(`unknown applicability: ${JSON.stringify(value)}`);
 }
 
 /**

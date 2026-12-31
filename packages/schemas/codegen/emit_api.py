@@ -354,6 +354,106 @@ class Operation {
 '''
 
 
+# Kept in a separate library so web and type-only consumers do not import dart:io.
+DART_PUBLIC_CLIENT = r"""
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:onjeon_contracts/onjeon_contracts.dart';
+
+import 'src/operations.dart';
+import 'src/types.dart';
+
+/// Narrow public surface used by the coverage and scenario reader.
+abstract interface class PublicReader {
+  Future<CoverageDetail> coverage(String covId);
+  Future<EvidenceView> evidence(String ref);
+  Future<PublicScenarioResult> scenario(ScenarioRequest request);
+}
+
+final class PublicApiException implements Exception {
+  final int status;
+  const PublicApiException(this.status);
+}
+
+/// Native transport. The generated operation table owns each path and method.
+/// Do not follow redirects or forward device/user credentials.
+final class PublicClient implements PublicReader {
+  final Uri _origin;
+  static const _timeout = Duration(seconds: 10);
+
+  PublicClient(this._origin) {
+    if (_origin.host.isEmpty ||
+        _origin.userInfo.isNotEmpty ||
+        _origin.hasQuery ||
+        _origin.hasFragment ||
+        !const ['', '/'].contains(_origin.path) ||
+        (_origin.scheme != 'https' &&
+            !(_origin.scheme == 'http' &&
+                const ['127.0.0.1', '::1', 'localhost'].contains(_origin.host)))) {
+      throw const FormatException('Invalid public API origin');
+    }
+  }
+
+  @override
+  Future<CoverageDetail> coverage(String covId) async =>
+      CoverageDetail.fromJson(await _request('get_coverage', parameter: covId));
+
+  @override
+  Future<EvidenceView> evidence(String ref) async =>
+      EvidenceView.fromJson(await _request('get_evidence', parameter: ref));
+
+  @override
+  Future<PublicScenarioResult> scenario(ScenarioRequest request) async =>
+      PublicScenarioResult.fromJson(
+          await _request('create_scenario', body: request.toJson()));
+
+  Future<Map<String, dynamic>> _request(String id,
+      {String? parameter, Map<String, dynamic>? body}) async {
+    final operation = operations.singleWhere((op) =>
+        op.id == id && op.surface == Surface.public && !op.skeleton);
+    var path = operation.path;
+    if (parameter != null) {
+      if (parameter.trim().isEmpty || parameter == '.' || parameter == '..') {
+        throw const FormatException('Invalid path parameter');
+      }
+      path = path.replaceFirst('{${operation.pathParams.single}}',
+          Uri.encodeComponent(parameter));
+    }
+    final client = HttpClient()..connectionTimeout = _timeout;
+    try {
+      final request = await client
+          .openUrl(operation.method, _origin.resolve(path))
+          .timeout(_timeout);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        final encoded = utf8.encode(jsonEncode(body));
+        request.contentLength = encoded.length;
+        request.add(encoded);
+      }
+      final response = await request.close().timeout(_timeout);
+      if (response.statusCode != HttpStatus.ok) {
+        throw PublicApiException(response.statusCode);
+      }
+      final bytes = <int>[];
+      await response.forEach((chunk) {
+        if (bytes.length + chunk.length > 2097152) {
+          throw const FormatException('Response exceeds limit');
+        }
+        bytes.addAll(chunk);
+      }).timeout(_timeout);
+      return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
+"""
+
+
 def dart_files(am: ApiModel, version: str) -> dict:
     live, skel = split(am)
     lops, sops = ops_split(am)
@@ -380,6 +480,7 @@ def dart_files(am: ApiModel, version: str) -> dict:
         "pubspec.yaml": pubspec,
         "analysis_options.yaml": emit_dart.emit_analysis_options(),
         "lib/onjeon_api.dart": HEADER_DART + "\nlibrary onjeon_api;\n\nexport 'src/operations.dart';\nexport 'src/types.dart';\n",
+        "lib/public_client.dart": HEADER_DART + DART_PUBLIC_CLIENT,
         "lib/skeleton.dart": HEADER_DART + "\nlibrary skeleton;\n\nexport 'src/skeleton.dart';\n",
         "lib/src/types.dart": emit_dart.emit_types(am.model, structs=live, imports=contracts, header=HEADER_DART),
         "lib/src/operations.dart": ops,

@@ -5,6 +5,7 @@ import type {
   AcquisitionStatus,
   AmountForm,
   AmountKind,
+  Applicability,
   AssertionOrigin,
   CalculationIssueCode,
   Capability,
@@ -21,7 +22,9 @@ import type {
   DiffType,
   DisplayStatus,
   DocRole,
+  DurationUnit,
   ErrorClass,
+  EvidenceKind,
   EvidenceRole,
   FactSource,
   Freshness,
@@ -40,6 +43,7 @@ import type {
   RowLabel,
   SaleStatus,
   ScopeRelation,
+  SourceChange,
   Tri,
   UsageRestriction,
   ValueState,
@@ -201,6 +205,31 @@ export interface ClauseOccurrence {
   review_status: ReviewStatus;
   hold_reason?: HoldReason;
   origin: AssertionOrigin;
+  /**
+   * 인쇄된 조항 제목과 다른 식별 경로. 미지정 시 clause_path 자체를 사용한다.
+   */
+  path_slug?: string;
+}
+
+/**
+ * 코드 체계의 판과 그 판을 선택하는 약관 규칙. 같은 코드라도 판이 다르면 별개다.
+ */
+export interface CodeSet {
+  id: string;
+  code_system: string;
+  edition: string;
+  notice: string;
+  notice_date: string;
+  effective: string;
+  /**
+   * 원문이 정한 판정 시점 필드(예: diagnosis_date)
+   */
+  judged_as_of: string;
+  reassess_after_revision: boolean;
+  include_future_additions: boolean;
+  ranges: string[];
+  raw_asset_id: string;
+  origin: AssertionOrigin;
 }
 
 /**
@@ -228,20 +257,14 @@ export interface RuleIdentity {
 }
 
 /**
- * 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
+ * 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다. 요약서 근거의 적용 여부는 unverified다.
  */
 export interface Amount {
   display_status: DisplayStatus;
   krw?: number;
   source?: string;
-  /**
-   * 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
-   */
-  evidence_kind?: string;
-  /**
-   * 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
-   */
-  applicability?: string;
+  evidence_kind: EvidenceKind;
+  applicability: Applicability;
 }
 
 /**
@@ -390,7 +413,7 @@ export interface CompareColumn {
 }
 
 /**
- * 축 하나의 한 열 값
+ * 축 하나의 한 열 값 요약서 근거의 적용 여부는 unverified다.
  */
 export interface CompareCell {
   sc_id: string;
@@ -398,14 +421,8 @@ export interface CompareCell {
    * 화면에 보이는 값. 큰 금액 자리는 scenario: 출처만
    */
   value: string;
-  /**
-   * terms, summary, disclosure, user_input. 어휘 축 승격 대기
-   */
-  evidence_kind: string;
-  /**
-   * applies, not_applies, unverified. 어휘 축 승격 대기
-   */
-  applicability: string;
+  evidence_kind: EvidenceKind;
+  applicability: Applicability;
   display_status: DisplayStatus;
   /**
    * 근거 참조. 확인된 값·적용 여부·금액을 표시하는 셀에는 필수(check_compare_view)
@@ -982,6 +999,35 @@ export interface NeedResult {
   deps?: ConclusionDependency;
   dependency?: DependencyStatus;
   result_state: ResultState;
+}
+
+/**
+ * ParameterRow
+ */
+export interface ParameterRow {
+  date_from: string;
+  date_from_inclusive: boolean;
+  date_to?: string;
+  date_to_inclusive: boolean;
+  elapsed_from: number;
+  elapsed_from_inclusive: boolean;
+  elapsed_to?: number;
+  elapsed_to_inclusive: boolean;
+  value: number;
+}
+
+/**
+ * 공시 표. 약관 필드의 parameter_from 관계 대상은 이 표의 id다. 열린 상한에는 관측 시각이 필요하다.
+ */
+export interface ParameterTable {
+  id: string;
+  raw_asset_id: string;
+  observed_at?: string;
+  date_key: string;
+  elapsed_unit: DurationUnit;
+  value_unit: string;
+  rows: ParameterRow[];
+  origin: AssertionOrigin;
 }
 
 /**
@@ -1728,6 +1774,7 @@ export interface SourceObservation {
   content_type: string;
   doc_role: DocRole;
   format?: string;
+  source_change?: SourceChange;
 }
 
 /**

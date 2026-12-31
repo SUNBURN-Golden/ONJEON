@@ -234,7 +234,7 @@
     },
     "Amount": {
       "type": "object",
-      "description": "화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.",
+      "description": "화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다. 요약서 근거의 적용 여부는 unverified다.",
       "properties": {
         "display_status": {
           "$ref": "vocabulary.schema.json#/$defs/display_status"
@@ -246,20 +246,16 @@
           "$ref": "common.schema.json#/$defs/AmountSource"
         },
         "evidence_kind": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "evidence_kind",
-          "description": "근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/evidence_kind"
         },
         "applicability": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$",
-          "x-onjeon-pending-axis": "applicability",
-          "description": "이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기"
+          "$ref": "vocabulary.schema.json#/$defs/applicability"
         }
       },
       "required": [
-        "display_status"
+        "display_status",
+        "evidence_kind",
+        "applicability"
       ],
       "additionalProperties": false,
       "if": {
@@ -276,12 +272,46 @@
         "required": [
           "krw",
           "source"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "evidence_kind": {
+              "pattern": "^summary$"
+            }
+          },
+          "required": [
+            "evidence_kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "applicability": {
+              "pattern": "^unverified$"
+            }
+          }
+        }
       },
       "else": {
         "properties": {
           "krw": false,
           "source": false
+        },
+        "if": {
+          "properties": {
+            "evidence_kind": {
+              "pattern": "^summary$"
+            }
+          },
+          "required": [
+            "evidence_kind"
+          ]
+        },
+        "then": {
+          "properties": {
+            "applicability": {
+              "pattern": "^unverified$"
+            }
+          }
         }
       }
     },

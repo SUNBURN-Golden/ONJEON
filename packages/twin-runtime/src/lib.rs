@@ -38,3 +38,6 @@ pub use resolve::{
     RequestOutcome,
 };
 pub use snapshot::Snapshot;
+
+pub mod compiler;
+pub mod shadow;

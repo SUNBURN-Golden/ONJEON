@@ -191,9 +191,14 @@ class PurposeRowsFollow09(unittest.TestCase):
         self.assertIn("**`condition-labels-factual`**", decision_paragraph(self.text, "P18"))
 
     def test_no_row_claims_evidence_that_does_not_exist(self):
-        # "None of the five rows has its completion evidence yet": no feature screens, no study
+        # A working mock screen does not establish real-product completion.
         self.assertIn("None of the five rows has its completion evidence yet", self.text)
-        self.assertFalse((ROOT / "apps/mobile/lib/features").exists())
+        import json
+        report = json.loads((ROOT / "docs/gates/s1/mock/report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["environment"], "test")
+        self.assertTrue(report["service_rejected"])
+        self.assertIn("screen-evidence-chain PASS", report["screen_trace"])
+        self.assertTrue((ROOT / "apps/mobile/lib/features/coverage_detail/reading.dart").is_file())
         self.assertFalse((ROOT / "docs/ux-tests").exists())
 
     def test_no_composite_score_field_in_view_model_schemas(self):

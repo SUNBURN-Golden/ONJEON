@@ -186,7 +186,7 @@ L1 일반 예약과 감사 세션의 예약은 체크포인트 뒤 100건 상한
 | PersonalPolicy / Profile / Consent | 가입내역 상태, 확인 여부, 민감도 | 개인 영역 | 제3부 §46~47 |
 | PlanView 등 뷰모델 | `plan_id`, `input_hash`, `release_id`, `plan_action`, `unresolved_items`, 정수 원 예산·가격, 차이별 담보·근거 참조 | L8 | [공유 스키마](../packages/schemas/README.md), 화면 설계서 §11 |
 
-M1의 RawAsset·SourceObservation·ClauseOccurrence 공유 스키마와 생성 타입은 Audit 9에서 구현했다. T-CT-10에는 CodeSet·ParameterTable과 작업별 완료 증거가 남아 있다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
+M1의 RawAsset·SourceObservation·ClauseOccurrence 공유 스키마와 생성 타입은 Audit 9에서 구현했다. T-CT-10에서 CodeSet·ParameterTable과 해당 계약 시험을 추가했다. T-CT-08은 금액마다 근거 종류와 적용 여부를 요구한다. 독립 검토와 서비스 승인은 별도다. 수집·복원 생산물의 작업 소유권은 T-DT-01·T-DT-02에 있다. [작업 계약](blueprint/proposals/설계검토_결과/tasks.json)
 
 뷰모델의 `Amount`가 `confirmed`이면 정수 원 `krw`와 `source`를 함께 보낸다. 그 밖의 상태는 두 필드를 생략한다. `data_missing`인 줄·비교 셀·시나리오 설명에는 확정 금액을 둘 수 없다. `ViewLine.refs`는 근거를 하나 이상 담고, 두 안 비교의 각 `DiffItem`은 영향받는 담보 판 `coverage_refs`와 증거 사슬의 진입점 `refs`를 각각 하나 이상 담는다.
 
@@ -518,7 +518,7 @@ ADR-0021의 [검증 기록](../tools/evidence/audit7-accessibility-out-of-scope/
 | Rust 문서 시험(doctest) | 3 | 같은 Cargo 목록의 `Doc-tests` |
 | 실제 조항 규칙(fixture_only) | 11 | `tools/validation_check.py`의 `current_rules()`와 `tools/rule_fixture_catalog.py` |
 | 검증 자료 변조 시험 | 56 | `tools/validation_check.py`의 `mutations()` |
-| 공유 어휘 축 | 53 | `packages/schemas/vocabulary.json`의 `axes` |
+| 공유 어휘 축 | 55 | `packages/schemas/vocabulary.json`의 `axes` |
 <!-- blueprint-counts:end -->
 
 [Audit 8 현황 대조와 재실행](blueprint/audits/2026-11-30_blueprint_status_refresh.md)에 현재 등록 수, 실행 결과와 결정 근거를 기록했다. 이전 결과는 [Audit 7 현황 대조](blueprint/audits/2026-11-20_blueprint_drift_refresh.md)에 있다.

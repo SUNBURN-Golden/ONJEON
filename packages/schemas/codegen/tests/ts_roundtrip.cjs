@@ -107,14 +107,33 @@ test("plan decoder preserves adjacent whole-won amounts through the safe-integer
   rejects(parsePlanView, plan, "PlanView.budget.value_krw: integer outside the allowed range");
 });
 
+test("amount and comparison evidence axes are required and summary stays unverified", () => {
+  const amount = readFixture("CoverageDetail").layers[1].lines[0].amounts[0];
+  const cell = readFixture("CompareView").axes[0].per_column[0];
+  for (const [name, parse, valid] of [
+    ["Amount", contracts.parseAmount, amount],
+    ["CompareCell", contracts.parseCompareCell, cell],
+  ]) {
+    assert.deepStrictEqual(parse(valid), valid);
+    for (const axis of ["evidence_kind", "applicability"]) {
+      const missing = { ...valid };
+      delete missing[axis];
+      rejects(parse, missing, `${name}.${axis}: missing required field`);
+      rejects(parse, { ...valid, [axis]: "invented" }, `${name}.${axis}: unknown vocabulary value`);
+    }
+    rejects(parse, { ...valid, evidence_kind: "summary" }, `${name}.applicability: invalid format`);
+  }
+});
+
 test("decoders distinguish a confirmed zero from an unknown amount", () => {
   const { parseAmount, parseCompareView, parseCoverageDetail } = contracts;
-  const zero = { display_status: "confirmed", krw: 0, source: "scenario:fixture" };
-  const unknown = { display_status: "data_missing" };
+  const zero = { display_status: "confirmed", krw: 0, source: "scenario:fixture",
+    evidence_kind: "terms", applicability: "applies" };
+  const unknown = { display_status: "data_missing", evidence_kind: "summary", applicability: "unverified" };
   assert.deepStrictEqual(parseAmount(zero), zero);
   assert.deepStrictEqual(parseAmount(unknown), unknown);
   rejects(parseAmount, { ...zero, ...unknown }, "Amount.krw: forbidden in this state");
-  rejects(parseAmount, { display_status: "confirmed" }, "Amount.krw: missing required field");
+  rejects(parseAmount, { ...unknown, display_status: "confirmed" }, "Amount.krw: missing required field");
 
   const coverage = readFixture("CoverageDetail");
   const comparison = readFixture("CompareView");
@@ -270,10 +289,11 @@ test("unknown and incomparable differences allow placeholders and forbid confirm
   for (const diffType of ["unknown", "price_basis_diff"]) {
     item.diff_type = diffType;
     for (const krw of [0, 1_000_000]) {
-      item.amounts = [{ display_status: "confirmed", krw, source: "scenario:fixture" }];
+      item.amounts = [{ display_status: "confirmed", krw, source: "scenario:fixture",
+        evidence_kind: "terms", applicability: "applies" }];
       rejects(contracts.parsePlanDiff, plan.diff, "PlanDiff.groups[0].items[0].amounts[0].krw: forbidden in this state");
     }
-    for (const amounts of [[], [{ display_status: "data_missing" }]]) {
+    for (const amounts of [[], [{ display_status: "data_missing", evidence_kind: "summary", applicability: "unverified" }]]) {
       item.amounts = amounts;
       assert.deepStrictEqual(contracts.parsePlanDiff(plan.diff), plan.diff);
     }

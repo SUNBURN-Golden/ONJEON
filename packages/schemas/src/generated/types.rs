@@ -249,6 +249,27 @@ pub struct ClauseOccurrence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<HoldReason>,
     pub origin: AssertionOrigin,
+    /// 인쇄된 조항 제목과 다른 식별 경로. 미지정 시 clause_path 자체를 사용한다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_slug: Option<String>,
+}
+
+/// 코드 체계의 판과 그 판을 선택하는 약관 규칙. 같은 코드라도 판이 다르면 별개다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CodeSet {
+    pub id: String,
+    pub code_system: String,
+    pub edition: String,
+    pub notice: String,
+    pub notice_date: String,
+    pub effective: String,
+    /// 원문이 정한 판정 시점 필드(예: diagnosis_date)
+    pub judged_as_of: String,
+    pub reassess_after_revision: bool,
+    pub include_future_additions: bool,
+    pub ranges: Vec<String>,
+    pub raw_asset_id: String,
+    pub origin: AssertionOrigin,
 }
 
 /// 본문 지문. 지문은 근거 중 하나일 뿐 판 동일성을 승인하지 않는다(K14)
@@ -270,16 +291,14 @@ pub struct RuleIdentity {
     pub release_id: Option<String>,
 }
 
-/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
+/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다. 요약서 근거의 적용 여부는 unverified다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Amount {
     pub display_status: DisplayStatus,
     pub krw: Option<i64>,
     pub source: Option<String>,
-    /// 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
-    pub evidence_kind: Option<String>,
-    /// 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
-    pub applicability: Option<String>,
+    pub evidence_kind: EvidenceKind,
+    pub applicability: Applicability,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -290,10 +309,8 @@ struct AmountWire {
     krw: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
-    evidence_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
-    applicability: Option<String>,
+    evidence_kind: EvidenceKind,
+    applicability: Applicability,
 }
 
 impl Serialize for Amount {
@@ -456,22 +473,51 @@ pub struct CompareColumn {
     pub display_status: DisplayStatus,
 }
 
-/// 축 하나의 한 열 값
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 축 하나의 한 열 값 요약서 근거의 적용 여부는 unverified다.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompareCell {
     pub sc_id: String,
     /// 화면에 보이는 값. 큰 금액 자리는 scenario: 출처만
     pub value: String,
-    /// terms, summary, disclosure, user_input. 어휘 축 승격 대기
-    pub evidence_kind: String,
-    /// applies, not_applies, unverified. 어휘 축 승격 대기
-    pub applicability: String,
+    pub evidence_kind: EvidenceKind,
+    pub applicability: Applicability,
     pub display_status: DisplayStatus,
     /// 근거 참조. 확인된 값·적용 여부·금액을 표시하는 셀에는 필수(check_compare_view)
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub refs: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
     pub amounts: Option<Vec<Amount>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "CompareCell")]
+struct CompareCellWire {
+    sc_id: String,
+    value: String,
+    evidence_kind: EvidenceKind,
+    applicability: Applicability,
+    display_status: DisplayStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    refs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_null")]
+    amounts: Option<Vec<Amount>>,
+}
+
+impl Serialize for CompareCell {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(violation) = crate::checks::check_compare_cell(self).first() {
+            return Err(serde::ser::Error::custom(violation.rule));
+        }
+        CompareCellWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for CompareCell {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = CompareCellWire::deserialize(deserializer)?;
+        if let Some(violation) = crate::checks::check_compare_cell(&value).first() {
+            return Err(serde::de::Error::custom(violation.rule));
+        }
+        Ok(value)
+    }
 }
 
 /// 비교축 하나
@@ -934,6 +980,36 @@ pub struct NeedResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependency: Option<DependencyStatus>,
     pub result_state: ResultState,
+}
+
+/// ParameterRow
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParameterRow {
+    pub date_from: String,
+    pub date_from_inclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_to: Option<String>,
+    pub date_to_inclusive: bool,
+    pub elapsed_from: i64,
+    pub elapsed_from_inclusive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_to: Option<i64>,
+    pub elapsed_to_inclusive: bool,
+    pub value: i64,
+}
+
+/// 공시 표. 약관 필드의 parameter_from 관계 대상은 이 표의 id다. 열린 상한에는 관측 시각이 필요하다.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParameterTable {
+    pub id: String,
+    pub raw_asset_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    pub date_key: String,
+    pub elapsed_unit: DurationUnit,
+    pub value_unit: String,
+    pub rows: Vec<ParameterRow>,
+    pub origin: AssertionOrigin,
 }
 
 /// 내 계약 납입액(현재 유지 기준선). 소비자가 정수 원에서 만원 표시를 계산한다.
@@ -1554,6 +1630,8 @@ pub struct SourceObservation {
     pub doc_role: DocRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_change: Option<SourceChange>,
 }
 
 /// TermsEditionPart

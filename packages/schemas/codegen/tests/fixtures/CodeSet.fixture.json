@@ -1,0 +1,17 @@
+{
+  "id": "codes:fixture_9",
+  "code_system": "KCD",
+  "edition": "9",
+  "notice": "시험 전용 고시",
+  "notice_date": "2025-07-01",
+  "effective": "2026-01-01",
+  "judged_as_of": "diagnosis_date",
+  "reassess_after_revision": false,
+  "include_future_additions": true,
+  "ranges": [
+    "C00-C14",
+    "C50"
+  ],
+  "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "origin": "fixture"
+}

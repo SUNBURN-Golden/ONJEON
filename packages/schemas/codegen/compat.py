@@ -276,6 +276,7 @@ def sample_string(pattern: str | None, fmt: str | None) -> str:
         "scenario:s1", "ONJ-AP-V-001", "ONJ-TW-U-011", "V", "my_design", "snake_case", "0",
         "https://example.invalid/disclosure", "GET",
         "objects/sha256/00/00/" + "0" * 64, "src:org/web/1", "https://example.test/terms.pdf",
+        "enrollment_date",
         "confirmed", "printed", "pdf-points-top-left-xmin-ymin-xmax-ymax", "docproc@1.0", "본문",
         "rule-0.2", "Asia/Seoul", "use_three_valued_logic_never_default_to_zero",
         "synthetic_not_a_real_product", "none",

@@ -177,11 +177,15 @@ def check(root, rules=None, warn=None):
 
     # internal package name -> zone (manifests that name themselves and live in a zone)
     pkg_zone = {}
+    # Rust normalises hyphens to underscores. The generated Dart package and
+    # the HTTP server can therefore share a spelling but have distinct owners.
+    by_manifest = {}
     for rel, own, _ in manifests:
         if own:
             z = C.zone_of(rel, Z.zones)
             if z:
                 pkg_zone[C.norm_pkg(own)] = z
+                by_manifest[posixpath.basename(rel), C.norm_pkg(own)] = z
 
     for rel, own, deps in manifests:
         base = posixpath.basename(rel)
@@ -200,7 +204,7 @@ def check(root, rules=None, warn=None):
                 continue
             if not zone:
                 continue
-            dst_zone = pkg_zone.get(key)
+            dst_zone = by_manifest.get((base, key), pkg_zone.get(key))
             if dst_zone is None:
                 continue  # external package (or an internal one not yet in a zone: flagged by its own manifest)
             if Z.allowed(zone, dst_zone, name) or Z.excepted(own, name, kind):
@@ -208,7 +212,7 @@ def check(root, rules=None, warn=None):
             findings.append(C.Finding("DEP-ZONE", rel, line, f"zone '{zone}' may not depend on '{name}' (zone '{dst_zone}'); allowed zones: {Z.zones[zone]['allow_zones'] or 'none'}"))
 
     owners = {posixpath.dirname(rel): own for rel, own, _ in manifests if own and posixpath.basename(rel) in ("Cargo.toml", "package.json", "pubspec.yaml")}
-    findings += check_imports(root, rules, Z, pkg_zone, owners)
+    findings += check_imports(root, rules, Z, pkg_zone, owners, by_manifest)
     if warn is not None:
         for i, e in enumerate(Z.exceptions):
             if i not in Z.used_exceptions:
@@ -220,7 +224,7 @@ def _line(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
-def check_imports(root, rules, Z, pkg_zone, owners):
+def check_imports(root, rules, Z, pkg_zone, owners, by_manifest):
     findings = []
     client = rules["client_rules"]
     generated = {C.norm_pkg(p) for p in client["generated_client_packages"]}
@@ -260,7 +264,8 @@ def check_imports(root, rules, Z, pkg_zone, owners):
                     continue
                 if ext == ".py" or not zone:
                     continue
-                dst = pkg_zone.get(key)
+                manifest = {".rs": "Cargo.toml", ".dart": "pubspec.yaml"}.get(ext, "package.json")
+                dst = by_manifest.get((manifest, key), pkg_zone.get(key))
                 own = owner_of(rel, owners)
                 if own and key == C.norm_pkg(own):
                     continue  # an app importing its own package (e.g. Flutter's generated widget test)
@@ -331,6 +336,14 @@ def selftest_cases():
 
     return [
         ("clean zone graph passes", with_(), None),
+        ("Dart contracts may use their Dart client with a namesake Rust service", with_(**{
+            "packages/schemas/codegen/generated/dart-api/pubspec.yaml": "name: onjeon_api\n",
+            "packages/schemas/codegen/tests/check.dart": "import 'package:onjeon_api/onjeon_api.dart';\n",
+        }), None),
+        ("namesake Dart client cannot authorise Rust service imports", with_(**{
+            "packages/schemas/codegen/generated/dart-api/pubspec.yaml": "name: onjeon_api\n",
+            "packages/schemas/src/test.rs": "use onjeon_api::Api;\n",
+        }), "IMP-ZONE"),
         ("AI gateway may hold the provider SDK", with_(**{"services/ai-gateway/Cargo.toml": cargo("onjeon-ai-gateway", 'async-openai = "0.1"\nonjeon-contracts = { path = "../../packages/schemas" }')}), None),
         ("provider SDK in a knowledge crate (synthetic Cargo.toml)", with_(**{"services/knowledge/Cargo.toml": cargo("onjeon-knowledge", 'anthropic = "0.1"')}), "DEP-PROVIDER-SDK"),
         ("provider SDK in an api crate", with_(**{"services/api/Cargo.toml": cargo("onjeon-api", 'genai = "0.1"')}), "DEP-PROVIDER-SDK"),

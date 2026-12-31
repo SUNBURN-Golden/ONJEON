@@ -40,6 +40,9 @@
     "format": {
       "type": "string",
       "minLength": 1
+    },
+    "source_change": {
+      "$ref": "vocabulary.schema.json#/$defs/source_change"
     }
   },
   "required": [

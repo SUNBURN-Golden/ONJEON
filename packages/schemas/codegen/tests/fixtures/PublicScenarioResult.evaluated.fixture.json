@@ -60,7 +60,9 @@
       {
         "display_status": "confirmed",
         "krw": 5000000,
-        "source": "scenario:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        "source": "scenario:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "evidence_kind": "terms",
+        "applicability": "applies"
       }
     ]
   },

@@ -2359,3 +2359,167 @@ fn amount_calculation_issues_require_an_unknown_amount_and_held_scenario() {
     ))
     .is_err());
 }
+
+#[test]
+fn m1_raw_asset_content_addressed() {
+    let raw = round_trip::<RawAsset>(fixture!("RawAsset"));
+    assert!(check_raw_asset(&raw).is_empty());
+    for id in [
+        "raw:sha256:abc".to_owned(),
+        format!("raw:sha256:{}", "e".repeat(64)),
+    ] {
+        let mut broken = raw.clone();
+        broken.id = id;
+        assert_eq!(
+            check_raw_asset(&broken)[0].rule,
+            "raw_asset_content_address"
+        );
+    }
+    let mut misplaced = raw.clone();
+    misplaced.object_key = misplaced.object_key.replace("/01/", "/02/");
+    assert!(!check_raw_asset(&misplaced).is_empty());
+    let mut malformed = raw.clone();
+    malformed.sha256 = "한글".to_owned();
+    assert!(!check_raw_asset(&malformed).is_empty());
+    let mut wrong_ref = raw;
+    wrong_ref.observation_refs[0].pop();
+    assert_eq!(
+        check_raw_asset(&wrong_ref)[0].rule,
+        "raw_asset_observations"
+    );
+}
+
+#[test]
+fn m1_source_observation_preserves_history() {
+    let first = round_trip::<SourceObservation>(fixture!("SourceObservation"));
+    assert!(check_source_observation(&first).is_empty());
+    let mut next = first.clone();
+    next.observed_at = "2026-10-02T09:00:00Z".to_owned();
+    assert_eq!(
+        check_source_observation(&next)[0].rule,
+        "source_observation_identity"
+    );
+    next.id =
+        evidence_ref::registry_observation_ref(&next.source_id, &next.observed_at, &next.sha256)
+            .unwrap();
+    assert_ne!(first.id, next.id);
+    assert_eq!(first.raw_asset_id, next.raw_asset_id);
+    assert_eq!(next.source_change, Some(SourceChange::UnchangedBytes));
+    assert!(check_source_observation(&next).is_empty());
+    let mut raw = round_trip::<RawAsset>(fixture!("RawAsset"));
+    raw.observation_refs.push(next.id.clone());
+    assert!(check_raw_asset(&raw).is_empty());
+    let history = [first, next.clone()];
+    let restored: Vec<SourceObservation> = serde_json::from_value(json!(history)).unwrap();
+    assert_eq!(restored, history);
+    next.sha256 = "0".repeat(64);
+    next.raw_asset_id = format!("raw:sha256:{}", next.sha256);
+    assert_eq!(
+        check_source_observation(&next)[0].rule,
+        "source_observation_identity"
+    );
+}
+
+#[test]
+fn m1_clause_occurrence_provenance() {
+    let clause = round_trip::<ClauseOccurrence>(fixture!("ClauseOccurrence"));
+    assert!(check_clause_occurrence(&clause).is_empty());
+    assert_eq!(clause.table_cell.as_ref().unwrap()["column"], 2);
+    assert_eq!(clause.quote, "시험 전용 조항");
+    for (key, value) in [
+        (
+            "segment_id",
+            json!(clause.segment_id.replace("12-14", "12-15")),
+        ),
+        ("clause_path", json!("art8")),
+        ("page", json!(13)),
+        ("extraction_edition", json!("docproc-text@2.0")),
+        (
+            "raw_asset_id",
+            json!(format!("raw:sha256:{}", "f".repeat(64))),
+        ),
+        ("bbox", json!([10, 20, 9, 25])),
+    ] {
+        let mut record = json!(&clause);
+        record[key] = value;
+        let bad: ClauseOccurrence = serde_json::from_value(record).unwrap();
+        assert!(!check_clause_occurrence(&bad).is_empty(), "{key}");
+    }
+    let mut next = clause.clone();
+    next.extraction_edition = "docproc-text@2.0".into();
+    next.id = clause
+        .id
+        .replace(&clause.extraction_edition, &next.extraction_edition);
+    assert_ne!(next.id, clause.id);
+    assert!(check_clause_occurrence(&next).is_empty());
+    next.clause_path_basis = "printed".into();
+    next.path_slug = Some(next.clause_path.clone());
+    next.clause_path = "제7조".into();
+    assert!(check_clause_occurrence(&next).is_empty());
+    next.path_slug = Some("art8".into());
+    assert!(!check_clause_occurrence(&next).is_empty());
+}
+
+#[test]
+fn m1_code_set_edition_as_of() {
+    let code_set = round_trip::<CodeSet>(fixture!("CodeSet"));
+    assert!(check_code_set(&code_set).is_empty());
+    let mut earlier = code_set.clone();
+    earlier.id = "codes:fixture_8".into();
+    earlier.edition = "8".into();
+    earlier.notice_date = "2020-07-01".into();
+    earlier.effective = "2021-01-01".into();
+    assert!(check_code_set(&earlier).is_empty());
+    let keys: std::collections::HashSet<_> = [&earlier, &code_set]
+        .into_iter()
+        .map(|s| (&s.code_system, &s.edition, &s.ranges[0]))
+        .collect();
+    assert_eq!(keys.len(), 2);
+    for field in [
+        "judged_as_of",
+        "reassess_after_revision",
+        "include_future_additions",
+        "notice_date",
+        "effective",
+        "raw_asset_id",
+    ] {
+        let mut bad = json!(&code_set);
+        bad.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<CodeSet>(bad).is_err(), "{field}");
+    }
+    earlier.notice_date = "2026-02-30".into();
+    assert_eq!(check_code_set(&earlier)[0].rule, "code_set_source");
+    earlier.notice_date = "2020-07-01".into();
+    earlier.judged_as_of = " ".into();
+    assert!(!check_code_set(&earlier).is_empty());
+}
+
+#[test]
+fn m1_parameter_table_observed_open_range() {
+    let mut table = round_trip::<ParameterTable>(fixture!("ParameterTable"));
+    assert!(check_parameter_table(&table).is_empty());
+    let mut relation = round_trip::<Assertion>(fixture!("Assertion.relation"));
+    relation.predicate = RelationType::ParameterFrom.as_str().into();
+    relation.object = Some(table.id.clone());
+    assert!(check_assertion(&relation).is_empty());
+    table.date_key = "renewal_date".into();
+    assert!(check_parameter_table(&table).is_empty());
+    table.observed_at = None;
+    assert_eq!(
+        check_parameter_table(&table)[0].rule,
+        "parameter_table_observed"
+    );
+    table.rows.pop();
+    assert!(check_parameter_table(&table).is_empty());
+    table.rows[0].date_to = Some("2024-12-31".into());
+    assert_eq!(check_parameter_table(&table)[0].rule, "parameter_table_row");
+    table.rows[0].date_to = Some(table.rows[0].date_from.clone());
+    assert!(!check_parameter_table(&table).is_empty());
+    table.rows[0].date_to_inclusive = true;
+    assert!(check_parameter_table(&table).is_empty());
+    table.rows[0].value = MAX_KRW + 1;
+    assert!(!check_parameter_table(&table).is_empty());
+    table.rows[0].value = 0;
+    table.rows[0].elapsed_from = 13;
+    assert_eq!(check_parameter_table(&table)[0].rule, "parameter_table_row");
+}

@@ -4,12 +4,17 @@
 
 ## 구성
 
-Audit 9에서 M1의 RawAsset·SourceObservation·ClauseOccurrence와 §5.2 조인에 필요한 DocumentSegment·TermsEdition·Rule을 추가했다. CodeSet·ParameterTable과 T-CT-10의 완료 증거는 작업 계약을 따른다. [작업 계약](../../docs/blueprint/proposals/설계검토_결과/tasks.json)
+[T-CT-10](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 M1 공유 객체는 RawAsset·SourceObservation·ClauseOccurrence·CodeSet·ParameterTable이다. §5.2 근거 사슬에는 DocumentSegment·TermsEdition·Rule도 쓴다. [합성 검증 기록](../../docs/release-readiness/evidence/T-CT-10/README.md)
+
+- 원본은 전체 SHA-256과 보관 키를 대조한다. 같은 원본을 다시 받아도 출처·시각·해시로 만든 관측 ID를 별도로 보존한다. 변경을 비교했을 때만 관측에 `source_change`를 기록한다.
+- 조항 ID는 구획·경로·물리 쪽·추출 판을 사용한다. 인쇄된 제목이 ID 경로와 다르면 제목은 `clause_path`에, ID 경로는 `path_slug`에 둔다. 좌표와 정확 인용은 ID와 별도로 보존한다.
+- 코드 집합은 체계·판·코드를 함께 식별한다. 고시와 시행일, 판정 시점, 개정 후 재판정·추가 코드 포함 여부를 분리한다.
+- 공시 표의 `id`를 `parameter_from` 관계의 대상으로 쓴다. 각 행은 가입일 또는 갱신일 구간과 경과기간 구간, 정수 값을 가진다. 상한이 열리면 해당 `*_to`는 생략하고 `*_to_inclusive`를 false로 두며 표에 `observed_at`을 남긴다. 표와 코드 집합의 원문 해시는 `raw_asset_id`에 있다.
 
 | 경로 | 내용 |
 |---|---|
-| `vocabulary.json` | 상태 어휘 정본(1.11.0). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식, Audit 8 계약 스냅샷 민감도 등)만 한다 |
-| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `raw_asset`, `source_observation`, `document_segment`, `clause_occurrence`, `terms_edition`, `rule`, `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `public_scenario_result`, `public_need_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
+| `vocabulary.json` | 상태 어휘 정본(1.12.0). 변경은 정본 변경을 승인한 과제(T-CT-02, Audit 1 DSL 축 등록, Audit 2 명시적 문자열 리터럴, Audit 9 가격 파생 방식, Audit 8 계약 스냅샷 민감도 등)만 한다 |
+| `json/*.schema.json` | 손으로 쓴 JSON Schema(2020-12 부분집합). `raw_asset`, `source_observation`, `document_segment`, `clause_occurrence`, `code_set`, `parameter_table`, `terms_edition`, `rule`, `common`(ID·근거 참조·금액·결과 상태), `assertion`, `release_manifest`, `evaluation_result`, `scenario_result`, `public_scenario_result`, `public_need_result`, `coverage_detail`, `compare_view`, `plan_view`, `evidence_view`, `need_result`, `premium_observation`, `contract_snapshot`, `error_response`, `discovery_manifest`, `expected_document` |
 | `json/vocabulary.schema.json` | **생성물.** 어휘의 모든 축이 `enum`으로 들어 있는 유일한 스키마 |
 | `src/generated/` | 생성된 Rust(serde). `src/checks.rs`는 손으로 쓴 교차 필드 검사 |
 | `codegen/generated/ts/`, `codegen/generated/dart/` | 생성된 TypeScript·Dart 패키지 |
@@ -107,6 +112,10 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 
 탐침 크레이트는 공유 `CARGO_TARGET_DIR`(기본값 `target/compat-probe`)에서 동시 실행 파일이 충돌하지 않도록 실행마다 다른 이름(`compat_probe_<해시>`)을 사용한다. 태그 검사와 첫 릴리스 자체 시험은 작업 공간의 `Cargo.lock`에서 serde·serde_json과 전이 의존성의 버전·체크섬을 가져와 탐침 전용 잠금 파일을 만들고 `cargo run --locked`로 실행한다. 종료 코드는 0(호환 또는 자체 시험 통과), 1(비호환 또는 자체 시험 실패), 2(사용법·준비 오류)다. 잠금 파일이 없거나 탐침 잠금 파일을 갱신해야 할 때는 2를 반환한다.
 
+어휘 1.12.0(T-CT-08)에서 `Amount`와 `CompareCell`에 `evidence_kind`·`applicability`를 필수화했다. 금액을 알 수 없을 때도 두 축을 보낸다. 이전 계약 0.1.0에서 누락을 허용한 필드가 필수가 되므로 호환되지 않는다. 이 변경은 차기 계약 0.2.0에 포함한다.
+
+[DEC-D-15](../../docs/decisions/DEC-D-15.md)의 감리 대기 선택안을 로컬에서 검증한다. 약관·요약서·공시·사용자 입력은 금액의 출처 식별자와 구분한다. 요약서 근거는 `summary`와 `unverified`로 근거 영역에만 둔다. 큰 금액은 `checks::headline_amount_krw`가 출처가 `scenario:`이고 근거가 `terms`인 확인된 금액만 반환한다. 독립 설계 감리와 정본 변경 승인 여부는 이 시험과 별도다.
+
 ## 한계와 열린 항목
 
 - 태그 호환 검사의 구조 비교·참조 축 판정은 T-CT-01의 JSON Schema와 OpenAPI 초안(`openapi/`, 태그에 있을 때)의 타입, 그리고 생성 클라이언트를 포함한다. 탐침 문서는 여전히 `json/` 루트에서만 만들므로 API 응답 봉투(예: `ProductListItem`)를 실제로 역직렬화하지는 않는다. 현재 OpenAPI 생성물의 빌드와 픽스처는 `build_check.sh`로 확인한다.
@@ -118,17 +127,15 @@ CI는 전체 이력과 태그를 받아 `ONJ_REQUIRE_BASELINE=1 ONJ_COMPAT_ALL_C
 
 ### 어휘 승격 대기 축 (`x-onjeon-pending-axis`)
 
-값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 16개, 필드 23개다.
+값의 출처는 02_구현계약(§1.2·§1.4·§1.5·§1.6·§1.7·§2.4·§4.2·§6.1)과 PREMIUM_DATA_CONTRACT·DATA_PIPELINE_CONTRACT다. 값 집합이 02에 없는 축(`judged_by`, `not_comparable_reason`, `line_kind`, `payment_cycle`)은 형식만 제한한다. 담당 과제는 [tasks.json](../../docs/blueprint/proposals/설계검토_결과/tasks.json)의 `vocabulary_axes`가 지정한다. `codegen/tests/test_schemas.py`(`Readme`)가 필드와 담당 과제를 대조한다. 대기 축은 14개, 필드 19개다.
 
 | 축 | 쓰는 필드 | 담당 과제 |
 |---|---|---|
-| `applicability` | `Amount.applicability`, `CompareCell.applicability` | T-CT-08 |
 | `blocked_reason` | `BlockedBy.reason`, `PublicBlockedBy.reason` | T-CT-09 |
 | `chain_level` | `ChainStep.level` | T-CT-09 |
 | `dependency_producer` | `ConclusionDependency.produced_by` | T-CT-09 |
 | `dependency_state` | `DependencyInfo.dependency_state`, `DependencyStatus.dependency_state`, `PublicNeedDependency.dependency_state` | T-CT-09 |
 | `detail_layer` | `DetailLayer.layer` | T-CT-09 |
-| `evidence_kind` | `Amount.evidence_kind`, `CompareCell.evidence_kind` | T-CT-08 |
 | `judged_by` | `InputJudgement.judged_by`, `PublicInputJudgement.judged_by` | T-CT-09 |
 | `line_kind` | `ViewLine.kind` | T-CT-09 |
 | `not_comparable_reason` | `NotComparableReason.reason` | T-CT-09 |

@@ -1,0 +1,6 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-TW-03
+T-TW-03: required_test_ids=[] (no required-ID tests declared)
+$ cargo test --all --locked --offline -- --skip python_codegen_suite_passes (selected results)
+test release::tests::release_explain_must_match_amount_and_exclusion ... ok
+test compiler::tests::compiler_rejects_fixtures_missing_basis_and_unknown_structures ... ok

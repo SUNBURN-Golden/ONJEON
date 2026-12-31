@@ -32,6 +32,7 @@ REQUIRED_TYPES = [
     "Assertion", "ReleaseManifest", "EvaluationResult", "ScenarioResult", "CoverageDetail", "CompareView",
     "PlanView", "EvidenceView", "NeedResult", "PremiumObservation", "ContractSnapshot", "ErrorResponse",
     "DiscoveryManifest", "ExpectedDocument",
+    "CodeSet", "ParameterTable",
     "RawAsset", "SourceObservation", "DocumentSegment", "ClauseOccurrence", "TermsEdition", "Rule",
     "PublicScenarioResult", "PublicNeedResult",
 ]
@@ -522,6 +523,7 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(set(with_origin), {
             "Assertion.relation.fixture.json", "Assertion.value.fixture.json",
             "ClauseOccurrence.fixture.json", "DocumentSegment.fixture.json",
+            "CodeSet.fixture.json", "ParameterTable.fixture.json",
             "PremiumObservation.full.fixture.json", "PremiumObservation.raw.fixture.json",
             "PremiumObservation.plan_low.fixture.json", "PremiumObservation.plan_high.fixture.json",
             "PremiumObservation.unavailable.fixture.json",
@@ -567,6 +569,24 @@ class Fixtures(unittest.TestCase):
         doc = copy.deepcopy(self.docs[name])
         fn(doc)
         return self.v.validate(doc, name.split(".")[0])
+
+    def test_m1_source_edition_and_table_constraints(self):
+        for name, field, invalid in (
+            ("SourceObservation", "source_change", "assume_unchanged"),
+            ("ClauseOccurrence", "path_slug", "art#7"),
+            ("CodeSet", "ranges", []),
+            ("CodeSet", "notice_date", "2026-02"),
+            ("CodeSet", "judged_as_of", ""),
+            ("ParameterTable", "date_key", "today"),
+            ("ParameterTable", "elapsed_unit", "billing_period"),
+            ("ParameterTable", "raw_asset_id", "raw:sha256:bad"),
+            ("ParameterTable", "rows", []),
+        ):
+            with self.subTest(name=name, field=field):
+                self.assertTrue(self.broken(f"{name}.fixture.json", lambda doc: doc.update({field: invalid})))
+        for field in ("date_from_inclusive", "elapsed_to_inclusive", "value"):
+            with self.subTest(field=field):
+                self.assertTrue(self.broken("ParameterTable.fixture.json", lambda doc: doc["rows"][0].pop(field)))
 
     def test_discovery_manifest_completion_requires_termination_evidence(self):
         manifest = copy.deepcopy(self.docs["DiscoveryManifest.fixture.json"])
@@ -933,10 +953,39 @@ class Fixtures(unittest.TestCase):
         self.assertTrue(self.broken(n, lambda d: d["explain"]["amounts"][0].update(krw=5000000.5)))
         self.assertTrue(self.broken(n, lambda d: d["explain"]["amounts"][0].update(source="free text")))
 
+    def test_amount_evidence_axes_required(self):
+        for schema, name, fixture, values in (
+            ("common", "Amount", "CoverageDetail.fixture.json",
+             lambda d: d["layers"][1]["lines"][0]["amounts"]),
+            ("compare_view", "CompareCell", "CompareView.fixture.json",
+             lambda d: d["axes"][0]["per_column"]),
+        ):
+            definition = self.v.files[f"{schema}.schema.json"]["$defs"][name]
+            examples = values(self.docs[fixture])
+            self.assertGreaterEqual(len(examples), 2)
+            for axis in ("evidence_kind", "applicability"):
+                self.assertIn(axis, definition["required"])
+                prop = definition["properties"][axis]
+                self.assertNotIn("x-onjeon-pending-axis", prop)
+                self.assertEqual(prop["$ref"], f"vocabulary.schema.json#/$defs/{axis}")
+                for index in range(len(examples)):
+                    with self.subTest(name=name, axis=axis, index=index):
+                        errors = self.broken(fixture, lambda d: values(d)[index].pop(axis))
+                        self.assertTrue(any(f"missing required {axis!r}" in err for err in errors), errors)
+                        errors = self.broken(fixture, lambda d: values(d)[index].update({axis: "invented"}))
+                        self.assertTrue(any(f".{axis}:" in err and "vocabulary" in err for err in errors), errors)
+            for index in range(len(examples)):
+                for status in ("applies", "not_applies", "unverified"):
+                    errors = self.broken(fixture, lambda d: values(d)[index].update(
+                        evidence_kind="summary", applicability=status,
+                    ))
+                    self.assertEqual(bool(errors), status != "unverified", (name, status, errors))
+
     def test_amount_state_rejects_fake_zero_and_distinguishes_confirmed_zero(self):
         name = "ScenarioResult.evaluated.fixture.json"
         source = "scenario:fixture"
-        confirmed = {"display_status": "confirmed", "krw": 0, "source": source}
+        axes = {"evidence_kind": "terms", "applicability": "applies"}
+        confirmed = {**axes, "display_status": "confirmed", "krw": 0, "source": source}
         states = next(a["values"] for a in sm.load_vocab()["axes"] if a["id"] == "display_status")
         for entry in states:
             status = entry["code"]
@@ -944,14 +993,14 @@ class Fixtures(unittest.TestCase):
                 **confirmed, "display_status": status,
             }]))), status != "confirmed", status)
             self.assertEqual(bool(self.broken(name, lambda d: d["explain"].update(amounts=[{
-                "display_status": status,
+                **axes, "display_status": status,
             }]))), status == "confirmed", status)
         for amount in ({"krw": 0}, {"display_status": "confirmed", "krw": 0},
                        {"display_status": "confirmed", "source": source},
                        {"display_status": "data_missing", "source": source},
                        {"display_status": "data_missing", "krw": None}):
             with self.subTest(amount=amount):
-                self.assertTrue(self.broken(name, lambda d: d["explain"].update(amounts=[amount])))
+                self.assertTrue(self.broken(name, lambda d: d["explain"].update(amounts=[{**axes, **amount}])))
 
     def test_data_missing_parent_rejects_a_numeric_amount_even_if_marked_confirmed(self):
         for name, parent, owner in (
@@ -961,7 +1010,7 @@ class Fixtures(unittest.TestCase):
         ):
             def with_amount(d, amount):
                 parent(d)["display_status"] = "data_missing"
-                owner(d)["amounts"] = [amount]
+                owner(d)["amounts"] = [{"evidence_kind": "terms", "applicability": "applies", **amount}]
             with self.subTest(name=name):
                 self.assertTrue(any("krw: forbidden" in error for error in self.broken(name, lambda d: with_amount(d, {
                     "display_status": "confirmed", "krw": 0, "source": "scenario:fixture",
@@ -998,7 +1047,9 @@ class Fixtures(unittest.TestCase):
                 group = doc["diff"]["groups"][0]
                 group["group"] = "cost_and_unknown"
                 group["items"] = [group["items"][0]]
-                group["items"][0].update(diff_type=diff_type, amounts=amounts)
+                group["items"][0].update(diff_type=diff_type, amounts=[
+                    {"evidence_kind": "terms", "applicability": "applies", **amount} for amount in amounts
+                ])
 
             with self.subTest(diff_type=diff_type):
                 for krw in (0, 1_000_000):

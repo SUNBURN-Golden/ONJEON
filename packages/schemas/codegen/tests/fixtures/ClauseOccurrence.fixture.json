@@ -2,7 +2,7 @@
   "id": "clause:seg:0123456789ab:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
   "segment_id": "seg:0123456789ab:p12-14:terms:seg-1.0",
   "raw_asset_id": "raw:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "clause_path": "제7조",
+  "clause_path": "art7",
   "clause_path_basis": "inferred",
   "page": 12,
   "coordinate_system": "pdf-points-top-left-xmin-ymin-xmax-ymax",

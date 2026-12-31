@@ -1,0 +1,14 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-AP-02
+test_decisive_conditions_not_hidden (task_coverage_T_AP_02.Acceptance.test_decisive_conditions_not_hidden) ... ok
+test_evidence_chain_contract (task_coverage_T_AP_02.Acceptance.test_evidence_chain_contract) ... ok
+Ran 2 tests in 1.258s
+OK
+T-AP-02: required=2, ran=2, skipped=0, expected_failures=0, coverage=PASS
+$ cargo test --all --locked --offline -- --skip python_codegen_suite_passes (selected results)
+test public::coverages::tests::coverage_decisive_conditions_not_hidden ... ok
+test tests::coverage_evidence_chain_contract ... ok
+$ bash tools/gate/s1_mock.sh
+screen-evidence-chain PASS · coverage and scenario · 5,000,000원 · 제7조 12쪽 · 12.5,24,405.5,35 · one tap
+T-OP-10 PASS environment=test held_engine_calls=0 shadow_reports=1 service_rejected=true
+docs/gates/s1/mock/report.json

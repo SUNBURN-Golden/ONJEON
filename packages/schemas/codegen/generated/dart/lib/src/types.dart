@@ -392,6 +392,8 @@ class ClauseOccurrence {
   final ReviewStatus reviewStatus;
   final HoldReason? holdReason;
   final AssertionOrigin origin;
+  /// 인쇄된 조항 제목과 다른 식별 경로. 미지정 시 clause_path 자체를 사용한다.
+  final String? pathSlug;
 
   const ClauseOccurrence({
     required this.id,
@@ -415,6 +417,7 @@ class ClauseOccurrence {
     required this.reviewStatus,
     this.holdReason,
     required this.origin,
+    this.pathSlug,
   });
 
   factory ClauseOccurrence.fromJson(Map<String, dynamic> json) => ClauseOccurrence(
@@ -439,6 +442,7 @@ class ClauseOccurrence {
         reviewStatus: ReviewStatus.fromJson(json['review_status'] as String),
         holdReason: json['hold_reason'] == null ? null : HoldReason.fromJson(json['hold_reason'] as String),
         origin: AssertionOrigin.fromJson(json['origin'] as String),
+        pathSlug: json['path_slug'] == null ? null : json['path_slug'] as String,
       );
 
   Map<String, dynamic> toJson() => {
@@ -462,6 +466,69 @@ class ClauseOccurrence {
         'extractor': extractor.toJson(),
         'review_status': reviewStatus.toJson(),
         if (holdReason != null) 'hold_reason': holdReason!.toJson(),
+        'origin': origin.toJson(),
+        if (pathSlug != null) 'path_slug': pathSlug!,
+      };
+}
+
+/// 코드 체계의 판과 그 판을 선택하는 약관 규칙. 같은 코드라도 판이 다르면 별개다.
+class CodeSet {
+  final String id;
+  final String codeSystem;
+  final String edition;
+  final String notice;
+  final String noticeDate;
+  final String effective;
+  /// 원문이 정한 판정 시점 필드(예: diagnosis_date)
+  final String judgedAsOf;
+  final bool reassessAfterRevision;
+  final bool includeFutureAdditions;
+  final List<String> ranges;
+  final String rawAssetId;
+  final AssertionOrigin origin;
+
+  const CodeSet({
+    required this.id,
+    required this.codeSystem,
+    required this.edition,
+    required this.notice,
+    required this.noticeDate,
+    required this.effective,
+    required this.judgedAsOf,
+    required this.reassessAfterRevision,
+    required this.includeFutureAdditions,
+    required this.ranges,
+    required this.rawAssetId,
+    required this.origin,
+  });
+
+  factory CodeSet.fromJson(Map<String, dynamic> json) => CodeSet(
+        id: json['id'] as String,
+        codeSystem: json['code_system'] as String,
+        edition: json['edition'] as String,
+        notice: json['notice'] as String,
+        noticeDate: json['notice_date'] as String,
+        effective: json['effective'] as String,
+        judgedAsOf: json['judged_as_of'] as String,
+        reassessAfterRevision: json['reassess_after_revision'] as bool,
+        includeFutureAdditions: json['include_future_additions'] as bool,
+        ranges: _readBoundedList(json['ranges'], 'CodeSet.ranges', 1, null).map((e) => e as String).toList(),
+        rawAssetId: json['raw_asset_id'] as String,
+        origin: AssertionOrigin.fromJson(json['origin'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'code_system': codeSystem,
+        'edition': edition,
+        'notice': notice,
+        'notice_date': noticeDate,
+        'effective': effective,
+        'judged_as_of': judgedAsOf,
+        'reassess_after_revision': reassessAfterRevision,
+        'include_future_additions': includeFutureAdditions,
+        'ranges': ranges.map((e) => e).toList(),
+        'raw_asset_id': rawAssetId,
         'origin': origin.toJson(),
       };
 }
@@ -518,36 +585,34 @@ class RuleIdentity {
       };
 }
 
-/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다.
+/// 화면 금액과 출처. confirmed에서만 정수 원과 출처를 함께 제공한다. 다른 상태는 금액 미표시를 뜻한다. 요약서 근거의 적용 여부는 unverified다.
 class Amount {
   final DisplayStatus displayStatus;
   final int? krw;
   final String? source;
-  /// 근거 종류: terms, summary, disclosure, user_input (02 §2.4). 어휘 축 승격 대기
-  final String? evidenceKind;
-  /// 이 상황에 적용되는지: applies, not_applies, unverified (02 §2.4). 어휘 축 승격 대기
-  final String? applicability;
+  final EvidenceKind evidenceKind;
+  final Applicability applicability;
 
   const Amount({
     required this.displayStatus,
     this.krw,
     this.source,
-    this.evidenceKind,
-    this.applicability,
+    required this.evidenceKind,
+    required this.applicability,
   });
 
   factory Amount.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'Amount',
       const {"properties": {"display_status": {"pattern": "^confirmed\$"}}, "required": ["display_status"]},
-      const {"required": ["krw", "source"]},
-      const {"properties": {"krw": false, "source": false}},
+      const {"required": ["krw", "source"], "if": {"properties": {"evidence_kind": {"pattern": "^summary\$"}}, "required": ["evidence_kind"]}, "then": {"properties": {"applicability": {"pattern": "^unverified\$"}}}},
+      const {"properties": {"krw": false, "source": false}, "if": {"properties": {"evidence_kind": {"pattern": "^summary\$"}}, "required": ["evidence_kind"]}, "then": {"properties": {"applicability": {"pattern": "^unverified\$"}}}},
     );
     return Amount(
       displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
       krw: json.containsKey('krw') ? _readBoundedInteger(json['krw'], 'Amount.krw', 9007199254740991, 0) : null,
       source: json.containsKey('source') ? json['source'] as String : null,
-      evidenceKind: json.containsKey('evidence_kind') ? json['evidence_kind'] as String : null,
-      applicability: json.containsKey('applicability') ? json['applicability'] as String : null,
+      evidenceKind: EvidenceKind.fromJson(json['evidence_kind'] as String),
+      applicability: Applicability.fromJson(json['applicability'] as String),
     );
   }
 
@@ -555,8 +620,8 @@ class Amount {
         'display_status': displayStatus.toJson(),
         if (krw != null) 'krw': krw!,
         if (source != null) 'source': source!,
-        if (evidenceKind != null) 'evidence_kind': evidenceKind!,
-        if (applicability != null) 'applicability': applicability!,
+        'evidence_kind': evidenceKind.toJson(),
+        'applicability': applicability.toJson(),
       };
 }
 
@@ -855,15 +920,13 @@ class CompareColumn {
       };
 }
 
-/// 축 하나의 한 열 값
+/// 축 하나의 한 열 값 요약서 근거의 적용 여부는 unverified다.
 class CompareCell {
   final String scId;
   /// 화면에 보이는 값. 큰 금액 자리는 scenario: 출처만
   final String value;
-  /// terms, summary, disclosure, user_input. 어휘 축 승격 대기
-  final String evidenceKind;
-  /// applies, not_applies, unverified. 어휘 축 승격 대기
-  final String applicability;
+  final EvidenceKind evidenceKind;
+  final Applicability applicability;
   final DisplayStatus displayStatus;
   /// 근거 참조. 확인된 값·적용 여부·금액을 표시하는 셀에는 필수(check_compare_view)
   final List<String>? refs;
@@ -882,13 +945,14 @@ class CompareCell {
   factory CompareCell.fromJson(Map<String, dynamic> json) {
     _checkConditional(json, 'CompareCell',
       const {"properties": {"display_status": {"pattern": "^data_missing\$"}}, "required": ["display_status"]},
-      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}},
+      const {"properties": {"amounts": {"items": {"properties": {"krw": false, "source": false}}}}, "if": {"properties": {"evidence_kind": {"pattern": "^summary\$"}}, "required": ["evidence_kind"]}, "then": {"properties": {"applicability": {"pattern": "^unverified\$"}}}},
+      const {"if": {"properties": {"evidence_kind": {"pattern": "^summary\$"}}, "required": ["evidence_kind"]}, "then": {"properties": {"applicability": {"pattern": "^unverified\$"}}}},
     );
     return CompareCell(
       scId: json['sc_id'] as String,
       value: json['value'] as String,
-      evidenceKind: json['evidence_kind'] as String,
-      applicability: json['applicability'] as String,
+      evidenceKind: EvidenceKind.fromJson(json['evidence_kind'] as String),
+      applicability: Applicability.fromJson(json['applicability'] as String),
       displayStatus: DisplayStatus.fromJson(json['display_status'] as String),
       refs: json.containsKey('refs') ? _readBoundedList(json['refs'], 'CompareCell.refs', 1, null).map((e) => e as String).toList() : null,
       amounts: json.containsKey('amounts') ? (json['amounts'] as List<dynamic>).map((e) => Amount.fromJson(e as Map<String, dynamic>)).toList() : null,
@@ -898,8 +962,8 @@ class CompareCell {
   Map<String, dynamic> toJson() => {
         'sc_id': scId,
         'value': value,
-        'evidence_kind': evidenceKind,
-        'applicability': applicability,
+        'evidence_kind': evidenceKind.toJson(),
+        'applicability': applicability.toJson(),
         'display_status': displayStatus.toJson(),
         if (refs != null) 'refs': refs!.map((e) => e).toList(),
         if (amounts != null) 'amounts': amounts!.map((e) => e.toJson()).toList(),
@@ -2139,6 +2203,100 @@ class NeedResult {
         if (deps != null) 'deps': deps!.toJson(),
         if (dependency != null) 'dependency': dependency!.toJson(),
         'result_state': resultState.toJson(),
+      };
+}
+
+/// ParameterRow
+class ParameterRow {
+  final String dateFrom;
+  final bool dateFromInclusive;
+  final String? dateTo;
+  final bool dateToInclusive;
+  final int elapsedFrom;
+  final bool elapsedFromInclusive;
+  final int? elapsedTo;
+  final bool elapsedToInclusive;
+  final int value;
+
+  const ParameterRow({
+    required this.dateFrom,
+    required this.dateFromInclusive,
+    this.dateTo,
+    required this.dateToInclusive,
+    required this.elapsedFrom,
+    required this.elapsedFromInclusive,
+    this.elapsedTo,
+    required this.elapsedToInclusive,
+    required this.value,
+  });
+
+  factory ParameterRow.fromJson(Map<String, dynamic> json) => ParameterRow(
+        dateFrom: json['date_from'] as String,
+        dateFromInclusive: json['date_from_inclusive'] as bool,
+        dateTo: json['date_to'] == null ? null : json['date_to'] as String,
+        dateToInclusive: json['date_to_inclusive'] as bool,
+        elapsedFrom: json['elapsed_from'] as int,
+        elapsedFromInclusive: json['elapsed_from_inclusive'] as bool,
+        elapsedTo: json['elapsed_to'] == null ? null : json['elapsed_to'] as int,
+        elapsedToInclusive: json['elapsed_to_inclusive'] as bool,
+        value: json['value'] as int,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'date_from': dateFrom,
+        'date_from_inclusive': dateFromInclusive,
+        if (dateTo != null) 'date_to': dateTo!,
+        'date_to_inclusive': dateToInclusive,
+        'elapsed_from': elapsedFrom,
+        'elapsed_from_inclusive': elapsedFromInclusive,
+        if (elapsedTo != null) 'elapsed_to': elapsedTo!,
+        'elapsed_to_inclusive': elapsedToInclusive,
+        'value': value,
+      };
+}
+
+/// 공시 표. 약관 필드의 parameter_from 관계 대상은 이 표의 id다. 열린 상한에는 관측 시각이 필요하다.
+class ParameterTable {
+  final String id;
+  final String rawAssetId;
+  final String? observedAt;
+  final String dateKey;
+  final DurationUnit elapsedUnit;
+  final String valueUnit;
+  final List<ParameterRow> rows;
+  final AssertionOrigin origin;
+
+  const ParameterTable({
+    required this.id,
+    required this.rawAssetId,
+    this.observedAt,
+    required this.dateKey,
+    required this.elapsedUnit,
+    required this.valueUnit,
+    required this.rows,
+    required this.origin,
+  });
+
+  factory ParameterTable.fromJson(Map<String, dynamic> json) => ParameterTable(
+        id: json['id'] as String,
+        rawAssetId: json['raw_asset_id'] as String,
+        observedAt: json['observed_at'] == null ? null : json['observed_at'] as String,
+        dateKey: json['date_key'] as String,
+        elapsedUnit: DurationUnit.fromJson(json['elapsed_unit'] as String),
+        valueUnit: json['value_unit'] as String,
+        rows: _readBoundedList(json['rows'], 'ParameterTable.rows', 1, null).map((e) => ParameterRow.fromJson(e as Map<String, dynamic>)).toList(),
+        origin: AssertionOrigin.fromJson(json['origin'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'raw_asset_id': rawAssetId,
+        if (observedAt != null) 'observed_at': observedAt!,
+        'date_key': dateKey,
+        'elapsed_unit': elapsedUnit.toJson(),
+        'value_unit': valueUnit,
+        'rows': rows.map((e) => e.toJson()).toList(),
+        'origin': origin.toJson(),
       };
 }
 
@@ -3738,6 +3896,7 @@ class SourceObservation {
   final String contentType;
   final DocRole docRole;
   final String? format;
+  final SourceChange? sourceChange;
 
   const SourceObservation({
     required this.id,
@@ -3750,6 +3909,7 @@ class SourceObservation {
     required this.contentType,
     required this.docRole,
     this.format,
+    this.sourceChange,
   });
 
   factory SourceObservation.fromJson(Map<String, dynamic> json) => SourceObservation(
@@ -3763,6 +3923,7 @@ class SourceObservation {
         contentType: json['content_type'] as String,
         docRole: DocRole.fromJson(json['doc_role'] as String),
         format: json['format'] == null ? null : json['format'] as String,
+        sourceChange: json['source_change'] == null ? null : SourceChange.fromJson(json['source_change'] as String),
       );
 
   Map<String, dynamic> toJson() => {
@@ -3776,6 +3937,7 @@ class SourceObservation {
         'content_type': contentType,
         'doc_role': docRole.toJson(),
         if (format != null) 'format': format!,
+        if (sourceChange != null) 'source_change': sourceChange!.toJson(),
       };
 }
 

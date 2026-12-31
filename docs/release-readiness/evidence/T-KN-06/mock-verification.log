@@ -1,0 +1,8 @@
+environment=test
+$ python3 -I tools/task_test_coverage.py --task T-KN-06
+test_review_disagreement_holds (task_coverage_T_KN_06.Acceptance.test_review_disagreement_holds) ... ok
+test_review_provider_run_evidence (task_coverage_T_KN_06.Acceptance.test_review_provider_run_evidence) ... FAIL
+AssertionError: False is not true : D-02 real provider review receipt required
+Ran 2 tests in 0.082s
+FAILED (failures=1)
+T-KN-06: required=2, ran=2, skipped=0, expected_failures=0, coverage=FAIL

@@ -24,6 +24,7 @@ pub mod errors;
 pub mod events;
 pub mod evidence_chain;
 pub mod evidence_ref;
+pub mod frozen;
 #[rustfmt::skip]
 pub mod generated;
 

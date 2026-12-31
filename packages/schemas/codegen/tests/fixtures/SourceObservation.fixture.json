@@ -8,5 +8,6 @@
   "bytes": 42,
   "content_type": "application/pdf",
   "doc_role": "terms",
-  "format": "text_pdf"
+  "format": "text_pdf",
+  "source_change": "unchanged_bytes"
 }

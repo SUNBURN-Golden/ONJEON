@@ -2906,7 +2906,8 @@
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
         "tools/task_tests/T-CT-10/**",
-        "docs/release-readiness/evidence/T-CT-10/**"
+        "docs/release-readiness/evidence/T-CT-10/**",
+        "packages/schemas/src/evidence_chain.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -2974,7 +2975,8 @@
         "Cargo.lock",
         "services/scenario-api/Cargo.lock",
         "tools/task_tests/T-CT-10/**",
-        "docs/release-readiness/evidence/T-CT-10/**"
+        "docs/release-readiness/evidence/T-CT-10/**",
+        "packages/schemas/src/evidence_chain.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -4246,7 +4248,11 @@
         "packages/twin-runtime/tests/**",
         "services/knowledge/explain_templates/**",
         "tools/task_tests/T-TW-03/**",
-        "docs/release-readiness/evidence/T-TW-03/**"
+        "docs/release-readiness/evidence/T-TW-03/**",
+        "packages/twin-runtime/src/lib.rs",
+        "packages/twin-runtime/src/bin/compile-coverage.rs",
+        "packages/schemas/src/frozen.rs",
+        "packages/schemas/src/lib.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4301,7 +4307,11 @@
       "conflict_paths": [
         "packages/twin-runtime/src/compiler/**",
         "tools/task_tests/T-TW-03/**",
-        "docs/release-readiness/evidence/T-TW-03/**"
+        "docs/release-readiness/evidence/T-TW-03/**",
+        "packages/twin-runtime/src/lib.rs",
+        "packages/twin-runtime/src/bin/compile-coverage.rs",
+        "packages/schemas/src/frozen.rs",
+        "packages/schemas/src/lib.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -4344,7 +4354,12 @@
         "services/knowledge/tests/**",
         "packages/twin-runtime/src/shadow/**",
         "tools/task_tests/T-KN-07/**",
-        "docs/release-readiness/evidence/T-KN-07/**"
+        "docs/release-readiness/evidence/T-KN-07/**",
+        "services/knowledge/src/release/**",
+        "services/knowledge/src/lib.rs",
+        "services/knowledge/Cargo.toml",
+        "Cargo.lock",
+        "packages/twin-runtime/src/bin/shadow-compare.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4415,7 +4430,12 @@
       "conflict_paths": [
         "services/knowledge/release/**",
         "tools/task_tests/T-KN-07/**",
-        "docs/release-readiness/evidence/T-KN-07/**"
+        "docs/release-readiness/evidence/T-KN-07/**",
+        "services/knowledge/src/release/**",
+        "services/knowledge/src/lib.rs",
+        "services/knowledge/Cargo.toml",
+        "Cargo.lock",
+        "packages/twin-runtime/src/bin/shadow-compare.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "없음",
@@ -4465,7 +4485,9 @@
         "Cargo.toml",
         "Cargo.lock",
         "tools/task_tests/T-AP-01/**",
-        "docs/release-readiness/evidence/T-AP-01/**"
+        "docs/release-readiness/evidence/T-AP-01/**",
+        "tools/ci/check_deps.py",
+        "infra/ci/deps.json"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4526,7 +4548,10 @@
         "Cargo.toml",
         "Cargo.lock",
         "tools/task_tests/T-AP-01/**",
-        "docs/release-readiness/evidence/T-AP-01/**"
+        "docs/release-readiness/evidence/T-AP-01/**",
+        "services/api/Cargo.toml",
+        "tools/ci/check_deps.py",
+        "infra/ci/deps.json"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -4570,7 +4595,9 @@
         "services/api/src/public/evidence/**",
         "services/api/src/viewmodel/**",
         "tools/task_tests/T-AP-02/**",
-        "docs/release-readiness/evidence/T-AP-02/**"
+        "docs/release-readiness/evidence/T-AP-02/**",
+        "services/api/src/public/coverages.rs",
+        "services/api/src/public/evidence.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4633,7 +4660,9 @@
         "services/api/src/public/coverages/**",
         "services/api/src/public/evidence/**",
         "tools/task_tests/T-AP-02/**",
-        "docs/release-readiness/evidence/T-AP-02/**"
+        "docs/release-readiness/evidence/T-AP-02/**",
+        "services/api/src/public/coverages.rs",
+        "services/api/src/public/evidence.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "DEC-D-12로 앱 표시 범위 해결. D-12 release 게이트 등록과 표시 플래그 적용·검증은 별도·잔여 조건이다. 인용·페이지 이미지 표시는 플래그와 검증 결과를 따른다",
@@ -4675,7 +4704,8 @@
         "services/api/src/public/scenarios/**",
         "services/api/src/explain_render/**",
         "tools/task_tests/T-AP-03/**",
-        "docs/release-readiness/evidence/T-AP-03/**"
+        "docs/release-readiness/evidence/T-AP-03/**",
+        "services/api/src/public/scenarios.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4732,7 +4762,8 @@
       "conflict_paths": [
         "services/api/src/public/scenarios/**",
         "tools/task_tests/T-AP-03/**",
-        "docs/release-readiness/evidence/T-AP-03/**"
+        "docs/release-readiness/evidence/T-AP-03/**",
+        "services/api/src/public/scenarios.rs"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -4877,7 +4908,14 @@
         "apps/mobile/lib/features/evidence/**",
         "apps/mobile/integration_test/**",
         "tools/task_tests/T-MB-02/**",
-        "docs/release-readiness/evidence/T-MB-02/**"
+        "docs/release-readiness/evidence/T-MB-02/**",
+        "apps/mobile/lib/screens/**",
+        "apps/mobile/lib/session/**",
+        "apps/mobile/test/**",
+        "apps/mobile/README.md",
+        "apps/mobile/pubspec.yaml",
+        "apps/mobile/pubspec.lock",
+        "packages/schemas/codegen/**"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -4943,7 +4981,14 @@
         "apps/mobile/lib/features/coverage_detail/**",
         "apps/mobile/lib/features/evidence/**",
         "tools/task_tests/T-MB-02/**",
-        "docs/release-readiness/evidence/T-MB-02/**"
+        "docs/release-readiness/evidence/T-MB-02/**",
+        "apps/mobile/lib/screens/**",
+        "apps/mobile/lib/session/**",
+        "apps/mobile/test/**",
+        "apps/mobile/README.md",
+        "apps/mobile/pubspec.yaml",
+        "apps/mobile/pubspec.lock",
+        "packages/schemas/codegen/**"
       ],
       "immediate_audit": false,
       "blocked_by": "없음",
@@ -4985,7 +5030,11 @@
         "docs/gates/s1/mock/**",
         "tools/gate/s1_mock.sh",
         "tools/task_tests/T-OP-10/**",
-        "docs/release-readiness/evidence/T-OP-10/**"
+        "docs/release-readiness/evidence/T-OP-10/**",
+        "tools/gate/s1_mock.py",
+        "tools/gate/s1_source.py",
+        "packages/fixtures/s1/**",
+        "services/ai-review/src/bin/s1-release.rs"
       ],
       "forbidden_paths": [
         "docs/PRINCIPLES.md",
@@ -5036,7 +5085,11 @@
         "docs/gates/s1/mock/**",
         "tools/gate/s1_mock.sh",
         "tools/task_tests/T-OP-10/**",
-        "docs/release-readiness/evidence/T-OP-10/**"
+        "docs/release-readiness/evidence/T-OP-10/**",
+        "tools/gate/s1_mock.py",
+        "tools/gate/s1_source.py",
+        "packages/fixtures/s1/**",
+        "services/ai-review/src/bin/s1-release.rs"
       ],
       "immediate_audit": true,
       "blocked_by": "선행 과제 병합. 모의 시험과 병합에는 D-02 등록이 필요 없다",
@@ -5339,7 +5392,8 @@
         "docs/release-readiness/evidence/T-KN-08/**",
         "services/knowledge/Cargo.toml",
         "services/knowledge/premium/Cargo.toml",
-        "services/knowledge/premium/Cargo.lock"
+        "services/knowledge/premium/Cargo.lock",
+        "services/ai-review/Cargo.toml"
       ],
       "immediate_audit": false,
       "blocked_by": "D-02는 accepted 전환만 막는다. O03은 정규 라벨 승격만 막는다",

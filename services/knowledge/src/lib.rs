@@ -1,6 +1,7 @@
 //! Append-only knowledge APIs. Use `KnowledgeRepository::connect` for durable service
 //! storage; `new` is an isolated in-memory repository for tests and offline checks.
 mod postgres_store;
+pub mod release;
 use onjeon_ontology::{
     candidate_view, check_constraints, Abox, CheckProfile, CodeUniverse, Violation, SECTIONS,
 };

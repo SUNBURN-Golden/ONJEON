@@ -275,7 +275,7 @@ pub fn parse_page(parser: &ListParser, body: &[u8]) -> Result<ParsedPage, &'stat
         } => {
             let v: serde_json::Value =
                 serde_json::from_slice(body).map_err(|_| "body is not JSON")?;
-            let items = json_path(&v, items_path)
+            let items = json_path(&v, items_path)?
                 .and_then(|v| v.as_array())
                 .ok_or("items path is not an array")?;
             let mut out = ParsedPage::default();
@@ -290,7 +290,12 @@ pub fn parse_page(parser: &ListParser, body: &[u8]) -> Result<ParsedPage, &'stat
                     .ok_or("item lacks id field")?;
                 out.item_ids.push(id);
             }
-            if let Some(total) = total_field.as_ref().and_then(|t| json_path(&v, t)) {
+            if let Some(total) = total_field
+                .as_ref()
+                .map(|t| json_path(&v, t))
+                .transpose()?
+                .flatten()
+            {
                 out.advertised_total = Some(
                     total
                         .as_u64()
@@ -298,7 +303,12 @@ pub fn parse_page(parser: &ListParser, body: &[u8]) -> Result<ParsedPage, &'stat
                         .ok_or("invalid pagination total")?,
                 );
             }
-            if let Some(next) = next_field.as_ref().and_then(|n| json_path(&v, n)) {
+            if let Some(next) = next_field
+                .as_ref()
+                .map(|n| json_path(&v, n))
+                .transpose()?
+                .flatten()
+            {
                 out.next_cursor = match next {
                     serde_json::Value::Null => None,
                     serde_json::Value::String(s) if s.is_empty() => None,
@@ -392,7 +402,7 @@ fn parse_lifeplanet(body: &[u8], document_field: Option<&str>) -> Result<ParsedP
     if !js_statement_ends(&tail[stream.byte_offset()..]) {
         return Err("inventory statement not terminated");
     }
-    let rows = json_path(&data, "outData.prdList")
+    let rows = json_path(&data, "outData.prdList")?
         .and_then(|v| v.as_array())
         .ok_or("inventory rows absent")?;
     let mut out = ParsedPage::default();
@@ -461,19 +471,26 @@ fn parse_lifeplanet(body: &[u8], document_field: Option<&str>) -> Result<ParsedP
     Ok(out)
 }
 
-fn json_path<'a>(v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+fn json_path<'a>(
+    v: &'a serde_json::Value,
+    path: &str,
+) -> Result<Option<&'a serde_json::Value>, &'static str> {
     let mut cur = v;
     for seg in path.split('.') {
         if seg.is_empty() {
             continue;
         }
-        cur = if let Ok(i) = seg.parse::<usize>() {
-            cur.get(i)?
+        let child = if let Ok(i) = seg.parse::<usize>() {
+            cur.as_array().ok_or("expected JSON array in path")?.get(i)
         } else {
-            cur.get(seg)?
+            cur.as_object()
+                .ok_or("expected JSON object in path")?
+                .get(seg)
         };
+        let Some(value) = child else { return Ok(None) };
+        cur = value;
     }
-    Some(cur)
+    Ok(Some(cur))
 }
 
 /// A conservative HTML tokenizer for the supported static list plans. Only actual

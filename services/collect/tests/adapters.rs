@@ -1264,6 +1264,7 @@ mod adapters {
             r#"{"items":[],"total":"N/A","next":{"cursor":"p2"}}"#,
             r#"{"items":[],"next":{"cursor":"p2"}}"#,
             r#"{"items":[],"total":-1}"#,
+            r#"{"items":[],"meta":false}"#,
         ] {
             let mut ff = FixtureFetch::new();
             allow_all_robots(&mut ff, "h.fixture");
@@ -1284,7 +1285,14 @@ mod adapters {
                 items_path: "items".into(),
                 id_field: "id".into(),
                 total_field: Some("total".into()),
-                next_field: Some("next".into()),
+                next_field: Some(
+                    if body.contains("meta") {
+                        "meta.next"
+                    } else {
+                        "next"
+                    }
+                    .into(),
+                ),
             };
             let m = en.run(&p, &meta());
             assert!(matches!(m.termination, Termination::ParseFailed { .. }));

@@ -536,7 +536,7 @@ mod tests {
                 json!(digest(b"unrelated model"));
             rebind(&mut changed);
             assert!(view(&changed).is_ok());
-            assert_eq!(verify_contents(&changed, Target::Test), Ok(()));
+            assert_eq!(verify_contents(&changed, Target::Service), Err(INVALID));
             assert_eq!(service_conformance(&changed), Err(INVALID));
         }
 

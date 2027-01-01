@@ -38,12 +38,19 @@ pub struct Reply {
 }
 
 impl Reply {
+    pub fn invalid_request(s: &Session) -> Self {
+        Self::new(s, Err(Error::Invalid), Sensitivity::PrivatePolicy)
+    }
+
     pub(crate) fn new(s: &Session, data: Result<Value>, label: Sensitivity) -> Self {
         let (status, body) = match data {
             Ok(body) => (200, body),
             Err(e) => {
-                let (code, message) = e.public_error();
-                (code, json!({"code":message}))
+                let (status, code) = e.public_error();
+                let body = onjeon_contracts::errors::catalog()
+                    .error_response(code, "local-request")
+                    .expect("registered HTTP error");
+                (status, json!(body))
             }
         };
         Self {

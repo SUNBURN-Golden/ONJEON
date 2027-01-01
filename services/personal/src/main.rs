@@ -2,10 +2,10 @@
 //! no HTTP listener, credential lookup, public cache, logging or network client.
 use onjeon_contracts::AppliedEdition;
 use onjeon_personal::mapping::Candidate;
-use onjeon_personal::{transport::Request, LocalReader, PdfPart, Personal};
+use onjeon_personal::{boundary::Reply, transport::Request, LocalReader, PdfPart, Personal};
 use onjeon_twin_runtime::contract_twin::PinnedCoverage;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
@@ -66,9 +66,9 @@ fn main() -> io::Result<()> {
                 }
                 reply.deliver(&s).expect("same account")
             }
-            Err(_) => {
-                json!({"status":400,"headers":{"Cache-Control":onjeon_personal::CACHE_CONTROL},"body":{"code":"invalid_request"}})
-            }
+            Err(_) => Reply::invalid_request(&s)
+                .deliver(&s)
+                .expect("same account"),
         };
         serde_json::to_writer(&mut out, &data)?;
         out.write_all(b"\n")?;

@@ -122,7 +122,10 @@ class DocprocTests(unittest.TestCase):
         second = self.extract(edition="docproc-text@1.2")
         self.assertEqual(first["segments"], second["segments"])
         self.assertNotEqual(first["clauses"][0]["id"], second["clauses"][0]["id"])
+        self.assertEqual(first["clauses"][0]["clause_path"], "Article 1")
+        self.assertEqual(first["clauses"][0]["path_slug"], "article-1-line-1")
         for c in first["clauses"]:
+            self.assertEqual(c["id"], d.clause_id(c["segment_id"], c["path_slug"], c["page"], c["extraction_edition"]))
             self.assertRegex(c["id"], r"^clause:seg:[a-f0-9]{12}:p1-2:terms:explicit-0.1/[^/]+#p[12]:docproc-text@1.1$")
         self.assertEqual(len({c["id"] for c in first["clauses"]}), len(first["clauses"]))
 

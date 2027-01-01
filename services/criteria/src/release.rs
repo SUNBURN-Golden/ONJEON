@@ -61,7 +61,6 @@ fn content_hash(
 ) -> Result<(String, serde_json::Map<String, Value>)> {
     let mut ids = member_ids.to_vec();
     ids.sort();
-    ids.dedup();
     let mut content = serde_json::Map::new();
     for id in &ids {
         content.insert(id.clone(), member_content(store, id)?);
@@ -123,8 +122,15 @@ pub fn freeze(
 /// only its member list (same rule as the knowledge release).
 pub fn verify(store: &CriterionStore, release: &CriteriaRelease) -> Result<()> {
     let mut findings = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for id in &release.members.criterion_versions {
-        if store.version(id).is_none() {
+        if !seen.insert(id) {
+            findings.push(IntegrityFinding {
+                kind: "duplicate_member",
+                member_id: id.clone(),
+                detail: "구성원 ID가 중복됨".into(),
+            });
+        } else if store.version(id).is_none() {
             findings.push(IntegrityFinding {
                 kind: "missing_member",
                 member_id: id.clone(),

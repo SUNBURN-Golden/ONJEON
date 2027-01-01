@@ -48,11 +48,10 @@ python3 -I -m unittest discover -s packages/design-tokens/tests
 python3 -I tools/ci/check_deps.py && python3 -I tools/ci/check_leak.py && python3 -I tools/ci/check_skeleton.py
 ```
 
-`flutter test` needs `python3` on the path for the skeleton probe test; a missing interpreter fails the test, it does not skip. Logs of the last run are in `evidence/`.
+`flutter test` needs `python3` on the path for the skeleton probe test. A missing interpreter fails the test. Logs of the last run are in `evidence/`. Main CI runs `flutter test --no-pub test compare` against the loopback S1 API.
 
 ## Known limits and open items
 
-- **Not wired in CI.** `.github/workflows/` is outside this task. `flutter analyze`, `flutter test` and the token check must be added to `ci.yml` by whoever owns it.
 - **No platform folders** (`android/`, `ios/`, `web/`). Bundle ids, signing and the app store identity are a separate decision, so `flutter create` has not been run.
 - **Font family is undecided** (design spec section 13); none is named and the platform UI font is used.
 - **Token values are the spec's measurements** (position +-2dp, colour +-6) and become final in P0. The reference-image overlay check (design spec section 12.1) is not done: it needs the final tokens and real screens.

@@ -14,7 +14,7 @@ pub const CODE_RELEASE_INTEGRITY: &str = "ONJ-KN-S-052";
 /// a listed member could not be reproduced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegrityFinding {
-    /// `missing_member` | `content_changed` | `hash_mismatch`.
+    /// `missing_member` | `duplicate_member` | `content_changed` | `hash_mismatch`.
     pub kind: &'static str,
     pub member_id: String,
     pub detail: String,

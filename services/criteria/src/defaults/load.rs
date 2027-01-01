@@ -107,10 +107,12 @@ pub(super) fn load_str(text: &str, store: &mut DefaultsStore) -> Result<String> 
         return Err(invalid("a candidate file needs at least one version"));
     }
     let id = file.candidate.id.clone();
-    store.insert_candidate(file.candidate)?;
+    let mut staged = DefaultsStore::new();
+    staged.insert_candidate(file.candidate)?;
     for version in file.versions {
-        store.insert_version(CandidateVersion::from_file(&id, version))?;
+        staged.insert_version(CandidateVersion::from_file(&id, version))?;
     }
+    store.append(staged)?;
     Ok(id)
 }
 

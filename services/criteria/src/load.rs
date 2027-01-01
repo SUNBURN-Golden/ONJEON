@@ -53,8 +53,8 @@ pub fn load_file(path: &Path, store: &mut CriterionStore) -> Result<String> {
 /// Same as [`load_file`] for in-memory text (tests).
 pub fn load_str(text: &str, store: &mut CriterionStore) -> Result<String> {
     let v: Value = serde_json::from_str(text)?;
-    scan_keys(&v)?;
     k8::check_value(&v)?;
+    scan_keys(&v)?;
     let f: CriterionFile = serde_json::from_value(v)?;
     if f.versions.is_empty() {
         return Err(CriteriaError::Shape(format!(
@@ -63,10 +63,12 @@ pub fn load_str(text: &str, store: &mut CriterionStore) -> Result<String> {
         )));
     }
     let cid = f.criterion.id.clone();
-    store.insert_criterion(f.criterion)?;
+    let mut staged = CriterionStore::new();
+    staged.insert_criterion(f.criterion)?;
     for vf in f.versions {
-        store.insert_version(CriterionVersion::from_file(&cid, vf))?;
+        staged.insert_version(CriterionVersion::from_file(&cid, vf))?;
     }
+    store.append(staged)?;
     Ok(cid)
 }
 

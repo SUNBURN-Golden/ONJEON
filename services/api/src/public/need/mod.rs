@@ -127,7 +127,7 @@ impl Api {
         let input_hash = format!("{:x}", Sha256::digest(input.to_string()));
         let mut doc = json!({
             "release_id":f.manifest.release_id, "input_hash":input_hash,
-            "result_state":state(), "decisive_inputs":[]
+            "result_state":self.result_state(), "decisive_inputs":[]
         });
         match outcome {
             Outcome::Answer(verdict) => doc["verdict"] = json!(verdict),

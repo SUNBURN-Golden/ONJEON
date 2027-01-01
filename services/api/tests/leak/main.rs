@@ -174,9 +174,16 @@ fn personal_evaluations_keep_independent_contracts_and_withdraw_old_results() {
     assert!(response["results"][1]["result"]["evaluation"].is_null());
     let mut changed = request;
     changed["scenario"]["facts"]["excluded"] = json!(true);
+    let conflict = api.handle("POST", "/v1/evaluations", changed, None);
+    assert_eq!(conflict.status, 409);
+    assert_eq!(conflict.cache_control, "private, no-store");
+    assert_eq!(conflict.body["error_class"], "state_conflict");
+    let body: onjeon_contracts::ErrorResponse = serde_json::from_value(conflict.body).unwrap();
     assert_eq!(
-        api.handle("POST", "/v1/evaluations", changed, None).status,
-        409
+        body,
+        onjeon_contracts::errors::catalog()
+            .error_response(&body.code, &body.trace_id)
+            .unwrap()
     );
     let path = format!(
         "/v1/evaluations/{}",

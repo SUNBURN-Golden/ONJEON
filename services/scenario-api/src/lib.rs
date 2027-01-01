@@ -6,7 +6,7 @@ use onjeon_api_types::{EvaluationRequest, ScenarioRequest};
 use onjeon_contracts::{
     checks::{check_scenario_result, Violation},
     errors::{catalog, DATE_OUT_OF_RANGE, ENGINE_EVALUATION_FAILED, INVALID_EVALUATION_INPUT},
-    BlockedBy, DisplayStatus, ErrorResponse, EvaluationResult, Explain, InputJudgement,
+    BlockedBy, DisplayStatus, ErrorResponse, EvaluationResult, Explain, InputJudgement, Payout,
     PublicBlockedBy, PublicCalculationIssue, PublicEvaluationResult, PublicExplain,
     PublicInputJudgement, PublicScenarioResult, PublicTraceEntry, ResultState, ScenarioResult,
 };
@@ -421,6 +421,10 @@ fn evaluate(
         });
     } else if !evaluation.missing_inputs.is_empty() {
         result.display_status = DisplayStatus::InputMissing;
+    } else if result.display_status == DisplayStatus::Confirmed
+        && evaluation.payout.kind == Payout::NotPayable
+    {
+        result.display_status = DisplayStatus::NotApplicable;
     }
     result.evaluation = Some(evaluation);
     let violations = check_scenario_result(&result);

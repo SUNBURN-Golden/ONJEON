@@ -3269,6 +3269,47 @@ class ReviewerFamilyIsRegistered(unittest.TestCase):
         self.assertEqual(fl.pr_of(env, fl.BASIC)["review_results"], [])
 
 
+class HeadResultReplay(unittest.TestCase):
+    def test_early_results_can_be_replayed_once_on_the_new_head(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        task = fl.SCHEMA
+        fl.open_pr(env, task, touched=["packages/schemas/x.json"])
+        pr = fl.pr_of(env, task)
+        env.ports.git.set_diff(task, pr["base_sha"], fl.H2, pr["changed_paths"])
+        ci = dict(sha=fl.H2, conclusion="success")
+        audit = dict(sha=fl.H2, verdict="pass")
+        self.assertFalse(env.observe(task, "ci", **ci)["applied"])
+        self.assertFalse(env.observe(task, "audit_result", **audit)["applied"])
+        self.assertEqual(env.state(task), "pr_open")
+
+        env.observe(task, "head_sha", sha=fl.H2)
+        self.assertEqual(env.observe(task, "ci", **ci)["transition"], ("pr_open", "review_pending", "ci_passed"))
+        self.assertEqual(env.observe(task, "ci", **ci)["noop"], "ci_passed_duplicate")
+        fl.review(env, task)
+        self.assertEqual(env.state(task), "audit_pending")
+        self.assertTrue(env.observe(task, "audit_result", **audit)["applied"])
+        self.assertEqual(env.observe(task, "audit_result", **audit)["noop"], "audit_result_duplicate")
+        self.assertEqual(len(fl.pr_of(env, task)["audit_results"]), 1)
+        self.assertEqual(env.state(task), "merge_wait")
+
+    def test_early_failure_and_queued_audit_are_deduplicated_after_acceptance(self):
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.open_pr(env, fl.BASIC)
+        failure = dict(sha=fl.H2, conclusion="failure")
+        self.assertFalse(env.observe(fl.BASIC, "ci", **failure)["applied"])
+        env.observe(fl.BASIC, "head_sha", sha=fl.H2)
+        self.assertTrue(env.observe(fl.BASIC, "ci", **failure)["applied"])
+        self.assertEqual(env.state(fl.BASIC), "ci_failed")
+        self.assertEqual(env.observe(fl.BASIC, "ci", **failure)["noop"], "notification_retry")
+
+        env = MockEnv(str(RULES), str(TASKS))
+        fl.open_pr(env, fl.SCHEMA, touched=["packages/schemas/x.json"])
+        audit = dict(sha=fl.H1, verdict="pass")
+        self.assertTrue(env.observe(fl.SCHEMA, "audit_result", **audit)["held"])
+        self.assertEqual(env.observe(fl.SCHEMA, "audit_result", **audit)["noop"], "audit_result_duplicate")
+        self.assertEqual(len(env.snap()["held"][fl.SCHEMA]), 1)
+
+
 class LandingValidation(unittest.TestCase):
     """A missing SHA is never a match, and landings without a merge commit are not taken for one landing."""
 

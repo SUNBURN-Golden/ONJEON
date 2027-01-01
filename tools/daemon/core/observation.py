@@ -440,12 +440,14 @@ def _observe(core, d, task_id, kind, p):
         return {"applied": True, "transition": None}
 
     pr = _pr(d, task_id)
+    result_key = None
     if kind == "ci":
         if p["conclusion"] == "pending":
             core.rec.noop(d, task_id, CI_PENDING)
             return {"applied": False, "noop": CI_PENDING, "transition": None}
         event = "ci_passed" if p["conclusion"] == "success" else "ci_failed"
-        if _seen(core, d, f"{task_id}|ci|{p['sha']}|{p['conclusion']}"):
+        result_key = f"{task_id}|ci|{p['sha']}|{p['conclusion']}"
+        if result_key in d.get("obs_seen", {}):
             return _duplicate(core, d, task_id, event)
         if pr is not None and p["sha"] != pr["head_sha"]:
             core.rec.diagnostic(d, task_id, "ci_for_other_sha", sha=p["sha"])
@@ -469,7 +471,8 @@ def _observe(core, d, task_id, kind, p):
             event = "audit_pass" if _landing_gates_recorded(core, d, task_id) else "decision_pending"
         else:
             event = "audit_changes_requested"
-        if _seen(core, d, f"{task_id}|audit|{p['sha']}|{p['verdict']}"):
+        result_key = f"{task_id}|audit|{p['sha']}|{p['verdict']}"
+        if result_key in d.get("obs_seen", {}):
             return _duplicate(core, d, task_id, "audit_pass" if p["verdict"] == "pass" else event)
         if pr is not None and p["sha"] != pr["head_sha"]:
             core.rec.diagnostic(d, task_id, "audit_sha_mismatch", sha=p["sha"], head_sha=pr["head_sha"])
@@ -504,6 +507,12 @@ def _observe(core, d, task_id, kind, p):
             return out
     else:
         out = _apply(core, d, task_id, "unmapped_condition", {"original_observation": kind})
+    # A mismatched or unmapped result must remain replayable. A held result is
+    # already queued for this head, so a redelivery must not enqueue it again.
+    if result_key is not None and pr is not None:
+        transition = out.get("transition")
+        if out.get("held") or (transition and transition[2] == event):
+            _seen(core, d, result_key)
     settle(core, d, task_id)
     return out
 

@@ -1,4 +1,4 @@
-use onjeon_collect::{http::Response, s3::*, Store};
+use onjeon_collect::{http::Response, put_once, s3::*, PutOutcome, Store};
 use std::sync::{Arc, Mutex};
 
 struct FixtureTransport(Arc<Mutex<Vec<SignedRequest>>>, u16);
@@ -12,7 +12,7 @@ impl S3Transport for FixtureTransport {
             body: req.body.clone(),
         });
         Ok(Response {
-            status: self.1,
+            status: if req.method == "HEAD" { 404 } else { self.1 },
             headers: vec![],
             body: vec![],
         })
@@ -43,6 +43,30 @@ fn r2_and_aws_without_job_and_ledger_never_invoke_transport() {
         .is_err());
     }
     assert!(requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn absent_object_is_stored_only_on_a_successful_put() {
+    for status in [100, 199, 200, 204, 299, 300, 307, 400, 503, 600] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let store = S3Store::with_transport(
+            "s3://fixture-only",
+            Some("http://127.0.0.1:18333"),
+            fixture_credentials(),
+            None,
+            Box::new(FixtureTransport(requests.clone(), status)),
+        )
+        .unwrap();
+        let result = put_once(&store, "key", b"fixture_only", "text/plain");
+        if matches!(status, 200 | 204 | 299) {
+            assert_eq!(result.unwrap(), PutOutcome::Stored);
+        } else {
+            assert!(result.is_err(), "PUT {status}: {result:?}");
+        }
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!((requests[0].method, requests[1].method), ("HEAD", "PUT"));
+    }
 }
 
 #[test]

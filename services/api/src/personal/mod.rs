@@ -155,17 +155,7 @@ impl PrivateApi {
     ) -> PrivateReply {
         let (status, body) = match self.dispatch(method, path, body, pdf) {
             Ok(doc) => (200, doc),
-            Err(code) => {
-                let name = match code {
-                    403 => "ONJ-PS-A-030",
-                    409 if self.deleted => "ONJ-PS-S-031",
-                    409 => "conflict",
-                    429 => "ONJ-AP-L-020",
-                    503 => "unavailable",
-                    _ => "ONJ-AP-V-001",
-                };
-                (code, json!({"code":name}))
-            }
+            Err(status) => crate::error(status),
         };
         PrivateReply {
             status,
@@ -282,13 +272,6 @@ impl PrivateApi {
         self.worker.call("GET", "/v1/me/export", Value::Null, None)
     }
     fn result_state(&self, hold: bool) -> Value {
-        let mut state = crate::state();
-        if self.withdrawn {
-            state["knowledge_freshness"] = json!("withdrawn");
-        }
-        if self.withdrawn || hold {
-            state["usage_restriction"] = json!("hold");
-        }
-        state
+        crate::state(hold, self.withdrawn)
     }
 }

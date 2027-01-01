@@ -1,7 +1,7 @@
 {
   "clause": "clause:seg:ddc33e4e3517:p12-14:terms:seg-1.0/art7#p12:docproc-text@1.0",
   "command": "bash tools/gate/s1_mock.sh",
-  "content_sha256": "5d15f4986badc5d2153a1d1d09d5ff4ad73a91022a4f1d61c4b8a73f7df619ef",
+  "content_sha256": "4f6b1ec87a0e1d459c9eeff29acf0c0989808db794518e178699b23bf91ee24e",
   "environment": "test",
   "held_engine_calls": 0,
   "provider_families": [
@@ -12,7 +12,7 @@
   "screen_trace": "screen-evidence-chain PASS · coverage and scenario · 5,000,000원 · 제7조 12쪽 · 12.5,24,405.5,35 · one tap",
   "service_rejected": true,
   "sha256": {
-    "api.json": "6c15b796c4e5f4f80cbf3c2a535c381de64b5aa32e65f24c12323a745927dba9",
+    "api.json": "43b73ebfaf7f96f43e2c2638056d183bdc35f5fbc6dce197ddc4be0a794cef23",
     "audit.json": "d8c9e8c83ae33cb582457d319561380a85be8f1c1aba20ad87b7e6021ed180e3",
     "comparison.png": "c4b3bcf109b0e33cbf82a34c33e477b7db233fe83d793faa22c6bc7656d19f67",
     "conditions.png": "68f17a274b5ce5683a6344abd62740104470007d6e89174c9bdf8661733e3cc3",
@@ -20,7 +20,7 @@
     "evidence.png": "b0e9fb1c2018a296fdad9b4afea235c48560f22ac90da8d6441c2cf947da94f6",
     "need.log": "2319935f9c49d58d9b6faa45791bea84428abeb5dca651933f22e3f050a81c05",
     "need.png": "17a7de2a3dee53a7dfe235632b595a2f797d0d6f086f27a8dc4b04aa9ac2bc22",
-    "release.json": "44bb328118abd14b930e95b375a6f47b95278072132ca42ad32a39752dcbfcbc",
+    "release.json": "c7c0cbf67c3a95573f1b12ecc4f0f29edf5d911d26838679da7679e75f62fbde",
     "scenario.png": "8e05d3699ccdeff03b1faed63cf29374c60e199f24b8de996a252d129e29ea15",
     "screen.log": "c69460ab729a2a6b8f739eddfa65599d29cc9f945c7553973f9252fb768fe206",
     "shadow.json": "943158cd7f4ced173afc080e3cef7263aae155ce081ec51672f3f4e4719c9363"

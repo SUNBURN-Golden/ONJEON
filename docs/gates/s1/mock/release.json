@@ -33,7 +33,7 @@
       "rules/fixed-accident.json": "cc61b44a697bc82436dc649e6554cdbe3ec42ab09fcaa73246276414dc26fd3d"
     },
     "input_stage_edition": "fixed-1",
-    "content_sha256": "5d15f4986badc5d2153a1d1d09d5ff4ad73a91022a4f1d61c4b8a73f7df619ef",
+    "content_sha256": "4f6b1ec87a0e1d459c9eeff29acf0c0989808db794518e178699b23bf91ee24e",
     "onto_version": "onto-0.2",
     "vocabulary_version": "1.12.0",
     "label_dictionary_version": "test-only",
@@ -44,13 +44,18 @@
     "model_versions": [
       {
         "provider_family_label": "mock-a",
-        "model_ref_hash": "c3d6f7864d23c4d75cb404558a81d69369e303cbe12c4fbdf337a586a2ce7a04",
-        "prompt_version": "ai-review-1"
+        "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+        "prompt_version": "extract"
       },
       {
         "provider_family_label": "mock-b",
-        "model_ref_hash": "29c44a2d514e3859c1c4da7c8471d0dfd46600539e9596d20b62d0a715d51f28",
-        "prompt_version": "ai-review-1"
+        "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+        "prompt_version": "approve"
+      },
+      {
+        "provider_family_label": "mock-b",
+        "model_ref_hash": "8604fb67ac044393e016a9fba566a3bb8a5f8fb5c85a51b09f01b0ac5ed1a4d9",
+        "prompt_version": "red-team"
       }
     ],
     "engine_version": "0.2.2+snapshot-json-1",

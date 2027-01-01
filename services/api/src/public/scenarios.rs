@@ -59,7 +59,7 @@ impl Api {
         }
         let f = &self.frozen;
         let mut doc = json!({"release_id":f.manifest.release_id,"cov_id":request.cov_id,
-           "judgements":[],"blocked_by":[],"remaining_gaps":[],"result_state":state()});
+           "judgements":[],"blocked_by":[],"remaining_gaps":[],"result_state":self.result_state()});
         if self.held || !self.verified() || f.capabilities.get("scenario") != Some(&true) {
             doc["display_status"] = json!(if self.held { "hold" } else { "data_missing" });
             doc["blocked_by"] = json!([{"reason":if self.held{"link_unapproved"}else{"no_rule"},"held_conclusions":["accident"]}]);

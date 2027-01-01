@@ -1,7 +1,7 @@
 //! Loopback-only Axum listener for an immutable mock release.
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{rejection::BytesRejection, DefaultBodyLimit, State},
     http::{header, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     Json, Router,
@@ -15,13 +15,13 @@ async fn serve(
     State(api): State<Arc<Mutex<Api>>>,
     method: Method,
     uri: Uri,
-    bytes: Bytes,
+    bytes: Result<Bytes, BytesRejection>,
 ) -> Response {
     let path = percent_encoding::percent_decode_str(uri.path()).decode_utf8();
-    let body = if bytes.is_empty() {
-        Ok(Value::Null)
-    } else {
-        serde_json::from_slice(&bytes)
+    let body = match bytes {
+        Ok(bytes) if bytes.is_empty() => Ok(Value::Null),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| 400u16),
+        Err(rejection) => Err(rejection.status().as_u16()),
     };
     let mut api = api.lock().expect("API state");
     let (status, value, etag) = match (path, body) {
@@ -36,8 +36,8 @@ async fn serve(
             });
             (code, result, tag)
         }
-        _ => {
-            let (code, result) = onjeon_api::error(400);
+        (_, body) => {
+            let (code, result) = onjeon_api::error(body.err().unwrap_or(400));
             (code, result, None)
         }
     };

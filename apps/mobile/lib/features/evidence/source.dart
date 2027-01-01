@@ -11,7 +11,7 @@ import 'read_frame.dart';
 const brokenSource = ReadIssue(ScreenState.partial);
 
 bool factual(String text) =>
-    text.trim().isNotEmpty && !RegExp('불리|나쁜|위험|추천|좋은').hasMatch(text);
+    text.trim().isNotEmpty && !RegExp('불리|나쁜|위험(?!률)|추천|좋은').hasMatch(text);
 
 /// Verified against the response that supplied the fact. Opening the source
 /// does not issue a second request against a potentially newer release.

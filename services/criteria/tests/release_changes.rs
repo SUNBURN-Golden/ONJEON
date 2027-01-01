@@ -62,6 +62,18 @@ fn freeze_rejects_fixture_versions() {
 }
 
 #[test]
+fn verify_rejects_a_repeated_member_even_if_the_hash_is_unchanged() {
+    let store = store_with(2);
+    let mut release = freeze(&store, "crel:20261020-1", "2026-10-20T01:00:00Z").unwrap();
+    release.members.criterion_versions.push("crit:a@2".into());
+    assert!(matches!(
+        verify(&store, &release),
+        Err(CriteriaError::ReleaseIntegrity { findings, .. })
+            if findings.iter().any(|f| f.kind == "duplicate_member" && f.member_id == "crit:a@2")
+    ));
+}
+
+#[test]
 fn verify_catches_member_loss_and_in_place_edits() {
     let s = store_with(2);
     let rel = freeze(&s, "crel:20261020-1", "2026-10-20T01:00:00Z").unwrap();

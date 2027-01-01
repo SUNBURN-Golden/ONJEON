@@ -177,6 +177,25 @@ fn exact_payout_responses(krw: i64) -> [Result<ScenarioResult, ScenarioError>; 2
 }
 
 #[test]
+fn determined_nonpayment_is_not_applicable_without_overriding_a_hold() {
+    let rule = rule_snapshot(json!({}), json!(false), json!({"krw": 100}));
+    let verified = BTreeMap::new();
+    for (initial, expected) in [
+        (DisplayStatus::Confirmed, DisplayStatus::NotApplicable),
+        (DisplayStatus::Hold, DisplayStatus::Hold),
+        (DisplayStatus::InputMissing, DisplayStatus::InputMissing),
+    ] {
+        let mut ctx = context(&rule, &verified);
+        ctx.display_status = initial;
+        for (response, _) in calculate_both(ctx, json!({})) {
+            let result = response.unwrap();
+            assert_eq!(result.display_status, expected);
+            assert_eq!(json!(result)["evaluation"]["payout"]["kind"], "not_payable");
+        }
+    }
+}
+
+#[test]
 fn exact_payout_at_the_wire_limit_is_returned_without_rounding() {
     for response in exact_payout_responses(MAX_KRW) {
         let result = response.unwrap();
@@ -665,9 +684,17 @@ fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
     let dates = json!({"start":"2199-12-31", "event":"2199-12-31"});
     let day = json!({"value":1,"unit":"day"});
     let verified = BTreeMap::new();
-    for (eligibility, expected) in [
-        (json!({"all":["in_window", false]}), Tri::False),
-        (json!({"any":[true, "in_window"]}), Tri::True),
+    for (eligibility, expected, status) in [
+        (
+            json!({"all":["in_window", false]}),
+            Tri::False,
+            DisplayStatus::NotApplicable,
+        ),
+        (
+            json!({"any":[true, "in_window"]}),
+            Tri::True,
+            DisplayStatus::Confirmed,
+        ),
     ] {
         let rule = window_rule(day.clone(), false, eligibility, json!({"krw":1}));
         let runtime = evaluate_request(
@@ -684,7 +711,7 @@ fn decisive_boolean_or_conditional_payout_absorbs_a_time_stage_overflow() {
         let runner_evaluation = runtime.eval.unwrap().unwrap();
         for (response, _) in calculate_both(context(&rule, &verified), dates.clone()) {
             let result = response.unwrap();
-            assert_eq!(result.display_status, DisplayStatus::Confirmed);
+            assert_eq!(result.display_status, status);
             assert!(result.result_code.is_none());
             let evaluation = result.evaluation.unwrap();
             assert_eq!(evaluation.eligibility, expected);

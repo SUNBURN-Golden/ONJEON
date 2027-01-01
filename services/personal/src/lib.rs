@@ -35,10 +35,9 @@ impl Error {
     pub fn public_error(self) -> (u16, &'static str) {
         match self {
             Self::Forbidden => (403, "ONJ-PS-A-030"),
-            Self::Deleting => (409, "ONJ-PS-S-031"),
-            Self::Invalid => (400, "invalid_request"),
-            Self::Conflict => (409, "conflict"),
-            Self::Unavailable => (503, "unavailable"),
+            Self::Deleting | Self::Conflict => (409, "ONJ-PS-S-031"),
+            Self::Invalid => (400, "ONJ-AP-V-001"),
+            Self::Unavailable => (503, onjeon_contracts::errors::ENGINE_EVALUATION_FAILED),
         }
     }
 }

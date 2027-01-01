@@ -117,6 +117,7 @@ impl CriterionStore {
     }
 
     pub fn insert_criterion(&mut self, c: Criterion) -> Result<()> {
+        k8::check_model(&c)?;
         if !Self::is_criterion_id(&c.id) {
             return Err(CriteriaError::Id {
                 what: "criterion id",
@@ -139,18 +140,33 @@ impl CriterionStore {
                 detail: "not RFC 3339".into(),
             });
         }
-        k8::check_model(&c)?;
-        if self.criteria.contains_key(&c.id) {
-            return Err(CriteriaError::Duplicate {
-                what: "criterion",
-                id: c.id.clone(),
-            });
-        }
+        self.require_new(&c.id)?;
         self.criteria.insert(c.id.clone(), c);
         Ok(())
     }
 
+    fn require_new(&self, id: &str) -> Result<()> {
+        if self.criteria.contains_key(id) {
+            return Err(CriteriaError::Duplicate {
+                what: "criterion",
+                id: id.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// All version IDs derive from their parent, so disjoint parents imply disjoint versions.
+    pub(crate) fn append(&mut self, staged: Self) -> Result<()> {
+        for id in staged.criteria.keys() {
+            self.require_new(id)?;
+        }
+        self.criteria.extend(staged.criteria);
+        self.versions.extend(staged.versions);
+        Ok(())
+    }
+
     pub fn insert_version(&mut self, v: CriterionVersion) -> Result<()> {
+        k8::check_model(&v)?;
         check_version_shape(&v)?;
         if !self.criteria.contains_key(&v.criterion_id) {
             return Err(CriteriaError::UnknownCriterion {
@@ -166,7 +182,6 @@ impl CriterionStore {
         check_sources(&v)?;
         check_times(&v)?;
         self.check_correction_chain(&v)?;
-        k8::check_model(&v)?;
         self.versions.insert(v.id.clone(), v);
         Ok(())
     }

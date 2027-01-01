@@ -19,7 +19,7 @@
       "input_freshness": "fresh",
       "knowledge_freshness": "fresh",
       "reproducible": true,
-      "usage_restriction": "none"
+      "usage_restriction": "hold"
     }
   },
   "coverage": {

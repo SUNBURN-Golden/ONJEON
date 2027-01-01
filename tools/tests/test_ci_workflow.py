@@ -34,6 +34,19 @@ class CodeCIWorkflow(unittest.TestCase):
             '          PATH="$RUNNER_TEMP/compose-venv/bin:$PATH" bash infra/compose/smoke.sh',
         ])
 
+    def test_application_suites_use_the_loopback_api(self):
+        step = self.step("applications", "Flutter and web tests against the loopback mock release")
+        script = block(step, "        run: |")
+        self.assertIn("          export ONJEON_API_URL", script)
+        self.assertIn("          (cd apps/mobile && flutter test --no-pub test compare)", script)
+        self.assertIn("          (cd apps/web && npm test && npm test -- status-api && npm test -- console)", script)
+
+    def test_docproc_live_sandbox_and_rehearsal_are_required(self):
+        sandbox = self.step("document-processing", "Document extraction and live sandbox isolation")
+        self.assertIn("        run: DOCPROC_SANDBOX_REQUIRE_LIVE=1 bash services/docproc/test_sandbox.sh", sandbox)
+        rehearsal = self.step("rules-engine", "Rehearsal preflight and recorded evidence regressions")
+        self.assertIn("        run: python3 -I -m unittest discover -s tools/rehearsal -v", rehearsal)
+
     def test_compose_policy_regressions_use_the_test_dependencies(self):
         step = self.step("rules-engine", "Local Compose policy and probe regressions")
         self.assertEqual(block(step, "        run: |"), [

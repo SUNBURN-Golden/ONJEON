@@ -45,7 +45,7 @@ impl Api {
         let doc = json!({"release_id":f.manifest.release_id,"cov_id":id,"title":"모의 사고 정액 담보",
            "data_as_of":f.evidence.observation.observed_at.get(..10).unwrap_or_default(),
            "display_status":status,"capabilities":[{"capability":"explain","state":if ready{"enabled"}else{"blocked"}}],
-           "layers":layers,"result_state":state()});
+           "layers":layers,"result_state":self.result_state()});
         match serde_json::from_value::<CoverageDetail>(doc.clone()) {
             Ok(value) if check_coverage_detail(&value).is_empty() => (200, doc),
             _ => error(500),

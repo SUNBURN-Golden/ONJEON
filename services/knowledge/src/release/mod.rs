@@ -41,6 +41,21 @@ pub fn eligible_decisions(
     Ok(())
 }
 
+/// Freeze each distinct model and prompt in first-use order across all accepted reviews.
+fn audit_models(records: &[serde_json::Value]) -> Result<Vec<ModelVersion>, &'static str> {
+    let mut models = Vec::new();
+    for record in records {
+        for call in record["calls"].as_array().ok_or(INVALID)? {
+            let model: ModelVersion =
+                serde_json::from_value(call["model"].clone()).map_err(|_| INVALID)?;
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
+    }
+    Ok(models)
+}
+
 pub fn build_release(
     target: Target,
     e: EvidenceSet,
@@ -114,9 +129,7 @@ pub fn build_release(
         ("scenario".to_owned(), true),
         ("compare_price".to_owned(), false),
     ]);
-    let models:Vec<_>=decisions[0].provider_family_labels.iter().map(|family|json!({
-        "provider_family_label":family,"model_ref_hash":digest(family.as_bytes()),"prompt_version":decisions[0].prompt_version
-    })).collect();
+    let models = audit_models(records)?;
     let stamp = decisions
         .iter()
         .map(|d| d.decided_at.as_str())
@@ -176,6 +189,7 @@ fn verify_contents(f: &Frozen, target: Target) -> Result<(), &'static str> {
         "nodes":e.nodes.keys().collect::<Vec<_>>(),"assertions":ids,"conflicts":[],"gaps":[],"premium_observations":[]});
     if ids.len() != e.assertions.len()
         || json!(m.members) != expected_members
+        || (target == Target::Test && m.model_versions != audit_models(&f.review_records)?)
         || rule.publication_state != PublicationState::Released
         || rule.example_kind.is_some()
         || rule.release_id.as_deref() != Some(&m.release_id)
@@ -422,6 +436,29 @@ mod tests {
             Err(FORBIDDEN)
         );
     }
+    #[test]
+    fn mock_manifest_pins_each_distinct_audited_model_and_prompt() {
+        let (f, _, _) = sample();
+        let models = &f.manifest.model_versions;
+        assert_eq!(models.len(), 3);
+        for record in &f.review_records {
+            for call in record["calls"].as_array().unwrap() {
+                assert!(models.iter().any(|model| json!(model) == call["model"]));
+            }
+        }
+        for field in ["model_ref_hash", "prompt_version"] {
+            let mut changed = f.clone();
+            let model = &mut changed.manifest.model_versions[0];
+            if field == "model_ref_hash" {
+                model.model_ref_hash = digest(model.provider_family_label.as_bytes());
+            } else {
+                model.prompt_version = "ai-review-1".into();
+            }
+            changed.manifest.content_sha256 = digest(&changed.canonical_bytes());
+            assert_eq!(verify_contents(&changed, Target::Test), Err(INVALID));
+        }
+    }
+
     #[test]
     fn release_rejects_exchanged_decisions_and_edited_audits() {
         let (f, c, d) = sample();

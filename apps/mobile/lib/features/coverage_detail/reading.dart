@@ -117,6 +117,14 @@ class Reading {
       throw brokenSource;
     }
     if (evaluation.payout.kind == Payout.notPayable) {
+      if (result.displayStatus != DisplayStatus.notApplicable) {
+        throw ReadIssue(
+          ScreenState.undecidable,
+          result.displayStatus == DisplayStatus.confirmed
+              ? null
+              : result.displayStatus.screenKo,
+        );
+      }
       return Outcome(
         null,
         sources[evaluation.evidenceRefs.firstWhere(sources.containsKey)]!,

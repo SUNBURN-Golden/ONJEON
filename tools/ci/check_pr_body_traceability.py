@@ -40,7 +40,7 @@ TASK_ID = re.compile(r"(?<![A-Za-z0-9-])(T-[A-Z]{2}-\d{2})(?![A-Za-z0-9-])")
 # audit node slug in plain prose and filesystem paths without backticks.
 NODE_ID = re.compile(r"(?:노드(?:\s*ID)?|Node|node)\s*[:：]?\s*`([a-z0-9]+(?:-[a-z0-9]+)+)`")
 AUDIT_NODE_ID = re.compile(r"(?<![A-Za-z0-9])(audit\d+(?:-[a-z0-9]+)+)(?![A-Za-z0-9])")
-P_ROW = re.compile(r"(?<![A-Za-z0-9])(P(?:0[1-9]|1[0-9]|20))(?![0-9])")
+P_ROW = re.compile(r"\b(P(?:0[1-9]|1[0-9]|20))\b")
 
 
 def check(body, tasks_path):
@@ -69,6 +69,8 @@ def selftest():
     cases = [
         ("task ID and P row", "T-AA-01 P03", None),
         ("single P row", "Closes P20 evidence.", None),
+        ("bare P row", "P10", None),
+        ("P row inside a word", "Fix P10Parser crash", "PR-TRACE-MISSING"),
         ("labelled node ID", "Node `audit4-example-node`", None),
         ("inline-code audit node ID", "`audit4-example-node`", None),
         ("bare audit node ID in prose", "Node audit4-example-node — in scope fix", None),

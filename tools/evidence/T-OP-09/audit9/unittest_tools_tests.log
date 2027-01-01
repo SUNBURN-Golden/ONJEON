@@ -1,5 +1,5 @@
-# capture HEAD: 5d2fba2689646896bcefebf00a235b6c02022dd4
-# tools unittest source sha256: f409cf25a0f7480b8b59d857374eeb16abff679f4ddeaf8c320de64dad09ca06
+# capture HEAD: b33803f019a701b8423fe03d75668b9570fcf1b4
+# tools unittest source sha256: b5d8b822d5ce260972eadd54dafd4aa7751e78ec144f671079a6ee0a96f4410c
 $ target/test-venv/bin/python -m unittest discover -s tools/tests -v
 test_guard_rejects_adding_02_to_rank_four (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_adding_02_to_rank_four) ... ok
 test_guard_rejects_removing_an_adopted_contract (test_audit10_adopt_design_bundle.BlueprintBoundary.test_guard_rejects_removing_an_adopted_contract) ... ok
@@ -372,11 +372,13 @@ test_ci_engine_runner_and_local_setup_pin_the_same_toolchain (test_ci_rust_toolc
 test_directory_override_works_without_affecting_other_checkouts (test_ci_rust_toolchain.CiRustToolchain.test_directory_override_works_without_affecting_other_checkouts) ... ok
 test_engine_cargo_uses_pin_without_global_default (test_ci_rust_toolchain.CiRustToolchain.test_engine_cargo_uses_pin_without_global_default) ... ok
 test_root_cargo_with_ci_pin_and_no_global_default (test_ci_rust_toolchain.CiRustToolchain.test_root_cargo_with_ci_pin_and_no_global_default) ... ok
+test_application_suites_use_the_loopback_api (test_ci_workflow.CodeCIWorkflow.test_application_suites_use_the_loopback_api) ... ok
 test_code_and_runner_replay_use_the_same_python_environment (test_ci_workflow.CodeCIWorkflow.test_code_and_runner_replay_use_the_same_python_environment) ... ok
 test_compose_policy_regressions_use_the_test_dependencies (test_ci_workflow.CodeCIWorkflow.test_compose_policy_regressions_use_the_test_dependencies) ... ok
 test_compose_smoke_requires_static_tests_and_live_docker (test_ci_workflow.CodeCIWorkflow.test_compose_smoke_requires_static_tests_and_live_docker) ... ok
 test_contract_builds_and_compatibility_require_all_three_clients (test_ci_workflow.CodeCIWorkflow.test_contract_builds_and_compatibility_require_all_three_clients) ... ok
 test_contract_builds_use_workspace_lockfile (test_ci_workflow.CodeCIWorkflow.test_contract_builds_use_workspace_lockfile) ... ok
+test_docproc_live_sandbox_and_rehearsal_are_required (test_ci_workflow.CodeCIWorkflow.test_docproc_live_sandbox_and_rehearsal_are_required) ... ok
 test_registry_normalization_and_read_only_integrity_both_run (test_ci_workflow.CodeCIWorkflow.test_registry_normalization_and_read_only_integrity_both_run) ... ok
 test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles (test_ci_workflow.CodeCIWorkflow.test_rust_jobs_install_the_pin_before_cargo_and_use_lockfiles) ... ok
 test_vocabulary_gate_compares_against_the_event_base (test_ci_workflow.CodeCIWorkflow.test_vocabulary_gate_compares_against_the_event_base) ... ok
@@ -894,6 +896,8 @@ test_the_core_s_own_bare_events_are_listed (test_daemon_dry_run.HandleEventFenci
 handoff.py feeds its step results through handle_event; each of them must be on the list. ... ok
 test_the_entry_is_catalog_data (test_daemon_dry_run.HandleEventFencing.test_the_entry_is_catalog_data) ... ok
 test_the_envelope_path_still_applies (test_daemon_dry_run.HandleEventFencing.test_the_envelope_path_still_applies) ... ok
+test_early_failure_and_queued_audit_are_deduplicated_after_acceptance (test_daemon_dry_run.HeadResultReplay.test_early_failure_and_queued_audit_are_deduplicated_after_acceptance) ... ok
+test_early_results_can_be_replayed_once_on_the_new_head (test_daemon_dry_run.HeadResultReplay.test_early_results_can_be_replayed_once_on_the_new_head) ... ok
 test_end_lease_drops_keys_of_older_generations_and_keeps_its_own (test_daemon_dry_run.InboxSeenPruning.test_end_lease_drops_keys_of_older_generations_and_keeps_its_own) ... ok
 test_pruning_does_not_change_how_old_envelopes_are_classified (test_daemon_dry_run.InboxSeenPruning.test_pruning_does_not_change_how_old_envelopes_are_classified) ... ok
 test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase (test_daemon_dry_run.IsolateFlock.test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase) ... ok
@@ -2624,7 +2628,7 @@ test_only_artifact_uploads_run_unconditionally (test_workflow_sources.WorkflowSo
 test_partial_detect_marks_publication_ready_without_masking_exit_status (test_workflow_sources.WorkflowSources.test_partial_detect_marks_publication_ready_without_masking_exit_status) ... ok
 
 ----------------------------------------------------------------------
-Ran 2566 tests in 546.563s
+Ran 2570 tests in 518.835s
 
 OK (skipped=8)
 check_ci_contract selftest ok: 18 violations each caught for its intended rule, 1 clean case(s) pass

@@ -118,6 +118,8 @@ fn need_four_verdicts_and_single_decisive_question() {
         let inputs = result["decisive_inputs"].as_array().unwrap();
         assert_eq!(inputs.len(), usize::from(question.is_some()));
         if let Some(q) = question {
+            // Missing user input leaves the source available for a follow-up calculation.
+            assert_eq!(result["result_state"]["usage_restriction"], "none");
             assert_eq!(inputs[0]["input"], q);
             assert_eq!(result["dependency"]["unknown_overlap"][0]["ref"], q);
         }

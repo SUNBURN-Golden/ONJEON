@@ -201,11 +201,15 @@ fn value_fields_must_match_their_kind() {
 #[test]
 fn private_id_prefixes_are_rejected() {
     // K8 — 공개 기준·기본값 자료에 개인 영역 식별자 접두어가 올 수 없다.
-    let e = load_err(json!({"candidate": {"label": "person:x 기준"}}));
+    let e = load_err(json!({"candidate": {"label": "person:123 private notes"}}));
     assert!(matches!(
         e,
         DefaultsError::Criteria(CriteriaError::PrivateId { .. })
     ));
+    for rendered in [e.to_string(), format!("{e:?}")] {
+        assert!(!rendered.contains("person:123"));
+        assert!(!rendered.contains("private notes"));
+    }
 }
 
 // ---------------------------------------------------------------- versioning
@@ -232,16 +236,28 @@ fn correction_chain_loads_and_tips() {
 }
 
 #[test]
-fn version_two_without_supersedes_is_rejected() {
+fn version_two_without_supersedes_is_rejected_atomically() {
     let mut j = candidate_json(json!({}));
     let mut v2 = candidate_json(json!({}))["versions"][0].clone();
     v2["version"] = json!(2);
     j["versions"].as_array_mut().unwrap().push(v2);
-    let mut s = DefaultsStore::new();
+    let mut s = load_ok(json!({"candidate":{"id": "def:existing"}}));
     let e = load_str(&j.to_string(), &mut s).unwrap_err();
     assert!(matches!(
         e,
         DefaultsError::Criteria(CriteriaError::Supersedes { .. })
+    ));
+    assert_eq!(s.candidates().count(), 1);
+    assert_eq!(s.versions().count(), 1);
+    assert!(s.resolve("def:existing@1").is_some());
+
+    j["versions"][1]["supersedes"] = json!("def:nhis_copay@1");
+    j["versions"][1]["correction_reason"] = json!("source_changed");
+    load_str(&j.to_string(), &mut s).unwrap();
+    assert!(s.resolve("def:nhis_copay@2").is_some());
+    assert!(matches!(
+        load_str(&j.to_string(), &mut s),
+        Err(DefaultsError::Criteria(CriteriaError::Duplicate { .. }))
     ));
 }
 

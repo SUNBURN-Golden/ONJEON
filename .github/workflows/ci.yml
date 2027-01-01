@@ -17,6 +17,54 @@ env:
   RUSTUP_TOOLCHAIN: "1.98.1"
 
 jobs:
+  applications:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.24.0"
+      - name: Install Flutter 3.47.7 with Dart 3.13.5
+        run: |
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.7-stable.tar.xz
+          echo "af7455f540df951184c7953fbe3cf884766e7541dacf8571f9f582db03dd6230  $archive" | sha256sum --check
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Install locked application dependencies and build the S1 test API
+        run: |
+          (cd apps/mobile && flutter pub get --enforce-lockfile)
+          (cd apps/web && npm ci)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo build --locked -p onjeon-api
+      - name: Flutter and web tests against the loopback mock release
+        shell: bash
+        run: |
+          coproc API { exec target/debug/onjeon-api docs/gates/s1/mock/release.json; }
+          trap 'kill "$API_PID"' EXIT
+          read -r ONJEON_API_URL <&"${API[0]}"
+          [[ "$ONJEON_API_URL" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+          export ONJEON_API_URL
+          (cd apps/mobile && flutter test --no-pub test compare)
+          (cd apps/web && npm test && npm test -- status-api && npm test -- console)
+
+  document-processing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install host extraction and parser tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Document extraction and live sandbox isolation
+        run: DOCPROC_SANDBOX_REQUIRE_LIVE=1 bash services/docproc/test_sandbox.sh
+
   compose-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,6 +160,8 @@ jobs:
         run: cargo build --locked --target-dir "$RUNNER_TEMP/onto"
       - name: Fetch workspace dependencies for offline schema evidence replay
         run: cargo fetch --locked
+      - name: Rehearsal preflight and recorded evidence regressions
+        run: python3 -I -m unittest discover -s tools/rehearsal -v
       - name: Python unit tests (content hash, archive writes, reproduction, store providers; archived originals are not in CI)
         env:
           ONJEON_ONTOLOGY_RUNNER: ${{ runner.temp }}/onto/debug/ontology-case-runner

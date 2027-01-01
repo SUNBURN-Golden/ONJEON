@@ -70,9 +70,12 @@ fn leak_cross_account_errors_are_indistinguishable_and_uncacheable() {
         .deliver(&other)
         .unwrap();
     assert_eq!(real, absent);
+    let expected = onjeon_contracts::errors::catalog()
+        .error_response("ONJ-PS-A-030", "local-request")
+        .unwrap();
     assert_eq!(
         real,
-        json!({"status":403,"body":{"code":"ONJ-PS-A-030"},"headers":{"Cache-Control":CACHE_CONTROL}})
+        json!({"status":403,"body":expected,"headers":{"Cache-Control":CACHE_CONTROL}})
     );
     let own = request(&mut app, &s, "GET", &path, Value::Null);
     assert_eq!(own.status, 200);
@@ -116,7 +119,12 @@ fn leak_crash_reports_exclude_body_and_free_text() {
     );
     assert_eq!(bad.status, 400);
     assert_eq!(bad.project(Crash), Err(Error::Forbidden));
-    assert!(!bad.deliver(&s).unwrap().to_string().contains("Canary"));
+    let delivered = bad.deliver(&s).unwrap();
+    assert!(!delivered.to_string().contains("Canary"));
+    assert_eq!(delivered, Reply::invalid_request(&s).deliver(&s).unwrap());
+    let envelope: onjeon_contracts::ErrorResponse =
+        serde_json::from_value(delivered["body"].clone()).unwrap();
+    assert!(onjeon_contracts::checks::check_error_response(&envelope).is_empty());
     assert_eq!(private_reply().project(Crash), Err(Error::Forbidden));
 }
 

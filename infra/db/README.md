@@ -18,8 +18,9 @@ bash infra/db/personal/apply.sh postgresql://<admin>@<private-db-host>:<port>/<d
 
 마이그레이션은 한 번 적용하는 판이다. `apply.sh`는 전체 파일을 **하나의 트랜잭션**으로 적용한다: 뒤 파일이 실패하면 앞 파일의 역할·스키마·권한도 함께 롤백되어 부분 적용 상태가 남지 않는다. 다시 적용하면 거부된다. 변경은 새 번호의 파일로 낸다. `infra/compose`의 DB 초기화(`zone-init.psql`)는 앱 로그인 역할과 큐만 만들므로 순서는 *compose 기동 → apply.sh*다. 이 순서를 compose 스택(`postgres:16.15-alpine`)의 실제 두 DB(`onjeon_public`, `onjeon_private`)에서 한 번 실행해 확인했다(`public/evidence/test_compose_pg16.log` 뒷부분: 적용 성공, 재적용 거부, 앱 로그인 역할은 그룹 역할 구성원이 아니라서 도메인 표를 읽지 못함). compose는 이 디렉터리를 아직 자동 적용하지 않는다(그 연결은 `infra/compose/**` 소유 과제의 일이다).
 
-공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03~11를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 11까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을, 05는 `raw_amount`의 NULL 허용·`unknown_reason` 열·금액↔`value_state` 제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다. 05는 금액을 모르는 상태(`observed`·`derived`가 아님)인 기존 행이 있으면, 이 마이그레이션 안에서만 append_only를 잠시 끄고 그 행의 숫자를 NULL로 바꾸며 이유가 없으면 이전 사유를 남긴다. 행 id는 유지하고, 끝나면 append_only를 다시 켠다.
+공개 DB에 이미 02까지 적용했다면 관리 역할의 접속 환경 변수(`PGDATABASE` 등)를 설정하고 저장소 루트에서 03~12를 차례로 적용한다. 새 DB에서는 `public/apply.sh`가 12까지 실행한다. 04는 `derivation_kind` 도메인과 `premium_observation`의 파생 계산 열·제약을, 05는 `raw_amount`의 NULL 허용·`unknown_reason` 열·금액↔`value_state` 제약을 추가하며, 이미 적용한 DB에는 다시 적용하지 않는다. 05는 금액을 모르는 상태(`observed`·`derived`가 아님)인 기존 행이 있으면, 이 마이그레이션 안에서만 append_only를 잠시 끄고 그 행의 숫자를 NULL로 바꾸며 이유가 없으면 이전 사유를 남긴다. 행 id는 유지하고, 끝나면 append_only를 다시 켠다.
 06은 비교 자격에 `value_state=observed|derived`·`payment_cycle`·`comparison_basis_id`를 요구하도록 `chk_premium_raw_vs_eligible`을 좁힌다.
+12는 새 릴리스의 null 구성원과 자기 대체를 거부하며, 본문 판 각 부분의 SHA-256 지문을 확인한다. 기존 불변 행은 변경하지 않는다.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/03_engine_version.sql
@@ -31,19 +32,21 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/08_premium_co
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/09_premium_comparison_basis.sql
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/10_premium_integrity.sql
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/11_serialize_corrections.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/public/12_manifest_and_edition_validation.sql
 ```
 
-개인 DB에 이미 02까지 적용했다면 03과 04를 순서대로 적용한다. 새 DB에서는 `personal/apply.sh`가 04까지 실행한다. 03은 `vocab_value_state` 도메인과 `personal.components_valid`의 금액·`value_state` 계약을 추가하며, 새 계약을 만족하지 못하는 기존 `contract_snapshot` 행이 있으면 그 수를 알리고 거부한다(이 표는 UPDATE할 수 있으므로 행을 고친 뒤 다시 적용한다).
+개인 DB에 이미 02까지 적용했다면 03~05를 순서대로 적용한다. 새 DB에서는 `personal/apply.sh`가 05까지 실행한다. 03은 `vocab_value_state` 도메인과 `personal.components_valid`의 금액·`value_state` 계약을 추가하며, 새 계약을 만족하지 못하는 기존 `contract_snapshot` 행이 있으면 그 수를 알리고 거부한다(이 표는 UPDATE할 수 있으므로 행을 고친 뒤 다시 적용한다). 05는 계약 구성·계획·삭제 단계·결론 의존 기록의 필수 JSON 값에 null을 허용하지 않는다. 기존 행도 검사하므로 위반 행을 고친 뒤 적용한다.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/personal/03_components_value_state.sql
 psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/personal/04_person_isolation.sql
+psql -X -v ON_ERROR_STOP=1 --single-transaction -f infra/db/personal/05_required_json_properties.sql
 ```
 
 ## 시험
 
 ```sh
-bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09와 개인 DB의 01 → 03 업그레이드, 스키마 제약을 검증한다
+bash infra/db/public/test.sh    # 임시 DB에서 새 설치, 공개 DB의 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09와 개인 DB의 01 → 03 → 04 → 05 업그레이드, 스키마 제약을 검증한다
 
 # compose 스택(bash infra/compose/up.sh)의 공개 DB에서 돌릴 때. 관리 역할 이름은 .env의 PUBLIC_DB_ADMIN_USER,
 # 비밀번호는 .env의 PUBLIC_DB_ADMIN_PASSWORD 값을 PGPASSWORD 환경 변수로만 넘긴다(명령줄·URL·파일에 쓰지 않는다).

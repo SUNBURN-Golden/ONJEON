@@ -182,6 +182,23 @@ void main() {
     },
   );
 
+  testWidgets('source displays 위험률 but still rejects a separate 위험 judgment', (
+    tester,
+  ) async {
+    const quote = '제7조 위험률에 따라 보험료를 산출합니다.';
+    final reader = _Reader();
+    reader.proof['chain'][0]['display'] = quote;
+    await reader.open(tester);
+    await _tap(tester, 'coverage-amount');
+    expect(find.text(quote), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    reader.proof['chain'][0]['display'] = '$quote 위험 조건';
+    await reader.open(tester);
+    expect(find.byKey(const Key('state-partial')), findsOneWidget);
+    expect(find.byKey(const Key('coverage-amount')), findsNothing);
+  });
+
   testWidgets(
     'screen-evidence-chain • missing, stale and mismatched evidence hides facts',
     (tester) async {
@@ -203,6 +220,32 @@ void main() {
         await reader.open(tester);
         expect(find.byKey(const Key('coverage-amount')), findsNothing);
         expect(find.text(_conditions.first), findsNothing);
+      }
+    },
+  );
+
+  testWidgets(
+    'only not_applicable can present a nonpayable scenario as a denial',
+    (tester) async {
+      for (final status in DisplayStatus.values) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final reader = _Reader();
+        reader.result['display_status'] = status.code;
+        reader.result['evaluation']['eligibility'] = 'false';
+        reader.result['evaluation']['payout'] = {'kind': 'not_payable'};
+        reader.result['explain']['amounts'] = [];
+        await reader.open(tester, location: AppPaths.whatIf);
+        await _tap(tester, 'evaluate');
+        final denial = find.text(Payout.notPayable.screenKo!);
+        if (status == DisplayStatus.notApplicable) {
+          expect(denial, findsOneWidget);
+        } else {
+          expect(denial, findsNothing, reason: status.code);
+          expect(find.byKey(const Key('state-undecidable')), findsOneWidget);
+          if (status == DisplayStatus.hold) {
+            expect(find.text(status.screenKo!), findsOneWidget);
+          }
+        }
       }
     },
   );

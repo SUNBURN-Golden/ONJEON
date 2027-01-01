@@ -1,5 +1,5 @@
-# generated from parent commit 58e51dff6aab4612623a6a26497d71c0c2bb807f + tree hash of tools/daemon sources sha256:d3fc9545cf7d1d724b26104eadfc2c755a1eb3f4ca919f1e75d6937c5eed9248
-# merge input main commit 27a00b95d153b533ae43951d2ed0de55342bba11
+# generated from parent commit b33803f019a701b8423fe03d75668b9570fcf1b4 + tree hash of tools/daemon sources sha256:02116bc7d1d89ee552f02d936c6abe562fce3df7946b777dd6c259484ab26277
+# merge input main commit b33803f019a701b8423fe03d75668b9570fcf1b4
 test_a_read_list_entry_without_a_field_stops_the_core (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_a_read_list_entry_without_a_field_stops_the_core) ... ok
 test_accept_envelope_check_order_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_check_order_is_read_from_data) ... ok
 test_accept_envelope_on_fail_is_read_from_data (tools.tests.test_daemon_dry_run.BehaviorComesFromData.test_accept_envelope_on_fail_is_read_from_data) ... ok
@@ -151,6 +151,8 @@ test_the_core_s_own_bare_events_are_listed (tools.tests.test_daemon_dry_run.Hand
 handoff.py feeds its step results through handle_event; each of them must be on the list. ... ok
 test_the_entry_is_catalog_data (tools.tests.test_daemon_dry_run.HandleEventFencing.test_the_entry_is_catalog_data) ... ok
 test_the_envelope_path_still_applies (tools.tests.test_daemon_dry_run.HandleEventFencing.test_the_envelope_path_still_applies) ... ok
+test_early_failure_and_queued_audit_are_deduplicated_after_acceptance (tools.tests.test_daemon_dry_run.HeadResultReplay.test_early_failure_and_queued_audit_are_deduplicated_after_acceptance) ... ok
+test_early_results_can_be_replayed_once_on_the_new_head (tools.tests.test_daemon_dry_run.HeadResultReplay.test_early_results_can_be_replayed_once_on_the_new_head) ... ok
 test_end_lease_drops_keys_of_older_generations_and_keeps_its_own (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_end_lease_drops_keys_of_older_generations_and_keeps_its_own) ... ok
 test_pruning_does_not_change_how_old_envelopes_are_classified (tools.tests.test_daemon_dry_run.InboxSeenPruning.test_pruning_does_not_change_how_old_envelopes_are_classified) ... ok
 test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase (tools.tests.test_daemon_dry_run.IsolateFlock.test_handoff_restart_applies_a_remote_probe_only_to_the_current_phase) ... ok
@@ -397,6 +399,6 @@ test_restart_expires_overdue_handoff_before_preservation (tools.tests.test_daemo
 test_retry_rechecks_owner_stop_after_lease_preparation (tools.tests.test_daemon_dry_run.WipPreservedResult.test_retry_rechecks_owner_stop_after_lease_preparation) ... ok
 
 ----------------------------------------------------------------------
-Ran 371 tests in 83.687s
+Ran 373 tests in 85.107s
 
 OK

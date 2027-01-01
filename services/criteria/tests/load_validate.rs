@@ -33,6 +33,31 @@ fn base_doc() -> serde_json::Value {
 }
 
 #[test]
+fn failed_load_preserves_existing_records_and_allows_retry() {
+    let mut store = store_with(1);
+    let mut doc = base_doc();
+    let mut second = doc["versions"][0].clone();
+    second["version"] = 2.into();
+    doc["versions"].as_array_mut().unwrap().push(second);
+    assert!(matches!(
+        load_str(&doc.to_string(), &mut store),
+        Err(CriteriaError::Supersedes { .. })
+    ));
+    assert_eq!(store.criteria().count(), 1);
+    assert_eq!(store.versions().count(), 1);
+    assert!(store.resolve("crit:a@1").is_some());
+
+    doc["versions"][1]["supersedes"] = "crit:file-a@1".into();
+    doc["versions"][1]["correction_reason"] = "source_changed".into();
+    load_str(&doc.to_string(), &mut store).unwrap();
+    assert!(store.resolve("crit:file-a@2").is_some());
+    assert!(matches!(
+        load_str(&base_doc().to_string(), &mut store),
+        Err(CriteriaError::Duplicate { .. })
+    ));
+}
+
+#[test]
 fn scope_must_be_present_and_nonempty() {
     // situations 키가 아예 없는 파일 → 역직렬화·범위 검사 중 하나가 거부한다.
     let mut doc = base_doc();
@@ -207,6 +232,25 @@ fn private_zone_ids_never_enter_public_criteria() {
         let mut s = CriterionStore::new();
         let e = load_str(&file_json(&over), &mut s).unwrap_err();
         assert!(matches!(e, CriteriaError::PrivateId { .. }), "{e}");
+    }
+}
+
+#[test]
+fn private_identifiers_are_redacted_even_in_reserved_keys_and_invalid_ids() {
+    let mut store = CriterionStore::new();
+    let mut c = criterion("person:123 private notes", CriterionKind::QuestionRule);
+    c.label = "label".into();
+    let mut doc = base_doc();
+    doc["default person:123 private notes"] = true.into();
+    for error in [
+        load_str(&doc.to_string(), &mut store).unwrap_err(),
+        store.insert_criterion(c).unwrap_err(),
+    ] {
+        assert!(matches!(error, CriteriaError::PrivateId { .. }));
+        for rendered in [error.to_string(), format!("{error:?}")] {
+            assert!(!rendered.contains("person:123"));
+            assert!(!rendered.contains("private notes"));
+        }
     }
 }
 

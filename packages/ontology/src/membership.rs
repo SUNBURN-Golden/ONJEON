@@ -206,7 +206,10 @@ fn member(
                     message: format!("{code} ∈ {label}의 포함 범위"),
                 });
             }
-            Some(false) => {}
+            Some(false) => trail.push(TrailEntry {
+                assertion_id: a.id.clone(),
+                message: format!("{code} ∉ {label}의 포함 범위"),
+            }),
         }
     }
     for a in &exc {

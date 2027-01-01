@@ -135,10 +135,10 @@ P() {
     "$column" "$(uid "$1")" "$EV_OBS_RAW" "$8" "$6" "$7" "$9" "$2" "$3" "$5" "$4" "$value"
 }
 members() { printf '{"raw_assets":[],"segments":[],"terms_editions":[],"terms_lineages":[],"clauses":[],"nodes":[],"assertions":%s,"conflicts":[],"gaps":[],"premium_observations":%s}' "$1" "${2:-[]}"; }
-# R RELEASE_NUM KIND MEMBERS_JSON [ENGINE_VERSION [CONTENT_SHA256]]
+# R RELEASE_NUM KIND MEMBERS_JSON [ENGINE_VERSION [CONTENT_SHA256 [SUPERSEDED_BY_SQL]]]
 R() {
-  printf "INSERT INTO release_manifest (release_id,release_kind,created_at,frozen_at,members,rule_files,input_stage_edition,content_sha256,onto_version,vocabulary_version,label_dictionary_version,schema_version,extractor_versions,model_versions,engine_version,rule_schema_versions,capability_table_hash,explain_template_hash,shadow_compare_report_id,constraint_report_id) VALUES ('rel:20260101-%s','%s',now(),now(),'%s'::jsonb,'{}','case-0.2','%s','onto-0.2','1.6.0','dict-1','0.1.0','[]','[]','%s','[]','%s','%s','shadow-1','constraints-1');\n" \
-    "$1" "$2" "$3" "${5:-$SHA_A}" "${4:-engine-1}" "$SHA_B" "$SHA_C"
+  printf "INSERT INTO release_manifest (release_id,release_kind,created_at,frozen_at,members,rule_files,input_stage_edition,content_sha256,onto_version,vocabulary_version,label_dictionary_version,schema_version,extractor_versions,model_versions,engine_version,rule_schema_versions,capability_table_hash,explain_template_hash,shadow_compare_report_id,constraint_report_id,superseded_by) VALUES ('rel:20260101-%s','%s',now(),now(),'%s'::jsonb,'{}','case-0.2','%s','onto-0.2','1.6.0','dict-1','0.1.0','[]','[]','%s','[]','%s','%s','shadow-1','constraints-1',%s);\n" \
+    "$1" "$2" "$3" "${5:-$SHA_A}" "${4:-engine-1}" "$SHA_B" "$SHA_C" "${6:-NULL}"
 }
 
 say "server: $(psql_admin postgres -At -c 'SHOW server_version')${tmp_cluster:+ (temporary cluster, binaries: $(dirname "$PG_CTL"))}"
@@ -452,6 +452,10 @@ INSERT INTO review_decision (id,environment,outcome,provider_family_labels,famil
   ('$RD_OK','production','accepted','{family_a,family_b}',2,true,0,true,'p1','$SHA_A',now()),
   ('$RD_TEST','test','accepted','{mock_a,mock_b}',2,true,0,true,'p1','$SHA_A',now()),
   ('$RD_HOLD','production','hold','{family_a,family_b}',2,true,1,false,'p1','$SHA_A',now());"
+for fingerprint in '{"rule":"fp-0.1"}' '{"rule":"fp-0.1","sha256":null}' '{"rule":"fp-0.1","sha256":"abc"}'; do
+  must_fail "edition fingerprint requires a SHA-256 digest ($fingerprint)" "$PUB" knowledge_writer "terms_edition_parts_check" \
+    "INSERT INTO terms_edition (id,label,parts) VALUES ('ted:$(uid 2)','edition-2','[{\"role\":\"body\",\"fingerprint\":$fingerprint}]');"
+done
 must_fail "review_decision with one model family is refused" "$PUB" admin "chk_review_families" "
 INSERT INTO review_decision (id,environment,outcome,provider_family_labels,families_count,code_checks_passed,redteam_counterexamples,cross_doc_conflict_free,prompt_version,audit_log_sha256,decided_at) VALUES
   ('rd:$(uid 9)','production','accepted','{family_a}',1,true,0,true,'p1','$SHA_A',now());"
@@ -909,6 +913,12 @@ must_fail "release naming a row that is not stored is rejected (I3)" "$PUB" know
   "$(R 3 production "$(members "[\"a:$(uid 98)\"]")")"
 must_fail "release members must be sorted and unique" "$PUB" knowledge_writer "chk_release_members" \
   "$(R 4 production "$(members "[\"a:$(uid 91)\",\"a:$(uid 90)\"]")")"
+must_fail "release cannot name a null raw asset" "$PUB" knowledge_writer "chk_release_members" \
+  "$(R 8 production "$(members '[]' | sed 's/"raw_assets":\[\]/"raw_assets":[null]/')")"
+must_fail "release cannot name a null criteria release" "$PUB" knowledge_writer "chk_release_members" \
+  "$(R 9 test "$(members '[]' | sed 's/}$/,"criteria_release_ref":null}/')")"
+must_fail "release cannot supersede itself on insert" "$PUB" knowledge_writer "a release cannot supersede itself" \
+  "$(R 10 production "$(members '[]')" engine-1 "$SHA_A" "'rel:20260101-10'")"
 must_ok "test release may contain test-environment and fixture rows" "$PUB" knowledge_writer \
   "$(R 5 test "$(members "[\"a:$(uid 44)\",\"a:$(uid 91)\"]")")"
 must_ok "clean production release is stored with the snapshot-qualified engine version" "$PUB" knowledge_writer \
@@ -1015,6 +1025,12 @@ must_fail "snapshot component with a known state but no amount is rejected" "$PR
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 5)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 must_fail "snapshot component with a JSON-null value_state is rejected (not treated as SQL NULL)" "$PRV" personal "contract_snapshot_components_check" \
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 6)','$PID','unmatched','[{\"cov_ref\":\"c\",\"value_state\":null,\"unknown_reason\":\"x\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
+for key in cov_ref as_of; do
+  must_fail "snapshot component rejects null $key" "$PRV" personal "contract_snapshot_components_check" \
+    "UPDATE personal.contract_snapshot SET components=jsonb_set(components,'{0,$key}','null') WHERE id='contract:$(uid 1)';"
+done
+must_ok "an unknown component amount may still be null" "$PRV" personal \
+  "UPDATE personal.contract_snapshot SET components=jsonb_set(components,'{0,insured_amount_krw}','null') WHERE id='contract:$(uid 2)';"
 must_ok "assumption v1 then v2 superseding v1" "$PRV" personal \
   "INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at) VALUES ('assume:$(uid 1)',1,'$PID','income','{\"v\":1}','{}',now());
 INSERT INTO personal.user_assumption (id,version,person_id,kind,value,scope,recorded_at,supersedes_version) VALUES ('assume:$(uid 1)',2,'$PID','income','{\"v\":2}','{}',now(),1);"
@@ -1031,9 +1047,22 @@ must_ok "evaluation + dependency record" "$PRV" personal \
 INSERT INTO personal.conclusion_dependency (conclusion_id,evaluation_id,deps,unknown_overlap,produced_by,computed_at) VALUES ('concl:1','eval:$(uid 1)','{\"assertions\":[],\"facts\":[],\"rules\":[],\"criteria\":[]}','[{\"ref\":\"n:x\",\"state\":\"ambiguous\"}]','engine_trace',now());"
 must_fail "dependency with an unknown overlap state is rejected" "$PRV" personal "unknown_overlap" \
   "INSERT INTO personal.conclusion_dependency (conclusion_id,evaluation_id,deps,unknown_overlap,produced_by,computed_at) VALUES ('concl:2','eval:$(uid 1)','{\"assertions\":[],\"facts\":[],\"rules\":[],\"criteria\":[]}','[{\"ref\":\"n:x\",\"state\":\"maybe\"}]','compose',now());"
+must_fail "dependency rejects a null required list" "$PRV" personal "conclusion_dependency_deps_check" \
+  "UPDATE personal.conclusion_dependency SET deps=jsonb_set(deps,'{criteria}','null');"
+for key in ref state; do
+  must_fail "unknown overlap rejects null $key" "$PRV" personal "conclusion_dependency_unknown_overlap_check" \
+    "UPDATE personal.conclusion_dependency SET unknown_overlap=jsonb_set(unknown_overlap,'{0,$key}','null');"
+done
 must_fail "plan item with an unknown action is rejected" "$PRV" personal "vocab_plan_action" \
   "INSERT INTO personal.plan (id,person_id,release_id,items) VALUES ('plan:$(uid 1)','$PID','rel:20260101-6','[{\"action\":\"cancel\"}]');"
 must_ok "plan with vocabulary actions" "$PRV" personal "INSERT INTO personal.plan (id,person_id,release_id,items) VALUES ('plan:$(uid 1)','$PID','rel:20260101-6','[{\"action\":\"keep\"},{\"action\":\"add\"}]');"
+must_fail "plan item rejects null action" "$PRV" personal "plan_items_check" \
+  "UPDATE personal.plan SET items=jsonb_set(items,'{1,action}','null');"
+for key in target state; do
+  must_fail "deletion step rejects null $key" "$PRV" personal "deletion_job_steps_check" \
+    "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),
+      jsonb_set('[{\"target\":\"raw\",\"state\":\"pending\"}]','{0,$key}','null'));"
+done
 must_fail "deletion step with an unknown target is rejected" "$PRV" personal "steps" \
   "INSERT INTO personal.deletion_job (id,person_id,requested_at,steps) VALUES ('del:$(uid 1)','$PID',now(),'[{\"target\":\"backup\",\"state\":\"pending\"}]');"
 OTHER="person:$(uid 51)"
@@ -1111,6 +1140,18 @@ must_fail "upgraded personal schema rejects an unreadable amount stored as a num
 must_fail "upgraded personal schema rejects an observed component without an amount" "$PUP" personal "contract_snapshot_components_check" \
   "INSERT INTO personal.contract_snapshot (id,person_id,version_match,components) VALUES ('contract:$(uid 43)','person:$(uid 40)','unmatched','[{\"cov_ref\":\"c\",\"value_state\":\"observed\",\"fact_source\":\"pdf_extracted\",\"confirm_party\":\"document\",\"as_of\":\"2026-01-01\"}]');"
 
+say "== 개인 DB 04 → 05 업그레이드 =="
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/04_person_isolation.sql" || exit 1
+must_ok "04 allows a plan with JSON-null action" "$PUP" personal \
+  "INSERT INTO personal.plan (id,person_id,release_id,items) VALUES ('plan:$(uid 40)','person:$(uid 40)','rel:20260101-6','[{\"action\":null}]');"
+must_fail "05 rejects a null action in an existing plan" "$PUP" admin "plan_items_check" \
+  "BEGIN; $(cat "$db_dir/personal/05_required_json_properties.sql") COMMIT;"
+must_ok "repair the existing plan before retrying" "$PUP" personal \
+  "UPDATE personal.plan SET items='[{\"action\":\"keep\"}]' WHERE id='plan:$(uid 40)';"
+psql_admin "$PUP" --single-transaction -f "$db_dir/personal/05_required_json_properties.sql" || exit 1
+must_fail "05 checks the action after upgrade" "$PUP" personal "plan_items_check" \
+  "UPDATE personal.plan SET items='[{\"action\":null}]' WHERE id='plan:$(uid 40)';"
+
 say "== 변이 시험: 제약을 풀면 같은 입력이 통과해야 한다 (시험이 그 제약을 보고 있다는 증거) =="
 mutate() { # NAME DB SETUP_SQL VERIFY_SQL ROLE [TEMPLATE]  — 변이마다 새 복제본에서 하나만 푼다. 기본 복제본은 $PUB.
   local tpl="${6:-$PUB}"
@@ -1154,10 +1195,10 @@ for s in "$db_dir/public/apply.sh" "$db_dir/personal/apply.sh"; do
   fi
 done
 missing=""
-for f in "$here"/0*.sql "$db_dir/criteria"/0*.sql; do
+for f in "$here"/[0-9]*.sql "$db_dir/criteria"/[0-9]*.sql; do
   grep -qF -- "$(basename "$f")" "$db_dir/public/apply.sh" || missing="$missing $(basename "$f")"
 done
-for f in "$db_dir/personal"/0*.sql; do
+for f in "$db_dir/personal"/[0-9]*.sql; do
   grep -qF -- "$(basename "$f")" "$db_dir/personal/apply.sh" || missing="$missing personal/$(basename "$f")"
 done
 [ -z "$missing" ] && ok "apply.sh lists every migration file" || bad "apply.sh misses files:$missing"

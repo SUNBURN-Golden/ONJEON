@@ -29,7 +29,7 @@ impl Api {
               {"level":"edition","ref":e.edition.id,"display":"확인된 약관 판"},
               {"level":"raw","ref":e.raw.id,"display":"합성 문서"},
               {"level":"source","ref":e.observation.id,"display":"시험 출처","source_url":e.observation.url,"observed_at":e.observation.observed_at}],
-            "result_state":state()});
+            "result_state":self.result_state()});
         match serde_json::from_value::<EvidenceView>(doc.clone()) {
             Ok(value) if check_evidence_view(&value).is_empty() => (200, doc),
             _ => error(500),

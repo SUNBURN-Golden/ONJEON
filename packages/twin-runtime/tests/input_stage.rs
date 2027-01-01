@@ -50,6 +50,27 @@ fn fill_produces_inputs_and_the_membership_judgement() {
 }
 
 #[test]
+fn negative_membership_carries_the_inclusion_evidence() {
+    let (snap, l, rule) = linked_and_rule();
+    let mut facts = facts_of(&question("Q1"));
+    facts.insert("dx_code".into(), json!("A01"));
+    let out = fill(
+        &dx_outside(),
+        &FillRequest {
+            snapshot: &snap,
+            linked: &l,
+            rule: &rule,
+            facts: &facts,
+        },
+    )
+    .unwrap();
+    assert_eq!(out.inputs["dx_in_category"], json!(false));
+    assert!(out.judgements[0]
+        .evidence_assertion_ids
+        .contains(&"a:hana_cat_inc".to_string()));
+}
+
+#[test]
 fn a_missing_code_fact_leaves_the_input_unknown_with_a_judgement() {
     let (snap, l, rule) = linked_and_rule();
     let mut facts = facts_of(&question("Q5")); // dx_code: null
@@ -229,6 +250,27 @@ fn judge_time_calendar_month_and_year_clamp() {
 }
 
 #[test]
+fn extreme_calendar_durations_are_unknown_before_civil_date_conversion() {
+    for (unit, value) in [
+        (DurUnit::CalendarMonth, 1_000_000_000_000_000_000),
+        (DurUnit::CalendarYear, 100_000_000_000_000_000),
+        (DurUnit::CalendarMonth, i64::MAX),
+        (DurUnit::CalendarYear, i64::MAX),
+    ] {
+        let duration = TimeDuration { unit, value };
+        let j = judge_time("2026-01-01", &duration, Some(false), &["2026-01-02"]).unwrap();
+        assert_eq!(j.value, None);
+        assert_eq!(j.within, [onjeon_contracts::Tri::Unknown]);
+    }
+    let year = TimeDuration {
+        unit: DurUnit::CalendarYear,
+        value: 1,
+    };
+    let j = judge_time("2199-01-01", &year, Some(true), &[]).unwrap();
+    assert_eq!(j.value.as_deref(), Some("2199-12-31"));
+}
+
+#[test]
 fn judge_time_refuses_bad_input_and_never_guesses() {
     let d = TimeDuration {
         value: 0,
@@ -347,6 +389,34 @@ fn a_malformed_as_of_fact_is_an_error_not_a_guess() {
         )
         .unwrap_err();
         assert!(matches!(e, FillError::BadFact(_)), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn duplicate_declarations_are_rejected_in_both_orders_and_when_identical() {
+    let (snap, l, rule) = linked_and_rule();
+    let req = FillRequest {
+        snapshot: &snap,
+        linked: &l,
+        rule: &rule,
+        facts: &facts_of(&question("Q1")),
+    };
+    let good = dx_outside().remove(0);
+    let mut bad = good.clone();
+    bad.evidence_required = Some(false);
+    for pair in [
+        [good.clone(), bad.clone()],
+        [bad, good.clone()],
+        [good.clone(), good],
+    ] {
+        assert!(matches!(
+            fill(&pair, &req),
+            Err(FillError::BadDeclaration(_))
+        ));
+        let mut artifact = rule.source_json().clone();
+        artifact["inputs_from_outside_dsl"] = json!(pair);
+        let err = load_rule_artifact(&serde_json::to_vec(&artifact).unwrap()).unwrap_err();
+        assert!(err.contains("duplicate inputs_from_outside_dsl"), "{err}");
     }
 }
 

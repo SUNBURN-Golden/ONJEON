@@ -149,6 +149,7 @@ def extract(pdf, specs, edition=EDITION, origin="pipeline"):
                 clauses.append({"id": clause_id(sid, slug, page, edition),
                                 "segment_id": sid, "raw_asset_id": f"raw:sha256:{digest}",
                                 "clause_path": heading[0] if heading else slug,
+                                "path_slug": slug,
                                 "clause_path_basis": "printed" if heading else "inferred",
                                 "page": page, "printed_page": None,
                                 "coordinate_system": "pdf-points-top-left-xmin-ymin-xmax-ymax",

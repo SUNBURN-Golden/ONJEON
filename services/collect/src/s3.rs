@@ -315,7 +315,7 @@ impl S3Store {
             headers: req.headers,
             body: req.body,
         })?;
-        if (400..=599).contains(&resp.status) {
+        if !(200..300).contains(&resp.status) {
             return Err(self.s3_error(&resp));
         }
         Ok(resp)

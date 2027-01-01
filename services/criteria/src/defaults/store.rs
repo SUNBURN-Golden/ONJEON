@@ -128,6 +128,7 @@ impl DefaultsStore {
     }
 
     pub(super) fn insert_candidate(&mut self, c: DefaultCandidate) -> Result<()> {
+        k8::check_model(&c)?;
         if !Self::is_candidate_id(&c.id) {
             return Err(CriteriaError::Id {
                 what: "default candidate id",
@@ -158,19 +159,34 @@ impl DefaultsStore {
             }
             .into());
         }
-        k8::check_model(&c)?;
-        if self.candidates.contains_key(&c.id) {
-            return Err(CriteriaError::Duplicate {
-                what: "default candidate",
-                id: c.id.clone(),
-            }
-            .into());
-        }
+        self.require_new(&c.id)?;
         self.candidates.insert(c.id.clone(), c);
         Ok(())
     }
 
+    fn require_new(&self, id: &str) -> Result<()> {
+        if self.candidates.contains_key(id) {
+            return Err(CriteriaError::Duplicate {
+                what: "default candidate",
+                id: id.to_owned(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    /// All version IDs derive from their parent, so disjoint parents imply disjoint versions.
+    pub(super) fn append(&mut self, staged: Self) -> Result<()> {
+        for id in staged.candidates.keys() {
+            self.require_new(id)?;
+        }
+        self.candidates.extend(staged.candidates);
+        self.versions.extend(staged.versions);
+        Ok(())
+    }
+
     pub(super) fn insert_version(&mut self, v: CandidateVersion) -> Result<()> {
+        k8::check_model(&v)?;
         check_version_shape(&v)?;
         if !self.candidates.contains_key(&v.candidate_id) {
             return Err(CriteriaError::UnknownCriterion {
@@ -197,7 +213,6 @@ impl DefaultsStore {
         check_value(&v)?;
         check_times(&v)?;
         self.check_correction_chain(&v)?;
-        k8::check_model(&v)?;
         self.versions.insert(v.id.clone(), v);
         Ok(())
     }

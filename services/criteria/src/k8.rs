@@ -42,7 +42,7 @@ fn check_str(s: &str) -> Result<()> {
             let boundary = at == 0 || !matches!(bytes[at - 1], b'a'..=b'z' | b'0'..=b'9' | b'_');
             if boundary {
                 return Err(CriteriaError::PrivateId {
-                    detail: format!("'{p}:' prefix in '{s}'"),
+                    detail: "reserved private identifier prefix".into(),
                 });
             }
             from = at + needle.len();

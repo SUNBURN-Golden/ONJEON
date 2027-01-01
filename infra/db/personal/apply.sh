@@ -10,4 +10,5 @@ psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --single-transaction "${target[@]}" 
   -f "$here/01_schema.sql" \
   -f "$here/02_grants.sql" \
   -f "$here/03_components_value_state.sql" \
-  -f "$here/04_person_isolation.sql"
+  -f "$here/04_person_isolation.sql" \
+  -f "$here/05_required_json_properties.sql"

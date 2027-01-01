@@ -168,6 +168,26 @@ fn q1_explanation_reaches_page_and_file() {
 }
 
 #[test]
+fn outside_every_inclusion_cites_all_ranges_without_exclusions() {
+    let v = release_view(&abox(), CURRENT);
+    let j = membership(&v, "cat:hi_similar", "A01", None).unwrap();
+    assert_eq!(j.value, onjeon_contracts::Tri::False);
+    let mut ids = j.evidence_assertion_ids();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        [
+            "a:hi_sim_border",
+            "a:hi_sim_c44",
+            "a:hi_sim_c73",
+            "a:hi_sim_insitu"
+        ]
+    );
+    let held = membership(&v, "cat:lotte_general_cancer", "A01", None).unwrap();
+    assert_eq!(held.value, onjeon_contracts::Tri::Unknown);
+}
+
+#[test]
 fn judgement_names_trail_and_code_sets() {
     let a = abox();
     let v = release_view(&a, CURRENT);

@@ -20,6 +20,7 @@ use onjeon_ontology::{membership, Linked, OntologyError};
 use onjeon_rules_engine::{strict_json, Rule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// Who judges an outside-DSL input (C-08 `judged_by`).
@@ -262,18 +263,35 @@ pub fn load_rule_artifact(bytes: &[u8]) -> Result<(Rule, Vec<OutsideInput>), Str
             serde_json::from_value(d).map_err(|e| format!("inputs_from_outside_dsl: {e}"))?
         }
     };
+    index_declarations(&outside).map_err(|e| e.to_string())?;
     let rule = Rule::from_json(&v).map_err(|e| e.to_string())?;
     Ok((rule, outside))
+}
+
+fn index_declarations(
+    outside: &[OutsideInput],
+) -> Result<BTreeMap<&str, &OutsideInput>, FillError> {
+    let mut by_name = BTreeMap::new();
+    for o in outside {
+        if by_name.insert(o.name.as_str(), o).is_some() {
+            return Err(FillError::BadDeclaration(format!(
+                "{}: duplicate inputs_from_outside_dsl declaration",
+                o.name
+            )));
+        }
+    }
+    Ok(by_name)
 }
 
 /// Fills `rule`'s declared inputs for [`FillRequest`], honouring `outside`
 /// (the rule artifact's `inputs_from_outside_dsl`) and producing a judgement per
 /// judged input.
 pub fn fill(outside: &[OutsideInput], req: &FillRequest<'_>) -> Result<Filled, FillError> {
+    let by_name = index_declarations(outside)?;
     let mut inputs = Map::new();
     let mut judgements = Vec::new();
     for name in req.rule.input_types().keys() {
-        match outside.iter().find(|o| o.name == *name) {
+        match by_name.get(name.as_str()) {
             None => {
                 inputs.insert(
                     name.clone(),
@@ -460,14 +478,16 @@ fn judge(o: &OutsideInput, req: &FillRequest<'_>) -> Result<(Value, StageJudgeme
     }
 }
 
-/// Calendar-month addition that may leave the supported year range.
-/// The caller checks whether the period end itself is supported.
-fn add_months_unbounded(days: i64, months: i64) -> Option<i64> {
+/// Allow the following January 1 for a counted period ending on the last supported day.
+fn advance_months(days: i64, months: i64) -> Option<i64> {
     use onjeon_rules_engine::date as d;
     let (y, m, day) = d::civil_from_days(days);
     let total = y.checked_mul(12)?.checked_add(m - 1)?.checked_add(months)?;
     let ny = total.div_euclid(12);
     let nm = total.rem_euclid(12) + 1;
+    if !(d::MIN_YEAR..=d::MAX_YEAR + 1).contains(&ny) {
+        return None;
+    }
     let nd = day.min(d::days_in_month(ny, nm));
     Some(d::days_from_civil(ny, nm, nd))
 }
@@ -507,11 +527,11 @@ pub fn judge_time(
     // the end can still be the last supported day.
     let advanced = match duration.unit {
         DurUnit::Day => a.checked_add(duration.value),
-        DurUnit::CalendarMonth => add_months_unbounded(a, duration.value),
+        DurUnit::CalendarMonth => advance_months(a, duration.value),
         DurUnit::CalendarYear => duration
             .value
             .checked_mul(12)
-            .and_then(|months| add_months_unbounded(a, months)),
+            .and_then(|months| advance_months(a, months)),
     };
     let Some(advanced) = advanced else {
         return Ok(TimeJudgement {

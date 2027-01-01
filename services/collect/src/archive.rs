@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use crate::digest::sha256_hex;
 use crate::format::{ExpectedFormat, FormatFailure};
 use crate::keys;
-use crate::store::{listing_of, Exists, Store, StoreError, StoredSha};
+use crate::store::{listing_of, Store, StoreError, StoredSha};
 
 /// The two non-error outcomes of [`put_once`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -698,6 +698,3 @@ pub fn copy(src: &dyn Store, dst: &dyn Store) -> ArchiveResult<BTreeMap<String, 
     }
     Ok(counts)
 }
-
-#[allow(dead_code)]
-fn _exists_marker(_: Exists) {} // Exists is part of the write-once protocol
